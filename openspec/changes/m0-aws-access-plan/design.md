@@ -43,7 +43,7 @@ So refreshing a browser sign-in is already supported by boto3. The first step, w
 - **User name:** a `UserName` parameter, default `icedepot`, which the person can change in the setup form. The rest of this document says `icedepot` for that user.
 - **How the password works:**
   - The template takes a `ConsolePassword` parameter (NoEcho, at least 14 characters), which the person types into the CloudFormation form on AWS's own page. Each person chooses their own, so no password is shared between users. There is no default, and nothing is generated.
-  - For now the user is created with `PasswordResetRequired: true`, so AWS asks for a new password at the first sign-in. **Open question for Alex:** keep or drop this. See "Open question" below.
+  - The user is created with `PasswordResetRequired: true`, so AWS asks for a new password at the first sign-in (decided by Alex, 2026-12-16). CloudFormation keeps the typed value with the stack, masked, so the forced change means the password in daily use never went through the setup form. The setup page also suggests turning on MFA.
   - IceDepot never sees either password.
 - **What the user is allowed to do:** sign in from the browser, change its own password, manage its own MFA device, and assume `IceDepotUser` and `IceDepotAdmin`. Nothing else.
 - **Role trust narrows:** each role trusts that user, plus the account for people who already have their own IAM users or Identity Center. Role rights are unchanged.
@@ -87,17 +87,10 @@ So refreshing a browser sign-in is already supported by boto3. The first step, w
 - The step says plainly: never make an archive bucket or any object in it public.
 - This bucket is the maintainer's. The person using IceDepot never needs one.
 
-## Open question
-
-**Force a password change at the first sign-in?** Alex is deciding.
-- **For keeping it:** CloudFormation keeps the typed value with the stack. It is masked and never shown by the console or the API, but it stays there for the life of the stack. A forced change means the password in real use was never in a CloudFormation form.
-- **For dropping it:** the person already chose the password themselves, so it is not a shared or default one. Dropping it removes one screen from the first sign-in. Anyone who can read the stack's hidden values is already an administrator of the account.
-- Until Alex decides, the plan keeps the forced change.
-
 ## Risks / Trade-offs
 
 - [AWS may not allow a third-party app to run the browser sign-in] → Batch 2 checks this first. The fallback (`aws login` from the AWS CLI) needs one install and one command, but still no keys.
 - [An IAM user with a password is less modern than Identity Center] → It is created by the stack, has a password the person chose, very small rights and self-managed MFA. Identity Center stays as the v0.4 option, and role trust still allows it.
-- [The password passes through a CloudFormation parameter] → NoEcho hides it in the console and the API. Whether AWS also forces a change at the first sign-in is the open question above.
+- [The password passes through a CloudFormation parameter] → NoEcho hides it in the console and the API. AWS also forces a change at the first sign-in.
 - [The "create IAM resources" box may worry people] → The setup page explains what is created and why, in plain words.
 - [A public bucket in the maintainer's account] → It is a separate bucket with template files only, read-only, no listing, and a written step that never touches archive buckets.
