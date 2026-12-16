@@ -1,0 +1,103 @@
+# Spec Delta
+
+## Purpose
+
+Keeps the IceDepot repository ready to be made public on any day: license and notices in place, clear README and community files, safe channels for security reports, sensible repository settings and a written going-public checklist.
+
+## ADDED Requirements
+
+### Requirement: Apache-2.0 license
+The repository SHALL contain the full Apache License 2.0 text in `LICENSE`, and the package metadata SHALL declare the license as `Apache-2.0` and include `LICENSE` and `NOTICE` in every built distribution.
+
+#### Scenario: License in the package
+- **WHEN** the package is built with `uv build`
+- **THEN** the wheel and the sdist metadata declare `Apache-2.0` and contain `LICENSE` and `NOTICE`
+
+#### Scenario: License check sees the project license
+- **WHEN** the CI license check lists the installed packages
+- **THEN** `icedepot` shows `Apache-2.0`, not `UNKNOWN`
+
+### Requirement: NOTICE file
+`NOTICE` SHALL state "Copyright 2026 Alex Lossing" and SHALL have a third-party section that lists every bundled or vendored third-party component with its license. A change that bundles or vendors a third-party component SHALL update this section.
+
+#### Scenario: No third-party components yet
+- **WHEN** nothing third-party is bundled or vendored
+- **THEN** the third-party section says so
+
+### Requirement: README content
+`README.md` SHALL say what IceDepot is, its status (pre-alpha), how to install it, that it collects no telemetry, and that IceDepot is an independent project not affiliated with or endorsed by Amazon Web Services. It SHALL link to `docs/SPEC.md` and `CONTRIBUTING.md`.
+
+#### Scenario: First visit
+- **WHEN** a visitor opens the repository page
+- **THEN** the README shows the pre-alpha status, the no-telemetry statement and the AWS non-affiliation notice
+
+#### Scenario: Not yet released
+- **WHEN** no release is on PyPI
+- **THEN** the install section says so and shows the command that will work once released (`uvx icedepot`)
+
+### Requirement: Contributor guide
+`CONTRIBUTING.md` SHALL explain the setup in one command, the checks to run before a pull request, the commit style, the OpenSpec workflow for changes, and how to propose a change to the bucket layout spec.
+
+#### Scenario: New contributor
+- **WHEN** a contributor follows `CONTRIBUTING.md` on a fresh clone
+- **THEN** `uv sync` and `uv run poe check` run as written
+
+### Requirement: Code of conduct
+`CODE_OF_CONDUCT.md` SHALL contain the Contributor Covenant 2.1 with a working way to reach the maintainer.
+
+#### Scenario: Reporting conduct
+- **WHEN** someone needs to report unacceptable behaviour
+- **THEN** the code of conduct names a contact method that is not a public issue
+
+### Requirement: Security policy
+`SECURITY.md` SHALL ask reporters to use GitHub private vulnerability reporting and never public issues, and SHALL state which versions receive security fixes.
+
+#### Scenario: Vulnerability found
+- **WHEN** someone finds a vulnerability
+- **THEN** `SECURITY.md` tells them how to report it privately and what versions are supported
+
+#### Scenario: Security issue opened by mistake
+- **WHEN** someone starts a new issue
+- **THEN** the issue chooser shows a link to private vulnerability reporting next to the issue forms
+
+### Requirement: Changelog
+`CHANGELOG.md` SHALL follow the Keep a Changelog format, with an `Unreleased` section and one section per release.
+
+#### Scenario: Before the first release
+- **WHEN** nothing has been released
+- **THEN** the changelog has only an `Unreleased` section that lists the work merged so far
+
+### Requirement: Issue forms
+The repository SHALL offer issue forms for bug reports and feature requests, and SHALL disable blank issues. The bug report form SHALL ask for the operating system, IceDepot version, steps to reproduce and logs, and SHALL ask reporters to redact paths and never paste AWS secrets.
+
+#### Scenario: Bug report
+- **WHEN** a user opens a bug report
+- **THEN** the form requires the operating system, version and steps, and reminds them to redact paths and secrets
+
+### Requirement: Pull request template
+The repository SHALL provide a pull request template with sections for what changed, tests, whether the spec was updated (yes or no) and whether the safety rules are respected.
+
+#### Scenario: New pull request
+- **WHEN** someone opens a pull request on GitHub
+- **THEN** the description starts from the template
+
+### Requirement: Automated dependency updates
+Dependabot SHALL propose updates weekly for the Python dependencies in `uv.lock` and for the GitHub Actions used in workflows.
+
+#### Scenario: New action release
+- **WHEN** a pinned GitHub Action publishes a new release
+- **THEN** within a week Dependabot opens a pull request that updates the pinned commit and its version comment
+
+### Requirement: Repository settings
+The GitHub repository SHALL allow squash merges only, delete branches after merge, keep issues on, and keep the wiki and discussions off while private. Dependabot alerts and security updates SHALL be on. The labels `good first issue`, `help wanted`, `platform:mac` and `platform:windows` SHALL exist.
+
+#### Scenario: Merging a pull request
+- **WHEN** a maintainer merges a pull request
+- **THEN** only "Squash and merge" is offered and the branch is deleted afterwards
+
+### Requirement: Going-public checklist
+`docs/going-public.md` SHALL list the settings to keep while private, the GitHub Actions settings the maintainer sets by hand, and the going-public checklist from section 16 of `docs/SPEC.md`: secret scan of the full history, README reviewed, branch protection and security settings on, topics added, first release tagged.
+
+#### Scenario: Going public
+- **WHEN** the maintainer decides to make the repository public
+- **THEN** `docs/going-public.md` lists every step needed, in order
