@@ -2,24 +2,24 @@
 
 ## 1. Open question 11
 
-- [ ] 1.1 Read the AWS CLI's `aws login` source on GitHub, botocore's `LoginProvider`, and the AWS documentation where reachable. Write up in the PR: whether a third-party app may run the browser flow and with which client ID, which permissions the IAM user needs, and the minimum AWS CLI and awscrt versions. Verify each claim has a source link or a file and line
+- [x] 1.1 Read the AWS CLI's `aws login` source on GitHub, botocore's `LoginProvider`, and the AWS documentation where reachable. Write up in the PR: whether a third-party app may run the browser flow and with which client ID, which permissions the IAM user needs, and the minimum AWS CLI and awscrt versions. Verify each claim has a source link or a file and line
 
 ## 2. Dependencies and config
 
-- [ ] 2.1 Add `boto3[crt]` and `platformdirs` as runtime dependencies, and `cfn-lint` plus the moto extras for STS, IAM and CloudFormation to the dev group, each with its reason in this change. Verify `uv sync --locked`, the license check, and that `awscrt` imports
-- [ ] 2.2 Write `core/config` (app data folder through platformdirs, `config.toml` read with tomllib, a small writer for flat string keys) with tests in `tmp_path`, and verify no test touches the real app data folder
+- [x] 2.1 Add `boto3[crt]` and `platformdirs` as runtime dependencies, and `cfn-lint` plus the moto extras for STS, IAM and CloudFormation to the dev group, each with its reason in this change. Verify `uv sync --locked`, the license check, and that `awscrt` imports
+- [x] 2.2 Write `core/config` (app data folder through platformdirs, `config.toml` read with tomllib, a small writer for flat string keys) with tests in `tmp_path`, and verify no test touches the real app data folder
 
 ## 3. Setup template
 
-- [ ] 3.1 Write `src/icedepot/aws/icedepot-setup.yaml` per section 9 and the `aws-setup-stack` spec: bucket and settings, lifecycle rules, restore notification (inline Lambda, SNS, email), both roles (with the bucket-level read rights for the health check), the everyday IAM user, the Budget, parameters and outputs. Verify `cfn-lint` reports no errors, from a test
-- [ ] 3.2 Write the template tests: no delete on `data/` for `IceDepotUser`; only the allowed actions for the IAM user; no access key; NoEcho password with MinLength 14 and no default; `PasswordResetRequired: true`; no password in outputs; Block Public Access, encryption, ownership and versioning set; lifecycle rules as specified. Try a moto CloudFormation deploy, note any resource moto cannot model, and verify the tests pass
-- [ ] 3.3 Verify the wheel contains `icedepot/aws/icedepot-setup.yaml`
+- [x] 3.1 Write `src/icedepot/aws/icedepot-setup.yaml` per section 9 and the `aws-setup-stack` spec: bucket and settings, lifecycle rules, restore notification (inline Lambda, SNS, email), both roles (with the bucket-level read rights for the health check), the everyday IAM user, the Budget, parameters and outputs. Verify `cfn-lint` reports no errors, from a test
+- [x] 3.2 Write the template tests: no delete on `data/` for `IceDepotUser`; only the allowed actions for the IAM user; no access key; NoEcho password with MinLength 14 and no default; `PasswordResetRequired: true`; no password in outputs; Block Public Access, encryption, ownership and versioning set; lifecycle rules as specified. Try a moto CloudFormation deploy, note any resource moto cannot model, and verify the tests pass
+- [x] 3.3 Verify the wheel contains `icedepot/aws/icedepot-setup.yaml`
 
 ## 4. Sign-in and health
 
-- [ ] 4.1 Write `core/auth`: session from the boto3 chain, `GetCallerIdentity`, root detection, AssumeRole into `IceDepotUser` with refreshable credentials in memory, short timeouts, and clear states (no session, root, setup missing, offline). Test against moto and with fakes, and verify no secret appears in any repr, log or error message
-- [ ] 4.2 Write `core/health`: the seven read-only checks with OK, Warning and Problem results and plain advice. Test every scenario on a moto bucket, plus a test that only `Get*`, `Head*` and `List*` calls are made. Turn on the 85% `core/` coverage gate, and verify it passes
-- [ ] 4.3 Add the `aws`-marked smoke test for the health check against `ICEDEPOT_TEST_BUCKET`, and verify it is skipped when the variable is unset
+- [x] 4.1 Write `core/auth`: session from the boto3 chain, `GetCallerIdentity`, root detection, AssumeRole into `IceDepotUser` with refreshable credentials in memory, short timeouts, and clear states (no session, root, setup missing, offline). Test against moto and with fakes, and verify no secret appears in any repr, log or error message
+- [x] 4.2 Write `core/health`: the seven read-only checks with OK, Warning and Problem results and plain advice. Test every scenario on a moto bucket, plus a test that only `Get*`, `Head*` and `List*` calls are made. Turn on the 85% `core/` coverage gate, and verify it passes
+- [x] 4.3 Add the `aws`-marked smoke test for the health check against `ICEDEPOT_TEST_BUCKET`, and verify it is skipped when the variable is unset
 
 ## 5. Pages and commands
 

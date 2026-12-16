@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Local settings in `config.toml`, in the app data folder.
+
+Only plain, non-secret settings live here (the AWS region and account ID). AWS credentials are
+never written to disk by IceDepot (safety rule 4).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from platformdirs import user_data_dir
+
+APP_NAME = "IceDepot"
+CONFIG_FILE = "config.toml"
+DATA_DIR_VARIABLE = "ICEDEPOT_DATA_DIR"
+DEFAULT_REGION = "us-east-1"
+
+_KEY = re.compile(r"^[a-z_]+$")
+_REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d+$")
+_ACCOUNT = re.compile(r"^\d{12}$")
+
+
+class ConfigError(ValueError):
+    """A setting has a value IceDepot cannot use."""
+
+
+def data_dir() -> Path:
+    """The app data folder. `ICEDEPOT_DATA_DIR` overrides it (tests, several profiles)."""
+    override = os.environ.get(DATA_DIR_VARIABLE)
+    return Path(override) if override else Path(user_data_dir(APP_NAME, appauthor=False))
+
+
+def validate_region(region: str) -> str:
+    if not _REGION.match(region):
+        raise ConfigError(f"{region!r} is not an AWS region name, such as us-east-1.")
+    return region
+
+
+@dataclass(frozen=True)
+class Settings:
+    region: str | None = None
+    account_id: str | None = None
+
+
+def load(folder: Path | None = None) -> Settings:
+    path = (folder or data_dir()) / CONFIG_FILE
+    if not path.exists():
+        return Settings()
+    with path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    region = raw.get("region")
+    account_id = raw.get("account_id")
+    if region is not None:
+        validate_region(str(region))
+    if account_id is not None and not _ACCOUNT.match(str(account_id)):
+        raise ConfigError(f"account_id in {path} must be 12 digits.")
+    return Settings(region=region, account_id=account_id)
+
+
+def save(settings: Settings, folder: Path | None = None) -> Path:
+    """Write the settings. Only flat string keys, so no TOML library is needed to write."""
+    target = folder or data_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    lines = ["# IceDepot settings. No secrets are stored here.\n"]
+    for key, value in (("region", settings.region), ("account_id", settings.account_id)):
+        if value is None:
+            continue
+        if not _KEY.match(key) or any(ch in value for ch in '"\\\n'):
+            raise ConfigError(f"Cannot store {key}.")
+        lines.append(f'{key} = "{value}"\n')
+    path = target / CONFIG_FILE
+    temporary = path.with_suffix(".toml.tmp")
+    temporary.write_text("".join(lines), encoding="utf-8")
+    temporary.replace(path)
+    return path

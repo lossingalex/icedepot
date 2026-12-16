@@ -1,0 +1,462 @@
+# SPDX-License-Identifier: Apache-2.0
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  IceDepot setup: a private archive bucket for S3 Glacier Deep Archive, a restore email,
+  least-privilege roles, an everyday sign-in user and a monthly cost alert.
+  Deploy it once, in the region where you want your archive.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "You" }
+        Parameters: [OwnerEmail, BudgetAmount]
+      - Label: { default: "Your everyday sign-in for IceDepot" }
+        Parameters: [UserName, ConsolePassword]
+    ParameterLabels:
+      OwnerEmail: { default: "Your email address (restore emails and cost alerts)" }
+      BudgetAmount: { default: "Monthly cost alert, in US dollars" }
+      UserName: { default: "User name to sign in with" }
+      ConsolePassword: { default: "First password (AWS asks you to change it when you first sign in)" }
+
+Parameters:
+  OwnerEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    ConstraintDescription: Must be an email address.
+  BudgetAmount:
+    Type: Number
+    Default: 5
+    MinValue: 1
+  UserName:
+    Type: String
+    Default: icedepot
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    ConstraintDescription: 1 to 64 letters, digits or + = , . @ _ -
+  ConsolePassword:
+    Type: String
+    NoEcho: true
+    MinLength: 14
+    MaxLength: 128
+    ConstraintDescription: At least 14 characters.
+
+Resources:
+  # --- Archive bucket -------------------------------------------------------------
+
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: RestoreFunctionPermission
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub icedepot-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: icedepot-abort-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+          - Id: icedepot-noncurrent-data
+            Status: Enabled
+            Prefix: data/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 180
+          - Id: icedepot-noncurrent-thumbs
+            Status: Enabled
+            Prefix: _thumbs/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-noncurrent-manifests
+            Status: Enabled
+            Prefix: _manifests/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-noncurrent-catalog
+            Status: Enabled
+            Prefix: _catalog/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-noncurrent-restores
+            Status: Enabled
+            Prefix: _restores/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-noncurrent-readme
+            Status: Enabled
+            Prefix: README.txt
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-noncurrent-marker
+            Status: Enabled
+            Prefix: icedepot.json
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: icedepot-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: s3:ObjectRestore:Completed
+            Function: !GetAtt RestoreFunction.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: data/
+
+  # --- Restore email: one summary per basket ---------------------------------------
+
+  RestoreTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: IceDepot
+
+  RestoreTopicEmail:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref RestoreTopic
+      Protocol: email
+      Endpoint: !Ref OwnerEmail
+
+  RestoreFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: icedepot-restore-email
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListBaskets
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+                Condition:
+                  StringLike:
+                    s3:prefix: _restores/*
+              - Sid: ReadAndMarkBaskets
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_restores/*
+              - Sid: HeadArchivedFiles
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/data/*
+              - Sid: SendSummary
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref RestoreTopic
+
+  RestoreFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: IceDepot restore email, one summary per basket
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 128
+      Role: !GetAtt RestoreFunctionRole.Arn
+      Environment:
+        Variables:
+          TOPIC_ARN: !Ref RestoreTopic
+      Code:
+        ZipFile: |
+          # SPDX-License-Identifier: Apache-2.0
+          # IceDepot restore email: when every file of a basket is restored, publish one summary.
+          # A basket is _restores/<id>.json: {"basket": "<id>", "keys": ["data/...", ...]}.
+          import json
+          import os
+          import urllib.parse
+
+          import boto3
+
+          s3 = boto3.client("s3")
+          sns = boto3.client("sns")
+
+
+          def _if_none_match(request, **_):
+              request.headers["If-None-Match"] = "*"
+
+
+          def _restored(bucket, key):
+              head = s3.head_object(Bucket=bucket, Key=key)
+              return 'ongoing-request="false"' in head.get("Restore", "")
+
+
+          def _baskets(bucket):
+              pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix="_restores/")
+              for page in pages:
+                  for item in page.get("Contents", []):
+                      if item["Key"].endswith(".json"):
+                          body = s3.get_object(Bucket=bucket, Key=item["Key"])["Body"].read()
+                          yield item["Key"], json.loads(body)
+
+
+          def _mark_sent(bucket, basket_key):
+              marker = basket_key[: -len(".json")] + ".sent"
+              client = boto3.client("s3")
+              client.meta.events.register("before-sign.s3.PutObject", _if_none_match)
+              try:
+                  client.put_object(Bucket=bucket, Key=marker, Body=b"")
+              except client.exceptions.ClientError as error:
+                  if error.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict"):
+                      return False
+                  raise
+              return True
+
+
+          def handler(event, context=None):
+              sent = []
+              for record in event.get("Records", []):
+                  bucket = record["s3"]["bucket"]["name"]
+                  key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
+                  for basket_key, basket in _baskets(bucket):
+                      keys = basket.get("keys", [])
+                      if key not in keys or not all(_restored(bucket, k) for k in keys):
+                          continue
+                      if not _mark_sent(bucket, basket_key):
+                          continue
+                      name = basket.get("basket", basket_key)
+                      sns.publish(
+                          TopicArn=os.environ["TOPIC_ARN"],
+                          Subject="IceDepot: your files are ready",
+                          Message=(
+                              f"All {len(keys)} files of restore basket {name} are ready.\n"
+                              "Open IceDepot to download them."
+                          ),
+                      )
+                      sent.append(name)
+              return {"sent": sent}
+
+  RestoreFunctionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref RestoreFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+
+  # --- Everyday sign-in user -------------------------------------------------------
+
+  EverydayUser:
+    Type: AWS::IAM::User
+    Metadata:
+      # The person types their own first password on AWS's page, and AWS makes them change it
+      # at the first sign-in, so a Secrets Manager reference is not needed (a decided trade-off).
+      cfn-lint:
+        config:
+          ignore_checks: [W1011]
+    Properties:
+      UserName: !Ref UserName
+      LoginProfile:
+        Password: !Ref ConsolePassword
+        PasswordResetRequired: true
+      Policies:
+        - PolicyName: icedepot-everyday-user
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UseTheIceDepotRoles
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/IceDepotUser
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/IceDepotAdmin
+              - Sid: SignInFromTheBrowser
+                Effect: Allow
+                Action: [signin:AuthorizeOAuth2Access, signin:CreateOAuth2Token]
+                Resource: !Sub arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/localhost
+              - Sid: OwnPassword
+                Effect: Allow
+                Action: [iam:ChangePassword, iam:GetUser, iam:GetLoginProfile]
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+              - Sid: PasswordRules
+                Effect: Allow
+                Action: iam:GetAccountPasswordPolicy
+                Resource: "*"
+              - Sid: OwnMfaDevice
+                Effect: Allow
+                Action:
+                  - iam:CreateVirtualMFADevice
+                  - iam:DeleteVirtualMFADevice
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/${!aws:username}
+              - Sid: OwnMfaSettings
+                Effect: Allow
+                Action:
+                  - iam:EnableMFADevice
+                  - iam:ListMFADevices
+                  - iam:ResyncMFADevice
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+              - Sid: ListMfaDevices
+                Effect: Allow
+                Action: iam:ListVirtualMFADevices
+                Resource: "*"
+
+  # --- Least-privilege roles ---------------------------------------------------------
+
+  UserRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: IceDepotUser
+      Description: IceDepot everyday work. Cannot delete archived originals.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                - !GetAtt EverydayUser.Arn
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: icedepot-user
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListAndCheckBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetBucketOwnershipControls
+                  - s3:GetBucketVersioning
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetBucketNotification
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+              - Sid: ReadWriteRestoreObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:RestoreObject]
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/*
+              - Sid: TidyCatalogAndBaskets
+                Effect: Allow
+                Action: s3:DeleteObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_catalog/*
+                  - !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_restores/*
+              - Sid: NeverDeleteArchivedOriginals
+                Effect: Deny
+                Action: [s3:DeleteObject, s3:DeleteObjectVersion]
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/data/*
+
+  AdminRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: IceDepotAdmin
+      Description: IceDepot setup and archive delete. Used only after a confirmation in the app.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                - !GetAtt EverydayUser.Arn
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: icedepot-admin
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListAndCheckBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:ListBucketVersions
+                  - s3:GetBucketLocation
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetBucketOwnershipControls
+                  - s3:GetBucketVersioning
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetBucketNotification
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+              - Sid: ObjectsIncludingDelete
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:PutObject
+                  - s3:RestoreObject
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/*
+              - Sid: BucketConfiguration
+                Effect: Allow
+                Action:
+                  - s3:PutLifecycleConfiguration
+                  - s3:PutBucketVersioning
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutBucketNotification
+                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+
+  # --- Cost alert ------------------------------------------------------------------
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub icedepot-${AWS::Region}
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetAmount
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref OwnerEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref OwnerEmail
+
+Outputs:
+  BucketName:
+    Description: Your archive bucket
+    Value: !Ref ArchiveBucket
+  SignInUser:
+    Description: Sign in to IceDepot with this user
+    Value: !Ref EverydayUser
+  SignInPage:
+    Description: The AWS sign-in page for your account
+    Value: !Sub https://${AWS::AccountId}.signin.aws.amazon.com/console
+  UserRoleArn:
+    Description: Role IceDepot uses every day
+    Value: !GetAtt UserRole.Arn
+  AdminRoleArn:
+    Description: Role IceDepot uses for setup and delete
+    Value: !GetAtt AdminRole.Arn

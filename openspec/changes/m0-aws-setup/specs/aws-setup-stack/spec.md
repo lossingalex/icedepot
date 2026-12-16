@@ -32,11 +32,15 @@ The bucket SHALL have lifecycle rules that abort incomplete multipart uploads af
 - **THEN** the bucket has exactly these lifecycle rules
 
 ### Requirement: Restore notification
-The template SHALL send `s3:ObjectRestore:Completed` events under `data/` to a small inline Python Lambda function that may read `_restores/`, call HeadObject on `data/` and publish to one SNS topic, and SHALL subscribe the owner email to that topic.
+The template SHALL send `s3:ObjectRestore:Completed` events under `data/` to a small inline Python Lambda function that may read basket files under `_restores/`, write a one-time "sent" marker there, call HeadObject on `data/` and publish to one SNS topic, and SHALL subscribe the owner email to that topic.
 
 #### Scenario: Notification wiring
 - **WHEN** the stack is deployed
 - **THEN** the bucket notifies the function on restore completion under `data/`, the function has only those rights, and the owner email is subscribed to the topic
+
+#### Scenario: One email per basket
+- **WHEN** the last file of a restore basket finishes restoring, even if two events arrive at once
+- **THEN** exactly one summary is published for that basket
 
 ### Requirement: Least-privilege roles
 The template SHALL create the role `IceDepotUser`, with List, Get, Head, Put and RestoreObject on the bucket and no `DeleteObject` on `data/`, and the role `IceDepotAdmin`, with the user rights plus delete and bucket configuration. Both SHALL be assumable by the everyday IAM user and by other identities in the same account.

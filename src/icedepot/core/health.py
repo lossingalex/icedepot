@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bucket health check: read-only checks of the archive bucket's settings (SPEC 4.6).
+
+Every call here only reads configuration (Get, Head, List). Nothing is ever changed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+LIFECYCLE_RULE_IDS = frozenset(
+    {
+        "icedepot-abort-incomplete-uploads",
+        "icedepot-noncurrent-data",
+        "icedepot-noncurrent-thumbs",
+        "icedepot-noncurrent-manifests",
+        "icedepot-noncurrent-catalog",
+        "icedepot-noncurrent-restores",
+        "icedepot-noncurrent-readme",
+        "icedepot-noncurrent-marker",
+        "icedepot-expired-delete-markers",
+    }
+)
+RESTORE_EVENTS = frozenset({"s3:ObjectRestore:Completed", "s3:ObjectRestore:*"})
+_DENIED = frozenset({"AccessDenied", "AccessDeniedException", "403"})
+
+
+class Status(Enum):
+    OK = "OK"
+    WARNING = "Warning"
+    PROBLEM = "Problem"
+
+
+@dataclass(frozen=True)
+class Result:
+    id: str
+    title: str
+    status: Status
+    advice: str = ""
+
+
+def has_problem(results: list[Result]) -> bool:
+    return any(r.status is Status.PROBLEM for r in results)
+
+
+def _code(error: ClientError) -> str:
+    return str(error.response.get("Error", {}).get("Code", ""))
+
+
+def _guard(check_id: str, title: str, run: Callable[[], Result]) -> Result:
+    """Run one check; a denied or failed call becomes a Warning, so the others still run."""
+    try:
+        return run()
+    except ClientError as error:
+        code = _code(error)
+        if code in _DENIED:
+            reason = "IceDepot is not allowed to read this setting (access denied)."
+        else:
+            reason = f"AWS answered {code or 'an error'} when IceDepot read this setting."
+        return Result(check_id, title, Status.WARNING, reason)
+    except BotoCoreError as error:
+        return Result(check_id, title, Status.WARNING, f"Could not check: {type(error).__name__}.")
+
+
+def _location(s3: Any, bucket: str, region: str) -> Result:
+    title = "Bucket exists in the expected region"
+    try:
+        s3.head_bucket(Bucket=bucket)
+    except ClientError as error:
+        if _code(error) in {"404", "NoSuchBucket", "NotFound"}:
+            return Result(
+                "bucket",
+                title,
+                Status.PROBLEM,
+                f"No bucket named {bucket}. Deploy the IceDepot setup stack in {region}, "
+                f"or run `icedepot setup aws --region <your region>` if it is elsewhere.",
+            )
+        raise
+    found = s3.get_bucket_location(Bucket=bucket).get("LocationConstraint") or "us-east-1"
+    if found != region:
+        return Result(
+            "bucket",
+            title,
+            Status.PROBLEM,
+            f"The bucket is in {found}, but IceDepot looks in {region}. "
+            f"Run `icedepot setup aws --region {found}`.",
+        )
+    return Result("bucket", title, Status.OK)
+
+
+def _public_access(s3: Any, bucket: str) -> Result:
+    title = "Public access is blocked"
+    try:
+        block = s3.get_public_access_block(Bucket=bucket)["PublicAccessBlockConfiguration"]
+    except ClientError as error:
+        if _code(error) != "NoSuchPublicAccessBlockConfiguration":
+            raise
+        block = {}
+    names = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+    if all(block.get(name) is True for name in names):
+        return Result("public-access", title, Status.OK)
+    return Result(
+        "public-access",
+        title,
+        Status.PROBLEM,
+        "Turn on all four Block Public Access settings for this bucket in the S3 console "
+        "(Permissions tab). Your archive must never be public.",
+    )
+
+
+def _encryption(s3: Any, bucket: str) -> Result:
+    title = "Default encryption is on"
+    try:
+        rules = s3.get_bucket_encryption(Bucket=bucket)["ServerSideEncryptionConfiguration"][
+            "Rules"
+        ]
+    except ClientError as error:
+        if _code(error) != "ServerSideEncryptionConfigurationNotFoundError":
+            raise
+        rules = []
+    if any(r.get("ApplyServerSideEncryptionByDefault", {}).get("SSEAlgorithm") for r in rules):
+        return Result("encryption", title, Status.OK)
+    return Result(
+        "encryption",
+        title,
+        Status.PROBLEM,
+        "Turn on default encryption (SSE-S3) in the bucket's Properties tab.",
+    )
+
+
+def _ownership(s3: Any, bucket: str) -> Result:
+    title = "Object ownership is bucket owner enforced"
+    try:
+        rules = s3.get_bucket_ownership_controls(Bucket=bucket)["OwnershipControls"]["Rules"]
+    except ClientError as error:
+        if _code(error) != "OwnershipControlsNotFoundError":
+            raise
+        rules = []
+    if any(r.get("ObjectOwnership") == "BucketOwnerEnforced" for r in rules):
+        return Result("ownership", title, Status.OK)
+    return Result(
+        "ownership",
+        title,
+        Status.WARNING,
+        'Set Object Ownership to "Bucket owner enforced" (ACLs disabled) in the Permissions tab.',
+    )
+
+
+def _versioning(s3: Any, bucket: str) -> Result:
+    title = "Versioning is on"
+    if s3.get_bucket_versioning(Bucket=bucket).get("Status") == "Enabled":
+        return Result("versioning", title, Status.OK)
+    return Result(
+        "versioning",
+        title,
+        Status.PROBLEM,
+        "Turn on Bucket Versioning in the Properties tab, so an overwrite or delete can be undone.",
+    )
+
+
+def _lifecycle(s3: Any, bucket: str) -> Result:
+    title = "Lifecycle rules are in place"
+    try:
+        rules = s3.get_bucket_lifecycle_configuration(Bucket=bucket)["Rules"]
+    except ClientError as error:
+        if _code(error) != "NoSuchLifecycleConfiguration":
+            raise
+        rules = []
+    enabled = {r.get("ID") for r in rules if r.get("Status") == "Enabled"}
+    missing = sorted(LIFECYCLE_RULE_IDS - enabled)
+    if not missing:
+        return Result("lifecycle", title, Status.OK)
+    return Result(
+        "lifecycle",
+        title,
+        Status.WARNING,
+        f"Missing or turned off: {', '.join(missing)}. Update the IceDepot setup stack "
+        "to put them back.",
+    )
+
+
+def _restore_notification(s3: Any, bucket: str) -> Result:
+    title = "Restore emails are set up"
+    config = s3.get_bucket_notification_configuration(Bucket=bucket)
+    for item in config.get("LambdaFunctionConfigurations", []):
+        if RESTORE_EVENTS & set(item.get("Events", [])):
+            return Result("restore-email", title, Status.OK)
+    return Result(
+        "restore-email",
+        title,
+        Status.WARNING,
+        "The restore notification is missing, so you will get no email when a restore is ready. "
+        "Update the IceDepot setup stack to put it back.",
+    )
+
+
+def check_bucket(s3: Any, bucket: str, region: str) -> list[Result]:
+    """Run every check. If the bucket is missing, only that result is returned."""
+    first = _guard(
+        "bucket", "Bucket exists in the expected region", lambda: _location(s3, bucket, region)
+    )
+    if first.status is Status.PROBLEM:
+        return [first]
+    checks: list[tuple[str, str, Callable[[], Result]]] = [
+        ("public-access", "Public access is blocked", lambda: _public_access(s3, bucket)),
+        ("encryption", "Default encryption is on", lambda: _encryption(s3, bucket)),
+        ("ownership", "Object ownership is bucket owner enforced", lambda: _ownership(s3, bucket)),
+        ("versioning", "Versioning is on", lambda: _versioning(s3, bucket)),
+        ("lifecycle", "Lifecycle rules are in place", lambda: _lifecycle(s3, bucket)),
+        ("restore-email", "Restore emails are set up", lambda: _restore_notification(s3, bucket)),
+    ]
+    return [first, *(_guard(i, t, run) for i, t, run in checks)]

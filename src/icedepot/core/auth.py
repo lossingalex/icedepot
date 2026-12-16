@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Find the person's AWS sign-in and work through the least-privilege IceDepot role.
+
+Credentials come only from the boto3 default chain (including `aws login` sessions). They stay
+in this process: IceDepot never asks for, shows, logs or stores them (safety rule 4).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import Enum
+from typing import Any
+
+import boto3
+import botocore.session
+from botocore.config import Config
+from botocore.credentials import RefreshableCredentials
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    NoCredentialsError,
+    TokenRetrievalError,
+)
+from botocore.exceptions import ConnectionError as BotoConnectionError
+
+from icedepot.core import config
+
+USER_ROLE = "IceDepotUser"
+ADMIN_ROLE = "IceDepotAdmin"
+ROLE_SESSION_NAME = "icedepot"
+ROLE_SESSION_SECONDS = 3600
+
+CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=20,
+    retries={"max_attempts": 2, "mode": "standard"},
+    user_agent_appid="icedepot",
+)
+
+_SIGNED_OUT_CODES = frozenset(
+    {"ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException"}
+)
+_NO_ROLE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchEntity"})
+
+
+class SignIn(Enum):
+    NOT_SIGNED_IN = "not-signed-in"
+    OFFLINE = "offline"
+    ROOT = "root"
+    SETUP_MISSING = "setup-missing"
+    READY = "ready"
+
+
+@dataclass(frozen=True)
+class Identity:
+    account_id: str
+    arn: str
+
+    @property
+    def is_root(self) -> bool:
+        return self.arn.endswith(":root")
+
+    @property
+    def name(self) -> str:
+        return "root user" if self.is_root else self.arn.rsplit("/", 1)[-1]
+
+
+@dataclass(frozen=True)
+class Connection:
+    """The result of signing in. `session` uses IceDepotUser credentials and is never shown."""
+
+    state: SignIn
+    region: str
+    identity: Identity | None = None
+    detail: str = ""
+    session: boto3.Session | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def bucket(self) -> str | None:
+        return bucket_name(self.identity.account_id, self.region) if self.identity else None
+
+    def client(self, service: str) -> Any:
+        if self.session is None:
+            raise RuntimeError("Not signed in through the IceDepot role.")
+        return self.session.client(service, region_name=self.region, config=CLIENT_CONFIG)
+
+
+def bucket_name(account_id: str, region: str) -> str:
+    return f"icedepot-{account_id}-{region}"
+
+
+def role_arn(account_id: str, role: str = USER_ROLE) -> str:
+    return f"arn:aws:iam::{account_id}:role/{role}"
+
+
+def resolve_region(settings: config.Settings, session: boto3.Session) -> str:
+    return settings.region or session.region_name or config.DEFAULT_REGION
+
+
+def _error_code(error: ClientError) -> str:
+    return str(error.response.get("Error", {}).get("Code", ""))
+
+
+def _role_session(base: boto3.Session, arn: str, region: str) -> boto3.Session:
+    """A session whose credentials come from AssumeRole and refresh themselves."""
+    sts = base.client("sts", region_name=region, config=CLIENT_CONFIG)
+
+    def fetch() -> dict[str, str]:
+        answer = sts.assume_role(
+            RoleArn=arn, RoleSessionName=ROLE_SESSION_NAME, DurationSeconds=ROLE_SESSION_SECONDS
+        )["Credentials"]
+        expiry = answer["Expiration"]
+        if isinstance(expiry, datetime):
+            expiry = expiry.astimezone(UTC).isoformat()
+        return {
+            "access_key": answer["AccessKeyId"],
+            "secret_key": answer["SecretAccessKey"],
+            "token": answer["SessionToken"],
+            "expiry_time": str(expiry),
+        }
+
+    credentials = RefreshableCredentials.create_from_metadata(
+        metadata=fetch(), refresh_using=fetch, method="icedepot-assume-role"
+    )
+    core_session = botocore.session.get_session()
+    core_session._credentials = credentials  # the documented way to inject refreshable credentials
+    return boto3.Session(botocore_session=core_session, region_name=region)
+
+
+def connect(
+    session_factory: Callable[[], boto3.Session] = boto3.Session,
+    settings: config.Settings | None = None,
+) -> Connection:
+    """Find the sign-in session, check who it is, and assume IceDepotUser."""
+    settings = settings if settings is not None else config.load()
+    base = session_factory()
+    region = resolve_region(settings, base)
+    try:
+        if base.get_credentials() is None:
+            return Connection(SignIn.NOT_SIGNED_IN, region)
+        caller = base.client("sts", region_name=region, config=CLIENT_CONFIG).get_caller_identity()
+    except (NoCredentialsError, TokenRetrievalError):
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail="Your AWS sign-in has ended.")
+    except BotoConnectionError:
+        return Connection(SignIn.OFFLINE, region, detail="AWS cannot be reached.")
+    except ClientError as error:
+        if _error_code(error) in _SIGNED_OUT_CODES:
+            return Connection(SignIn.NOT_SIGNED_IN, region, detail="Your AWS sign-in has ended.")
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=f"AWS said: {_error_code(error)}.")
+    except BotoCoreError as error:
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=type(error).__name__)
+
+    identity = Identity(account_id=str(caller["Account"]), arn=str(caller["Arn"]))
+    if identity.is_root:
+        return Connection(SignIn.ROOT, region, identity)
+    try:
+        session = _role_session(base, role_arn(identity.account_id), region)
+    except BotoConnectionError:
+        return Connection(SignIn.OFFLINE, region, identity, detail="AWS cannot be reached.")
+    except ClientError as error:
+        if _error_code(error) in _NO_ROLE_CODES:
+            return Connection(SignIn.SETUP_MISSING, region, identity)
+        return Connection(SignIn.SETUP_MISSING, region, identity, detail=_error_code(error))
+    return Connection(SignIn.READY, region, identity, session=session)

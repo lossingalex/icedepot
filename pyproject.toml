@@ -10,8 +10,10 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
+    "boto3[crt]>=1.45.1",
     "fastapi>=0.168.1",
     "jinja2>=3.1.6",
+    "platformdirs>=4.15.1",
     "typer>=0.29.3",
     "uvicorn>=0.58.0",
 ]
@@ -44,8 +46,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "cfn-lint>=1.63.0",
     "httpx2>=2.18.1",
-    "moto[s3]>=5.2.7",
+    "moto[cloudformation,s3]>=5.2.7",
     "mypy>=2.4.1",
     "poethepoet>=0.49.0",
     "pre-commit>=4.7.0",
@@ -75,6 +78,12 @@ python_version = "3.11"
 files = ["src/icedepot"]
 warn_unused_configs = true
 warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# boto3 and botocore ship no type information. Typed stubs would be one more dependency
+# to keep in step with botocore's weekly releases, so their values are treated as Any here.
+module = ["boto3", "botocore", "botocore.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # The flags of `mypy --strict`, one by one (overrides cannot set strict = true).
@@ -109,9 +118,9 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-# core is empty for now, so nothing is measured yet. The change that adds the first
-# core module removes this line and turns on the gate: fail_under = 85 (target: 85%).
-disable_warnings = ["no-data-collected"]
+
+[tool.coverage.report]
+fail_under = 85
 
 # --- One command --------------------------------------------------------------
 

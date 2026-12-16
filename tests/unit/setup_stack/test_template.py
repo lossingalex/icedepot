@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The setup template: specs/aws-setup-stack. Read and linted, never deployed to a real account."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cfnlint.api import lint_file
+from cfnlint.decode import decode
+
+TEMPLATE = Path(str(files("icedepot") / "aws" / "icedepot-setup.yaml"))
+
+
+@pytest.fixture(scope="module")
+def template() -> dict[str, Any]:
+    decoded, matches = decode(str(TEMPLATE))
+    assert not matches
+    return json.loads(json.dumps(decoded))  # plain dicts and lists
+
+
+def resources(template: dict[str, Any], kind: str) -> dict[str, dict[str, Any]]:
+    return {name: r for name, r in template["Resources"].items() if r["Type"] == kind}
+
+
+def statements(policy_holder: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for policy in policy_holder["Properties"].get("Policies", []):
+        yield from policy["PolicyDocument"]["Statement"]
+
+
+def as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def resource_text(value: Any) -> str:
+    return json.dumps(value)
+
+
+def test_cfn_lint_reports_nothing() -> None:
+    assert [str(match) for match in lint_file(TEMPLATE)] == []
+
+
+def test_bucket_settings(template: dict[str, Any]) -> None:
+    [bucket] = resources(template, "AWS::S3::Bucket").values()
+    props = bucket["Properties"]
+    assert props["BucketName"] == {"Fn::Sub": "icedepot-${AWS::AccountId}-${AWS::Region}"}
+    assert props["PublicAccessBlockConfiguration"] == {
+        "BlockPublicAcls": True,
+        "BlockPublicPolicy": True,
+        "IgnorePublicAcls": True,
+        "RestrictPublicBuckets": True,
+    }
+    sse = props["BucketEncryption"]["ServerSideEncryptionConfiguration"][0]
+    assert sse["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
+    assert props["OwnershipControls"]["Rules"] == [{"ObjectOwnership": "BucketOwnerEnforced"}]
+    assert props["VersioningConfiguration"] == {"Status": "Enabled"}
+    assert bucket["DeletionPolicy"] == "Retain"
+
+
+def test_lifecycle_rules(template: dict[str, Any]) -> None:
+    [bucket] = resources(template, "AWS::S3::Bucket").values()
+    rules = {r["Id"]: r for r in bucket["Properties"]["LifecycleConfiguration"]["Rules"]}
+    assert all(r["Status"] == "Enabled" for r in rules.values())
+    assert rules["icedepot-abort-incomplete-uploads"]["AbortIncompleteMultipartUpload"] == {
+        "DaysAfterInitiation": 7
+    }
+    assert "Prefix" not in rules["icedepot-abort-incomplete-uploads"]
+    assert rules["icedepot-noncurrent-data"]["Prefix"] == "data/"
+    assert rules["icedepot-noncurrent-data"]["NoncurrentVersionExpiration"] == {
+        "NoncurrentDays": 180
+    }
+    others = [
+        r
+        for i, r in rules.items()
+        if "NoncurrentVersionExpiration" in r and i != "icedepot-noncurrent-data"
+    ]
+    assert {r["Prefix"] for r in others} == {
+        "_thumbs/",
+        "_manifests/",
+        "_catalog/",
+        "_restores/",
+        "README.txt",
+        "icedepot.json",
+    }
+    assert all(r["NoncurrentVersionExpiration"] == {"NoncurrentDays": 30} for r in others)
+    assert rules["icedepot-expired-delete-markers"]["ExpiredObjectDeleteMarker"] is True
+
+
+def test_restore_notification(template: dict[str, Any]) -> None:
+    [bucket] = resources(template, "AWS::S3::Bucket").values()
+    [config] = bucket["Properties"]["NotificationConfiguration"]["LambdaConfigurations"]
+    assert config["Event"] == "s3:ObjectRestore:Completed"
+    assert config["Filter"]["S3Key"]["Rules"] == [{"Name": "prefix", "Value": "data/"}]
+    [subscription] = resources(template, "AWS::SNS::Subscription").values()
+    assert subscription["Properties"]["Protocol"] == "email"
+    assert subscription["Properties"]["Endpoint"] == {"Ref": "OwnerEmail"}
+
+
+def test_restore_function_rights(template: dict[str, Any]) -> None:
+    role = template["Resources"]["RestoreFunctionRole"]
+    allowed = {}
+    for statement in statements(role):
+        assert statement["Effect"] == "Allow"
+        for action in as_list(statement["Action"]):
+            allowed.setdefault(action, []).append(resource_text(statement["Resource"]))
+    assert set(allowed) == {"s3:ListBucket", "s3:GetObject", "s3:PutObject", "sns:Publish"}
+    assert all("/_restores/*" in r for r in allowed["s3:PutObject"])
+    assert all("/_restores/*" in r or "/data/*" in r for r in allowed["s3:GetObject"])
+
+
+def user_role_rules(template: dict[str, Any], role: str) -> list[dict[str, Any]]:
+    return list(statements(template["Resources"][role]))
+
+
+def test_everyday_role_cannot_delete_originals(template: dict[str, Any]) -> None:
+    rules = user_role_rules(template, "UserRole")
+    for statement in rules:
+        if statement["Effect"] != "Allow":
+            continue
+        actions = set(as_list(statement["Action"]))
+        if actions & {"s3:DeleteObject", "s3:DeleteObjectVersion", "s3:*", "*"}:
+            for resource in as_list(statement["Resource"]):
+                arn = resource["Fn::Sub"] if isinstance(resource, dict) else resource
+                assert arn.endswith(("/_catalog/*", "/_restores/*")), arn
+    denies = [s for s in rules if s["Effect"] == "Deny"]
+    assert any(
+        {"s3:DeleteObject", "s3:DeleteObjectVersion"} <= set(as_list(s["Action"]))
+        and "/data/*" in resource_text(s["Resource"])
+        for s in denies
+    )
+
+
+def test_everyday_role_can_run_the_health_check(template: dict[str, Any]) -> None:
+    actions = {a for s in user_role_rules(template, "UserRole") for a in as_list(s["Action"])}
+    assert {
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketVersioning",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetBucketNotification",
+    } <= actions
+
+
+def test_admin_role_cannot_open_public_access(template: dict[str, Any]) -> None:
+    actions = {a for s in user_role_rules(template, "AdminRole") for a in as_list(s["Action"])}
+    assert "s3:PutBucketPublicAccessBlock" not in actions
+    assert "s3:PutBucketPolicy" not in actions
+    assert {"s3:DeleteObject", "s3:DeleteObjectVersion"} <= actions
+
+
+@pytest.mark.parametrize("role", ["UserRole", "AdminRole"])
+def test_roles_are_assumable_by_the_user_and_the_account(
+    template: dict[str, Any], role: str
+) -> None:
+    props = template["Resources"][role]["Properties"]
+    assert props["RoleName"] in {"IceDepotUser", "IceDepotAdmin"}
+    [trust] = props["AssumeRolePolicyDocument"]["Statement"]
+    principals = trust["Principal"]["AWS"]
+    assert {"Fn::GetAtt": ["EverydayUser", "Arn"]} in principals
+    assert {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"} in principals
+
+
+def test_everyday_user(template: dict[str, Any]) -> None:
+    [user] = resources(template, "AWS::IAM::User").values()
+    props = user["Properties"]
+    assert props["UserName"] == {"Ref": "UserName"}
+    assert props["LoginProfile"] == {
+        "Password": {"Ref": "ConsolePassword"},
+        "PasswordResetRequired": True,
+    }
+    allowed = {a for s in statements(user) for a in as_list(s["Action"]) if s["Effect"] == "Allow"}
+    assert allowed == {
+        "sts:AssumeRole",
+        "signin:AuthorizeOAuth2Access",
+        "signin:CreateOAuth2Token",
+        "iam:ChangePassword",
+        "iam:GetUser",
+        "iam:GetLoginProfile",
+        "iam:GetAccountPasswordPolicy",
+        "iam:CreateVirtualMFADevice",
+        "iam:DeleteVirtualMFADevice",
+        "iam:EnableMFADevice",
+        "iam:ListMFADevices",
+        "iam:ResyncMFADevice",
+        "iam:ListVirtualMFADevices",
+    }
+    [assume] = [s for s in statements(user) if s["Action"] == "sts:AssumeRole"]
+    assert resource_text(assume["Resource"]).count("role/IceDepot") == 2
+
+
+def test_no_access_keys(template: dict[str, Any]) -> None:
+    assert resources(template, "AWS::IAM::AccessKey") == {}
+
+
+def test_password_parameter(template: dict[str, Any]) -> None:
+    password = template["Parameters"]["ConsolePassword"]
+    assert password["NoEcho"] is True
+    assert password["MinLength"] == 14
+    assert "Default" not in password
+    assert template["Parameters"]["UserName"]["Default"] == "icedepot"
+
+
+def test_password_never_in_outputs(template: dict[str, Any]) -> None:
+    assert "ConsolePassword" not in json.dumps(template["Outputs"])
+
+
+def test_budget(template: dict[str, Any]) -> None:
+    assert template["Parameters"]["BudgetAmount"]["Default"] == 5
+    [budget] = resources(template, "AWS::Budgets::Budget").values()
+    props = budget["Properties"]
+    assert props["Budget"]["TimeUnit"] == "MONTHLY"
+    assert props["Budget"]["BudgetLimit"] == {"Amount": {"Ref": "BudgetAmount"}, "Unit": "USD"}
+    subscribers = [s for n in props["NotificationsWithSubscribers"] for s in n["Subscribers"]]
+    assert subscribers and all(s["Address"] == {"Ref": "OwnerEmail"} for s in subscribers)
