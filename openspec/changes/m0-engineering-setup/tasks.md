@@ -30,14 +30,14 @@
 
 ## 5. Agent instructions
 
-- [ ] 5.1 Write `CLAUDE.md`: IceDepot in at most three lines with a link to `docs/SPEC.md`; requirements (uv, Node.js 22.20+ for OpenSpec, `core.symlinks` on Windows); the commands, and that `uv run poe check` must pass before any commit; the five safety rules word for word; the conventions; how to work with OpenSpec. Verify each listed command runs as written in a fresh clone
+- [x] 5.1 Write `CLAUDE.md`: IceDepot in at most three lines with a link to `docs/SPEC.md`; requirements (uv, Node.js 22.20+ for OpenSpec, `core.symlinks` on Windows); the commands, and that `uv run poe check` must pass before any commit; the five safety rules word for word; the conventions; how to work with OpenSpec. Verify each listed command runs as written in a fresh clone
 - [x] 5.2 Verify the safety rules in `CLAUDE.md` are identical to section 20 of `docs/SPEC.md` (for example with `diff` on the extracted lines)
 - [x] 5.3 Fill the `context` in `openspec/config.yaml` (pointer to `docs/SPEC.md`, carry details over without dropping any, the safety rules in `CLAUDE.md` apply, plain English), and verify `openspec instructions proposal --change m0-engineering-setup --json` returns that context
 - [x] 5.4 Update the repository layout in `docs/SPEC.md` section 20 to show `.agents/skills/openspec-*/` with `.claude/skills/openspec-*` as symlinks, and verify nothing else in `docs/SPEC.md` changed (`git diff --stat`)
 
 ## 6. Integration check
 
-- [ ] 6.1 In a fresh clone, run `uv sync --locked`, `uv run poe check` and `openspec validate --all --strict`, and verify all three pass and `git status` stays clean
+- [x] 6.1 In a fresh clone, run `uv sync --locked`, `uv run poe check` and `openspec validate --all --strict`, and verify all three pass and `git status` stays clean
 
 ## Workflow follow-up
 
