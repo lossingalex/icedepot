@@ -1,10 +1,13 @@
 [project]
 name = "icedepot"
 version = "0.1.0a1"
-description = "Move photos and files off your computer into Amazon S3 Glacier Deep Archive, verified, and browse them without restoring."
+description = "Copy photos and files into Amazon S3 Glacier Deep Archive, verified, and browse them without restoring. Never deletes your local files."
 authors = [
     { name = "Alex Lossing", email = "8725595+lossingalex@users.noreply.github.com" }
 ]
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = []
 

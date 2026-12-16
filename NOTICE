@@ -1,0 +1,14 @@
+IceDepot
+Copyright 2026 Alex Lossing
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components
+----------------------
+
+No third-party components are bundled or vendored yet.
+
+When IceDepot starts to bundle or vendor third-party code or assets (for
+example ffmpeg through imageio-ffmpeg, or vendored web assets), each one is
+listed here with its copyright holder and license, in the same change that
+adds it.
