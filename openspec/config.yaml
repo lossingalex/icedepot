@@ -1,33 +1,16 @@
 schema: spec-driven
 skillsScope: project
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Project context: given to every OpenSpec artifact and to apply and archive.
+context: |
+  IceDepot moves people's only copies of their photos and files into S3 Glacier Deep Archive,
+  verifies them, and only then sends local copies to the Trash.
+  docs/SPEC.md is the reference for context, roadmap and decisions. When a change turns part
+  of it into requirements, carry its details over without dropping any, and say so in the
+  proposal if the plan itself must change (docs/SPEC.md is then updated in the same pull request).
+  The five safety rules in CLAUDE.md apply to every change; a change that would break one
+  must say so in its proposal and stop for the maintainer.
+  Write artifacts in plain, simple English.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+# Per-artifact rules (rules:) and apply/archive guidance (operations:) are added only when
+# a real need shows up.

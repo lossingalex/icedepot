@@ -26,14 +26,14 @@
 - [x] 4.1 Write `.github/workflows/ci.yml` with the jobs `check` (Linux, Python 3.11 and 3.13, every event) and `check-full` (Linux 3.12, macOS and Windows with 3.11 to 3.13, on push to `main` and on manual runs). Use read-only permissions, concurrency, setup-uv with cache, `uv sync --locked` and `uv run poe check`, with actions pinned to SHAs
 - [x] 4.2 Add the jobs `audit` (pip-audit on the exported lock, pinned) and `licenses` (pip-licenses on runtime dependencies only, failing on GPL and AGPL, pinned)
 - [x] 4.3 Add the job `openspec` (Node 22, `@fission-ai/openspec@2.4.1`, `OPENSPEC_TELEMETRY=0`, `openspec validate --all --strict`)
-- [ ] 4.4 Push the branch and verify that every job running on a pull request (`check` ×2, `audit`, `licenses`, `openspec`) is green, and that `check-full` is skipped
+- [x] 4.4 Push the branch and verify that every job running on a pull request (`check` ×2, `audit`, `licenses`, `openspec`) is green, and that `check-full` is skipped
 
 ## 5. Agent instructions
 
 - [ ] 5.1 Write `CLAUDE.md`: IceDepot in at most three lines with a link to `docs/SPEC.md`; requirements (uv, Node.js 22.20+ for OpenSpec, `core.symlinks` on Windows); the commands, and that `uv run poe check` must pass before any commit; the five safety rules word for word; the conventions; how to work with OpenSpec. Verify each listed command runs as written in a fresh clone
-- [ ] 5.2 Verify the safety rules in `CLAUDE.md` are identical to section 20 of `docs/SPEC.md` (for example with `diff` on the extracted lines)
-- [ ] 5.3 Fill the `context` in `openspec/config.yaml` (pointer to `docs/SPEC.md`, carry details over without dropping any, the safety rules in `CLAUDE.md` apply, plain English), and verify `openspec instructions proposal --change m0-engineering-setup --json` returns that context
-- [ ] 5.4 Update the repository layout in `docs/SPEC.md` section 20 to show `.agents/skills/openspec-*/` with `.claude/skills/openspec-*` as symlinks, and verify nothing else in `docs/SPEC.md` changed (`git diff --stat`)
+- [x] 5.2 Verify the safety rules in `CLAUDE.md` are identical to section 20 of `docs/SPEC.md` (for example with `diff` on the extracted lines)
+- [x] 5.3 Fill the `context` in `openspec/config.yaml` (pointer to `docs/SPEC.md`, carry details over without dropping any, the safety rules in `CLAUDE.md` apply, plain English), and verify `openspec instructions proposal --change m0-engineering-setup --json` returns that context
+- [x] 5.4 Update the repository layout in `docs/SPEC.md` section 20 to show `.agents/skills/openspec-*/` with `.claude/skills/openspec-*` as symlinks, and verify nothing else in `docs/SPEC.md` changed (`git diff --stat`)
 
 ## 6. Integration check
 

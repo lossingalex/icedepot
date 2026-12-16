@@ -609,7 +609,8 @@ icedepot/
 ├── openspec/config.yaml      project context and rules for every change
 ├── openspec/specs/           living specs: what main does today
 ├── openspec/changes/         open change proposals; archive/ for finished ones
-├── .claude/skills/openspec-*/  OpenSpec skills for Claude Code (committed)
+├── .agents/skills/openspec-*/  OpenSpec skills (committed)
+├── .claude/skills/openspec-*   symlinks to .agents/skills/, so Claude Code finds them
 └── tests/{unit,integration,fixtures}/
 ```
 Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/icedepot/core`, `uv run icedepot`, `openspec validate --all --strict`.
@@ -623,7 +624,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 | Types | mypy strict on `core/`, normal elsewhere |
 | Tests | pytest, pytest-cov, moto; markers `slow` and `aws` (real bucket, skipped unless `ICEDEPOT_TEST_BUCKET` is set); coverage of `core/` reported, 85% target |
 | Hooks | pre-commit with ruff and gitleaks |
-| Specs | OpenSpec 2.x (`brew install openspec`, or npm with Node.js 22.20+); `openspec init --tools claude --scope project`; skills committed under `.claude/skills/`; `openspec/config.yaml` context points to `docs/SPEC.md` and the safety rules |
+| Specs | OpenSpec 2.x (`brew install openspec`, or npm with Node.js 22.20+); `openspec init --tools claude --scope project`; skills committed under `.agents/skills/`, with symlinks in `.claude/skills/`; `openspec/config.yaml` context points to `docs/SPEC.md` and the safety rules |
 | CI `ci.yml` | astral-sh/setup-uv with cache, `uv sync --locked`, the one-command check, matrix as in section 13, dependency audit (pip-audit), license check, OpenSpec validation on Linux (`openspec validate --all --strict`) |
 | CI `release.yml` | on tag: build, trusted publish to PyPI, GitHub release |
 | Commits | Conventional Commits (`feat:`, `fix:`, `docs:`); one OpenSpec change and one pull request per story or task, even when working alone, so CI runs before `main` changes |

@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+IceDepot moves photos and files off a computer into Amazon S3 Glacier Deep Archive, verifies them, then sends the local copies to the Trash.
+Thumbnails and previews stay in normal S3 storage, so the archive can be browsed and searched without restoring anything.
+One Python package, started with `uvx icedepot`. The plan, roadmap and decisions are in [docs/SPEC.md](docs/SPEC.md).
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ by itself).
+- Node.js 22.20+ for the OpenSpec CLI: `npm install -g @fission-ai/openspec@latest` (or `brew install openspec`).
+- On Windows, clone with `git config --global core.symlinks true`: `.claude/skills/openspec-*` are symlinks to `.agents/skills/`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `uv sync` | Set up: Python, the package and all dev tools, from `uv.lock` |
+| `uv run poe check` | **The one command**: format check, lint, type check, tests. CI runs exactly this |
+| `uv run pytest` | Tests, with coverage of `core/` (`-m "not slow"` to skip slow tests) |
+| `uv run ruff check` | Lint (`uv run poe fmt` formats the code) |
+| `uv run mypy src/icedepot/core` | Type check core (strict); `uv run mypy` checks all of `src/icedepot` |
+| `openspec validate --all --strict` | Validate the specs and open changes |
+| `uv run pre-commit install` | Once per clone: ruff and gitleaks run on every commit |
+
+`uv run poe check` must pass before any commit. Commit only if it passes.
+
+Tests marked `aws` use a real bucket and run only when `ICEDEPOT_TEST_BUCKET` is set. Everything else runs against moto and temporary folders.
+
+## Safety rules (this app moves people's only copies)
+
+1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
+2. No code path deletes a local file. Local files only ever go to the Trash, through one function in `core/` that requires a verified object record.
+3. No code path overwrites or deletes an object under `data/`, except the admin delete feature.
+4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
+5. No network calls except to AWS endpoints. All web assets are vendored.
+
+## Conventions
+
+- Core has no web imports (a test checks this).
+- Every feature is a core function with tests, then a CLI command, then a web page.
+- No new dependency without saying why in the change.
+- Web assets are vendored only: no CDN, no network calls from the page.
+- Every Python file starts with `# SPDX-License-Identifier: Apache-2.0`.
+- Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`.
+- No personal data in the repository: generated or openly licensed fixtures only; fake bucket names and account IDs (`123456789012`).
+
+## How to work
+
+- One milestone at a time (roadmap in `docs/SPEC.md`, section 14). Stop at each exit criterion for the maintainer's review.
+- Each story or task is one OpenSpec change in its own pull request:
+  1. `/openspec-propose`, then **stop and wait for the maintainer's review**.
+  2. `/openspec-apply-change` once approved.
+  3. `/openspec-archive-change` on the same branch before merge, so `openspec/specs/` always describes what `main` does.
+- Behaviour lives in `openspec/specs/`; the plan and decisions live in `docs/SPEC.md`. Update `docs/SPEC.md` in the same pull request only when the plan itself changes. Do not diverge silently.
+- Never edit `openspec/specs/` by hand outside an archive. Change behaviour through an OpenSpec change.
