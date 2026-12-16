@@ -1,0 +1,35 @@
+# packaging Specification
+
+## Purpose
+
+Defines how IceDepot is built and installed while it is kept private and is not published to PyPI.
+
+## Requirements
+
+### Requirement: Installable wheel
+`uv build` SHALL produce a wheel and an sdist that include the `icedepot` console command and every template and static file the web pages need.
+
+#### Scenario: Wheel contents
+- **WHEN** the package is built
+- **THEN** the wheel contains the templates and static files and declares the `icedepot` console script
+
+### Requirement: Run from a clone
+In a clone of the repository, `uv run icedepot` SHALL start IceDepot with no other step than `uv sync`.
+
+#### Scenario: Developer start
+- **WHEN** the maintainer runs `uv sync` and then `uv run icedepot --version` in a clone
+- **THEN** the version is printed
+
+### Requirement: Install from the repository
+IceDepot SHALL install and run from a local clone or a Git URL with `uv tool install <path-or-url>` or `uvx --from <path-or-url> icedepot`, in a fresh environment, without PyPI.
+
+#### Scenario: Install from a local path
+- **WHEN** the maintainer runs `uvx --from <path-to-clone> icedepot --version`
+- **THEN** uv builds IceDepot from the clone and the version is printed
+
+### Requirement: Nothing published
+While the maintainer keeps IceDepot private, no workflow or script in the repository SHALL publish the package to PyPI or any other index.
+
+#### Scenario: Workflows
+- **WHEN** the workflows in `.github/workflows/` are read
+- **THEN** none of them uploads a package

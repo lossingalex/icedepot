@@ -33,7 +33,7 @@ The repository SHALL contain the full Apache License 2.0 text in `LICENSE`, and 
 
 #### Scenario: Not yet released
 - **WHEN** no release is on PyPI
-- **THEN** the install section says so and shows the command that will work once released (`uvx icedepot`)
+- **THEN** the install section says so, shows the command that will work once released (`uvx icedepot`), and shows how to run IceDepot from a clone (`uv run icedepot`) or install it from the repository (`uv tool install <path-or-git-url>`)
 
 ### Requirement: How the project is built
 `README.md` SHALL have a short section (one or two plain sentences) saying that IceDepot is built with AI coding agents and uses OpenSpec for spec-driven development, with a link to `openspec/specs/`. `CONTRIBUTING.md` SHALL say the same and explain that changes go through OpenSpec whoever writes them.

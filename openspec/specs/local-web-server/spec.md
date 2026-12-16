@@ -1,0 +1,61 @@
+# local-web-server Specification
+
+## Purpose
+
+Defines how IceDepot's local web server listens and protects itself, so that only the browser tab opened by the user can use it, even though it runs on the user's own machine.
+
+## Requirements
+
+### Requirement: Localhost only
+The server SHALL listen on 127.0.0.1 only, on a random free port unless the user chose one, and SHALL never listen on other interfaces.
+
+#### Scenario: Other machines
+- **WHEN** another machine on the same network tries to connect to the server's port on the computer's network address
+- **THEN** the connection is refused, because the server listens on 127.0.0.1 only
+
+### Requirement: Launch token
+At each start the server SHALL create a new random launch token of at least 128 bits. The launch URL SHALL carry it once; on that first request the server SHALL set it as an HttpOnly, SameSite=Strict, path-wide cookie and redirect to the same page without the token in the URL. Every other request without a valid token cookie SHALL be rejected with status 403.
+
+#### Scenario: Opening the launch URL
+- **WHEN** the browser opens the launch URL
+- **THEN** the server sets the token cookie and redirects to the home page, whose URL no longer contains the token
+
+#### Scenario: Request without the cookie
+- **WHEN** a request arrives without the token cookie, or with a wrong token
+- **THEN** the server answers 403 and shows no IceDepot content
+
+#### Scenario: Token from an earlier run
+- **WHEN** the browser still has the cookie from a previous run
+- **THEN** the server answers 403, because each run has a new token
+
+### Requirement: Host header check
+The server SHALL reject with status 400 any request whose Host header is not `127.0.0.1:<port>` or `localhost:<port>` for its own port, to block DNS-rebinding attacks.
+
+#### Scenario: DNS rebinding
+- **WHEN** a request arrives with the Host header `evil.example:<port>`
+- **THEN** the server answers 400
+
+### Requirement: Origin check on state-changing requests
+For any request other than GET, HEAD or OPTIONS, the server SHALL reject with status 403 a request whose Origin header is present and is not `http://127.0.0.1:<port>` or `http://localhost:<port>`. The server SHALL send no CORS headers.
+
+#### Scenario: Cross-site POST
+- **WHEN** a page on another site sends a POST to the server with its own Origin
+- **THEN** the server answers 403
+
+#### Scenario: No CORS
+- **WHEN** a request carries any Origin header
+- **THEN** the response has no `Access-Control-Allow-Origin` header
+
+### Requirement: Security headers
+Every response SHALL include a strict Content Security Policy that allows only resources from the app itself (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`), plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store` for pages.
+
+#### Scenario: Any page
+- **WHEN** the browser loads any page
+- **THEN** the response carries the Content Security Policy and the other security headers
+
+### Requirement: No outside network calls
+The server and its pages SHALL make no network calls to any host, and pages SHALL load no resource from outside the app (no CDN, no web fonts, no analytics).
+
+#### Scenario: Offline
+- **WHEN** the computer has no internet connection
+- **THEN** the home page loads completely, with its styles
