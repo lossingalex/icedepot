@@ -38,7 +38,7 @@ A pure ASGI middleware, not FastAPI's `@app.middleware("http")`, also covers sta
 **7. Version from package metadata.** `importlib.metadata.version("icedepot")`, so `--version`, the home page and `/healthz` always match `pyproject.toml`.
 
 **8. Tests.**
-- FastAPI's `TestClient` (needs `httpx`) with `base_url="http://127.0.0.1:<port>"` for the middleware and the pages.
+- FastAPI's `TestClient` (needs `httpx2`, the successor Starlette now asks for; `httpx` gives a deprecation warning) with `base_url="http://127.0.0.1:<port>"` for the middleware and the pages.
 - Typer's `CliRunner` for `--version`, `--help` and option parsing, with `uvicorn.Server.run` and `webbrowser.open` replaced by fakes.
 - One integration test starts the real server on a random port in a thread and requests the launch URL over loopback, to prove the socket, cookie and redirect work end to end.
 

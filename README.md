@@ -21,6 +21,19 @@ Not released yet. Once the first alpha is on PyPI, you will run it with [uv](htt
 uvx icedepot
 ```
 
+Until then, run it from a clone of this repository:
+
+```sh
+git clone https://github.com/lossingalex/icedepot.git
+cd icedepot
+uv sync
+uv run icedepot
+```
+
+IceDepot starts a small web server on your own computer (127.0.0.1 only) and opens it in your browser. The link it prints works only for that run. Press Ctrl+C to stop it. Use `uv run icedepot serve --no-browser` to print the link without opening a browser.
+
+To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.
+
 To work on IceDepot itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Privacy

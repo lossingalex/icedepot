@@ -50,7 +50,7 @@ The maintainer decided on 2026-12-16 to keep IceDepot private and local for now:
   - `jinja2`: the page templates;
   - `typer`: the command line.
   
-  `httpx` joins the dev group because FastAPI's test client needs it. All are MIT or BSD licensed, so the CI license check passes.
+  `httpx2` joins the dev group because FastAPI's test client needs it (Starlette deprecates the older `httpx` for this). All are MIT or BSD licensed, so the CI license check passes.
 - New files: `src/icedepot/cli/` (command), `src/icedepot/web/` (app, security middleware, templates, static CSS), tests under `tests/unit/`.
 - Changed files: `pyproject.toml` (dependencies, entry point, URLs, classifiers), `uv.lock`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`.
 - The core stays free of web imports, and the architecture test keeps checking that.
