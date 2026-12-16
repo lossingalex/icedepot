@@ -43,7 +43,7 @@ So refreshing a browser sign-in is already supported by boto3. The first step, w
 - **User name:** a `UserName` parameter, default `icedepot`, which the person can change in the setup form. The rest of this document says `icedepot` for that user.
 - **How the password works:**
   - The template takes a `ConsolePassword` parameter (NoEcho, at least 14 characters), which the person types into the CloudFormation form on AWS's own page. Each person chooses their own, so no password is shared between users. There is no default, and nothing is generated.
-  - The user is created with `PasswordResetRequired: true`, so AWS asks for a new password at the first sign-in (decided by Alex, 2026-12-16). CloudFormation keeps the typed value with the stack, masked, so the forced change means the password in daily use never went through the setup form. The setup page also suggests turning on MFA.
+  - The user is created with `PasswordResetRequired: true`, so AWS asks for a new password at the first sign-in (decided by the maintainer, 2026-12-16). CloudFormation keeps the typed value with the stack, masked, so the forced change means the password in daily use never went through the setup form. The setup page also suggests turning on MFA.
   - IceDepot never sees either password.
 - **What the user is allowed to do:** sign in from the browser, change its own password, manage its own MFA device, and assume `IceDepotUser` and `IceDepotAdmin`. Nothing else.
 - **Role trust narrows:** each role trusts that user, plus the account for people who already have their own IAM users or Identity Center. Role rights are unchanged.

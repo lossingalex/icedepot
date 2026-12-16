@@ -2,7 +2,7 @@
 
 ## Why
 
-Batch 2 of M0 builds the AWS setup, the sign-in and the bucket health check. The plan in `docs/SPEC.md` was written for a technically comfortable user: it assumes the person already has an IAM user or Identity Center and the AWS CLI, and it does not say how the CloudFormation template reaches people while the repository is private. Alex wants a person who is not technical to get from a fresh AWS account to a working IceDepot with:
+Batch 2 of M0 builds the AWS setup, the sign-in and the bucket health check. The plan in `docs/SPEC.md` was written for a technically comfortable user: it assumes the person already has an IAM user or Identity Center and the AWS CLI, and it does not say how the CloudFormation template reaches people while the repository is private. The maintainer wants a person who is not technical to get from a fresh AWS account to a working IceDepot with:
 
 - a sign-in done in a browser page, with no access keys to copy;
 - no IAM user created by hand: the one-click setup creates the everyday access too;
