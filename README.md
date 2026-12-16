@@ -29,13 +29,13 @@ No telemetry, ever. IceDepot talks only to AWS endpoints in your own account, wi
 
 ## How IceDepot is built
 
-IceDepot is built with AI coding agents, working under the maintainer's review. It uses [OpenSpec](https://github.com/Fission-AI/OpenSpec) for spec-driven development: every change starts as a written proposal, and what the app does is described in [openspec/specs/](openspec/specs/). The same checks run on every change, whoever writes it.
+IceDepot is built with AI coding agents, using [OpenSpec](https://github.com/Fission-AI/OpenSpec) for spec-driven development ([specs](openspec/specs/)).
 
 ## Disclaimer
 
-IceDepot is provided **"as is"**, without warranty of any kind. You are responsible for how you use it and for keeping your own backups: keep another copy of anything you cannot afford to lose, and check that your archive restores before you delete local files. The no-warranty and limitation-of-liability terms of the [Apache License 2.0](LICENSE) (sections 7 and 8) apply.
+IceDepot is provided "as is", without warranty. Use it at your own risk and keep your own backups. See the [Apache License 2.0](LICENSE), sections 7 and 8.
 
-IceDepot is an independent project. It is not affiliated with, endorsed by or sponsored by Amazon Web Services. Amazon Web Services, AWS, Amazon S3 and Glacier are trademarks of Amazon.com, Inc. or its affiliates.
+IceDepot is an independent project, not affiliated with or endorsed by Amazon Web Services.
 
 ## License
 

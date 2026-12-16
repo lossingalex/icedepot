@@ -4,7 +4,7 @@ Thanks for your interest. IceDepot handles people's only copies of their photos 
 
 ## How IceDepot is built
 
-IceDepot is built with AI coding agents (Claude Code) under the maintainer's review, and uses [OpenSpec](https://github.com/Fission-AI/OpenSpec) for spec-driven development. What the app does is written down in [`openspec/specs/`](openspec/specs/); the plan, roadmap and decisions are in [`docs/SPEC.md`](docs/SPEC.md). Human contributions follow exactly the same workflow.
+IceDepot is built with AI coding agents, using [OpenSpec](https://github.com/Fission-AI/OpenSpec) for spec-driven development. What the app does is in [`openspec/specs/`](openspec/specs/); the plan and decisions are in [`docs/SPEC.md`](docs/SPEC.md). Every change follows the workflow below, whoever writes it.
 
 ## Set up
 
