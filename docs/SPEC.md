@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Maintainer | Alex Lossing (@lossingalex) |
-| Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21) |
-| What it is | Open-source app to move files into AWS S3 Glacier Deep Archive, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
+| Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21). No local deletes from 2026-12-16 (section 22) |
+| What it is | Open-source app to copy files into AWS S3 Glacier Deep Archive, verify them, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
 | Platforms | macOS first, Windows compatible. No mobile for now |
 | Stack | Python 3.11+, packaged with uv (`uvx icedepot`), local web interface |
 | License (planned) | Apache-2.0 |
@@ -13,7 +13,7 @@
 
 ## 0. Summary
 
-- **An archive manager, not a backup app.** Files are moved off the Mac (or out of Apple Photos / iCloud) into Deep Archive, verified, then removed locally. Arq and similar tools copy what is still on the drive; IceDepot is for what you no longer want on the drive.
+- **An archive manager, not a backup app.** Files are copied from the Mac (or out of Apple Photos / iCloud) into Deep Archive and verified; the user then deletes the local copies, because the app itself never deletes, moves or trashes a local file. Arq and similar tools copy what is still on the drive; IceDepot is for what you no longer want on the drive.
 - **Browse without restoring.** Every photo and video gets a thumbnail and preview stored in normal S3 storage. The archive can be scrolled, searched and previewed instantly, while the originals sit in Deep Archive at about $1 per TB per month.
 - **Your files stay plain.** One S3 object per file, original names and folders kept, a public spec for the bucket layout, and a README in the bucket. Anyone can recover the files with the AWS console or CLI even if IceDepot disappears.
 - **Cost-aware by design.** Every upload and restore shows its cost first. Restores are grouped in a basket, default to the cheapest tier, and stay within the free 100 GB of monthly download where possible.
@@ -34,19 +34,19 @@
 | Group | Examples | What is missing for this use case |
 |---|---|---|
 | Backup apps | Arq, MSP360 Backup, rustic | Built to copy what is on the drive. Deleted files survive only in old backup records. Data is packed and encrypted, so it can only be read through the app. File names only, no previews. |
-| S3 file browsers | Cyberduck, Mountain Duck, Transmit, ForkLift, S3 Files, Transfer Deck | Can change storage class and restore, but no catalog, no thumbnails for archived files, no cost guardrails, no "archive and free space" flow. |
+| S3 file browsers | Cyberduck, Mountain Duck, Transmit, ForkLift, S3 Files, Transfer Deck | Can change storage class and restore, but no catalog, no thumbnails for archived files, no cost guardrails, no "archive, verify, then safe to delete" flow. |
 | Visual S3 browsers | S3 Manager (Pixegram) | Thumbnails come from partial downloads, which cannot work on Deep Archive objects. |
 | Archive scripts | Froster, glacier_deep_archive_backup | Command line only, research or backup oriented. |
 | AWS Storage Browser for S3 | Open-source React component | Does not support Glacier Flexible Retrieval or Deep Archive. |
 
-**The gap:** an archive-first tool with a thumbnail catalog that works while the originals are frozen, a restore basket with cost and waiting time, checksum verification, and a "move and free space" flow.
+**The gap:** an archive-first tool with a thumbnail catalog that works while the originals are frozen, a restore basket with cost and waiting time, checksum verification, and an "archive, verify, then safe to delete" flow.
 
 ---
 
 ## 2. Goals and non-goals
 
 **Goals**
-1. Move files and folders to Deep Archive safely: verify every file before anything is deleted locally.
+1. Copy files and folders to Deep Archive safely and verify every file, so the user knows exactly which local copies are safe to delete. The app never deletes local files: the user does, outside the app.
 2. Browse, search and preview the whole archive instantly, without any restore.
 3. Get files back with a clear cost and time estimate, an email when ready, and integrity checks on download.
 4. Keep the archive readable without IceDepot (open bucket layout, plain objects, bucket README).
@@ -70,7 +70,7 @@
 
 | # | Story | Release |
 |---|---|---|
-| S1 | I select a folder of 2015-2019 photos and videos, see the upload cost, archive it, and after verification the originals go to the Trash with a note explaining where they went. | v0.1 |
+| S1 | I select a folder of 2015-2019 photos and videos, see the upload cost, archive it, and after verification the report tells me which originals are safe to delete, with a note explaining where they went. I delete them myself; the app never does. | v0.1 |
 | S2 | I scroll a timeline of all archived photos and play a short preview of a 2019 Koh Samui video, without restoring anything. | v0.2 |
 | S3 | I search "samui 2019 mp4" or filter by date range and camera, and get results in under a second. | v0.2 |
 | S4 | I add 40 photos to a restore basket, see "about $0.05, ready within 48 hours", get an email when ready, and download them with checksums verified. | v0.3 |
@@ -87,11 +87,11 @@
 
 Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows), **Could** (after 1.0), **Won't** (out of scope).
 
-### 4.1 Archive (move to storage)
+### 4.1 Archive (copy to storage)
 | Feature | Priority | Notes |
 |---|---|---|
-| Archive & free space flow: scan, hash, deduplicate, thumbnail, upload, verify, then move local originals to the Trash | Must | Never hard-delete. Trash only after verification succeeds, as a separate confirmation step after the report. A new batch keeps the local files by default. Just before a file goes to the Trash, its size and modified time are checked again against the values recorded when it was hashed. |
-| "Where did my files go" note left in each emptied folder | Must | Plain text: date, bucket, key prefix, how to restore. Idea taken from Froster. |
+| Archive flow: scan, hash, deduplicate, thumbnail, upload, verify, report | Must | The app never deletes, moves or trashes a local file (safety rule 2): local files are only read. The report lists the files and folders that are verified and unchanged since hashing (size and modified time checked again), so the user can delete them safely outside the app. |
+| "Where did my files go" note | Must | The report can be saved as a plain text note (date, bucket, key prefix, how to restore), where the user chooses, to keep next to the files they delete. Idea taken from Froster. |
 | Duplicate detection by SHA-256 before upload | Must | A file already in the archive is not uploaded again. Its path is recorded in the catalog and manifest as an alias of the existing object, so it can be found under both paths. Duplicates inside the batch are reported. |
 | Upload cost and size preview before starting | Must | Includes request fees and the 180-day minimum warning. |
 | Small-file packs: files under 1 MB in a folder bundled into ZIP packs | Could | Deferred to after 1.0 on 2026-12-10. The saving is small: 100,000 small files cost about $5 once in upload requests and about $0.02 a month in overhead. Packs add complexity to the riskiest part of the app and make files less plain. The `_packs/` prefix stays reserved. |
@@ -142,14 +142,14 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Free-download mode: split large restores across months to stay under 100 GB per month | Should | v0.3. |
 | Share a restored file with family through a temporary link | Should | S3 presigned URL. The link stops working when the sign-in session that created it expires (1 to 12 hours), because the app only uses short-lived credentials. The interface shows the real expiry time. |
 | Restore drill: quarterly random small restore to prove the archive works | Could | A few cents per drill. After 1.0. |
-| Delete from the archive | Should | v1.0. Admin role only. Removes the object, its thumbnails and its catalog entry, and shows the 180-day early-deletion charge first. |
+| Delete from the archive | Should | v1.0. Admin role only. Removes the object, its linked thumbnails and previews under `_thumbs/`, and its catalog entry. Always asks the user to confirm first, showing what will be deleted and the 180-day early-deletion charge. |
 
 ### 4.5 Sources and integrations
 | Feature | Priority | Notes |
 |---|---|---|
 | Local folders and external drives | Must | |
 | Cloud-synced folders (iCloud Drive, Google Drive for desktop): detect cloud-only files and Google pointer files | Must | See 5.5. v0.1 detects, warns and estimates the disk space needed. |
-| Chunked mode for cloud-synced folders: download, archive, verify and free space a few GB at a time | Should | v0.4. Needed when the folder is larger than the free disk space. |
+| Chunked mode for cloud-synced folders: download, archive and verify a few GB at a time | Should | v0.4. Needed when the folder is larger than the free disk space. Between chunks the app pauses while the user frees space; it never removes local files itself. |
 | Apple Photos import on Mac via osxphotos | Should | Export originals with metadata, `--download-missing` from iCloud, then add archived items to a Photos album for manual deletion. |
 | iCloud for Windows photos folder as a source | Should | |
 | Second copy to another provider (for example pCloud via rclone) and per-file copy status | Could | |
@@ -173,7 +173,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 
 ## 5. Core flows
 
-### 5.1 Archive and free space
+### 5.1 Archive
 1. **Select:** pick folders through the app's own folder browser or a native picker (macOS `choose folder` dialog, Windows folder dialog).
 2. **Scan:** list files, apply ignore rules, read size and dates. Flag cloud-only files and skip Google pointer files (see 5.5).
 3. **Hash:** SHA-256 for every file; mark duplicates already in the catalog.
@@ -182,7 +182,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 6. **Upload:** originals to `data/` as `DEEP_ARCHIVE` with a full-object CRC checksum that S3 verifies on arrival, and the SHA-256 in the object metadata; thumbnails to `_thumbs/` as `STANDARD`.
 7. **Verify:** read back every object with HeadObject and compare its size, full-object checksum and `icedepot-sha256` with the local values; write the batch manifest to `_manifests/`.
 8. **Report:** files archived, duplicates skipped, failures (left in place), monthly cost added. Update the catalog and snapshot it to S3.
-9. **Free space (separate confirmation):** for each verified file, check that its size and modified time have not changed since hashing, then move it to the Trash (never hard delete) and leave a "where did my files go" note. Report the space freed.
+9. **Safe to delete:** for each verified file, check that its size and modified time have not changed since hashing, and list it as safe to delete; a folder is safe to delete only when all its files are. The list can be saved as a "where did my files go" note. The app never deletes, moves or trashes local files: the user removes them outside the app.
 
 ### 5.2 Browse and search
 All reads come from the local catalog and the `_thumbs/` objects (cached locally after first view). No restore is needed for anything in this flow.
@@ -203,9 +203,9 @@ All reads come from the local catalog and the `_thumbs/` objects (cached locally
 
 ### 5.5 Cloud-synced folders (iCloud Drive, Google Drive for desktop)
 Most of the files to archive live in folders synced by iCloud Drive or Google Drive, which behave differently from plain folders:
-- **Cloud-only files.** With "Optimize Mac Storage" or Drive streaming, many files are placeholders. Reading them to hash and upload downloads them first. The scan detects them (the dataless flag on macOS), shows how much will be downloaded, and checks free disk space before starting. Chunked mode (v0.4) processes a few GB at a time so the disk never fills.
+- **Cloud-only files.** With "Optimize Mac Storage" or Drive streaming, many files are placeholders. Reading them to hash and upload downloads them first. The scan detects them (the dataless flag on macOS), shows how much will be downloaded, and checks free disk space before starting. Chunked mode (v0.4) processes a few GB at a time and pauses while the user frees space, so the disk never fills.
 - **Google pointer files.** `.gdoc`, `.gsheet`, `.gslides` and similar files are links to online documents, not the documents. They are skipped and listed in the report. Google documents must be exported first (Download in the Google editor, or Google Takeout) before they can be archived.
-- **Trash is not free space yet.** A file trashed from iCloud Drive goes to Recently Deleted, and one from Google Drive goes to the Drive bin. Both keep counting against the quota for about 30 days unless emptied. The report says so.
+- **Deleting is not free space yet.** When the user deletes archived files from iCloud Drive they go to Recently Deleted, and from Google Drive to the Drive bin. Both keep counting against the quota for about 30 days unless emptied. The report says so.
 - **Never scan library bundles.** `.photoslibrary` and similar packages are skipped. Photos go through the Apple Photos import (5.4).
 
 ---
@@ -258,7 +258,6 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | Video | ffmpeg through imageio-ffmpeg | Posters and preview clips, including iPhone HEVC. The package bundles ffmpeg only, not ffprobe: read duration, dimensions, capture date and GPS by parsing the output of `ffmpeg -i`. |
 | Apple Photos | osxphotos (optional extra `icedepot[apple-photos]`, macOS only) | Keeps metadata that Photos' own export drops; can download missing originals from iCloud. |
 | Secrets | keyring | macOS Keychain and Windows Credential Manager. |
-| Trash | send2trash | macOS Trash and Windows Recycle Bin. On a volume with no Trash (some network drives), keep the files and say so. |
 | Paths | platformdirs | `~/Library/Application Support/IceDepot` on Mac, `%LOCALAPPDATA%\IceDepot` on Windows. |
 | CLI | Typer | Every web action also available from the terminal; easier testing. |
 
@@ -315,7 +314,7 @@ s3://icedepot-123456789012-us-east-1/
 | `aliases` | object_id, collection, rel_path, batch_id (other paths where the same content was found) |
 | `media` | object_id, kind (photo, video, other), captured_at, width, height, duration_s, camera, lens, lat, lon, place |
 | `thumbs` | object_id, variant (s256, p1600, poster, clip480), key, bytes |
-| `batches` | id, source, started_at, finished_at, files, bytes, local_action (kept, trashed), report |
+| `batches` | id, source, started_at, finished_at, files, bytes, report |
 | `jobs` | id, type (hash, thumb, upload, verify, restore, download), state, payload JSON, attempts, last_error |
 | `restores` / `restore_items` | basket id, tier, days, estimate; per item state, ready_at, expires_at, downloaded_at, local_path |
 | `tags`, `notes`, `saved_searches` | user organization |
@@ -437,7 +436,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 - AWS behaviour mocked with moto (check its restore emulation for Deep Archive) and tested end to end against a real test bucket with tiny files once per release.
 - Media fixtures: JPEG, PNG, HEIC, HEIC with GPS, iPhone HEVC MOV, H.264 MP4, a RAW file, odd file names (NFD, emoji, Windows-invalid characters, very long paths).
 - CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. While the repository is private, Actions minutes are limited and macOS minutes count 10 times, so: Linux with Python 3.11 and 3.13 on every push and pull request; macOS and Windows on pushes to `main` and on demand. Once public, the full matrix runs on every pull request (free for public repositories).
-- Safety tests: nothing is moved to the Trash unless verification passed; a crash mid-batch leaves files in place and resumes cleanly; a file changed after hashing is not trashed.
+- Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
 - Automated tests never touch real user folders or a real AWS account: temporary folders and moto only. Real-bucket tests run only when `ICEDEPOT_TEST_BUCKET` is set.
 - Static checks: ruff, mypy (core), dependency audit.
 
@@ -450,7 +449,7 @@ Effort is a rough estimate for part-time weekends with Claude Code.
 | Milestone | Scope | Exit criteria | Effort |
 |---|---|---|---|
 | **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, OpenSpec, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` and `openspec validate --all --strict` pass locally; every M0 change is archived into `openspec/specs/`; the repository could go public as is; a fresh Mac goes from `uvx icedepot` to a healthy bucket in under 15 minutes | 1 weekend |
-| **M1 Archive (v0.1)** | Scan (with cloud-only and pointer-file detection), hash, deduplicate with aliases, dry run, thumbnails (photos, HEIC, video posters), upload, verify, manifests, catalog, move to Trash as a separate step, notes, bucket README and `icedepot.json`, catalog snapshots, keep-awake | 10 GB of real photos and videos archived, verified, local space freed, catalog rebuildable | 1-1.5 weekends |
+| **M1 Archive (v0.1)** | Scan (with cloud-only and pointer-file detection), hash, deduplicate with aliases, dry run, thumbnails (photos, HEIC, video posters), upload, verify, manifests, catalog, "safe to delete" report and "where did my files go" note (no local deletes), bucket README and `icedepot.json`, catalog snapshots, keep-awake | 10 GB of real photos and videos archived, verified, local space freed, catalog rebuildable | 1-1.5 weekends |
 | **M2 Browse and search (v0.2)** | Folder view, gallery, lightbox, timeline, FTS search, filters, photo previews, video clips, catalog sync between computers (8.1) | Find any file in under a second; play video previews without restore; a second computer shows what the first one archived | 0.5-1 weekend |
 | **M3 Restore (v0.3)** | Basket, estimator, restore requests, one summary email per basket, status, download and verify, free-download mode, share links | One real Bulk restore of 20 or more files completed and verified end to end, with a single email | 1 weekend |
 | **M4 Mac power features (v0.4)** | Apple Photos import (Live Photos kept together), chunked mode for cloud-synced folders, RAW thumbnails, built-in Identity Center sign-in, device code, keyring, background service, pause, resume and bandwidth limit, tags and saved searches | Several years of iPhone photos archived from an Apple Photos library with metadata intact | 1.5-2 weekends |
@@ -467,7 +466,7 @@ Total to 1.0: about 6.5-8.5 weekends.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Losing the only copy after local deletion | Low | Very high | Trash only after checksum verification; second copy recommended (another provider); restore drills; README for recovery |
+| Losing the only copy after local deletion | Low | Very high | The app never deletes local files; the report lists a file as safe to delete only after checksum verification; second copy recommended (another provider); restore drills; README for recovery |
 | Unexpected AWS bill (big restore, early deletion) | Medium | Medium | Estimates before every action, Bulk default, free-download mode, 180-day warnings, AWS Budget alert |
 | Uploads stop when the terminal or laptop sleeps | Medium | Low | Resumable job queue, background mode, LaunchAgent / scheduled task |
 | macOS permission prompts confuse users (granted to Terminal) | Medium | Low | Clear docs, native folder picker, permission checks with guidance |
@@ -549,7 +548,7 @@ None of these block the build: each has a build default to follow until decided 
 | Decision | Reasoning |
 |---|---|
 | Deep Archive as a cheap second copy next to an everyday cloud drive | Bigger consumer cloud plans cost far more per terabyte; Deep Archive costs about $1 per TB per month, and two providers are safer than one |
-| Build an archive manager on Deep Archive | No existing open-source tool combines plain objects, thumbnail catalog, restore basket and "move and free space" |
+| Build an archive manager on Deep Archive | No existing open-source tool combines plain objects, thumbnail catalog, restore basket and a verified "archive, then safe to delete" flow |
 | Not a backup app like Arq | Arq copies what is on the drive; deleted files live only in old backup records; packed and encrypted format; names only, no previews |
 | Open source first (Apache-2.0); paid convenience app only if demand appears | Small, crowded paid market ($15-50 S3 apps); open format builds trust for archives |
 | Python + uv, Mac first, Windows compatible, no mobile | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
@@ -557,6 +556,7 @@ None of these block the build: each has a build default to follow until decided 
 | Plain objects with original paths, content-addressed thumbnails | Readable without the app; previews survive renames and dedupe |
 | Name: IceDepot (renamed from Frostbox on 2026-12-10) | "Frostbox" is crowded: a social-media backup startup, a Windows media player, iOS and Android apps, and two US trademark filings. "IceDepot" is free on PyPI and npm with no GitHub repos (checked 2026-12-09), and no software product uses it. A polar depot is where supplies are left to be collected later, which matches archive then restore |
 | Small-file packs deferred to after 1.0 | They save about $5 per 100,000 small files: not worth the complexity and the loss of plain files in v1 |
+| Never delete local files; confirm every archive delete (2026-12-16) | The app handles people's only copies, so it leaves every local delete to the user: it only copies to Deep Archive, makes thumbnails and reports which files are verified and safe to delete. Deleting from the archive stays (admin only, with its thumbnails and catalog entry) and always asks for confirmation first. Replaces the earlier "move to the Trash after verification" flow |
 | CRC64NVME full-object checksum for upload integrity, SHA-256 as file identity | S3's SHA-256 checksum for a multipart upload is a checksum of part checksums, so it cannot be compared with the file's SHA-256 |
 | The app works through the `IceDepotUser` role, not the raw sign-in session | `aws login` sessions carry the console user's full rights |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
@@ -639,8 +639,8 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 **Safety rules (this app moves people's only copies)**
 1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
-2. No code path deletes a local file. Local files only ever go to the Trash, through one function in `core/` that requires a verified object record.
-3. No code path overwrites or deletes an object under `data/`, except the admin delete feature.
+2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app.
+3. No code path overwrites or deletes an object under `data/`, except the admin delete feature, which always asks the user to confirm first.
 4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
 5. No network calls except to AWS endpoints. All web assets are vendored.
 
@@ -673,3 +673,20 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 | Priorities and roadmap | Aligned: map view, duplicate finder, cost dashboard and restore drill are now Could; free-download mode, RAW, pause and resume, audit report have a milestone |
 | Build handoff | New section 20, build defaults on every open question (17), AWS non-affiliation notice (16) |
 | Repository and engineering | Stories S8 to S10; open-source files, GitHub settings and going-public checklist (16); engineering setup and CLAUDE.md content (20); CI cost plan while private (13); no PyPI placeholder, first alpha at the end of M0 (12); M0 grows to 1 weekend |
+
+---
+
+## 22. No local deletes (2026-12-16)
+
+The app never deletes, moves or trashes a local file, in any story. It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
+
+| Area | Change |
+|---|---|
+| Summary, goals, gap | Archive and verify, then the user deletes; no "move and free space" by the app (0, 1, 2) |
+| Story S1 | The report says which originals are safe to delete; the user deletes them (3) |
+| Archive flow | Step 9 is now "Safe to delete": re-check size and modified time, list verified files and folders, save the "where did my files go" note where the user chooses (4.1, 5.1) |
+| Delete from the archive | Stays (admin only): removes the object, its `_thumbs/` thumbnails and previews and its catalog entry, and always asks for confirmation first (4.4) |
+| Chunked mode | Pauses between chunks while the user frees space (4.5, 5.5) |
+| Libraries and catalog | send2trash dropped; `batches.local_action` dropped (6, 8) |
+| Safety | Rules 2 and 3 rewritten; safety tests check that no code path deletes, moves or trashes a local file and that archive deletes ask first (13, 20) |
+| Roadmap and risks | M1 delivers the "safe to delete" report and note instead of "move to Trash" (14, 15) |
