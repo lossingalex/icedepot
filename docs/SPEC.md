@@ -1,0 +1,667 @@
+# IceDepot: Project Spec v0.1
+
+| | |
+|---|---|
+| Maintainer | Alex Lossing (@lossingalex) |
+| Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21) |
+| What it is | Open-source app to move files into AWS S3 Glacier Deep Archive, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
+| Platforms | macOS first, Windows compatible. No mobile for now |
+| Stack | Python 3.11+, packaged with uv (`uvx icedepot`), local web interface |
+| License (planned) | Apache-2.0 |
+
+---
+
+## 0. Summary
+
+- **An archive manager, not a backup app.** Files are moved off the Mac (or out of Apple Photos / iCloud) into Deep Archive, verified, then removed locally. Arq and similar tools copy what is still on the drive; IceDepot is for what you no longer want on the drive.
+- **Browse without restoring.** Every photo and video gets a thumbnail and preview stored in normal S3 storage. The archive can be scrolled, searched and previewed instantly, while the originals sit in Deep Archive at about $1 per TB per month.
+- **Your files stay plain.** One S3 object per file, original names and folders kept, a public spec for the bucket layout, and a README in the bucket. Anyone can recover the files with the AWS console or CLI even if IceDepot disappears.
+- **Cost-aware by design.** Every upload and restore shows its cost first. Restores are grouped in a basket, default to the cheapest tier, and stay within the free 100 GB of monthly download where possible.
+- **Simple to run and maintain.** One Python package on PyPI, started with `uvx icedepot`. No code signing, no installer, no build step for the interface.
+
+---
+
+## 1. Context and problem
+
+**Typical situation.** Consumer cloud plans such as Google One and iCloud fill up with years of family photos and videos. A large part of that content is archive: kept for history, rarely opened. Moving to a bigger plan costs far more per terabyte than cold storage.
+
+**Where IceDepot fits.**
+- Everyday browsable archive: any cloud drive the user already likes.
+- Second, ultra-cheap copy: AWS S3 Glacier Deep Archive in the user's own AWS account. This is what IceDepot manages.
+
+**Why build something.** Existing tools fall into a few groups, and none does archiving well:
+
+| Group | Examples | What is missing for this use case |
+|---|---|---|
+| Backup apps | Arq, MSP360 Backup, rustic | Built to copy what is on the drive. Deleted files survive only in old backup records. Data is packed and encrypted, so it can only be read through the app. File names only, no previews. |
+| S3 file browsers | Cyberduck, Mountain Duck, Transmit, ForkLift, S3 Files, Transfer Deck | Can change storage class and restore, but no catalog, no thumbnails for archived files, no cost guardrails, no "archive and free space" flow. |
+| Visual S3 browsers | S3 Manager (Pixegram) | Thumbnails come from partial downloads, which cannot work on Deep Archive objects. |
+| Archive scripts | Froster, glacier_deep_archive_backup | Command line only, research or backup oriented. |
+| AWS Storage Browser for S3 | Open-source React component | Does not support Glacier Flexible Retrieval or Deep Archive. |
+
+**The gap:** an archive-first tool with a thumbnail catalog that works while the originals are frozen, a restore basket with cost and waiting time, checksum verification, and a "move and free space" flow.
+
+---
+
+## 2. Goals and non-goals
+
+**Goals**
+1. Move files and folders to Deep Archive safely: verify every file before anything is deleted locally.
+2. Browse, search and preview the whole archive instantly, without any restore.
+3. Get files back with a clear cost and time estimate, an email when ready, and integrity checks on download.
+4. Keep the archive readable without IceDepot (open bucket layout, plain objects, bucket README).
+5. Run well on macOS; run correctly on Windows.
+6. Be easy to install, contribute to and maintain as a one-person open-source project.
+
+**Non-goals (for now)**
+- Backup or sync of live folders, snapshots, versioned history of changing files.
+- Mobile apps.
+- Multi-user accounts, sharing workspaces, hosted storage.
+- Other storage providers (pCloud, Backblaze B2, Google Cloud). Possible later behind a small interface.
+- Client-side encryption of archived files in v1 (see open questions).
+
+---
+
+## 3. Users and key stories
+
+**Primary user:** a technically comfortable person with an AWS account who wants to free space on a Mac or in iCloud/Google and keep memories safe and findable.
+
+**Secondary user (read-only):** a family member who needs to find or recover files later, possibly without the app.
+
+| # | Story | Release |
+|---|---|---|
+| S1 | I select a folder of 2015-2019 photos and videos, see the upload cost, archive it, and after verification the originals go to the Trash with a note explaining where they went. | v0.1 |
+| S2 | I scroll a timeline of all archived photos and play a short preview of a 2019 Koh Samui video, without restoring anything. | v0.2 |
+| S3 | I search "samui 2019 mp4" or filter by date range and camera, and get results in under a second. | v0.2 |
+| S4 | I add 40 photos to a restore basket, see "about $0.05, ready within 48 hours", get an email when ready, and download them with checksums verified. | v0.3 |
+| S5 | On the Mac, I pick Apple Photos albums or a date range, export the originals with full metadata (downloading from iCloud where needed), archive them, and the app adds them to a Photos album "IceDepot: archived" so I can delete them myself. | v0.4 |
+| S6 | My family opens the README in the bucket and can recover files with the AWS console if I am not available. | v0.1 |
+| S7 | Once a quarter, the app restores one random small file in Bulk mode to prove the archive still works (a few cents). | After 1.0 |
+| S8 | As the maintainer, I can switch the repository from private to public on any day without cleanup: license, notices and community files are already in place, and no secret or personal file was ever committed. | M0 |
+| S9 | As the maintainer (and as Claude Code), every change goes through the same checks: one command to set up, lint, type-check and test, the same checks in CI, and a CLAUDE.md that states the rules. | M0 |
+| S10 | As a user, I install a tagged release with `uvx icedepot`, published from CI without any stored token. | M0 (first alpha) |
+
+---
+
+## 4. Feature scope
+
+Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows), **Could** (after 1.0), **Won't** (out of scope).
+
+### 4.1 Archive (move to storage)
+| Feature | Priority | Notes |
+|---|---|---|
+| Archive & free space flow: scan, hash, deduplicate, thumbnail, upload, verify, then move local originals to the Trash | Must | Never hard-delete. Trash only after verification succeeds, as a separate confirmation step after the report. A new batch keeps the local files by default. Just before a file goes to the Trash, its size and modified time are checked again against the values recorded when it was hashed. |
+| "Where did my files go" note left in each emptied folder | Must | Plain text: date, bucket, key prefix, how to restore. Idea taken from Froster. |
+| Duplicate detection by SHA-256 before upload | Must | A file already in the archive is not uploaded again. Its path is recorded in the catalog and manifest as an alias of the existing object, so it can be found under both paths. Duplicates inside the batch are reported. |
+| Upload cost and size preview before starting | Must | Includes request fees and the 180-day minimum warning. |
+| Small-file packs: files under 1 MB in a folder bundled into ZIP packs | Could | Deferred to after 1.0 on 2026-12-10. The saving is small: 100,000 small files cost about $5 once in upload requests and about $0.02 a month in overhead. Packs add complexity to the riskiest part of the app and make files less plain. The `_packs/` prefix stays reserved. |
+| Ignore rules (.DS_Store, ._*, Thumbs.db, desktop.ini, temp files) and size or type filters | Must | Editable in settings. |
+| Resumable uploads (multipart, persistent job queue) | Must | Survives app restart and network drops. |
+| Never overwrite an archived object | Must | Same key and same SHA-256: skip. Same key with different content: store it with a ` (2)` suffix and report it. |
+| Dry run (`--dry-run` and a button in the interface) | Must | Full scan, duplicate check and cost estimate. Nothing uploaded, nothing moved. |
+| Keep the computer awake while jobs run | Must | `caffeinate` on macOS, SetThreadExecutionState on Windows. |
+| Pause, resume, bandwidth limit | Should | v0.4. |
+| Background mode so uploads continue after closing the browser tab or terminal | Should | v0.4: macOS LaunchAgent, Windows scheduled task. Until then the app runs in the foreground: closing the browser tab is fine, closing the terminal pauses the jobs, and they resume on the next start. |
+| Scheduled uploads (for example at night) | Could | |
+| Watch folder ("inbox"): anything dropped there gets archived after N days | Could | |
+
+### 4.2 Thumbnails and previews
+| Feature | Priority | Notes |
+|---|---|---|
+| Photo grid thumbnail (256 px WebP) for JPEG, PNG, HEIC, WebP, TIFF | Must | HEIC through pillow-heif (prebuilt for Intel Mac, Apple Silicon and Windows). |
+| Photo preview (1600 px WebP) for the lightbox | Must | Configurable: thumbnails only, or thumbnails plus previews. |
+| Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | ffmpeg through imageio-ffmpeg (bundled binary, run as a separate process). |
+| Video preview clip (480p, about 10 s, H.264 MP4) playable without restore | Should | About 2 MB per video. Off or on per batch. |
+| RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. v0.4. |
+| Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
+| PDFs and documents: first-page thumbnail | Could | |
+
+### 4.3 Browse and search
+| Feature | Priority | Notes |
+|---|---|---|
+| Folder view (collections and original paths) | Must | |
+| Gallery grid with lightbox (photos, video previews) | Must | |
+| Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
+| Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
+| Filters: date range, type, size, camera, collection, restore status | Must | |
+| Tags, notes, favorites | Should | Stored in the catalog, backed up to S3. |
+| Saved searches / smart albums | Should | |
+| Map view from GPS and offline place names | Could | Offline reverse geocoding (no data leaves the Mac). |
+| Duplicate finder across the archive | Could | After 1.0. |
+| AI search ("beach photos 2019", "birthday cake") from captions or image embeddings | Could | Opt-in. Local model by default; cloud model only with explicit consent. |
+| Face grouping | Won't (for now) | Privacy-sensitive; revisit later, local-only if ever. |
+
+### 4.4 Restore
+| Feature | Priority | Notes |
+|---|---|---|
+| Restore basket: add files, folders or search results | Must | |
+| Cost and time estimate per basket (Bulk 48 h default, Standard 12 h) | Must | Includes temporary copy days and download fees beyond the free 100 GB per month. |
+| Restore requests, status tracking, expiry of the temporary copy | Must | |
+| One email per basket when it is ready | Must | The app does not need to stay open during the wait. S3 sends one restore-completed event per object, so the events are grouped before the email goes out (see 5.3). |
+| Download to a chosen folder with SHA-256 verification | Must | |
+| Free-download mode: split large restores across months to stay under 100 GB per month | Should | v0.3. |
+| Share a restored file with family through a temporary link | Should | S3 presigned URL. The link stops working when the sign-in session that created it expires (1 to 12 hours), because the app only uses short-lived credentials. The interface shows the real expiry time. |
+| Restore drill: quarterly random small restore to prove the archive works | Could | A few cents per drill. After 1.0. |
+| Delete from the archive | Should | v1.0. Admin role only. Removes the object, its thumbnails and its catalog entry, and shows the 180-day early-deletion charge first. |
+
+### 4.5 Sources and integrations
+| Feature | Priority | Notes |
+|---|---|---|
+| Local folders and external drives | Must | |
+| Cloud-synced folders (iCloud Drive, Google Drive for desktop): detect cloud-only files and Google pointer files | Must | See 5.5. v0.1 detects, warns and estimates the disk space needed. |
+| Chunked mode for cloud-synced folders: download, archive, verify and free space a few GB at a time | Should | v0.4. Needed when the folder is larger than the free disk space. |
+| Apple Photos import on Mac via osxphotos | Should | Export originals with metadata, `--download-missing` from iCloud, then add archived items to a Photos album for manual deletion. |
+| iCloud for Windows photos folder as a source | Should | |
+| Second copy to another provider (for example pCloud via rclone) and per-file copy status | Could | |
+
+### 4.6 Operations, safety and trust
+| Feature | Priority | Notes |
+|---|---|---|
+| Guided AWS setup (one CloudFormation stack) | Must | See section 9. |
+| Bucket health check (public access blocked, lifecycle rules, events, encryption) | Must | Shown on the home screen. |
+| Catalog snapshot to S3 after every session; rebuild catalog from the bucket | Must | |
+| Use from several computers: pull the newest catalog snapshot on start, one writer at a time | Must | See 8.1. |
+| Bucket README for family and future you | Must | |
+| Cost dashboard (stored GB, monthly estimate, projection) | Could | From the catalog; actual billing data optional. After 1.0. |
+| Integrity audit report (objects vs catalog vs manifests) | Should | v1.0. |
+| Export catalog to CSV / JSON; static offline HTML gallery of thumbnails | Could | |
+| Optional client-side encryption | Could | Trade-off with plain readability. |
+| English and French interface | Could | |
+| Telemetry | Won't | None, ever. |
+
+---
+
+## 5. Core flows
+
+### 5.1 Archive and free space
+1. **Select:** pick folders through the app's own folder browser or a native picker (macOS `choose folder` dialog, Windows folder dialog).
+2. **Scan:** list files, apply ignore rules, read size and dates. Flag cloud-only files and skip Google pointer files (see 5.5).
+3. **Hash:** SHA-256 for every file; mark duplicates already in the catalog.
+4. **Estimate:** show file count, size, upload request fees, monthly storage cost and the 180-day minimum reminder. User confirms.
+5. **Thumbnail:** generate thumbnails, previews and media metadata (capture date, size, camera, GPS, duration).
+6. **Upload:** originals to `data/` as `DEEP_ARCHIVE` with a full-object CRC checksum that S3 verifies on arrival, and the SHA-256 in the object metadata; thumbnails to `_thumbs/` as `STANDARD`.
+7. **Verify:** read back every object with HeadObject and compare its size, full-object checksum and `icedepot-sha256` with the local values; write the batch manifest to `_manifests/`.
+8. **Report:** files archived, duplicates skipped, failures (left in place), monthly cost added. Update the catalog and snapshot it to S3.
+9. **Free space (separate confirmation):** for each verified file, check that its size and modified time have not changed since hashing, then move it to the Trash (never hard delete) and leave a "where did my files go" note. Report the space freed.
+
+### 5.2 Browse and search
+All reads come from the local catalog and the `_thumbs/` objects (cached locally after first view). No restore is needed for anything in this flow.
+
+### 5.3 Restore
+1. Add items to the basket.
+2. Estimate: tier, cost, ready-by time, temporary copy days, free-download allowance used.
+3. Submit `RestoreObject` requests and write the basket file `_restores/<basket-id>.json` (the list of keys).
+4. One email when the whole basket is ready. S3 emits one `s3:ObjectRestore:Completed` event per object, so the setup stack includes a small Lambda function that receives the events, checks them against the basket file, and publishes a single readable summary to SNS when the last object is ready. It must be idempotent and cost well under one cent per basket. Fallback if this proves fiddly: a one-off EventBridge Scheduler message at the expected ready time. The app also polls status while it is open.
+5. Download, verify SHA-256, place files in the chosen folder.
+6. The temporary copy expires automatically after the chosen number of days. The archived object stays in Deep Archive.
+
+### 5.4 Apple Photos import (Mac)
+1. Choose albums, date ranges or "older than N years".
+2. osxphotos exports originals plus edited versions (optional) with metadata into a staging folder, downloading missing originals from iCloud. Export in chunks of a few GB so the staging folder never fills the disk.
+3. Run the normal archive flow on the staging folder.
+4. Add the archived items to the Photos album "IceDepot: archived". The user deletes them in Photos manually, because deleting there also removes them from iCloud on every device.
+
+### 5.5 Cloud-synced folders (iCloud Drive, Google Drive for desktop)
+Most of the files to archive live in folders synced by iCloud Drive or Google Drive, which behave differently from plain folders:
+- **Cloud-only files.** With "Optimize Mac Storage" or Drive streaming, many files are placeholders. Reading them to hash and upload downloads them first. The scan detects them (the dataless flag on macOS), shows how much will be downloaded, and checks free disk space before starting. Chunked mode (v0.4) processes a few GB at a time so the disk never fills.
+- **Google pointer files.** `.gdoc`, `.gsheet`, `.gslides` and similar files are links to online documents, not the documents. They are skipped and listed in the report. Google documents must be exported first (Download in the Google editor, or Google Takeout) before they can be archived.
+- **Trash is not free space yet.** A file trashed from iCloud Drive goes to Recently Deleted, and one from Google Drive goes to the Drive bin. Both keep counting against the quota for about 30 days unless emptied. The report says so.
+- **Never scan library bundles.** `.photoslibrary` and similar packages are skipped. Photos go through the Apple Photos import (5.4).
+
+---
+
+## 6. Architecture
+
+```
+            Browser tab (http://127.0.0.1:<random port>)
+            Jinja2 pages + HTMX + vendored gallery JS (no Node build)
+                              │  cookie session, CSRF, Host/Origin checks
+┌─────────────────────────────▼───────────────────────────────────────┐
+│ icedepot (one Python process, started by `uvx icedepot`)            │
+│                                                                     │
+│  web/        FastAPI routes, templates, static assets               │
+│  cli/        Typer: serve, archive, restore, status, setup, rebuild │
+│  core/                                                              │
+│   auth       credential chain, Identity Center PKCE, keyring        │
+│   storage    boto3 S3: upload (s3transfer), restore, head, list     │
+│   catalog    SQLite + FTS5, snapshots, rebuild from bucket          │
+│   media      Pillow + pillow-heif, ffmpeg (imageio-ffmpeg), EXIF    │
+│   scanner    walk, ignore rules, hashing, dedupe                    │
+│   jobs       persistent queue in SQLite, worker threads, resume     │
+│   cost       estimator (storage, requests, restore, egress)         │
+│  integrations/apple_photos (osxphotos, macOS extra)                 │
+└───────────────┬─────────────────────────────────────┬───────────────┘
+                │ boto3                               │ local files
+        ┌───────▼────────────────────┐        ┌───────▼────────────────┐
+        │ S3 bucket                  │        │ App data folder        │
+        │ data/      DEEP_ARCHIVE    │        │ catalog.sqlite         │
+        │ _thumbs/   STANDARD        │        │ thumbs cache, logs     │
+        │ _manifests/ STANDARD       │        │ config.toml            │
+        │ _catalog/  STANDARD        │        └────────────────────────┘
+        │ README.txt STANDARD        │
+        └───────┬────────────────────┘
+                │ restore completed event
+        ┌───────▼────────┐
+        │ SNS topic       │──► email to the owner
+        └────────────────┘
+```
+
+**Tech choices**
+| Area | Choice | Why |
+|---|---|---|
+| Runtime and packaging | Python 3.11+, uv, PyPI | One package for every OS; `uvx icedepot` needs no install step. |
+| AWS | boto3 with the CRT extra (`boto3[crt]`) / s3transfer | Most complete AWS SDK; multipart, checksums, restore. The CRT extra is required to read `aws login` sessions (awscrt 0.30.0 or newer) and for CRC64NVME checksums. |
+| Web | FastAPI + Uvicorn, Jinja2, HTMX | No JavaScript build chain; easy for contributors. |
+| Gallery | A small vendored MIT-licensed lightbox library | Works offline; no CDN calls. |
+| Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
+| Images | Pillow + pillow-heif; rawpy (optional extra) | HEIC on Mac and Windows from prebuilt wheels. |
+| Video | ffmpeg through imageio-ffmpeg | Posters and preview clips, including iPhone HEVC. The package bundles ffmpeg only, not ffprobe: read duration, dimensions, capture date and GPS by parsing the output of `ffmpeg -i`. |
+| Apple Photos | osxphotos (optional extra `icedepot[apple-photos]`, macOS only) | Keeps metadata that Photos' own export drops; can download missing originals from iCloud. |
+| Secrets | keyring | macOS Keychain and Windows Credential Manager. |
+| Trash | send2trash | macOS Trash and Windows Recycle Bin. On a volume with no Trash (some network drives), keep the files and say so. |
+| Paths | platformdirs | `~/Library/Application Support/IceDepot` on Mac, `%LOCALAPPDATA%\IceDepot` on Windows. |
+| CLI | Typer | Every web action also available from the terminal; easier testing. |
+
+**Process model.** One local process: the web server plus a worker pool (threads for S3 transfers, subprocesses for ffmpeg). Jobs live in SQLite, so an interrupted upload resumes on next start. The core has no web dependency, so a future desktop shell (for example Tauri with this package as a sidecar) can reuse it unchanged.
+
+---
+
+## 7. Bucket layout (open spec)
+
+Default bucket name: `icedepot-<account-id>-<region>`. One bucket per owner; several "collections" inside.
+
+```
+s3://icedepot-123456789012-us-east-1/
+├── README.txt                              STANDARD   how to recover files without IceDepot
+├── icedepot.json                           STANDARD   marks the bucket: layout version, catalog generation, write lock
+├── data/                                   DEEP_ARCHIVE
+│   └── <collection>/<original relative path>
+│       e.g. data/photos-2019/Koh Samui/IMG_4821.HEIC
+│   └── <collection>/_packs/                reserved for small-file packs (after 1.0)
+├── _thumbs/                                STANDARD
+│   └── <sha256[0:2]>/<sha256>/
+│       ├── s256.webp                       grid thumbnail (~20 KB)
+│       ├── p1600.webp                      photo preview (~200 KB, optional)
+│       ├── poster.webp                     video poster (~30 KB)
+│       └── clip480.mp4                     video preview (~2 MB, optional)
+├── _manifests/                             STANDARD
+│   └── <batch-id>.jsonl.gz                 one line per file: key, size, sha256, mtime, media metadata
+├── _catalog/                               STANDARD
+│   └── catalog-<UTC timestamp>.sqlite.gz   last 30 snapshots kept
+└── _restores/                              STANDARD
+    └── <basket-id>.json                    keys of a restore basket, read by the email function
+```
+
+**Conventions**
+- **Keys keep the original path** so files stay recognizable in any S3 tool. Keys are normalized to Unicode NFC (macOS file names can be NFD). Characters invalid on Windows are kept in the key and only replaced when restoring to Windows. Max key length 1,024 bytes.
+- **Thumbnails are content-addressed** by SHA-256, so identical files share one thumbnail and renames do not break previews.
+- **Object metadata** (S3 user metadata, 2 KB limit, ASCII only): `icedepot-sha256`, `icedepot-mtime`, `icedepot-batch`, `icedepot-captured`, `icedepot-schema` (layout version).
+- **Integrity.** Every upload carries a full-object CRC64NVME checksum, which S3 verifies on arrival and returns from HeadObject, for single and multipart uploads alike. SHA-256 is the file's identity (duplicates, thumbnails, restore verification) and lives in `icedepot-sha256` and the manifest. S3's own SHA-256 checksum is not used: for a multipart upload it is a checksum of the part checksums, not of the file.
+- **Never overwrite.** A key that already exists is never written again. Same content: skip. Different content: add a ` (2)` suffix before the extension.
+- **Collections** are named by the user when a batch starts (default: the name of the selected folder). Relative paths start at the selected folder.
+- **Multipart:** 64 MB parts (fewer requests, room for very large videos).
+- **Storage classes:** originals in `DEEP_ARCHIVE`, everything else in `STANDARD`. Standard-IA is avoided for thumbnails because of its 128 KB minimum billable object size.
+- **Packs (after 1.0):** `_packs/` is reserved for bundling very small files into standard ZIP files. Not built in 1.0: every file is its own object.
+- **Manifests make the catalog rebuildable:** list the bucket, read the manifests, match thumbnails by hash. Objects missing from every manifest (a crash between upload and manifest) are recovered from their object metadata.
+- **README.txt** explains in plain language: what the bucket is, how to restore a file in the AWS console (Restore, Bulk, wait up to 48 hours, then download), and where the manifests are.
+
+---
+
+## 8. Catalog (SQLite)
+
+| Table | Key columns |
+|---|---|
+| `objects` | id, key, collection, rel_path, size, sha256, mtime, storage_class, s3_checksum, version_id, mime, batch_id, source_path, uploaded_at, status (uploading, verified, missing) |
+| `aliases` | object_id, collection, rel_path, batch_id (other paths where the same content was found) |
+| `media` | object_id, kind (photo, video, other), captured_at, width, height, duration_s, camera, lens, lat, lon, place |
+| `thumbs` | object_id, variant (s256, p1600, poster, clip480), key, bytes |
+| `batches` | id, source, started_at, finished_at, files, bytes, local_action (kept, trashed), report |
+| `jobs` | id, type (hash, thumb, upload, verify, restore, download), state, payload JSON, attempts, last_error |
+| `restores` / `restore_items` | basket id, tier, days, estimate; per item state, ready_at, expires_at, downloaded_at, local_path |
+| `tags`, `notes`, `saved_searches` | user organization |
+| `search` (FTS5) | file name, path, tags, notes, place, caption |
+| `settings`, `profiles` | bucket, region, preview options, ignore rules, bandwidth |
+
+Snapshots: gzip of the SQLite file to `_catalog/` after each session and before risky operations. Rebuild command: `icedepot rebuild-catalog`.
+
+### 8.1 Several computers
+The archive is used from more than one computer (for example a desktop and a laptop), each with its own local catalog.
+- `icedepot.json` at the bucket root holds the generation number and device name of the latest snapshot.
+- On start, the app compares its local generation with the bucket. Bucket newer: download the snapshot. Local newer (a session that ended before its snapshot): upload it.
+- Both changed: never pick one silently. Rebuild the file list from the manifests, merge tags, notes and favorites by most recent change, and tell the user.
+- One writer at a time: a job that changes the archive first writes a short-lived lock in `icedepot.json` (device, time), using S3 conditional writes. Another computer that sees the lock opens read-only until it clears or expires.
+
+---
+
+## 9. AWS setup
+
+Delivered as one CloudFormation template in the repo (`aws/icedepot-setup.yaml`). The app can deploy it for the user (`icedepot setup aws`, using `CreateStack` with the bundled template) or the user can deploy it in the console.
+
+| Resource | Settings |
+|---|---|
+| S3 bucket | Block Public Access (all four), default encryption SSE-S3, bucket owner enforced, versioning on |
+| Lifecycle rules | Abort incomplete multipart uploads after 7 days; expire noncurrent versions after 180 days under `data/` and after 30 days elsewhere; remove expired delete markers |
+| Restore notification | `s3:ObjectRestore:Completed` on `data/` to a small Lambda function (Python, inline in the template) that groups events per basket and publishes one summary to an SNS topic. Email subscription to the owner, who must click the confirmation link AWS sends. |
+| IAM role `IceDepotUser` | List, Get, Head, Put, RestoreObject on the bucket; no `DeleteObject` on `data/`. Assumable by identities in the same account. |
+| IAM role `IceDepotAdmin` | User rights plus delete and bucket configuration. Assumable by identities in the same account. |
+| AWS Budget | Monthly cost budget with an email alert (default $5, parameter) |
+| Parameters | Region (default us-east-1, the cheapest Deep Archive price), owner email, budget amount |
+
+Notes for the template:
+- Deploying the stack needs administrator rights once. Daily use does not.
+- The bucket name follows a fixed rule, so the notification, the function and the topic policy can refer to it without a circular dependency.
+- Permissions to include: S3 may invoke the function; the function may read `_restores/`, call HeadObject on `data/` and publish to the topic.
+
+Object Lock (governance mode) is not enabled by default: see open questions.
+
+---
+
+## 10. Sign-in and security
+
+### 10.1 Sign-in modes
+| Mode | Release | How it works |
+|---|---|---|
+| Use my AWS session | v0.1 | boto3 default credential chain. Works after `aws login` (console credentials, short-lived and auto-refreshed, AWS CLI 2.32+), `aws sso login`, or environment variables. boto3 reads `aws login` sessions directly (checked 2026-12-10) when installed with the CRT extra and awscrt 0.30.0 or newer; older awscrt versions fail to refresh after 15 minutes. The app calls `sts:GetCallerIdentity` and shows who is signed in, or step-by-step instructions. |
+| Sign in with IAM Identity Center (built into the interface) | v0.4 | OAuth 2.0 authorization code with PKCE, the same flow as `aws sso login`: register a public client with a `http://127.0.0.1:<port>/oauth/callback` redirect, open the AWS sign-in page in the browser (password and MFA stay on AWS's page), exchange the code with the PKCE verifier, pick account and role, get 1-hour role credentials, refresh in the background. |
+| Device code | v0.4 | Fallback: the app shows a short code, the user approves it in a browser, the app polls. |
+| Long-term access keys | Never in the interface | Documented as not recommended. Power users can still use their own profiles. |
+
+**Least privilege in practice.** `aws login` gives the app the same rights as the console user, often an administrator. After sign-in the app therefore assumes the `IceDepotUser` role and works with that, and assumes `IceDepotAdmin` only for the delete and setup screens. If the signed-in identity cannot assume a role (the account root user cannot), the app runs with the session's own rights and shows a clear banner recommending an IAM user or Identity Center.
+
+### 10.2 Local web server hardening
+- Listen on 127.0.0.1 only, random free port.
+- A random token generated at each launch is passed once in the opening URL, then kept in an HttpOnly, SameSite=Strict cookie. Requests without it are rejected.
+- Check the Host header (127.0.0.1 or localhost with the right port) to block DNS-rebinding attacks; check Origin on every state-changing request; CSRF tokens on forms; no CORS.
+- AWS credentials live only in the server process, never in the browser or local storage. Refresh tokens go to the OS keychain only if the user ticks "remember me".
+- Strict Content Security Policy; all assets vendored; no calls to third-party servers.
+- Least privilege: the everyday role cannot delete archived originals. Delete features appear only with the admin role.
+- No telemetry.
+
+---
+
+## 11. Cost model
+
+**Rates used (us-east-1, checked Dec 2026; re-check before release):**
+| Item | Rate |
+|---|---|
+| Deep Archive storage | $0.00099 per GB per month (about $1 per TB) |
+| Per archived object overhead | 40 KB: 8 KB at S3 Standard rate, 32 KB at Deep Archive rate |
+| Upload requests (PUT to Deep Archive) | about $0.05 per 1,000 |
+| Restore, Bulk (within 48 h) | $0.0025 per GB, plus about $0.025 per 1,000 requests |
+| Restore, Standard (within 12 h) | $0.02 per GB, plus about $0.10 per 1,000 requests |
+| Temporary restored copy | S3 Standard rate ($0.023 per GB per month) for the days chosen |
+| Download to the internet | first 100 GB per month free (account-wide), then about $0.09 per GB |
+| Minimum storage duration | 180 days (deleting earlier is charged for the remaining days) |
+| Thumbnails and previews | S3 Standard, $0.023 per GB per month |
+
+**Simulation: 100 GB first month, then +10 GB per month, average file 5 MB**
+| Month | Stored | Files | Monthly bill | Running total |
+|---|---|---|---|---|
+| 1 | 100 GB | 20,480 | $1.13 (of which $1.02 upload requests) | $1.13 |
+| 6 | 150 GB | 30,720 | $0.26 | $2.31 |
+| 12 | 210 GB | 43,008 | $0.32 | $4.07 |
+| 24 | 330 GB | 67,584 | $0.44 | $8.70 |
+| 60 | 690 GB | 141,312 | $0.81 | $31.53 |
+
+**Restore examples:** one 5 GB folder Bulk $0.06, Standard $0.23; 50 GB Standard $2.29; everything at year 5 (690 GB) Bulk about $62, of which $53 is download fees beyond the free 100 GB.
+
+**Previews example:** 20,000 photos (256 px plus 1600 px) and 1,000 videos (poster plus 2 MB clip) take about 6.2 GB in S3 Standard, about $0.14 per month ($1.71 per year). Thumbnails alone cost under $0.01 per month. Previews roughly double the monthly bill at this scale but stay in cents.
+
+**Estimator formulas (core/cost.py)**
+- Storage per month = GB x 0.00099 + objects x (8 KB x 0.023 + 32 KB x 0.00099) / 1 GB + previews GB x 0.023
+- Upload one-time = objects x 0.05 / 1,000 (plus multipart part requests)
+- Restore = GB x tier rate + objects x tier request rate + GB x 0.023 x days / 30 + max(0, GB - free allowance left this month) x 0.09
+
+**Guardrails:** an estimate before every upload and restore; a warning when deleting anything younger than 180 days; Bulk as the default tier; free-download mode for large restores; AWS Budget alert from the setup stack.
+
+---
+
+## 12. Packaging and distribution
+
+- **Install and run:** `uvx icedepot` (uv installs Python by itself) or `uv tool install icedepot`. Mac users who want Apple Photos import: `uvx --from "icedepot[apple-photos]" icedepot`.
+- **Release:** pushing a tag `vX.Y.Z` runs `release.yml`: build with `uv build`, publish to PyPI with trusted publishing (no stored tokens) from a GitHub environment named `pypi`, then create a GitHub release with notes. Nothing to code-sign.
+- **First launch:** opens the browser at the local address with the launch token; setup wizard checks credentials, region, bucket health.
+- **Background mode:** foreground only until v0.4, which adds LaunchAgent (Mac) and scheduled task (Windows) installers.
+- **Updates:** `uvx icedepot@latest` runs the newest release.
+- **PyPI name:** no empty placeholder (PyPI's name policy treats empty packages as name squatting, and a pending trusted publisher does not reserve the name). Configure the pending publisher at the start of M0, and publish `0.1.0a1` at the end of M0, when `uvx icedepot` serves a real page. Publishing to PyPI makes the source public (the sdist contains it), even while the repository is private.
+- **Platform notes:**
+  - macOS: Python runs from Terminal, so folder and Photos permission prompts are granted to the Terminal app; the docs explain this. Photos import needs Photos automation permission.
+  - Windows: long paths, file locking during reads, NFC normalization, invalid characters handled at restore time.
+- **Later bridge (not planned now):** wrap the same package as a Tauri sidecar to offer signed installers for non-technical users.
+
+---
+
+## 13. Testing and quality
+
+- pytest unit tests for the core (scanner, hashing, cost estimator, key naming and collisions, duplicates and aliases, catalog, cloud-only and pointer-file detection).
+- AWS behaviour mocked with moto (check its restore emulation for Deep Archive) and tested end to end against a real test bucket with tiny files once per release.
+- Media fixtures: JPEG, PNG, HEIC, HEIC with GPS, iPhone HEVC MOV, H.264 MP4, a RAW file, odd file names (NFD, emoji, Windows-invalid characters, very long paths).
+- CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. While the repository is private, Actions minutes are limited and macOS minutes count 10 times, so: Linux with Python 3.11 and 3.13 on every push and pull request; macOS and Windows on pushes to `main` and on demand. Once public, the full matrix runs on every pull request (free for public repositories).
+- Safety tests: nothing is moved to the Trash unless verification passed; a crash mid-batch leaves files in place and resumes cleanly; a file changed after hashing is not trashed.
+- Automated tests never touch real user folders or a real AWS account: temporary folders and moto only. Real-bucket tests run only when `ICEDEPOT_TEST_BUCKET` is set.
+- Static checks: ruff, mypy (core), dependency audit.
+
+---
+
+## 14. Roadmap
+
+Effort is a rough estimate for part-time weekends with Claude Code.
+
+| Milestone | Scope | Exit criteria | Effort |
+|---|---|---|---|
+| **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` passes locally; the repository could go public as is; a fresh Mac goes from `uvx icedepot` to a healthy bucket in under 15 minutes | 1 weekend |
+| **M1 Archive (v0.1)** | Scan (with cloud-only and pointer-file detection), hash, deduplicate with aliases, dry run, thumbnails (photos, HEIC, video posters), upload, verify, manifests, catalog, move to Trash as a separate step, notes, bucket README and `icedepot.json`, catalog snapshots, keep-awake | 10 GB of real photos and videos archived, verified, local space freed, catalog rebuildable | 1-1.5 weekends |
+| **M2 Browse and search (v0.2)** | Folder view, gallery, lightbox, timeline, FTS search, filters, photo previews, video clips, catalog sync between computers (8.1) | Find any file in under a second; play video previews without restore; a second computer shows what the first one archived | 0.5-1 weekend |
+| **M3 Restore (v0.3)** | Basket, estimator, restore requests, one summary email per basket, status, download and verify, free-download mode, share links | One real Bulk restore of 20 or more files completed and verified end to end, with a single email | 1 weekend |
+| **M4 Mac power features (v0.4)** | Apple Photos import (Live Photos kept together), chunked mode for cloud-synced folders, RAW thumbnails, built-in Identity Center sign-in, device code, keyring, background service, pause, resume and bandwidth limit, tags and saved searches | Several years of iPhone photos archived from an Apple Photos library with metadata intact | 1.5-2 weekends |
+| **M5 Windows parity and 1.0** | Windows path handling, iCloud for Windows source, delete from the archive, integrity audit report, docs site, demo video, contribution guide, launch | Same test plan passes on Windows; public launch | 1-1.5 weekends |
+| **After 1.0** | AI search, map and places, duplicate finder, restore drill scheduler, cost dashboard, second copy via rclone, watch folder, small-file packs, optional encryption, EN/FR | Driven by user feedback | Open |
+
+Total to 1.0: about 6.5-8.5 weekends.
+
+**Launch plan:** GitHub repo public from M0 (build in public), short LinkedIn posts at each milestone, launch at 1.0 on Show HN and in the r/DataHoarder, r/selfhosted, r/aws and r/macapps communities. Watch stars, issues and "would pay for a Mac app" requests to decide on a paid convenience app later.
+
+---
+
+## 15. Risks and mitigations
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Losing the only copy after local deletion | Low | Very high | Trash only after checksum verification; second copy recommended (another provider); restore drills; README for recovery |
+| Unexpected AWS bill (big restore, early deletion) | Medium | Medium | Estimates before every action, Bulk default, free-download mode, 180-day warnings, AWS Budget alert |
+| Uploads stop when the terminal or laptop sleeps | Medium | Low | Resumable job queue, background mode, LaunchAgent / scheduled task |
+| macOS permission prompts confuse users (granted to Terminal) | Medium | Low | Clear docs, native folder picker, permission checks with guidance |
+| HEIC or HEVC edge cases (Live Photos, odd containers) | Medium | Low | Fixture library, fallback to a generic icon, never block the archive on a thumbnail failure |
+| Local web server attacked from another website | Low | High | Section 10.2 hardening; security tests in CI |
+| osxphotos changes or breaks with a macOS update | Medium | Medium | Optional extra; pin versions; manual folder export as fallback |
+| Catalog corruption or loss | Low | Medium | Snapshots in S3, manifests, rebuild command |
+| Two computers change the catalog separately | Medium | Medium | Generation check on start, write lock, rebuild from manifests and merge (8.1) |
+| Archiving from iCloud Drive or Google Drive fills the disk, or frees no cloud space | High | Medium | Cloud-only detection, disk space check, chunked mode, reminder to empty Recently Deleted and the Drive bin (5.5) |
+| Google documents archived as empty pointer files | Medium | High | Pointer files are skipped and listed; export instructions in the report |
+| Scope creep into a backup app | Medium | Medium | Non-goals list; "move, browse, restore" as the product test |
+| Single maintainer burnout | Medium | Medium | Simple stack, open spec, good first issues, small releases |
+
+---
+
+## 16. Open-source setup
+
+**Repository:** `icedepot` on GitHub (same name as the PyPI package, the command and the Python import). Created private on 2026-12-10; made public when the maintainer decides, at the latest for the 1.0 launch.
+
+**Files in the repository from the first commit (story S8)**
+| File | Content |
+|---|---|
+| `LICENSE` | Apache License 2.0, full text |
+| `NOTICE` | Copyright 2026 Alex Lossing; third-party notices (ffmpeg through imageio-ffmpeg, vendored web assets) |
+| `README.md` | What it is, status (pre-alpha), install, screenshots later, no-telemetry statement, AWS non-affiliation notice, link to the spec |
+| `CONTRIBUTING.md` | Setup in one command, checks to run, commit style, how to propose a change to the bucket layout spec |
+| `CODE_OF_CONDUCT.md` | Contributor Covenant 2.1 |
+| `SECURITY.md` | Report vulnerabilities through GitHub private vulnerability reporting, never in public issues; supported versions |
+| `CHANGELOG.md` | Keep a Changelog format, one section per release |
+| `.github/ISSUE_TEMPLATE/` | Bug report (OS, version, steps, logs with paths redacted), feature request, config.yml |
+| `.github/pull_request_template.md` | What changed, tests, spec updated (yes/no), safety rules respected |
+| `.github/dependabot.yml` | Weekly updates for Python dependencies and GitHub Actions |
+| `.gitignore` | Python, uv, macOS, Windows, `.env`, local catalogs, test buckets |
+| `.pre-commit-config.yaml` | ruff, ruff format, end-of-file and large-file checks, a secret scanner (gitleaks) |
+
+- Every Python file starts with an SPDX line: `# SPDX-License-Identifier: Apache-2.0`.
+- No personal data in the repository: test fixtures are generated or come from openly licensed samples, never family photos. Example bucket names and account IDs are fake (`123456789012`).
+- Third-party licenses: a CI step lists dependency licenses and fails on anything incompatible with Apache-2.0.
+
+**GitHub settings**
+- At creation: private, no README, no .gitignore, no license (the first commit adds them), SHA-1 hash (SHA-256 is still a preview and some tools do not support it).
+- General: issues on, wiki off, discussions off until public; squash merge only; delete branches after merge.
+- Actions: default workflow permissions read-only; require approval for workflows from outside contributors.
+- Security: Dependabot alerts and security updates on. When public, also turn on secret scanning with push protection and private vulnerability reporting (free for public repositories).
+- Branch protection on `main` (require the CI checks, no force push, no deletion): on a free GitHub account this is available for public repositories only, so set it on the day the repository goes public.
+- Environment `pypi`, used only by `release.yml`, limited to tags `v*`.
+
+**Going public checklist:** secret scan of the full history (gitleaks), README reviewed, branch protection and security settings on, topics added (aws, s3, glacier, archive, photos, python), first release tagged.
+
+**Also**
+- CONTRIBUTING.md, code of conduct, issue and PR templates and security policy as listed above.
+- `docs/spec/bucket-layout.md` and `docs/spec/manifest-format.md` published as a versioned open spec.
+- Labels: good first issue, help wanted, platform:mac, platform:windows.
+- Release notes per milestone; semantic versioning.
+- No telemetry statement in the README.
+- README states that IceDepot is an independent project, not affiliated with or endorsed by Amazon Web Services.
+
+---
+
+## 17. Open questions
+
+None of these block the build: each has a build default to follow until decided otherwise.
+
+1. **Name: decided.** IceDepot (2026-12-10, see decision log). Checked 2026-12-10: icedepot.com (offered for sale through a broker) and icedepot.dev are registered by others; the only US "ICE DEPOT" filing (ice vending, 1991) is abandoned; no live software mark found. Enough for an open-source project on GitHub. Docs can live on GitHub Pages. Before any paid product: a proper trademark search. Keep "Glacier" and "S3" out of the name (AWS marks).
+2. **Thumbnail privacy.** Previews of family photos sit in S3 Standard, readable by anyone with bucket access. Bucket is private; encrypt previews too? Build default: no extra encryption (private bucket, SSE-S3).
+3. **Versioning on by default?** Safer against overwrites and deletes, small extra cost. Build default: on.
+4. **Object Lock (governance mode) as an option** for people who want deletion protection even from their own admin credentials. Build default: off.
+5. **Default region:** us-east-1 (cheapest) vs a closer Asian region. Build default: us-east-1, selectable at setup.
+6. **Video preview clips on by default?** They are the largest preview cost. Build default: off, switchable per batch.
+7. **Client-side encryption:** offer per collection later, accepting that encrypted files are no longer plain? Build default: not in 1.0.
+8. **Second backend:** Google Cloud Storage Archive (instant reads, higher retrieval fees) as a later option? Build default: not in 1.0.
+9. **Restore email design:** a Lambda function that groups events per basket (exact, one more resource to maintain) or a scheduled message at the expected ready time (simpler, less exact). Build default: Lambda.
+10. **Small-file packs:** deferred to after 1.0 in the pre-build review. Say so if they should come back into 1.0.
+
+---
+
+## 18. Decision log (2026-12-09; name and pre-build review 2026-12-10)
+
+| Decision | Reasoning |
+|---|---|
+| Deep Archive as a cheap second copy next to an everyday cloud drive | Bigger consumer cloud plans cost far more per terabyte; Deep Archive costs about $1 per TB per month, and two providers are safer than one |
+| Build an archive manager on Deep Archive | No existing open-source tool combines plain objects, thumbnail catalog, restore basket and "move and free space" |
+| Not a backup app like Arq | Arq copies what is on the drive; deleted files live only in old backup records; packed and encrypted format; names only, no previews |
+| Open source first (Apache-2.0); paid convenience app only if demand appears | Small, crowded paid market ($15-50 S3 apps); open format builds trust for archives |
+| Python + uv, Mac first, Windows compatible, no mobile | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
+| No long-term access keys in the app | Use `aws login`, Identity Center or existing sessions; short-lived credentials only |
+| Plain objects with original paths, content-addressed thumbnails | Readable without the app; previews survive renames and dedupe |
+| Name: IceDepot (renamed from Frostbox on 2026-12-10) | "Frostbox" is crowded: a social-media backup startup, a Windows media player, iOS and Android apps, and two US trademark filings. "IceDepot" is free on PyPI and npm with no GitHub repos (checked 2026-12-09), and no software product uses it. A polar depot is where supplies are left to be collected later, which matches archive then restore |
+| Small-file packs deferred to after 1.0 | They save about $5 per 100,000 small files: not worth the complexity and the loss of plain files in v1 |
+| CRC64NVME full-object checksum for upload integrity, SHA-256 as file identity | S3's SHA-256 checksum for a multipart upload is a checksum of part checksums, so it cannot be compared with the file's SHA-256 |
+| The app works through the `IceDepotUser` role, not the raw sign-in session | `aws login` sessions carry the console user's full rights |
+| One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
+| Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
+| Catalog sync and write lock for several computers | The archive is often used from more than one computer |
+
+---
+
+## 19. References
+
+- AWS S3 archival storage classes (overhead, multipart, minimum duration): https://docs.aws.amazon.com/AmazonS3/latest/userguide/archival-storage.html
+- Restoring archived objects: https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects.html
+- S3 pricing: https://aws.amazon.com/s3/pricing/
+- `aws login` (console credentials for local development): https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html
+- AWS CLI PKCE authorization for SSO: https://aws.amazon.com/blogs/developer/aws-cli-adds-pkce-based-authorization-for-sso
+- IAM Identity Center OIDC CreateToken: https://docs.aws.amazon.com/singlesignon/latest/OIDCAPIReference/API_CreateToken.html
+- uv tools (`uvx`): https://docs.astral.sh/uv/guides/tools/
+- pillow-heif: https://pypi.org/project/pillow-heif
+- osxphotos: https://github.com/RhetTbull/osxphotos
+- Arq 7 data format (for comparison): https://www.arqbackup.com/documentation/arq7/English.lproj/dataFormat.html
+- Froster (archive tool idea for "where did my files go" notes): https://pypi.org/project/froster
+- AWS Storage Browser for S3 (does not support Deep Archive): https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-browser.html
+- rclone S3 backend: https://rclone.org/s3/
+- S3 object integrity and checksum types: https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html
+- boto3 credentials, including console sign-in sessions: https://docs.aws.amazon.com/boto3/latest/guide/credentials.html
+- S3 presigned URL lifetime: https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html
+- imageio-ffmpeg: https://pypi.org/project/imageio-ffmpeg
+
+---
+
+## 20. Build brief for Claude Code
+
+**How to work**
+- Build one milestone at a time, starting with M0. Stop at each exit criterion for the maintainer to review before starting the next.
+- Core first: every feature is a function in `core/` with tests, then a CLI command, then a web page.
+- Read the current documentation for every item in "Check at build time" before relying on it. Do not trust memory for AWS behaviour or prices.
+- Where the spec is silent or wrong, propose the change and update this file in the same pull request. Do not diverge silently.
+
+**Repository layout**
+```
+icedepot/
+├── pyproject.toml            entry point: icedepot = icedepot.cli:app
+├── CLAUDE.md                 commands, conventions, the safety rules below
+├── src/icedepot/{cli,web,core,integrations}/
+├── aws/icedepot-setup.yaml
+├── docs/SPEC.md              this file
+├── docs/spec/                bucket-layout.md, manifest-format.md
+└── tests/{unit,integration,fixtures}/
+```
+Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/icedepot/core`, `uv run icedepot`.
+
+**Engineering setup (story S9, first task of M0)**
+| Item | Setup |
+|---|---|
+| Project | `uv init --package`, src layout, `pyproject.toml` with dependency groups (`dev`), optional extras (`apple-photos`, `raw`), `uv.lock` committed, Python 3.11+ |
+| One command | `uv run poe check` (or a Makefile) runs format check, lint, type check and tests, exactly as CI does |
+| Lint and format | ruff (lint and format), configured in `pyproject.toml` |
+| Types | mypy strict on `core/`, normal elsewhere |
+| Tests | pytest, pytest-cov, moto; markers `slow` and `aws` (real bucket, skipped unless `ICEDEPOT_TEST_BUCKET` is set); coverage of `core/` reported, 85% target |
+| Hooks | pre-commit with ruff and gitleaks |
+| CI `ci.yml` | astral-sh/setup-uv with cache, `uv sync --locked`, the one-command check, matrix as in section 13, dependency audit (pip-audit), license check |
+| CI `release.yml` | on tag: build, trusted publish to PyPI, GitHub release |
+| Commits | Conventional Commits (`feat:`, `fix:`, `docs:`); one pull request per story or task, even when working alone, so CI runs before `main` changes |
+| Versions | Semantic versioning, alpha releases `0.1.0a1` during M0 to M1 |
+
+**CLAUDE.md** (written in M0, kept short, updated whenever a rule changes)
+- What IceDepot is, in three lines, and a pointer to `docs/SPEC.md`.
+- The commands above, and that `uv run poe check` must pass before any commit.
+- The five safety rules below, word for word.
+- Conventions: core has no web imports; every feature is core function, test, CLI command, then web page; no new dependency without saying why; vendored assets only.
+- How to work: one milestone at a time, open a pull request per task, update the spec in the same pull request when behaviour changes.
+
+**Safety rules (this app moves people's only copies)**
+1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
+2. No code path deletes a local file. Local files only ever go to the Trash, through one function in `core/` that requires a verified object record.
+3. No code path overwrites or deletes an object under `data/`, except the admin delete feature.
+4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
+5. No network calls except to AWS endpoints. All web assets are vendored.
+
+**Check at build time**
+- boto3 with the CRT extra reads `aws login` sessions and refreshes them (awscrt 0.30.0 or newer).
+- `AssumeRole` from an `aws login` session into `IceDepotUser`.
+- Full-object CRC64NVME on single and multipart uploads through s3transfer, and what HeadObject returns for a Deep Archive object.
+- moto support for Deep Archive restore and for checksums. Where it falls short, isolate the gap behind a small interface and cover it in the real-bucket test.
+- pillow-heif and imageio-ffmpeg wheels for macOS arm64, macOS x86-64 and Windows x86-64 on Python 3.11 to 3.13.
+- Current S3 prices for the cost estimator. Rates live in one data file with the date they were checked.
+
+**Done means** the milestone's exit criterion is met, tests pass on the macOS and Windows runners, the spec and README match the code, and nothing from the non-goals list has been added.
+
+---
+
+## 21. Changes from the pre-build review (2026-12-10)
+
+| Area | Change |
+|---|---|
+| Upload integrity | Verification uses a full-object CRC64NVME checksum; SHA-256 stays as the file's identity (sections 5.1, 7) |
+| Sign-in | boto3 needs the CRT extra for `aws login`; the app works through the `IceDepotUser` and `IceDepotAdmin` roles (6, 9, 10.1) |
+| Restore emails | One summary email per basket through a small Lambda function, instead of one raw email per object (4.4, 5.3, 9) |
+| Share links | Limited to the sign-in session lifetime, not 7 days (4.4) |
+| Video metadata | imageio-ffmpeg has no ffprobe: parse `ffmpeg -i` output (6) |
+| Cloud-synced folders | New section 5.5: cloud-only files, Google pointer files, cloud trash still counting against quota |
+| Several computers | New section 8.1: catalog generation, sync on start, write lock |
+| Free space | Separate confirmation step, keep by default, re-check each file before the Trash, send2trash (4.1, 5.1, 6) |
+| Small-file packs | Deferred to after 1.0 (4.1, 7, 14) |
+| New v1 features | Never-overwrite rule, duplicate aliases, dry run, keep-awake, delete from the archive, `icedepot.json` marker |
+| Priorities and roadmap | Aligned: map view, duplicate finder, cost dashboard and restore drill are now Could; free-download mode, RAW, pause and resume, audit report have a milestone |
+| Build handoff | New section 20, build defaults on every open question (17), AWS non-affiliation notice (16) |
+| Repository and engineering | Stories S8 to S10; open-source files, GitHub settings and going-public checklist (16); engineering setup and CLAUDE.md content (20); CI cost plan while private (13); no PyPI placeholder, first alpha at the end of M0 (12); M0 grows to 1 weekend |
