@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: macOS CI workflow
-macOS (Apple Silicon) SHALL run `uv run poe check` in a workflow separate from the main CI workflow: Python 3.13 on pushes to `main`, and Python 3.11 to 3.13 on manual runs. A macOS job that GitHub never gives a runner SHALL show as cancelled, not as a check failure, and SHALL NOT change the result of the main CI workflow.
+macOS (Apple Silicon) SHALL run `uv run poe check` in a workflow separate from the main CI workflow: Python 3.13 on pushes to `main`, and Python 3.11 to 3.13 on manual runs. A macOS job that GitHub never gives a runner SHALL NOT change the result of the main CI workflow, and the macOS workflow SHALL be re-runnable on its own.
 
 #### Scenario: Push to main
 - **WHEN** a commit is pushed to `main`
@@ -19,7 +19,7 @@ macOS (Apple Silicon) SHALL run `uv run poe check` in a workflow separate from t
 
 #### Scenario: No macOS runner
 - **WHEN** GitHub gives a macOS job no runner and cancels it
-- **THEN** the macOS workflow shows as cancelled, the main CI workflow keeps its own result, and the maintainer can re-run the macOS workflow alone
+- **THEN** the job shows as cancelled with no steps run, the macOS run may show as failed, the main CI workflow keeps its own result, and the maintainer can re-run the macOS workflow alone
 
 ### Requirement: Manual and push runs do not cancel each other
 A manual run and a push run of the same workflow on the same branch SHALL NOT cancel each other. A newer run for the same pull request MAY cancel the older one.

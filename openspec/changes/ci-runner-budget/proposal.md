@@ -12,7 +12,7 @@ The repository is private on the free GitHub plan, so Actions minutes are limite
 
 - The main CI workflow runs on pull requests, on pushes to `main` and on manual runs only. Pushes to other branches, and tag pushes, no longer start it, so a pull request is checked once per push. It keeps Linux (Python 3.11 to 3.13 on `main` and manual runs, 3.11 and 3.13 on pull requests) and Windows (3.11 to 3.13 on `main` and manual runs), plus the audit, license, OpenSpec and secret-scan jobs.
 - macOS moves to its own workflow, `macos.yml`, on pushes to `main` and on manual runs. Pushes to `main` ask for one macOS job (Python 3.13) instead of three; manual runs ask for Python 3.11 to 3.13. The main CI result then shows only real check results, and macOS can be re-run on its own when GitHub has no runner.
-- What an unacquired macOS job means: it is not a test failure. The macOS workflow shows as cancelled, the maintainer re-runs it, and it counts as passed once a re-run passes.
+- What an unacquired macOS job means: it is not a test failure. The job shows as cancelled with no steps run and the macOS run may show as failed; the main CI result is unaffected, the maintainer re-runs the macOS workflow alone, and it counts as passed once a re-run passes.
 - Concurrency groups include the event name, so a manual run and a push run never cancel each other.
 - Update `docs/SPEC.md`:
   - Section 13, the CI matrix line, to match.
