@@ -1,33 +1,71 @@
 # SPDX-License-Identifier: Apache-2.0
 """The FastAPI app for the local web interface."""
 
+from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from icedepot import setup_guide
+from icedepot.core import auth, health, status
 from icedepot.web.security import SecurityMiddleware
 from icedepot.web.settings import ServerSettings
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates")
+templates.env.globals.update(SignIn=auth.SignIn, Status=health.Status)
+
+OverviewProvider = Callable[[], status.Overview]
 
 
 def app_version() -> str:
     return version("icedepot")
 
 
-def create_app(settings: ServerSettings) -> FastAPI:
-    """Build the app for one run of the server. No global state: tests make their own."""
+def create_app(settings: ServerSettings, overview: OverviewProvider = status.overview) -> FastAPI:
+    """Build the app for one run of the server. No global state: tests make their own.
+
+    `overview` reaches AWS; tests pass a fake. Routes are plain functions, so FastAPI runs the
+    AWS calls in its thread pool and the server stays responsive.
+    """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request, "home.html", {"version": app_version()})
+        return templates.TemplateResponse(
+            request,
+            "home.html",
+            {
+                "version": app_version(),
+                "overview": overview(),
+                "sign_in_steps": setup_guide.sign_in_steps(),
+            },
+        )
+
+    @app.get("/setup", response_class=HTMLResponse)
+    def setup(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request,
+            "setup.html",
+            {
+                "version": app_version(),
+                "steps": setup_guide.steps(),
+                "template_name": setup_guide.TEMPLATE_NAME,
+            },
+        )
+
+    @app.get(f"/setup/{setup_guide.TEMPLATE_NAME}")
+    def setup_template() -> Response:
+        return Response(
+            setup_guide.template_bytes(),
+            media_type="application/yaml",
+            headers={"content-disposition": f'attachment; filename="{setup_guide.TEMPLATE_NAME}"'},
+        )
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

@@ -1,17 +1,39 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IceDepot</title>
-  <link rel="stylesheet" href="/static/icedepot.css">
-</head>
-<body>
-  <main>
-    <h1>IceDepot <span class="version">{{ version }}</span></h1>
-    <p class="status">Pre-alpha: not connected to AWS yet.</p>
+{% extends "base.html" %}
+{% block content %}
+    <p class="status">Pre-alpha: archiving is not built yet.</p>
     <p class="promise">IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</p>
-    <p class="next">Coming next: sign in to AWS and check your bucket.</p>
-  </main>
-</body>
-</html>
+
+    <section class="aws">
+      <h2>Your AWS archive</h2>
+      {% set c = overview.connection %}
+      {% if c.state == SignIn.READY %}
+        <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>. Region: <strong>{{ c.region }}</strong>. Bucket: <code>{{ c.bucket }}</code>.</p>
+        <h3>Bucket health</h3>
+        <ul class="checks">
+          {% for r in overview.results %}
+          <li class="check {{ r.status.value|lower }}">
+            <span class="label">{{ r.status.value }}</span> {{ r.title }}
+            {% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
+      {% elif c.state == SignIn.ROOT %}
+        <p class="banner">You are signed in as the root user of account {{ c.identity.account_id }}. IceDepot never uses the root user for your archive. Sign in as your everyday IceDepot user instead: see <a href="/setup">the setup steps</a>.</p>
+      {% elif c.state == SignIn.SETUP_MISSING %}
+        <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>, but the IceDepot setup is not done in this account yet, or this user may not use it.</p>
+        <p><a href="/setup">Set up IceDepot in your AWS account</a></p>
+      {% elif c.state == SignIn.OFFLINE %}
+        <p class="banner">AWS cannot be reached. Check your internet connection, then reload this page.</p>
+      {% else %}
+        <p>You are not signed in to AWS.{% if c.detail %} {{ c.detail }}{% endif %}</p>
+        <p>If your archive is already set up, sign in like this:</p>
+        <ol class="steps">
+          {% for step in sign_in_steps %}
+          <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
+          {% endfor %}
+        </ol>
+        <p>New to IceDepot? <a href="/setup">How to set up and sign in</a></p>
+      {% endif %}
+    </section>
+{% endblock %}

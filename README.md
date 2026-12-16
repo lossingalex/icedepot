@@ -34,6 +34,17 @@ uv run icedepot
 
 IceDepot starts a small web server on your own computer (127.0.0.1 only) and opens it in your browser. The link it prints works only for that run. Press Ctrl+C to stop it. Use `uv run icedepot serve --no-browser` to print the link without opening a browser.
 
+### Set up your AWS archive
+
+You do this once, in your own AWS account. It takes about 15 minutes.
+
+1. Start IceDepot and open **How to set up and sign in** on its home page, or run `uv run icedepot setup aws`, which saves the setup template as `icedepot-setup.yaml` and prints the same steps.
+2. Sign in to the AWS console with your account email (the root user) this one time, and create the stack from the template in CloudFormation. It makes the archive bucket and an everyday IceDepot user. You choose that user's password on AWS's page; IceDepot never asks for it.
+3. Install the [AWS CLI](https://aws.amazon.com/cli/) (version 2.32 or newer) and run `aws login`, signing in as your IceDepot user.
+4. Reload the IceDepot page, or run `uv run icedepot status`. It shows who is signed in and checks that your bucket is set up safely.
+
+IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer.
+
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.
 
 To work on IceDepot itself, see [CONTRIBUTING.md](CONTRIBUTING.md).

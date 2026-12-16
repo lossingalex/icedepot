@@ -9,13 +9,14 @@ import pytest
 
 from icedepot.cli.main import bind_socket, make_server
 from icedepot.web.settings import ServerSettings
+from tests import fakes
 
 
 @pytest.mark.slow
 def test_launch_url_over_loopback() -> None:
     sock = bind_socket(0)
     settings = ServerSettings(port=sock.getsockname()[1])
-    server = make_server(settings)
+    server = make_server(settings, fakes.overview())
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
