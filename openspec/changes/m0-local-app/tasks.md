@@ -25,7 +25,7 @@
 
 ## 5. Integration check
 
-- [ ] 5.1 Push, open the pull request, and verify CI is green; in a fresh clone, verify `uv sync --locked`, `uv run poe check`, `openspec validate --all --strict` and a manual `uv run icedepot serve --no-browser` started and fetched with `curl` through the launch URL (cookie jar) return the home page
+- [x] 5.1 Push, open the pull request, and verify CI is green; in a fresh clone, verify `uv sync --locked`, `uv run poe check`, `openspec validate --all --strict` and a manual `uv run icedepot serve --no-browser` started and fetched with `curl` through the launch URL (cookie jar) return the home page
 
 ## Workflow follow-up
 
