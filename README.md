@@ -15,6 +15,8 @@ IceDepot archives your photos, videos and other files to **Amazon S3 Glacier Dee
 
 ## Install
 
+IceDepot needs [uv](https://docs.astral.sh/uv/), which also installs Python for you. Install it first with uv's [official installer](https://docs.astral.sh/uv/getting-started/installation/) (macOS, Linux and Windows), or on macOS with `brew install uv`.
+
 Not released yet. Once the first alpha is on PyPI, you will run it with [uv](https://docs.astral.sh/uv/):
 
 ```sh

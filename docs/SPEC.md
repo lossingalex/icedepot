@@ -64,7 +64,7 @@
 
 ## 3. Users and key stories
 
-**Primary user:** a technically comfortable person with an AWS account who wants to free space on a Mac or in iCloud/Google and keep memories safe and findable.
+**Primary user:** a person who has or can create an AWS account, not necessarily technical, who wants to free space on a Mac or in iCloud/Google and keep memories safe and findable.
 
 **Secondary user (read-only):** a family member who needs to find or recover files later, possibly without the app.
 
@@ -334,24 +334,34 @@ The archive is used from more than one computer (for example a desktop and a lap
 
 ## 9. AWS setup
 
-Delivered as one CloudFormation template in the repo (`aws/icedepot-setup.yaml`). The app can deploy it for the user (`icedepot setup aws`, using `CreateStack` with the bundled template) or the user can deploy it in the console.
+Delivered as one CloudFormation template inside the package (`src/icedepot/aws/icedepot-setup.yaml`), so the installed app can offer it. The person deploys it in the AWS console (see 9.1), or the app deploys it for someone who already has an admin session (`icedepot setup aws`, using `CreateStack` with the bundled template).
 
 | Resource | Settings |
 |---|---|
 | S3 bucket | Block Public Access (all four), default encryption SSE-S3, bucket owner enforced, versioning on |
 | Lifecycle rules | Abort incomplete multipart uploads after 7 days; expire noncurrent versions after 180 days under `data/` and after 30 days elsewhere; remove expired delete markers |
 | Restore notification | `s3:ObjectRestore:Completed` on `data/` to a small Lambda function (Python, inline in the template) that groups events per basket and publishes one summary to an SNS topic. Email subscription to the owner, who must click the confirmation link AWS sends. |
-| IAM role `IceDepotUser` | List, Get, Head, Put, RestoreObject on the bucket; no `DeleteObject` on `data/`. Assumable by identities in the same account. |
-| IAM role `IceDepotAdmin` | User rights plus delete and bucket configuration. Assumable by identities in the same account. |
+| IAM user for everyday sign-in | Name from the `UserName` parameter (default `icedepot`). Console password typed by the person into the `ConsolePassword` parameter (NoEcho, at least 14 characters, no default), with `PasswordResetRequired: true`, so AWS asks for a new password at the first sign-in. May only sign in from the browser, change its own password, manage its own MFA device, and assume the two roles below. No access keys. |
+| IAM role `IceDepotUser` | List, Get, Head, Put, RestoreObject on the bucket; no `DeleteObject` on `data/`. Assumable by the everyday IAM user, and by other identities in the same account (their own IAM users or Identity Center). |
+| IAM role `IceDepotAdmin` | User rights plus delete and bucket configuration. Assumable by the everyday IAM user, and by other identities in the same account. |
 | AWS Budget | Monthly cost budget with an email alert (default $5, parameter) |
-| Parameters | Region (default us-east-1, the cheapest Deep Archive price), owner email, budget amount |
+| Parameters | Region (default us-east-1, the cheapest Deep Archive price), owner email, budget amount, user name (default `icedepot`), console password (typed, hidden) |
 
 Notes for the template:
-- Deploying the stack needs administrator rights once. Daily use does not.
+- Deploying the stack needs administrator rights once. For a new account that is the root user: the person signs in as root, approves the stack, signs out, and from then on signs in only as the everyday IAM user. Nobody creates an IAM user by hand.
+- The stack creates an IAM user with a custom name, so it needs `CAPABILITY_NAMED_IAM`: the person ticks AWS's "I acknowledge that AWS CloudFormation might create IAM resources with custom names" box. The setup page says to expect it and explains what is created.
+- CloudFormation keeps the typed password with the stack, masked. The forced change at the first sign-in means the password in daily use never went through the setup form. The setup page also suggests turning on MFA.
+- IceDepot never sees the password and stores no keys.
 - The bucket name follows a fixed rule, so the notification, the function and the topic policy can refer to it without a circular dependency.
 - Permissions to include: S3 may invoke the function; the function may read `_restores/`, call HeadObject on `data/` and publish to the topic.
 
 Object Lock (governance mode) is not enabled by default: see open questions.
+
+### 9.1 Getting the template
+
+- **While the repository is private:** the local IceDepot page has a "Download the setup template" button, served by the local server from the bundled file. The setup page then walks the person through CloudFormation → Create stack → "Upload a template file", with the exact button names.
+- **After going public:** a "Launch stack" link opens the CloudFormation console with the template and the stack name filled in. CloudFormation reads a template URL only from S3, not from GitHub, so the maintainer hosts a public copy in a separate templates bucket (see `docs/going-public.md`). The README and the setup page show the link. The local download stays as the offline path.
+- **For people with an admin session:** `icedepot setup aws` deploys the bundled template. This is not the main path, because for a new account it would mean signing in as root through the app.
 
 ---
 
@@ -360,12 +370,13 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 ### 10.1 Sign-in modes
 | Mode | Release | How it works |
 |---|---|---|
+| Sign in in the browser as the everyday IAM user | v0.1 (main mode) | The person signs in on AWS's own sign-in page as the IAM user the setup stack created (9): the same flow as `aws login`, OAuth 2.0 with PKCE, then short-lived credentials that boto3 refreshes with the signin service (DPoP-signed, CRT extra). IceDepot runs the browser step itself if AWS allows it for a third-party app (open question 11). Otherwise the setup page asks the person to install the AWS CLI and run `aws login` once, and boto3 reads that session. No access key exists either way. |
 | Use my AWS session | v0.1 | boto3 default credential chain. Works after `aws login` (console credentials, short-lived and auto-refreshed, AWS CLI 2.32+), `aws sso login`, or environment variables. boto3 reads `aws login` sessions directly (checked 2026-12-10) when installed with the CRT extra and awscrt 0.30.0 or newer; older awscrt versions fail to refresh after 15 minutes. The app calls `sts:GetCallerIdentity` and shows who is signed in, or step-by-step instructions. |
 | Sign in with IAM Identity Center (built into the interface) | v0.4 | OAuth 2.0 authorization code with PKCE, the same flow as `aws sso login`: register a public client with a `http://127.0.0.1:<port>/oauth/callback` redirect, open the AWS sign-in page in the browser (password and MFA stay on AWS's page), exchange the code with the PKCE verifier, pick account and role, get 1-hour role credentials, refresh in the background. |
 | Device code | v0.4 | Fallback: the app shows a short code, the user approves it in a browser, the app polls. |
 | Long-term access keys | Never in the interface | Documented as not recommended. Power users can still use their own profiles. |
 
-**Least privilege in practice.** `aws login` gives the app the same rights as the console user, often an administrator. After sign-in the app therefore assumes the `IceDepotUser` role and works with that, and assumes `IceDepotAdmin` only for the delete and setup screens. If the signed-in identity cannot assume a role (the account root user cannot), the app runs with the session's own rights and shows a clear banner recommending an IAM user or Identity Center.
+**Least privilege in practice.** The everyday IAM user can do nothing on its own except assume the IceDepot roles. Other sessions (`aws login`, `aws sso login`) may carry the console user's full rights, often an administrator. In every case the app assumes the `IceDepotUser` role and works with that, and assumes `IceDepotAdmin` only for the delete and setup screens. If the signed-in identity cannot assume a role (the account root user cannot), the app runs with the session's own rights and shows a clear banner recommending the everyday IAM user from the setup stack.
 
 ### 10.2 Local web server hardening
 - Listen on 127.0.0.1 only, random free port.
@@ -448,7 +459,7 @@ Effort is a rough estimate for part-time weekends with Claude Code.
 
 | Milestone | Scope | Exit criteria | Effort |
 |---|---|---|---|
-| **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, OpenSpec, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` and `openspec validate --all --strict` pass locally; every M0 change is archived into `openspec/specs/`; the repository could go public as is; a fresh Mac goes from `uvx icedepot` to a healthy bucket in under 15 minutes | 1 weekend |
+| **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, OpenSpec, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` and `openspec validate --all --strict` pass locally; every M0 change is archived into `openspec/specs/`; the repository could go public as is; a fresh Mac goes from a fresh AWS account to a healthy bucket in under 15 minutes: root used once, no access key, no IAM user made by hand, no terminal step besides starting IceDepot | 1 weekend |
 | **M1 Archive (v0.1)** | Scan (with cloud-only and pointer-file detection), hash, deduplicate with aliases, dry run, thumbnails (photos, HEIC, video posters), upload, verify, manifests, catalog, "safe to delete" report and "where did my files go" note (no local deletes), bucket README and `icedepot.json`, catalog snapshots, keep-awake | 10 GB of real photos and videos archived, verified, local space freed, catalog rebuildable | 1-1.5 weekends |
 | **M2 Browse and search (v0.2)** | Folder view, gallery, lightbox, timeline, FTS search, filters, photo previews, video clips, catalog sync between computers (8.1) | Find any file in under a second; play video previews without restore; a second computer shows what the first one archived | 0.5-1 weekend |
 | **M3 Restore (v0.3)** | Basket, estimator, restore requests, one summary email per basket, status, download and verify, free-download mode, share links | One real Bulk restore of 20 or more files completed and verified end to end, with a single email | 1 weekend |
@@ -540,6 +551,7 @@ None of these block the build: each has a build default to follow until decided 
 8. **Second backend:** Google Cloud Storage Archive (instant reads, higher retrieval fees) as a later option? Build default: not in 1.0.
 9. **Restore email design:** a Lambda function that groups events per basket (exact, one more resource to maintain) or a scheduled message at the expected ready time (simpler, less exact). Build default: Lambda.
 10. **Small-file packs:** deferred to after 1.0 in the pre-build review. Say so if they should come back into 1.0.
+11. **Browser sign-in run by IceDepot itself:** may a third-party app run the `aws login` browser flow (signin service, OAuth 2.0 with PKCE and DPoP), and which client must it register as? Which permissions does the everyday IAM user need for it? Build default: try it first in batch 2 of M0; if it is not allowed, the setup page asks for the AWS CLI and `aws login` once.
 
 ---
 
@@ -559,6 +571,7 @@ None of these block the build: each has a build default to follow until decided 
 | Never delete local files; confirm every archive delete (2026-12-16) | The app handles people's only copies, so it leaves every local delete to the user: it only copies to Deep Archive, makes thumbnails and reports which files are verified and safe to delete. Deleting from the archive stays (admin only, with its thumbnails and catalog entry) and always asks for confirmation first. Replaces the earlier "move to the Trash after verification" flow |
 | CRC64NVME full-object checksum for upload integrity, SHA-256 as file identity | S3's SHA-256 checksum for a multipart upload is a checksum of part checksums, so it cannot be compared with the file's SHA-256 |
 | The app works through the `IceDepotUser` role, not the raw sign-in session | `aws login` sessions carry the console user's full rights |
+| The setup stack creates the everyday IAM user; sign-in happens in the browser (2026-12-16) | A person who is not technical gets from a fresh account to a working app with root used once, no access key and no IAM user made by hand. CloudFormation cannot create Identity Center users, and root cannot assume roles. The password is typed by the person and changed at the first sign-in |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
@@ -603,7 +616,7 @@ icedepot/
 ├── pyproject.toml            entry point: icedepot = icedepot.cli:app
 ├── CLAUDE.md                 commands, conventions, the safety rules below
 ├── src/icedepot/{cli,web,core,integrations}/
-├── aws/icedepot-setup.yaml
+├── src/icedepot/aws/icedepot-setup.yaml   the setup stack, bundled so the app can offer it
 ├── docs/SPEC.md              this file (product plan and decision log)
 ├── docs/spec/                bucket-layout.md, manifest-format.md
 ├── openspec/config.yaml      project context and rules for every change
@@ -690,3 +703,18 @@ The app never deletes, moves or trashes a local file, in any story. It only read
 | Libraries and catalog | send2trash dropped; `batches.local_action` dropped (6, 8) |
 | Safety | Rules 2 and 3 rewritten; safety tests check that no code path deletes, moves or trashes a local file and that archive deletes ask first (13, 20) |
 | Roadmap and risks | M1 delivers the "safe to delete" report and note instead of "move to Trash" (14, 15) |
+
+---
+
+## 23. Sign-in without keys (2026-12-16)
+
+A person who is not technical can set up and use IceDepot: root approves the setup stack once, the stack creates the everyday sign-in identity, and every sign-in happens on AWS's own page in the browser. No access key is shown, copied or stored, and nobody creates an IAM user by hand.
+
+| Area | Change |
+|---|---|
+| Users | The primary user has or can create an AWS account and need not be technical (3) |
+| Setup stack | Creates an IAM user for everyday sign-in (name parameter, default `icedepot`; typed password, changed at the first sign-in); roles trust that user plus the account; needs `CAPABILITY_NAMED_IAM`; template moves into the package (9) |
+| Getting the template | Local download plus console upload while private; "Launch stack" link from a public S3 copy after going public; `icedepot setup aws` for people with an admin session (9.1, `docs/going-public.md`) |
+| Sign-in | Browser sign-in as the everyday IAM user is the main v0.1 mode, run by IceDepot if AWS allows it, otherwise `aws login` (10.1, open question 11) |
+| Roadmap | The M0 exit criterion starts from a fresh AWS account (14) |
+| Layout | The template path in section 20 |
