@@ -178,8 +178,6 @@ def test_everyday_user(template: dict[str, Any]) -> None:
     allowed = {a for s in statements(user) for a in as_list(s["Action"]) if s["Effect"] == "Allow"}
     assert allowed == {
         "sts:AssumeRole",
-        "signin:AuthorizeOAuth2Access",
-        "signin:CreateOAuth2Token",
         "iam:ChangePassword",
         "iam:GetUser",
         "iam:GetLoginProfile",
@@ -187,12 +185,32 @@ def test_everyday_user(template: dict[str, Any]) -> None:
         "iam:CreateVirtualMFADevice",
         "iam:DeleteVirtualMFADevice",
         "iam:EnableMFADevice",
+        "iam:DeactivateMFADevice",
         "iam:ListMFADevices",
         "iam:ResyncMFADevice",
         "iam:ListVirtualMFADevices",
     }
     [assume] = [s for s in statements(user) if s["Action"] == "sts:AssumeRole"]
     assert resource_text(assume["Resource"]).count("role/IceDepot") == 2
+    # `aws login` rights come from AWS's own managed policy, not from a guessed ARN.
+    assert ':iam::aws:policy/SignInLocalDevelopmentAccess"' in resource_text(
+        props["ManagedPolicyArns"]
+    )
+    [mfa] = [s for s in statements(user) if "iam:CreateVirtualMFADevice" in as_list(s["Action"])]
+    assert resource_text(mfa["Resource"]).endswith(':mfa/*"}')  # any device name
+
+
+def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> None:
+    checked = 0
+    for role in resources(template, "AWS::IAM::Role").values():
+        for statement in statements(role):
+            actions = as_list(statement["Action"])
+            if statement["Effect"] != "Allow" or not any(a.startswith("s3:") for a in actions):
+                continue
+            condition = statement.get("Condition", {}).get("StringEquals", {})
+            assert condition.get("aws:ResourceAccount") == {"Ref": "AWS::AccountId"}, statement
+            checked += 1
+    assert checked >= 9
 
 
 def test_no_access_keys(template: dict[str, Any]) -> None:

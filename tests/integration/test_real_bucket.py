@@ -17,5 +17,8 @@ def test_health_check_on_the_real_bucket() -> None:
     assert connection.state is auth.SignIn.READY, connection
     expected = os.environ["ICEDEPOT_TEST_BUCKET"]
     assert connection.bucket == expected
-    results = health.check_bucket(connection.client("s3"), expected, connection.region)
+    assert connection.identity is not None
+    results = health.check_bucket(
+        connection.client("s3"), expected, connection.region, connection.identity.account_id
+    )
     assert not health.has_problem(results), results

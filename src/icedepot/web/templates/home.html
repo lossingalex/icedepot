@@ -27,7 +27,13 @@
         <p class="banner">AWS cannot be reached. Check your internet connection, then reload this page.</p>
       {% else %}
         <p>You are not signed in to AWS.{% if c.detail %} {{ c.detail }}{% endif %}</p>
-        <p><a href="/setup">How to set up and sign in</a></p>
+        <p>If your archive is already set up, sign in like this:</p>
+        <ol class="steps">
+          {% for step in sign_in_steps %}
+          <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
+          {% endfor %}
+        </ol>
+        <p>New to IceDepot? <a href="/setup">How to set up and sign in</a></p>
       {% endif %}
     </section>
 {% endblock %}

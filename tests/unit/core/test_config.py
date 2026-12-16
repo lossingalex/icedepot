@@ -53,3 +53,20 @@ def test_bad_values_in_file_are_refused(tmp_path: Path) -> None:
 def test_unsafe_value_is_not_written() -> None:
     with pytest.raises(config.ConfigError):
         config.save(config.Settings(region='x"\nother = "y'))
+
+
+def test_broken_toml_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_text("region = [broken", encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="not valid TOML"):
+        config.load(tmp_path)
+
+
+def test_region_must_be_text(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_text("region = 5\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="text value"):
+        config.load(tmp_path)
+
+
+def test_numeric_account_id_is_read_as_text(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_text("account_id = 123456789012\n", encoding="utf-8")
+    assert config.load(tmp_path).account_id == "123456789012"

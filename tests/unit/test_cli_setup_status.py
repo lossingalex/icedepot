@@ -112,3 +112,58 @@ def test_status_ready_prints_account_and_bucket(monkeypatch: pytest.MonkeyPatch)
     result = runner.invoke(cli.app, ["status"])
     assert fakes.ACCOUNT in result.output
     assert f"icedepot-{fakes.ACCOUNT}-{fakes.REGION}" in result.output
+
+
+def write_broken_config() -> None:
+    folder = config.data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / config.CONFIG_FILE).write_text("region = [broken", encoding="utf-8")
+
+
+def test_status_with_a_broken_config_file_is_plain() -> None:
+    write_broken_config()  # the real overview stops at the settings: no AWS call
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 1
+    assert "not valid TOML" in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "Traceback" not in result.output
+
+
+def test_status_with_a_missing_profile_is_plain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "no-such-profile")
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 1
+    assert "Not signed in to AWS." in result.output
+    assert "no-such-profile" in result.output
+
+
+def test_setup_aws_region_with_a_broken_config_writes_nothing(tmp_path: Path) -> None:
+    write_broken_config()
+    target = tmp_path / "t.yaml"
+    result = runner.invoke(
+        cli.app, ["setup", "aws", "--region", "eu-west-3", "--output", str(target)]
+    )
+    assert result.exit_code == 1
+    assert "not valid TOML" in result.output
+    assert not target.exists()
+
+
+def test_refusing_to_overwrite_saves_no_region(tmp_path: Path) -> None:
+    target = tmp_path / "t.yaml"
+    target.write_text("mine", encoding="utf-8")
+    result = runner.invoke(
+        cli.app, ["setup", "aws", "--region", "eu-west-3", "--output", str(target)]
+    )
+    assert result.exit_code == 1
+    assert not (config.data_dir() / config.CONFIG_FILE).exists()
+
+
+def test_identical_template_is_kept_and_region_saved(tmp_path: Path) -> None:
+    target = tmp_path / "t.yaml"
+    target.write_bytes(setup_guide.template_bytes())
+    result = runner.invoke(
+        cli.app, ["setup", "aws", "--region", "eu-west-3", "--output", str(target)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "already saved" in result.output
+    assert config.load().region == "eu-west-3"

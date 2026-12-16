@@ -154,14 +154,22 @@ Resources:
                 Condition:
                   StringLike:
                     s3:prefix: _restores/*
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: ReadAndMarkBaskets
                 Effect: Allow
                 Action: [s3:GetObject, s3:PutObject]
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_restores/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: HeadArchivedFiles
                 Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/data/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: SendSummary
                 Effect: Allow
                 Action: sns:Publish
@@ -204,12 +212,14 @@ Resources:
 
 
           def _baskets(bucket):
+              """Baskets with no .sent marker yet: a sent basket is skipped before any HEAD."""
               pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix="_restores/")
-              for page in pages:
-                  for item in page.get("Contents", []):
-                      if item["Key"].endswith(".json"):
-                          body = s3.get_object(Bucket=bucket, Key=item["Key"])["Body"].read()
-                          yield item["Key"], json.loads(body)
+              names = [item["Key"] for page in pages for item in page.get("Contents", [])]
+              sent = {name[: -len(".sent")] for name in names if name.endswith(".sent")}
+              for name in names:
+                  if name.endswith(".json") and name[: -len(".json")] not in sent:
+                      body = s3.get_object(Bucket=bucket, Key=name)["Body"].read()
+                      yield name, json.loads(body)
 
 
           def _mark_sent(bucket, basket_key):
@@ -269,6 +279,10 @@ Resources:
           ignore_checks: [W1011]
     Properties:
       UserName: !Ref UserName
+      ManagedPolicyArns:
+        # AWS's own policy for `aws login` (signin:AuthorizeOAuth2Access and CreateOAuth2Token
+        # on oauth2/public-client/*). AWS keeps it up to date if the sign-in flow changes.
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/SignInLocalDevelopmentAccess
       LoginProfile:
         Password: !Ref ConsolePassword
         PasswordResetRequired: true
@@ -283,10 +297,6 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/IceDepotUser
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/IceDepotAdmin
-              - Sid: SignInFromTheBrowser
-                Effect: Allow
-                Action: [signin:AuthorizeOAuth2Access, signin:CreateOAuth2Token]
-                Resource: !Sub arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/localhost
               - Sid: OwnPassword
                 Effect: Allow
                 Action: [iam:ChangePassword, iam:GetUser, iam:GetLoginProfile]
@@ -295,16 +305,20 @@ Resources:
                 Effect: Allow
                 Action: iam:GetAccountPasswordPolicy
                 Resource: "*"
-              - Sid: OwnMfaDevice
+              # The console lets the person name the MFA device freely, so any name is allowed.
+              # A device that is still assigned to a user cannot be deleted (DeleteConflict),
+              # and only the user's own devices can be deactivated, so this reaches no one else.
+              - Sid: VirtualMfaDevices
                 Effect: Allow
                 Action:
                   - iam:CreateVirtualMFADevice
                   - iam:DeleteVirtualMFADevice
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/${!aws:username}
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*
               - Sid: OwnMfaSettings
                 Effect: Allow
                 Action:
                   - iam:EnableMFADevice
+                  - iam:DeactivateMFADevice
                   - iam:ListMFADevices
                   - iam:ResyncMFADevice
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
@@ -347,16 +361,25 @@ Resources:
                   - s3:GetLifecycleConfiguration
                   - s3:GetBucketNotification
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: ReadWriteRestoreObjects
                 Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:RestoreObject]
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: TidyCatalogAndBaskets
                 Effect: Allow
                 Action: s3:DeleteObject
                 Resource:
                   - !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_catalog/*
                   - !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/_restores/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: NeverDeleteArchivedOriginals
                 Effect: Deny
                 Action: [s3:DeleteObject, s3:DeleteObjectVersion]
@@ -395,6 +418,9 @@ Resources:
                   - s3:GetLifecycleConfiguration
                   - s3:GetBucketNotification
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: ObjectsIncludingDelete
                 Effect: Allow
                 Action:
@@ -405,6 +431,9 @@ Resources:
                   - s3:DeleteObject
                   - s3:DeleteObjectVersion
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: BucketConfiguration
                 Effect: Allow
                 Action:
@@ -413,6 +442,9 @@ Resources:
                   - s3:PutEncryptionConfiguration
                   - s3:PutBucketNotification
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
 
   # --- Cost alert ------------------------------------------------------------------
 

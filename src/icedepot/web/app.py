@@ -38,7 +38,13 @@ def create_app(settings: ServerSettings, overview: OverviewProvider = status.ove
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
-            request, "home.html", {"version": app_version(), "overview": overview()}
+            request,
+            "home.html",
+            {
+                "version": app_version(),
+                "overview": overview(),
+                "sign_in_steps": setup_guide.sign_in_steps(),
+            },
         )
 
     @app.get("/setup", response_class=HTMLResponse)

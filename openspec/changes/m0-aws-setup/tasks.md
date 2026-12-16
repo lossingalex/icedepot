@@ -34,3 +34,13 @@
 ## 7. Integration check
 
 - [x] 7.1 Push and open the pull request with a short manual checklist for the maintainer's real-account test (deploy the stack from the console as root, sign out, sign in as the new user, change the password, `aws login`, `uv run icedepot`, all health checks OK). Verify CI is green and, in a fresh clone, that `uv sync --locked`, `uv run poe check` and `openspec validate --all --strict` pass. No real AWS account is used from this session
+
+## 8. Review fixes
+
+- [x] 8.1 A broken `config.toml` or a missing `AWS_PROFILE` gives "not signed in" with a plain cause on the home page and in `icedepot status`; `icedepot setup aws` checks everything before it writes. Tests added
+- [x] 8.2 `ExpectedBucketOwner` on every S3 call, and `aws:ResourceAccount` conditions on every S3 statement of the template. Tests added
+- [x] 8.3 MFA: any device name, and `iam:DeactivateMFADevice`. Sign-in rights from AWS's managed `SignInLocalDevelopmentAccess` policy, added to the real-account checklist
+- [x] 8.4 `docs/SPEC.md`: no Region parameter in section 9; section 10.1 no longer says the app runs with the session's own rights; question 11 updated; question 12 and the `If-None-Match` decision added
+- [x] 8.5 Home page shows the sign-in steps when nobody is signed in
+- [x] 8.6 Restore function skips baskets that already have their "sent" marker before any HeadObject. Test added
+- [x] 8.7 Full CI matrix (macOS, Windows) run on the branch by hand

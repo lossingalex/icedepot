@@ -107,6 +107,17 @@ The first, browser, step lives in the AWS CLI, which is open source on GitHub.
 - Dev: `cfn-lint` (MIT-0) checks the template.
 - Dev: moto extras for STS, IAM and CloudFormation.
 
+### Review fixes (2026-12-16)
+
+Two reviews of the pull request led to these changes:
+- **Unreadable settings:** a broken `config.toml` or a missing `AWS_PROFILE` gives "not signed in" with a plain cause, never a stack trace. `icedepot setup aws` checks the region and the settings before it writes anything.
+- **Bucket in another account:** every S3 call names the expected owner (`ExpectedBucketOwner`, added by a client hook in `auth.Connection.client` and passed explicitly by the health check), and every S3 statement of the roles and the restore function has an `aws:ResourceAccount` condition.
+- **Sign-in rights:** the everyday user gets AWS's managed `SignInLocalDevelopmentAccess` policy (as recorded in moto's copy of the managed policies: `signin:AuthorizeOAuth2Access` and `signin:CreateOAuth2Token` on `oauth2/public-client/*`) instead of a guessed ARN. To confirm on a real account.
+- **MFA:** `CreateVirtualMFADevice` and `DeleteVirtualMFADevice` on `mfa/*`, because the console lets people name the device freely; a device still assigned to a user cannot be deleted. `DeactivateMFADevice` added on the user's own ARN.
+- **No IAM rule on `If-None-Match` for `data/`:** recorded as a decision in `docs/SPEC.md` section 18. A Deny without `s3:if-none-match` would likely also block multipart upload parts. Versioning, the app's conditional writes and the delete Deny protect originals.
+- **Restore function:** baskets with a "sent" marker are skipped before any HeadObject. The time limit for big baskets is open question 12 for M1.
+- **Template already saved:** `icedepot setup aws` accepts an existing file that is byte-for-byte the bundled template, so `--region` can be run again; any other file is still refused.
+
 ## Risks / Trade-offs
 
 - [AWS may not allow the built-in browser flow] → The `aws login` path works either way. The M0 exit criterion may need one terminal step; the PR says so.
@@ -114,3 +125,5 @@ The first, browser, step lives in the AWS CLI, which is open source on GitHub.
 - [moto may not model every resource in the template] → YAML policy tests and cfn-lint cover the rest. The maintainer's manual check on a real account is the final proof.
 - [The health check needs bucket-level read rights] → They are added to `IceDepotUser` explicitly. They read configuration only, so no data is exposed.
 - [Region mismatch: the stack is deployed in another region than the app expects] → The bucket check reports Problem with "IceDepot looks in <region>; run `icedepot setup aws --region <yours>`".
+- [Restore function time limit with very large baskets] → Sent baskets are skipped first; open question 12 in `docs/SPEC.md` for M1.
+- [The `SignInLocalDevelopmentAccess` policy and the MFA rights are untested on a real account] → They are on the maintainer's real-account checklist.

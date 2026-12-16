@@ -51,15 +51,22 @@ def load(folder: Path | None = None) -> Settings:
     path = (folder or data_dir()) / CONFIG_FILE
     if not path.exists():
         return Settings()
-    with path.open("rb") as handle:
-        raw = tomllib.load(handle)
+    try:
+        with path.open("rb") as handle:
+            raw = tomllib.load(handle)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path} is not valid TOML ({error}). Fix or delete that file.") from None
+    except OSError as error:
+        raise ConfigError(f"{path} cannot be read: {error.strerror or error}.") from None
     region = raw.get("region")
     account_id = raw.get("account_id")
+    if region is not None and not isinstance(region, str):
+        raise ConfigError(f'region in {path} must be a text value, such as "us-east-1".')
     if region is not None:
-        validate_region(str(region))
+        validate_region(region)
     if account_id is not None and not _ACCOUNT.match(str(account_id)):
         raise ConfigError(f"account_id in {path} must be 12 digits.")
-    return Settings(region=region, account_id=account_id)
+    return Settings(region=region, account_id=None if account_id is None else str(account_id))
 
 
 def save(settings: Settings, folder: Path | None = None) -> Path:

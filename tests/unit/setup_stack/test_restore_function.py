@@ -109,3 +109,22 @@ def test_file_in_no_basket(aws: dict[str, Any], function: types.ModuleType) -> N
     restore(aws["s3"], "data/lonely.jpg")
     assert function.handler(event("data/lonely.jpg")) == {"sent": []}
     assert emails(aws) == []
+
+
+def test_sent_basket_is_skipped_before_any_head(
+    aws: dict[str, Any], function: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = [f"data/many/{n}.jpg" for n in range(5)]
+    for key in keys:
+        put_archived(aws["s3"], key)
+        restore(aws["s3"], key)
+    put_basket(aws["s3"], "basket-3", keys)
+    assert function.handler(event(keys[0])) == {"sent": ["basket-3"]}
+
+    heads: list[str] = []
+    original = function.s3.head_object
+    monkeypatch.setattr(
+        function.s3, "head_object", lambda **kw: heads.append(kw["Key"]) or original(**kw)
+    )
+    assert function.handler(event(*keys)) == {"sent": []}
+    assert heads == []

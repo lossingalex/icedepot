@@ -89,3 +89,8 @@ def steps() -> list[Step]:
             '"icedepot setup aws --region <your region>" once.',
         ),
     ]
+
+
+def sign_in_steps() -> list[Step]:
+    """The last two steps: sign in with `aws login`, then open IceDepot again."""
+    return steps()[-2:]

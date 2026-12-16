@@ -17,6 +17,10 @@ IceDepot SHALL get AWS credentials only from the boto3 default credential chain,
 - **WHEN** any page, command output or log is produced
 - **THEN** it contains no access key, secret key or session token
 
+#### Scenario: Unreadable settings
+- **WHEN** IceDepot's `config.toml` is not valid, or `AWS_PROFILE` names a profile that does not exist
+- **THEN** IceDepot reports "not signed in" with one plain sentence on the cause, on the home page and in `icedepot status`, and shows no stack trace
+
 ### Requirement: Who is signed in
 IceDepot SHALL call `sts:GetCallerIdentity` and show the account ID and the signed-in identity's name on the home page and in `icedepot status`.
 
@@ -29,7 +33,11 @@ IceDepot SHALL call `sts:GetCallerIdentity` and show the account ID and the sign
 - **THEN** the home page says so and shows the sign-in steps from the setup page, and no AWS call fails with a stack trace
 
 ### Requirement: Work through the IceDepot roles
-After sign-in, IceDepot SHALL assume `IceDepotUser` for every bucket operation, and SHALL assume `IceDepotAdmin` only for setup and delete features. Role credentials SHALL live only in the server process memory.
+After sign-in, IceDepot SHALL assume `IceDepotUser` for every bucket operation, and SHALL assume `IceDepotAdmin` only for setup and delete features. Role credentials SHALL live only in the server process memory. Every S3 call SHALL name the signed-in account as the expected bucket owner (`ExpectedBucketOwner`), so a bucket with IceDepot's name in another account is refused by S3.
+
+#### Scenario: Bucket in another account
+- **WHEN** IceDepot makes any S3 call through `IceDepotUser`
+- **THEN** the request carries the signed-in account ID as the expected bucket owner
 
 #### Scenario: Everyday work
 - **WHEN** IceDepot checks the bucket

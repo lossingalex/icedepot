@@ -82,9 +82,27 @@ class Connection:
         return bucket_name(self.identity.account_id, self.region) if self.identity else None
 
     def client(self, service: str) -> Any:
+        """A client with IceDepotUser credentials. S3 calls name the expected bucket owner."""
         if self.session is None:
             raise RuntimeError("Not signed in through the IceDepot role.")
-        return self.session.client(service, region_name=self.region, config=CLIENT_CONFIG)
+        client = self.session.client(service, region_name=self.region, config=CLIENT_CONFIG)
+        if service == "s3" and self.identity is not None:
+            expect_bucket_owner(client, self.identity.account_id)
+        return client
+
+
+def expect_bucket_owner(s3: Any, account_id: str) -> None:
+    """Make every S3 call that can carry ExpectedBucketOwner carry this account.
+
+    A bucket with IceDepot's name in someone else's account is then refused by S3,
+    so no file or setting is ever sent to or read from it.
+    """
+
+    def add_owner(params: dict[str, Any], model: Any, **_: Any) -> None:
+        if "ExpectedBucketOwner" in model.input_shape.members:
+            params.setdefault("ExpectedBucketOwner", account_id)
+
+    s3.meta.events.register("provide-client-params.s3", add_owner)
 
 
 def bucket_name(account_id: str, region: str) -> str:
@@ -134,9 +152,19 @@ def connect(
     settings: config.Settings | None = None,
 ) -> Connection:
     """Find the sign-in session, check who it is, and assume IceDepotUser."""
-    settings = settings if settings is not None else config.load()
-    base = session_factory()
-    region = resolve_region(settings, base)
+    try:
+        settings = settings if settings is not None else config.load()
+    except config.ConfigError as error:
+        return Connection(SignIn.NOT_SIGNED_IN, config.DEFAULT_REGION, detail=str(error))
+    try:
+        base = session_factory()
+        region = resolve_region(settings, base)
+    except BotoCoreError as error:  # for example ProfileNotFound: AWS_PROFILE names no profile
+        return Connection(
+            SignIn.NOT_SIGNED_IN,
+            settings.region or config.DEFAULT_REGION,
+            detail=f"Your AWS settings cannot be read: {error}",
+        )
     try:
         if base.get_credentials() is None:
             return Connection(SignIn.NOT_SIGNED_IN, region)

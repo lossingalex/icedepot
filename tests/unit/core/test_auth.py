@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 from collections.abc import Iterator
 from typing import Any
@@ -219,3 +220,32 @@ def test_expiry_as_datetime_is_accepted() -> None:
     frozen = connection.session.get_credentials().get_frozen_credentials()
     assert frozen.access_key == "ASIAFAKE"
     assert "fake-secret" not in repr(connection)
+
+
+def test_s3_client_names_the_bucket_owner(moto: None) -> None:
+    connection = auth.connect(settings=config.Settings(region="eu-west-3"))
+    s3 = connection.client("s3")
+    headers: list[dict[str, str]] = []
+    s3.meta.events.register(
+        "before-send.s3", lambda request, **_: headers.append(dict(request.headers))
+    )
+    with contextlib.suppress(ClientError):  # no such bucket in moto; only the request matters
+        s3.head_bucket(Bucket="icedepot-123456789012-eu-west-3")
+    owner = headers[-1]["x-amz-expected-bucket-owner"]
+    assert (owner.decode() if isinstance(owner, bytes) else owner) == ACCOUNT
+
+
+def test_broken_config_file_is_not_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = config.data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / config.CONFIG_FILE).write_text("region = [broken", encoding="utf-8")
+    connection = auth.connect(lambda: pytest.fail("no AWS session without settings"))
+    assert connection.state is SignIn.NOT_SIGNED_IN
+    assert "not valid TOML" in connection.detail
+
+
+def test_missing_profile_is_not_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "no-such-profile")
+    connection = auth.connect(settings=config.Settings())
+    assert connection.state is SignIn.NOT_SIGNED_IN
+    assert "no-such-profile" in connection.detail

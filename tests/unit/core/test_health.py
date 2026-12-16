@@ -8,13 +8,14 @@ from typing import Any
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from botocore.stub import Stubber
 from moto import mock_aws
 
 from icedepot.core import health
 from icedepot.core.health import Status
 
+ACCOUNT = "123456789012"
 REGION = "eu-west-3"
 BUCKET = "icedepot-123456789012-eu-west-3"
 
@@ -95,7 +96,7 @@ def by_id(results: list[health.Result]) -> dict[str, health.Result]:
 
 def test_healthy_bucket(s3: Any) -> None:
     make_healthy(s3)
-    results = health.check_bucket(s3, BUCKET, REGION)
+    results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert [r.id for r in results] == [
         "bucket",
         "public-access",
@@ -111,14 +112,14 @@ def test_healthy_bucket(s3: Any) -> None:
 
 
 def test_missing_bucket(s3: Any) -> None:
-    [result] = health.check_bucket(s3, BUCKET, REGION)
+    [result] = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert result.status is Status.PROBLEM
     assert "Deploy the IceDepot setup stack in eu-west-3" in result.advice
 
 
 def test_bucket_in_another_region(s3: Any) -> None:
     make_healthy(s3)
-    [result] = health.check_bucket(s3, BUCKET, "us-east-1")
+    [result] = health.check_bucket(s3, BUCKET, "us-east-1", ACCOUNT)
     assert result.status is Status.PROBLEM
     assert "icedepot setup aws --region eu-west-3" in result.advice
 
@@ -134,7 +135,7 @@ def test_public_access_opened(s3: Any) -> None:
             "RestrictPublicBuckets": True,
         },
     )
-    result = by_id(health.check_bucket(s3, BUCKET, REGION))["public-access"]
+    result = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["public-access"]
     assert result.status is Status.PROBLEM
     assert "Block Public Access" in result.advice
     assert health.has_problem([result])
@@ -143,13 +144,16 @@ def test_public_access_opened(s3: Any) -> None:
 def test_public_access_block_removed(s3: Any) -> None:
     make_healthy(s3)
     s3.delete_public_access_block(Bucket=BUCKET)
-    assert by_id(health.check_bucket(s3, BUCKET, REGION))["public-access"].status is Status.PROBLEM
+    assert (
+        by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["public-access"].status
+        is Status.PROBLEM
+    )
 
 
 def test_encryption_removed(s3: Any) -> None:
     make_healthy(s3)
     s3.delete_bucket_encryption(Bucket=BUCKET)
-    result = by_id(health.check_bucket(s3, BUCKET, REGION))["encryption"]
+    result = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["encryption"]
     # Newer S3 always encrypts; moto may still report a default. Either way never a crash.
     assert result.status in {Status.OK, Status.PROBLEM}
 
@@ -157,19 +161,25 @@ def test_encryption_removed(s3: Any) -> None:
 def test_ownership_not_enforced(s3: Any) -> None:
     make_healthy(s3)
     s3.delete_bucket_ownership_controls(Bucket=BUCKET)
-    assert by_id(health.check_bucket(s3, BUCKET, REGION))["ownership"].status is Status.WARNING
+    assert (
+        by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["ownership"].status
+        is Status.WARNING
+    )
 
 
 def test_versioning_suspended(s3: Any) -> None:
     make_healthy(s3)
     s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Suspended"})
-    assert by_id(health.check_bucket(s3, BUCKET, REGION))["versioning"].status is Status.PROBLEM
+    assert (
+        by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["versioning"].status
+        is Status.PROBLEM
+    )
 
 
 def test_lifecycle_rule_missing(s3: Any) -> None:
     make_healthy(s3)
     s3.delete_bucket_lifecycle(Bucket=BUCKET)
-    result = by_id(health.check_bucket(s3, BUCKET, REGION))["lifecycle"]
+    result = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["lifecycle"]
     assert result.status is Status.WARNING
     assert "icedepot-noncurrent-data" in result.advice
 
@@ -177,21 +187,32 @@ def test_lifecycle_rule_missing(s3: Any) -> None:
 def test_restore_notification_missing(s3: Any) -> None:
     make_healthy(s3)
     s3.put_bucket_notification_configuration(Bucket=BUCKET, NotificationConfiguration={})
-    assert by_id(health.check_bucket(s3, BUCKET, REGION))["restore-email"].status is Status.WARNING
+    assert (
+        by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))["restore-email"].status
+        is Status.WARNING
+    )
 
 
 def test_denied_check_is_a_warning_and_others_still_run() -> None:
     s3 = boto3.client("s3", region_name=REGION)
     with Stubber(s3) as stub:
-        stub.add_response("head_bucket", {}, {"Bucket": BUCKET})
-        stub.add_response("get_bucket_location", {"LocationConstraint": REGION}, {"Bucket": BUCKET})
+        stub.add_response("head_bucket", {}, {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT})
+        stub.add_response(
+            "get_bucket_location",
+            {"LocationConstraint": REGION},
+            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
         stub.add_client_error("get_public_access_block", "AccessDenied", http_status_code=403)
         stub.add_client_error("get_bucket_encryption", "AccessDenied", http_status_code=403)
         stub.add_client_error("get_bucket_ownership_controls", "SlowDown", http_status_code=503)
-        stub.add_response("get_bucket_versioning", {"Status": "Enabled"}, {"Bucket": BUCKET})
+        stub.add_response(
+            "get_bucket_versioning",
+            {"Status": "Enabled"},
+            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
         stub.add_client_error("get_bucket_lifecycle_configuration", "AccessDenied")
         stub.add_client_error("get_bucket_notification_configuration", "AccessDenied")
-        results = by_id(health.check_bucket(s3, BUCKET, REGION))
+        results = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))
     assert results["public-access"].status is Status.WARNING
     assert "access denied" in results["public-access"].advice
     assert "SlowDown" in results["ownership"].advice
@@ -212,7 +233,7 @@ def test_head_bucket_denied_is_a_warning() -> None:
             "get_bucket_notification_configuration",
         ):
             stub.add_client_error(name, "AccessDenied", http_status_code=403)
-        results = health.check_bucket(s3, BUCKET, REGION)
+        results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert results[0].status is Status.WARNING
     assert len(results) == 7
 
@@ -221,7 +242,7 @@ def test_only_read_calls(s3: Any) -> None:
     make_healthy(s3)
     calls: list[str] = []
     s3.meta.events.register("before-call.s3.*", lambda model, **_: calls.append(model.name))
-    health.check_bucket(s3, BUCKET, REGION)
+    health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert calls
     assert all(name.startswith(("Get", "Head", "List")) for name in calls), calls
 
@@ -239,7 +260,7 @@ def test_connection_error_is_a_warning() -> None:
 
             return fail
 
-    results = health.check_bucket(Offline(), BUCKET, REGION)
+    results = health.check_bucket(Offline(), BUCKET, REGION, ACCOUNT)
     assert results[0].status is Status.WARNING
     assert all(r.status is Status.WARNING for r in results)
 
@@ -257,5 +278,22 @@ def test_unexpected_error_code_is_reported() -> None:
 
             return fail
 
-    results = health.check_bucket(Odd(), BUCKET, REGION)
+    results = health.check_bucket(Odd(), BUCKET, REGION, ACCOUNT)
     assert "Teapot" in results[0].advice
+
+
+def test_every_call_names_the_bucket_owner() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class Recorder:
+        def __getattr__(self, name: str) -> Any:
+            def call(**kwargs: Any) -> dict[str, Any]:
+                calls.append((name, kwargs))
+                raise BotoCoreError()
+
+            return call
+
+    health.check_bucket(Recorder(), BUCKET, REGION, ACCOUNT)
+    assert calls
+    for name, kwargs in calls:
+        assert kwargs.get("ExpectedBucketOwner") == ACCOUNT, name

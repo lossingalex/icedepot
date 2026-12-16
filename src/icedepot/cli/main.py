@@ -149,6 +149,13 @@ def _print_steps(steps: list[setup_guide.Step]) -> None:
         typer.echo(f"   {step.detail}")
 
 
+def _same_content(path: Path, content: bytes) -> bool:
+    try:
+        return path.is_file() and path.read_bytes() == content
+    except OSError:
+        return False
+
+
 @setup_app.command("aws")
 def setup_aws(
     region: Annotated[
@@ -166,26 +173,31 @@ def setup_aws(
 
     Makes no AWS call and never asks for a password.
     """
+    saved = config.Settings()
     if region is not None:
         try:
             config.validate_region(region)
             saved = config.load()
-            path = config.save(config.Settings(region=region, account_id=saved.account_id))
         except config.ConfigError as error:
             typer.echo(f"Error: {error}", err=True)
             raise typer.Exit(code=1) from None
-        typer.echo(f"Region {region} saved in {path}.")
+    template = setup_guide.template_bytes()
     try:
         with output.open("xb") as handle:
-            handle.write(setup_guide.template_bytes())
+            handle.write(template)
+        typer.echo(f"Setup template saved to {output}. Upload it in step 4.")
     except FileExistsError:
-        typer.echo(f"{output} already exists. IceDepot never overwrites it.", err=True)
-        typer.echo("Use that file, or choose another name with --output.", err=True)
-        raise typer.Exit(code=1) from None
+        if not _same_content(output, template):
+            typer.echo(f"{output} already exists. IceDepot never overwrites it.", err=True)
+            typer.echo("Use that file, or choose another name with --output.", err=True)
+            raise typer.Exit(code=1) from None
+        typer.echo(f"The setup template is already saved in {output}. Upload it in step 4.")
     except OSError as error:
         typer.echo(f"Error: cannot write {output}: {error.strerror or error}", err=True)
         raise typer.Exit(code=1) from None
-    typer.echo(f"Setup template saved to {output}. Upload it in step 4.")
+    if region is not None:
+        path = config.save(config.Settings(region=region, account_id=saved.account_id))
+        typer.echo(f"Region {region} saved in {path}.")
     typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
     typer.echo("")
     _print_steps(setup_guide.steps())
@@ -216,7 +228,7 @@ def run_status(overview: OverviewProvider = status.overview) -> int:
             typer.echo(connection.detail)
         if connection.state is auth.SignIn.NOT_SIGNED_IN:
             typer.echo("")
-            _print_steps(setup_guide.steps()[-2:])
+            _print_steps(setup_guide.sign_in_steps())
         return 1
     for check in result.results:
         typer.echo(f"[{check.status.value}] {check.title}")

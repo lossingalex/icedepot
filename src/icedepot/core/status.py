@@ -25,7 +25,16 @@ class Overview:
 
 def overview(connect: Callable[[], auth.Connection] = auth.connect) -> Overview:
     connection = connect()
-    if connection.state is not auth.SignIn.READY or connection.bucket is None:
+    if (
+        connection.state is not auth.SignIn.READY
+        or connection.bucket is None
+        or connection.identity is None
+    ):
         return Overview(connection)
-    results = health.check_bucket(connection.client("s3"), connection.bucket, connection.region)
+    results = health.check_bucket(
+        connection.client("s3"),
+        connection.bucket,
+        connection.region,
+        connection.identity.account_id,
+    )
     return Overview(connection, results)

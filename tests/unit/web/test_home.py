@@ -97,3 +97,9 @@ def test_no_secret_on_any_page(state: SignIn) -> None:
     text = page(fakes.overview(state, fakes.one_problem()))
     for word in ("testing", "aws_secret_access_key", "SessionToken", "SecretAccessKey"):
         assert word not in text
+
+
+def test_not_signed_in_shows_the_sign_in_steps() -> None:
+    text = page(fakes.overview(SignIn.NOT_SIGNED_IN))
+    assert "aws login" in text
+    assert "Sign in for IceDepot" in text

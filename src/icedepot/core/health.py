@@ -199,8 +199,25 @@ def _restore_notification(s3: Any, bucket: str) -> Result:
     )
 
 
-def check_bucket(s3: Any, bucket: str, region: str) -> list[Result]:
-    """Run every check. If the bucket is missing, only that result is returned."""
+class _OwnedBucket:
+    """Adds ExpectedBucketOwner to every S3 call, so a bucket of that name in another
+    account (for example one created to catch IceDepot's traffic) is refused by S3."""
+
+    def __init__(self, s3: Any, owner: str) -> None:
+        self._s3 = s3
+        self._owner = owner
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        call = getattr(self._s3, name)
+        return lambda **kwargs: call(ExpectedBucketOwner=self._owner, **kwargs)
+
+
+def check_bucket(s3: Any, bucket: str, region: str, owner: str) -> list[Result]:
+    """Run every check, only on a bucket that belongs to the account `owner`.
+
+    If the bucket is missing, only that result is returned.
+    """
+    s3 = _OwnedBucket(s3, owner)
     first = _guard(
         "bucket", "Bucket exists in the expected region", lambda: _location(s3, bucket, region)
     )

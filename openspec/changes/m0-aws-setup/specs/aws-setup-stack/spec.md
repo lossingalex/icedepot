@@ -42,8 +42,16 @@ The template SHALL send `s3:ObjectRestore:Completed` events under `data/` to a s
 - **WHEN** the last file of a restore basket finishes restoring, even if two events arrive at once
 - **THEN** exactly one summary is published for that basket
 
+#### Scenario: Sent baskets are skipped
+- **WHEN** a restore event arrives and a basket already has its "sent" marker
+- **THEN** the function skips that basket without checking any of its files
+
 ### Requirement: Least-privilege roles
-The template SHALL create the role `IceDepotUser`, with List, Get, Head, Put and RestoreObject on the bucket and no `DeleteObject` on `data/`, and the role `IceDepotAdmin`, with the user rights plus delete and bucket configuration. Both SHALL be assumable by the everyday IAM user and by other identities in the same account.
+The template SHALL create the role `IceDepotUser`, with List, Get, Head, Put and RestoreObject on the bucket and no `DeleteObject` on `data/`, and the role `IceDepotAdmin`, with the user rights plus delete and bucket configuration. Both SHALL be assumable by the everyday IAM user and by other identities in the same account. Every S3 permission of both roles and of the restore function SHALL hold only for a bucket in the stack's own account (`aws:ResourceAccount`).
+
+#### Scenario: Only this account's bucket
+- **WHEN** the template's policies are read
+- **THEN** every statement that allows an `s3:` action carries the condition `aws:ResourceAccount` equal to the stack's account ID
 
 #### Scenario: Everyday role cannot delete originals
 - **WHEN** the template's policies are read
@@ -63,6 +71,13 @@ The template SHALL create one IAM user named by the `UserName` parameter (defaul
 #### Scenario: Password never in outputs
 - **WHEN** the stack outputs are listed
 - **THEN** no output contains the password
+
+### Requirement: Everyday user sign-in and MFA rights
+The everyday IAM user SHALL get its sign-in rights from AWS's managed `SignInLocalDevelopmentAccess` policy, which `aws login` uses. It SHALL be allowed to create a virtual MFA device under any name, and to enable, deactivate, list and resync MFA devices on its own user only.
+
+#### Scenario: Sign-in and MFA rights
+- **WHEN** the template is read
+- **THEN** the user has the managed `SignInLocalDevelopmentAccess` policy, `iam:CreateVirtualMFADevice` on `mfa/*`, and `iam:DeactivateMFADevice` on its own user
 
 ### Requirement: Cost alert
 The template SHALL create a monthly AWS Budget for the account's costs, with an email alert to the owner email at the amount given by a parameter (default 5 US dollars).
@@ -90,8 +105,12 @@ The local setup page SHALL offer the bundled template as a file download, and SH
 - **THEN** the file is written, identical to the bundled template, and the console steps are printed
 
 #### Scenario: Never overwrite
-- **WHEN** `icedepot-setup.yaml` already exists in that folder
-- **THEN** the command writes nothing, says so, and exits with status 1
+- **WHEN** a different file named `icedepot-setup.yaml` already exists in that folder
+- **THEN** the command writes nothing (not the template and not `config.toml`), says so, and exits with status 1
+
+#### Scenario: Template already saved
+- **WHEN** that file already holds exactly the bundled template
+- **THEN** the command leaves it as it is, says it is already saved, saves `--region` if given, and exits with status 0
 
 #### Scenario: No password asked
 - **WHEN** the command runs
