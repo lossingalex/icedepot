@@ -3,14 +3,14 @@
 ## 1. Template
 
 - [ ] 1.1 Add `aws:MultiFactorAuthPresent` `true` (`Bool`) to the `IceDepotAdmin` trust policy
-- [ ] 1.2 Split the everyday user's `sts:AssumeRole` statement: `IceDepotUser` without condition, `IceDepotAdmin` with the MFA condition
-- [ ] 1.3 Template tests for both conditions, and that `IceDepotUser` has none; `cfn-lint` clean
+- [ ] 1.2 Template tests: the admin trust policy has the condition, `IceDepotUser` has none; `cfn-lint` clean
 
 ## 2. Setup steps and docs
 
-- [ ] 2.1 Setup page and README: MFA is needed for admin features; run `aws login` again after turning it on
-- [ ] 2.2 `docs/SPEC.md` section 9, the `IceDepotAdmin` row
-- [ ] 2.3 CHANGELOG: the change and how to update an existing stack
+- [ ] 2.1 Setup page: MFA is needed for admin features; run `aws login` again after turning it on
+- [ ] 2.2 README setup: add an MFA step between creating the stack and `aws login`
+- [ ] 2.3 `docs/SPEC.md` section 9 (`IceDepotAdmin` row) and section 10.1 (`aws sso login` gets `IceDepotUser` only; admin for Identity Center in v0.4)
+- [ ] 2.4 CHANGELOG: the change and how to update an existing stack
 
 ## 3. Verify
 
@@ -18,5 +18,5 @@
 
 ## Workflow follow-up
 
-- Manual real-account test (maintainer): admin refused without MFA, allowed after MFA and a new `aws login`; existing stack updated in place
+- Manual real-account test (maintainer), the five steps in design.md Verification: refused without MFA (CLI and IceDepot), allowed after MFA and a new `aws login`, still allowed 20+ minutes later, existing stack updated in place and current password still works
 - Archive this change on the same branch before merge

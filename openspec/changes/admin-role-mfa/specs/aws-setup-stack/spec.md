@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Admin role needs MFA
-`IceDepotAdmin` SHALL be assumable only by a caller who signed in with MFA (`aws:MultiFactorAuthPresent` is `true`), whether the caller is the everyday IAM user or another identity in the account. `IceDepotUser` SHALL stay assumable without MFA.
+`IceDepotAdmin` SHALL be assumable only by a caller whose session carries `aws:MultiFactorAuthPresent` equal to `true`: in practice an IAM user of the account signed in with MFA through `aws login`. Identity Center sessions SHALL NOT reach `IceDepotAdmin`. `IceDepotUser` SHALL stay assumable without MFA.
 
 #### Scenario: Admin role trust policy
 - **WHEN** the template's policies are read
-- **THEN** every statement that allows `sts:AssumeRole` on `IceDepotAdmin`, in its trust policy and in the everyday user's policy, carries the condition `aws:MultiFactorAuthPresent` equal to `true`
+- **THEN** the `IceDepotAdmin` trust policy allows `sts:AssumeRole` only with the condition `aws:MultiFactorAuthPresent` equal to `true` (`Bool`, so a missing key is refused)
+
+#### Scenario: Identity Center session
+- **WHEN** a session from `aws sso login` tries to assume `IceDepotAdmin`
+- **THEN** AWS refuses it, and the same session can still assume `IceDepotUser`
 
 #### Scenario: Everyday role does not need MFA
 - **WHEN** the template's policies are read
