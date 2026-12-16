@@ -449,7 +449,7 @@ Effort is a rough estimate for part-time weekends with Claude Code.
 
 | Milestone | Scope | Exit criteria | Effort |
 |---|---|---|---|
-| **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` passes locally; the repository could go public as is; a fresh Mac goes from `uvx icedepot` to a healthy bucket in under 15 minutes | 1 weekend |
+| **M0 Foundations** | Open-source files and GitHub settings (S8), engineering setup, OpenSpec, CLAUDE.md and CI (S9), uv packaging, `uvx icedepot` serving a page, CloudFormation setup, session sign-in, bucket health check, first alpha on PyPI (S10) | CI green on Linux, macOS and Windows; `uv run poe check` and `openspec validate --all --strict` pass locally; every M0 change is archived into `openspec/specs/`; the repository could go public as is; a fresh Mac goes from `uvx icedepot` to a healthy bucket in under 15 minutes | 1 weekend |
 | **M1 Archive (v0.1)** | Scan (with cloud-only and pointer-file detection), hash, deduplicate with aliases, dry run, thumbnails (photos, HEIC, video posters), upload, verify, manifests, catalog, move to Trash as a separate step, notes, bucket README and `icedepot.json`, catalog snapshots, keep-awake | 10 GB of real photos and videos archived, verified, local space freed, catalog rebuildable | 1-1.5 weekends |
 | **M2 Browse and search (v0.2)** | Folder view, gallery, lightbox, timeline, FTS search, filters, photo previews, video clips, catalog sync between computers (8.1) | Find any file in under a second; play video previews without restore; a second computer shows what the first one archived | 0.5-1 weekend |
 | **M3 Restore (v0.3)** | Basket, estimator, restore requests, one summary email per basket, status, download and verify, free-download mode, share links | One real Bulk restore of 20 or more files completed and verified end to end, with a single email | 1 weekend |
@@ -562,6 +562,7 @@ None of these block the build: each has a build default to follow until decided 
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
+| Spec-driven workflow with OpenSpec (chosen 2026-12-10, added to M0 on 2026-12-16) | One living spec plus change proposals reviewed as deltas fits the "update the spec in the same pull request" rule; light enough for a solo weekend project. Spec Kit to be tried on one feature only, for workshops; BMAD and Kiro set aside |
 
 ---
 
@@ -593,7 +594,8 @@ None of these block the build: each has a build default to follow until decided 
 - Build one milestone at a time, starting with M0. Stop at each exit criterion for the maintainer to review before starting the next.
 - Core first: every feature is a function in `core/` with tests, then a CLI command, then a web page.
 - Read the current documentation for every item in "Check at build time" before relying on it. Do not trust memory for AWS behaviour or prices.
-- Where the spec is silent or wrong, propose the change and update this file in the same pull request. Do not diverge silently.
+- Every story or task is an OpenSpec change: `/openspec-propose`, the maintainer reviews the proposal, delta specs and tasks, then `/openspec-apply-change`, then `/openspec-archive-change` on the same branch before merge, so `openspec/specs/` always describes what `main` does.
+- At the start of each milestone, turn that milestone's part of `docs/SPEC.md` into requirements through those changes, without dropping details. From then on `openspec/specs/` is the source of truth for behaviour; `docs/SPEC.md` is the reference for context, roadmap and decisions, updated in the same pull request only when the plan itself changes. Do not diverge silently.
 
 **Repository layout**
 ```
@@ -602,11 +604,15 @@ icedepot/
 ├── CLAUDE.md                 commands, conventions, the safety rules below
 ├── src/icedepot/{cli,web,core,integrations}/
 ├── aws/icedepot-setup.yaml
-├── docs/SPEC.md              this file
+├── docs/SPEC.md              this file (product plan and decision log)
 ├── docs/spec/                bucket-layout.md, manifest-format.md
+├── openspec/config.yaml      project context and rules for every change
+├── openspec/specs/           living specs: what main does today
+├── openspec/changes/         open change proposals; archive/ for finished ones
+├── .claude/skills/openspec-*/  OpenSpec skills for Claude Code (committed)
 └── tests/{unit,integration,fixtures}/
 ```
-Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/icedepot/core`, `uv run icedepot`.
+Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/icedepot/core`, `uv run icedepot`, `openspec validate --all --strict`.
 
 **Engineering setup (story S9, first task of M0)**
 | Item | Setup |
@@ -617,9 +623,10 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 | Types | mypy strict on `core/`, normal elsewhere |
 | Tests | pytest, pytest-cov, moto; markers `slow` and `aws` (real bucket, skipped unless `ICEDEPOT_TEST_BUCKET` is set); coverage of `core/` reported, 85% target |
 | Hooks | pre-commit with ruff and gitleaks |
-| CI `ci.yml` | astral-sh/setup-uv with cache, `uv sync --locked`, the one-command check, matrix as in section 13, dependency audit (pip-audit), license check |
+| Specs | OpenSpec 2.x (`brew install openspec`, or npm with Node.js 22.20+); `openspec init --tools claude --scope project`; skills committed under `.claude/skills/`; `openspec/config.yaml` context points to `docs/SPEC.md` and the safety rules |
+| CI `ci.yml` | astral-sh/setup-uv with cache, `uv sync --locked`, the one-command check, matrix as in section 13, dependency audit (pip-audit), license check, OpenSpec validation on Linux (`openspec validate --all --strict`) |
 | CI `release.yml` | on tag: build, trusted publish to PyPI, GitHub release |
-| Commits | Conventional Commits (`feat:`, `fix:`, `docs:`); one pull request per story or task, even when working alone, so CI runs before `main` changes |
+| Commits | Conventional Commits (`feat:`, `fix:`, `docs:`); one OpenSpec change and one pull request per story or task, even when working alone, so CI runs before `main` changes |
 | Versions | Semantic versioning, alpha releases `0.1.0a1` during M0 to M1 |
 
 **CLAUDE.md** (written in M0, kept short, updated whenever a rule changes)
@@ -627,7 +634,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 - The commands above, and that `uv run poe check` must pass before any commit.
 - The five safety rules below, word for word.
 - Conventions: core has no web imports; every feature is core function, test, CLI command, then web page; no new dependency without saying why; vendored assets only.
-- How to work: one milestone at a time, open a pull request per task, update the spec in the same pull request when behaviour changes.
+- How to work: one milestone at a time; each task is an OpenSpec change (propose, wait for the maintainer's review, apply, archive) in its own pull request; behaviour lives in `openspec/specs/`, the plan and decisions in `docs/SPEC.md`; never edit `openspec/specs/` by hand outside an archive.
 
 **Safety rules (this app moves people's only copies)**
 1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
