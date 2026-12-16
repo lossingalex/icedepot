@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}IceDepot{% endblock %}</title>
+  <link rel="stylesheet" href="/static/icedepot.css">
+</head>
+<body>
+  <main>
+    <h1><a href="/" class="home">IceDepot</a> <span class="version">{{ version }}</span></h1>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

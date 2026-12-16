@@ -23,13 +23,13 @@
 
 ## 5. Pages and commands
 
-- [ ] 5.1 Home page: sign-in state, root banner, health results, link to the setup page; and the "AWS cannot be reached" state. Test with a faked AWS layer, and verify that the security tests, the no-script test and the no-external-URL test still pass
-- [ ] 5.2 Setup page `/setup` with the console steps and the template download at `/setup/icedepot-setup.yaml` (attachment, identical bytes). Test both, behind the launch token like every page
-- [ ] 5.3 CLI: `icedepot setup aws [--region] [--output]` (never overwrites; saves the region; no AWS call, no password) and `icedepot status` (exit 0 or 1). Test with CliRunner and fakes, and verify `--help` lists both
+- [x] 5.1 Home page: sign-in state, root banner, health results, link to the setup page; and the "AWS cannot be reached" state. Test with a faked AWS layer, and verify that the security tests, the no-script test and the no-external-URL test still pass
+- [x] 5.2 Setup page `/setup` with the console steps and the template download at `/setup/icedepot-setup.yaml` (attachment, identical bytes). Test both, behind the launch token like every page
+- [x] 5.3 CLI: `icedepot setup aws [--region] [--output]` (never overwrites; saves the region; no AWS call, no password) and `icedepot status` (exit 0 or 1). Test with CliRunner and fakes, and verify `--help` lists both
 
 ## 6. Plan and docs
 
-- [ ] 6.1 Update `docs/SPEC.md` sections 9, 9.1 and 20 so that `icedepot setup aws` saves the template instead of deploying it (safety rule 4), and section 17 question 11 with the finding from task 1. Update README (sign-in and setup in a few lines), CONTRIBUTING if needed, and the CHANGELOG. Verify no section contradicts another
+- [x] 6.1 Update `docs/SPEC.md` sections 9, 9.1 and 20 so that `icedepot setup aws` saves the template instead of deploying it (safety rule 4), and section 17 question 11 with the finding from task 1. Update README (sign-in and setup in a few lines), CONTRIBUTING if needed, and the CHANGELOG. Verify no section contradicts another
 
 ## 7. Integration check
 

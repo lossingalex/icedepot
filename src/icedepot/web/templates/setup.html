@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}IceDepot setup{% endblock %}
+{% block content %}
+    <h2>Set up IceDepot in your AWS account</h2>
+    <p>You do this once. It takes about 15 minutes. IceDepot never asks for your AWS password: you type it only on AWS's own pages.</p>
+    <p><a class="button" href="/setup/{{ template_name }}" download>Download the setup template</a></p>
+    <ol class="steps">
+      {% for step in steps %}
+      <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
+      {% endfor %}
+    </ol>
+    <p><a href="/">Back to the home page</a></p>
+{% endblock %}

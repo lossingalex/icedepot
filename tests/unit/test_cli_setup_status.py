@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`icedepot setup aws` and `icedepot status`: specs/command-line and specs/aws-setup-stack.
+
+No AWS call: setup makes none, and status gets a fake overview.
+"""
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from icedepot import setup_guide
+from icedepot.cli import main as cli
+from icedepot.core import config, status
+from icedepot.core.auth import SignIn
+from tests import fakes
+
+runner = CliRunner()
+
+
+def test_help_lists_setup_and_status() -> None:
+    result = runner.invoke(cli.app, ["--help"])
+    assert result.exit_code == 0
+    assert "setup" in result.output
+    assert "status" in result.output
+
+
+def test_setup_aws_saves_the_template_and_prints_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(cli.app, ["setup", "aws"], input="")
+    assert result.exit_code == 0, result.output
+    saved = tmp_path / setup_guide.TEMPLATE_NAME
+    assert saved.read_bytes() == setup_guide.template_bytes()
+    for step in setup_guide.steps():
+        assert step.title in result.output
+    assert "password" in result.output  # only to say it is never asked for
+    assert "Password:" not in result.output
+
+
+def test_setup_aws_never_overwrites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / setup_guide.TEMPLATE_NAME
+    existing.write_text("mine", encoding="utf-8")
+    result = runner.invoke(cli.app, ["setup", "aws"])
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert existing.read_text(encoding="utf-8") == "mine"
+
+
+def test_setup_aws_output_and_region(tmp_path: Path) -> None:
+    config.save(config.Settings(account_id=fakes.ACCOUNT))
+    target = tmp_path / "custom.yaml"
+    result = runner.invoke(
+        cli.app, ["setup", "aws", "--region", "eu-west-3", "--output", str(target)]
+    )
+    assert result.exit_code == 0, result.output
+    assert target.exists()
+    assert config.load() == config.Settings(region="eu-west-3", account_id=fakes.ACCOUNT)
+
+
+def test_setup_aws_rejects_a_bad_region(tmp_path: Path) -> None:
+    target = tmp_path / "t.yaml"
+    result = runner.invoke(cli.app, ["setup", "aws", "--region", "Mars", "--output", str(target)])
+    assert result.exit_code == 1
+    assert "not an AWS region" in result.output
+    assert not target.exists()
+    assert config.load().region is None
+
+
+def test_setup_aws_makes_no_aws_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import boto3
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("setup aws must not call AWS")
+
+    monkeypatch.setattr(boto3, "Session", refuse)
+    monkeypatch.setattr(boto3, "client", refuse)
+    result = runner.invoke(cli.app, ["setup", "aws", "--output", str(tmp_path / "t.yaml")])
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    ("provider", "code", "expected"),
+    [
+        (fakes.overview(SignIn.READY, fakes.all_ok()), 0, "Your bucket is healthy."),
+        (fakes.overview(SignIn.READY, fakes.one_problem()), 1, "[Problem] Public access"),
+        (fakes.overview(SignIn.NOT_SIGNED_IN), 1, "Not signed in to AWS."),
+        (fakes.overview(SignIn.OFFLINE), 1, "cannot be reached"),
+        (fakes.overview(SignIn.ROOT), 1, "root user"),
+        (fakes.overview(SignIn.SETUP_MISSING), 1, "setup is not done"),
+    ],
+)
+def test_status(
+    monkeypatch: pytest.MonkeyPatch, provider: fakes.OverviewFactory, code: int, expected: str
+) -> None:
+    monkeypatch.setattr(status, "overview", provider)
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == code, result.output
+    assert expected in result.output
+
+
+def test_status_not_signed_in_prints_sign_in_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview(SignIn.NOT_SIGNED_IN))
+    result = runner.invoke(cli.app, ["status"])
+    assert "aws login" in result.output
+
+
+def test_status_ready_prints_account_and_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview(SignIn.READY, fakes.all_ok()))
+    result = runner.invoke(cli.app, ["status"])
+    assert fakes.ACCOUNT in result.output
+    assert f"icedepot-{fakes.ACCOUNT}-{fakes.REGION}" in result.output

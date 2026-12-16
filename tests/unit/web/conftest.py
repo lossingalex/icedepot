@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from icedepot.web.app import create_app
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import fakes
 
 PORT = 50123
 
@@ -19,7 +20,9 @@ def settings() -> ServerSettings:
 def client(settings: ServerSettings) -> TestClient:
     """A client with no cookie, as a browser that never opened the launch URL."""
     return TestClient(
-        create_app(settings), base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False
+        create_app(settings, overview=fakes.overview()),
+        base_url=f"http://127.0.0.1:{PORT}",
+        follow_redirects=False,
     )
 
 

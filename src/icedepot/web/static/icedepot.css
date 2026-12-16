@@ -21,3 +21,19 @@ h1 { font-size: 2rem; margin-bottom: 0.5rem; }
 .status { color: var(--accent); font-weight: 600; }
 .promise { border-left: 4px solid var(--accent); padding-left: 1rem; }
 .next { opacity: 0.7; }
+a { color: var(--accent); }
+a.home { color: inherit; text-decoration: none; }
+h2 { font-size: 1.3rem; margin-top: 2rem; }
+h3 { font-size: 1.05rem; }
+code { font-size: 0.9em; }
+.banner { border: 2px solid #c05621; padding: 0.75rem 1rem; border-radius: 6px; }
+.checks { list-style: none; padding: 0; }
+.check { padding: 0.4rem 0; border-bottom: 1px solid rgba(127, 127, 127, 0.25); }
+.check .label { display: inline-block; min-width: 5.5rem; font-weight: 700; }
+.check.ok .label { color: #2f855a; }
+.check.warning .label { color: #b7791f; }
+.check.problem .label { color: #c53030; }
+.advice { margin: 0.25rem 0 0 5.5rem; opacity: 0.85; }
+.healthy { color: #2f855a; font-weight: 600; }
+.steps li { margin-bottom: 0.75rem; }
+.button { display: inline-block; padding: 0.5rem 1rem; border: 2px solid var(--accent); border-radius: 6px; text-decoration: none; font-weight: 600; }

@@ -7,12 +7,15 @@ import threading
 import time
 import webbrowser
 from importlib.metadata import version
+from pathlib import Path
 from typing import Annotated
 
 import typer
 import uvicorn
 
-from icedepot.web.app import create_app
+from icedepot import setup_guide
+from icedepot.core import auth, config, health, status
+from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
 app = typer.Typer(
@@ -22,6 +25,10 @@ app = typer.Typer(
     add_completion=False,
     no_args_is_help=False,
 )
+setup_app = typer.Typer(
+    help="Set up IceDepot in your AWS account (once).", add_completion=False, no_args_is_help=True
+)
+app.add_typer(setup_app, name="setup")
 
 
 def bind_socket(port: int) -> socket.socket:
@@ -46,9 +53,11 @@ def bind_socket(port: int) -> socket.socket:
     return sock
 
 
-def make_server(settings: ServerSettings) -> uvicorn.Server:
+def make_server(
+    settings: ServerSettings, overview: OverviewProvider = status.overview
+) -> uvicorn.Server:
     config = uvicorn.Config(
-        create_app(settings),
+        create_app(settings, overview),
         log_level="warning",
         access_log=False,
         server_header=False,
@@ -132,3 +141,96 @@ def serve(
     finally:
         sock.close()
     typer.echo("IceDepot stopped.")
+
+
+def _print_steps(steps: list[setup_guide.Step]) -> None:
+    for number, step in enumerate(steps, start=1):
+        typer.echo(f"{number}. {step.title}.")
+        typer.echo(f"   {step.detail}")
+
+
+@setup_app.command("aws")
+def setup_aws(
+    region: Annotated[
+        str | None,
+        typer.Option(
+            "--region", help="Region of your archive, such as us-east-1. Saved for next time."
+        ),
+    ] = None,
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="Where to save the template. Never overwrites a file."),
+    ] = Path(setup_guide.TEMPLATE_NAME),
+) -> None:
+    """Save the setup template and print the steps to create it on AWS's own pages.
+
+    Makes no AWS call and never asks for a password.
+    """
+    if region is not None:
+        try:
+            config.validate_region(region)
+            saved = config.load()
+            path = config.save(config.Settings(region=region, account_id=saved.account_id))
+        except config.ConfigError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(code=1) from None
+        typer.echo(f"Region {region} saved in {path}.")
+    try:
+        with output.open("xb") as handle:
+            handle.write(setup_guide.template_bytes())
+    except FileExistsError:
+        typer.echo(f"{output} already exists. IceDepot never overwrites it.", err=True)
+        typer.echo("Use that file, or choose another name with --output.", err=True)
+        raise typer.Exit(code=1) from None
+    except OSError as error:
+        typer.echo(f"Error: cannot write {output}: {error.strerror or error}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"Setup template saved to {output}. Upload it in step 4.")
+    typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
+    typer.echo("")
+    _print_steps(setup_guide.steps())
+
+
+_SIGN_IN_TEXT = {
+    auth.SignIn.NOT_SIGNED_IN: "Not signed in to AWS.",
+    auth.SignIn.OFFLINE: "AWS cannot be reached. Check your internet connection.",
+    auth.SignIn.ROOT: "Signed in as the root user. IceDepot never uses it: sign in as your "
+    "everyday IceDepot user.",
+    auth.SignIn.SETUP_MISSING: "Signed in, but the IceDepot setup is not done in this account "
+    "yet, or this user may not use it. Run `icedepot setup aws`.",
+}
+
+
+def run_status(overview: OverviewProvider = status.overview) -> int:
+    """Print sign-in and bucket health. Returns the exit code. Kept separate for tests."""
+    result = overview()
+    connection = result.connection
+    if connection.state is auth.SignIn.READY and connection.identity is not None:
+        typer.echo(
+            f"Signed in to AWS account {connection.identity.account_id} as "
+            f"{connection.identity.name}. Region {connection.region}, bucket {connection.bucket}."
+        )
+    else:
+        typer.echo(_SIGN_IN_TEXT[connection.state])
+        if connection.detail:
+            typer.echo(connection.detail)
+        if connection.state is auth.SignIn.NOT_SIGNED_IN:
+            typer.echo("")
+            _print_steps(setup_guide.steps()[-2:])
+        return 1
+    for check in result.results:
+        typer.echo(f"[{check.status.value}] {check.title}")
+        if check.advice:
+            typer.echo(f"    {check.advice}")
+    if health.has_problem(result.results):
+        return 1
+    typer.echo("Your bucket is healthy.")
+    return 0
+
+
+@app.command("status")
+def status_command() -> None:
+    """Show who is signed in to AWS and check the archive bucket. Only reads."""
+    code = run_status(status.overview)
+    if code:
+        raise typer.Exit(code=code)

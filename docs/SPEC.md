@@ -334,7 +334,7 @@ The archive is used from more than one computer (for example a desktop and a lap
 
 ## 9. AWS setup
 
-Delivered as one CloudFormation template inside the package (`src/icedepot/aws/icedepot-setup.yaml`), so the installed app can offer it. The person deploys it in the AWS console (see 9.1), or the app deploys it for someone who already has an admin session (`icedepot setup aws`, using `CreateStack` with the bundled template).
+Delivered as one CloudFormation template inside the package (`src/icedepot/aws/icedepot-setup.yaml`), so the installed app can offer it. The person deploys it in the AWS console (see 9.1). The app never deploys it: the stack sets the everyday user's console password, and the app must never ask for or handle an AWS secret (safety rule 4), so the person types it only on AWS's own CloudFormation page.
 
 | Resource | Settings |
 |---|---|
@@ -361,7 +361,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 
 - **While the repository is private:** the local IceDepot page has a "Download the setup template" button, served by the local server from the bundled file. The setup page then walks the person through CloudFormation → Create stack → "Upload a template file", with the exact button names.
 - **After going public:** a "Launch stack" link opens the CloudFormation console with the template and the stack name filled in. CloudFormation reads a template URL only from S3, not from GitHub, so the maintainer hosts a public copy in a separate templates bucket (see `docs/going-public.md`). The README and the setup page show the link. The local download stays as the offline path.
-- **For people with an admin session:** `icedepot setup aws` deploys the bundled template. This is not the main path, because for a new account it would mean signing in as root through the app.
+- **From the command line:** `icedepot setup aws` saves the bundled template as `icedepot-setup.yaml` (never overwriting a file) and prints the same console steps. It makes no AWS call and never asks for a password (safety rule 4). `--region` saves the archive's region for later runs. `icedepot status` then shows who is signed in and the bucket health.
 
 ---
 
@@ -551,7 +551,7 @@ None of these block the build: each has a build default to follow until decided 
 8. **Second backend:** Google Cloud Storage Archive (instant reads, higher retrieval fees) as a later option? Build default: not in 1.0.
 9. **Restore email design:** a Lambda function that groups events per basket (exact, one more resource to maintain) or a scheduled message at the expected ready time (simpler, less exact). Build default: Lambda.
 10. **Small-file packs:** deferred to after 1.0 in the pre-build review. Say so if they should come back into 1.0.
-11. **Browser sign-in run by IceDepot itself:** may a third-party app run the `aws login` browser flow (signin service, OAuth 2.0 with PKCE and DPoP), and which client must it register as? Which permissions does the everyday IAM user need for it? Build default: try it first in batch 2 of M0; if it is not allowed, the setup page asks for the AWS CLI and `aws login` once.
+11. **Browser sign-in run by IceDepot itself:** may a third-party app run the `aws login` browser flow (signin service, OAuth 2.0 with PKCE and DPoP), and which client must it register as? Which permissions does the everyday IAM user need for it? Build default: try it first in batch 2 of M0; if it is not allowed, the setup page asks for the AWS CLI and `aws login` once. **Finding (2026-12-16, from the AWS CLI source and the AWS SDK data, not yet tried on a real account):** `aws login` signs in with AWS-owned client IDs (`arn:aws:signin:::devtools/same-device` and `.../cross-device`), using OAuth 2.0 with PKCE and DPoP. AWS documents no client ID for other apps. The IAM data lists `signin:CreateOAuth2PublicClient` (dynamic client registration), a lead for a later change. The permissions the everyday user needs are `signin:AuthorizeOAuth2Access` and `signin:CreateOAuth2Token` on `oauth2/public-client/localhost`; the setup stack grants them. Decision for now: the setup page asks for the AWS CLI and `aws login`; a built-in "Sign in with AWS" button waits for a later change.
 
 ---
 
@@ -572,6 +572,7 @@ None of these block the build: each has a build default to follow until decided 
 | CRC64NVME full-object checksum for upload integrity, SHA-256 as file identity | S3's SHA-256 checksum for a multipart upload is a checksum of part checksums, so it cannot be compared with the file's SHA-256 |
 | The app works through the `IceDepotUser` role, not the raw sign-in session | `aws login` sessions carry the console user's full rights |
 | The setup stack creates the everyday IAM user; sign-in happens in the browser (2026-12-16) | A person who is not technical gets from a fresh account to a working app with root used once, no access key and no IAM user made by hand. CloudFormation cannot create Identity Center users, and root cannot assume roles. The password is typed by the person and changed at the first sign-in |
+| The app never deploys the setup stack; sign-in uses `aws login` for now (2026-12-16) | The stack sets the everyday user's console password, and the app must never ask for or handle an AWS secret (safety rule 4), so the person deploys the stack on AWS's own page and `icedepot setup aws` only saves the template. AWS documents no sign-in client for apps other than its own tools, so a built-in sign-in button waits for a later change (open question 11) |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
@@ -714,7 +715,7 @@ A person who is not technical can set up and use IceDepot: root approves the set
 |---|---|
 | Users | The primary user has or can create an AWS account and need not be technical (3) |
 | Setup stack | Creates an IAM user for everyday sign-in (name parameter, default `icedepot`; typed password, changed at the first sign-in); roles trust that user plus the account; needs `CAPABILITY_NAMED_IAM`; template moves into the package (9) |
-| Getting the template | Local download plus console upload while private; "Launch stack" link from a public S3 copy after going public; `icedepot setup aws` for people with an admin session (9.1, `docs/going-public.md`) |
+| Getting the template | Local download plus console upload while private; "Launch stack" link from a public S3 copy after going public; `icedepot setup aws` saves the same file from the command line; the app never deploys the stack (9.1, `docs/going-public.md`) |
 | Sign-in | Browser sign-in as the everyday IAM user is the main v0.1 mode, run by IceDepot if AWS allows it, otherwise `aws login` (10.1, open question 11) |
 | Roadmap | The M0 exit criterion starts from a fresh AWS account (14) |
 | Layout | The template path in section 20 |
