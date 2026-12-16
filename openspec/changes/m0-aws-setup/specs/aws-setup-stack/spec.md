@@ -1,0 +1,94 @@
+# Spec Delta
+
+## Purpose
+
+Defines the one-click AWS setup: the CloudFormation template IceDepot ships, what it creates in the person's own account, and how a person gets and deploys it without creating anything by hand.
+
+## ADDED Requirements
+
+### Requirement: Bundled setup template
+IceDepot SHALL ship one CloudFormation template, `src/icedepot/aws/icedepot-setup.yaml`, inside the package. The template SHALL pass `cfn-lint` with no errors.
+
+#### Scenario: Template in the wheel
+- **WHEN** the package is built
+- **THEN** the wheel contains `icedepot/aws/icedepot-setup.yaml`
+
+#### Scenario: Template is valid
+- **WHEN** the checks run
+- **THEN** `cfn-lint` reports no errors for the template
+
+### Requirement: Archive bucket settings
+The template SHALL create one bucket named `icedepot-<account-id>-<region>`. The bucket SHALL have all four Block Public Access settings on, default encryption SSE-S3, object ownership "bucket owner enforced" and versioning on.
+
+#### Scenario: Bucket created
+- **WHEN** the stack is deployed
+- **THEN** the bucket exists with that name and all of these settings
+
+### Requirement: Lifecycle rules
+The bucket SHALL have lifecycle rules that abort incomplete multipart uploads after 7 days, expire noncurrent versions after 180 days under `data/` and after 30 days elsewhere, and remove expired delete markers.
+
+#### Scenario: Rules present
+- **WHEN** the stack is deployed
+- **THEN** the bucket has exactly these lifecycle rules
+
+### Requirement: Restore notification
+The template SHALL send `s3:ObjectRestore:Completed` events under `data/` to a small inline Python Lambda function that may read `_restores/`, call HeadObject on `data/` and publish to one SNS topic, and SHALL subscribe the owner email to that topic.
+
+#### Scenario: Notification wiring
+- **WHEN** the stack is deployed
+- **THEN** the bucket notifies the function on restore completion under `data/`, the function has only those rights, and the owner email is subscribed to the topic
+
+### Requirement: Least-privilege roles
+The template SHALL create the role `IceDepotUser`, with List, Get, Head, Put and RestoreObject on the bucket and no `DeleteObject` on `data/`, and the role `IceDepotAdmin`, with the user rights plus delete and bucket configuration. Both SHALL be assumable by the everyday IAM user and by other identities in the same account.
+
+#### Scenario: Everyday role cannot delete originals
+- **WHEN** the template's policies are read
+- **THEN** no statement of `IceDepotUser` allows `s3:DeleteObject` or `s3:DeleteObjectVersion` on `data/`
+
+### Requirement: Everyday IAM user
+The template SHALL create one IAM user named by the `UserName` parameter (default `icedepot`), with a console password from the NoEcho `ConsolePassword` parameter (at least 14 characters, no default) and `PasswordResetRequired: true`. The user SHALL have no access keys and SHALL only be allowed to sign in, change its own password, manage its own MFA device and assume the two IceDepot roles.
+
+#### Scenario: Forced password change
+- **WHEN** the person signs in to the AWS console for the first time as that user
+- **THEN** AWS asks for a new password
+
+#### Scenario: Nothing else allowed
+- **WHEN** the template's policies for the user are read
+- **THEN** they allow only sign-in, own password and MFA management, and `sts:AssumeRole` on `IceDepotUser` and `IceDepotAdmin`, and the template creates no access key
+
+#### Scenario: Password never in outputs
+- **WHEN** the stack outputs are listed
+- **THEN** no output contains the password
+
+### Requirement: Cost alert
+The template SHALL create a monthly AWS Budget for the account's costs, with an email alert to the owner email at the amount given by a parameter (default 5 US dollars).
+
+#### Scenario: Budget created
+- **WHEN** the stack is deployed with the defaults
+- **THEN** a monthly budget of 5 US dollars with an email alert to the owner exists
+
+### Requirement: Template download
+The local setup page SHALL offer the bundled template as a file download, and SHALL show, with AWS's own button names, how to deploy it in the CloudFormation console: create the stack from an uploaded file, tick the box that allows IAM resources with custom names, sign out of root, sign in as the new user, change the password, and turn on MFA.
+
+#### Scenario: Download
+- **WHEN** the person clicks "Download the setup template"
+- **THEN** the browser saves `icedepot-setup.yaml`, identical to the bundled template
+
+#### Scenario: Offline steps
+- **WHEN** the person opens the setup page
+- **THEN** it shows every console step in order, in plain words
+
+### Requirement: Template from the command line
+`icedepot setup aws` SHALL save the bundled template to a file (by default `icedepot-setup.yaml` in the current folder, never overwriting an existing file) and print the same console steps as the setup page. It SHALL NOT deploy the stack itself and SHALL NOT ask for the console password, which the person types only into AWS's own CloudFormation page.
+
+#### Scenario: Save the template
+- **WHEN** the person runs `icedepot setup aws` in a folder without `icedepot-setup.yaml`
+- **THEN** the file is written, identical to the bundled template, and the console steps are printed
+
+#### Scenario: Never overwrite
+- **WHEN** `icedepot-setup.yaml` already exists in that folder
+- **THEN** the command writes nothing, says so, and exits with status 1
+
+#### Scenario: No password asked
+- **WHEN** the command runs
+- **THEN** it asks for no password or other secret and makes no AWS call
