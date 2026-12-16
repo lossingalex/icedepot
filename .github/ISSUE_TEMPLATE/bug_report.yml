@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste AWS secrets, access keys or session tokens**, and redact paths that contain personal names before pasting logs.
+        Security problems go to [private vulnerability reporting](https://github.com/lossingalex/icedepot/security/advisories/new), not here.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      placeholder: e.g. macOS 26.1, Windows 11 24H2
+  - type: input
+    id: version
+    attributes:
+      label: IceDepot version
+      description: Output of `uvx icedepot --version`, or the commit if you run from source.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Redact paths and never include secrets.
+      render: text
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed AWS secrets and redacted personal paths from everything above.
+          required: true

@@ -53,3 +53,4 @@ Tests marked `aws` use a real bucket and run only when `ICEDEPOT_TEST_BUCKET` is
   3. `/openspec-archive-change` on the same branch before merge, so `openspec/specs/` always describes what `main` does.
 - Behaviour lives in `openspec/specs/`; the plan and decisions live in `docs/SPEC.md`. Update `docs/SPEC.md` in the same pull request only when the plan itself changes. Do not diverge silently.
 - Never edit `openspec/specs/` by hand outside an archive. Change behaviour through an OpenSpec change.
+- GitHub settings and the steps to make the repository public are in `docs/going-public.md`. Follow it when asked to go public.
