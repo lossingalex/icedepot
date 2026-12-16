@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The `icedepot` command."""
+
+import socket
+import sys
+import threading
+import time
+import webbrowser
+from importlib.metadata import version
+from typing import Annotated
+
+import typer
+import uvicorn
+
+from icedepot.web.app import create_app
+from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
+
+app = typer.Typer(
+    name="icedepot",
+    help="IceDepot: archive photos and files to Amazon S3 Glacier Deep Archive. "
+    "Never deletes your local files.",
+    add_completion=False,
+    no_args_is_help=False,
+)
+
+
+def bind_socket(port: int) -> socket.socket:
+    """Open a listening socket on 127.0.0.1 only. Port 0 picks a free port.
+
+    Raises OSError if the port is taken.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            # Refuse to share the port with another program (Windows only).
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Allow a quick restart on the same port; a port in active use is still refused.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((LOOPBACK_HOST, port))
+        sock.listen(128)
+    except OSError:
+        sock.close()
+        raise
+    sock.set_inheritable(True)
+    return sock
+
+
+def make_server(settings: ServerSettings) -> uvicorn.Server:
+    config = uvicorn.Config(
+        create_app(settings),
+        log_level="warning",
+        access_log=False,
+        server_header=False,
+        date_header=False,
+    )
+    return uvicorn.Server(config)
+
+
+def open_browser_when_started(server: uvicorn.Server, url: str) -> threading.Thread:
+    def wait_then_open() -> None:
+        while not server.started and not server.should_exit:
+            time.sleep(0.05)
+        if server.started:
+            webbrowser.open(url)
+
+    thread = threading.Thread(target=wait_then_open, name="icedepot-browser", daemon=True)
+    thread.start()
+    return thread
+
+
+def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
+    """Run until Ctrl+C. Kept separate so tests can replace it."""
+    server.run(sockets=[sock])
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"icedepot {version('icedepot')}")
+        raise typer.Exit()
+
+
+@app.callback(invoke_without_command=True)
+def main(
+    ctx: typer.Context,
+    _version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            help="Show the version and exit.",
+            callback=_version_callback,
+            is_eager=True,
+        ),
+    ] = False,
+) -> None:
+    """Start IceDepot. With no command, does the same as `icedepot serve`."""
+    if ctx.invoked_subcommand is None:
+        serve(no_browser=False, port=0)
+
+
+@app.command()
+def serve(
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Print the link but do not open a browser.")
+    ] = False,
+    port: Annotated[
+        int,
+        typer.Option(
+            "--port", min=0, max=65535, help="Port on 127.0.0.1 (default: a random free port)."
+        ),
+    ] = 0,
+) -> None:
+    """Start the local web interface on 127.0.0.1 and open it in the browser."""
+    try:
+        sock = bind_socket(port)
+    except OSError as error:
+        typer.echo(
+            f"Error: cannot listen on 127.0.0.1 port {port}: {error.strerror or error}", err=True
+        )
+        typer.echo("Choose another port with --port, or leave it out to use a free one.", err=True)
+        raise typer.Exit(code=1) from None
+
+    settings = ServerSettings(port=sock.getsockname()[1])
+    server = make_server(settings)
+    typer.echo(f"IceDepot {version('icedepot')} is running. Open this link in your browser:")
+    typer.echo(f"  {settings.launch_url}")
+    typer.echo("The link works only for this run. Press Ctrl+C to stop.")
+    if not no_browser:
+        open_browser_when_started(server, settings.launch_url)
+    try:
+        run_server(server, sock)
+    finally:
+        sock.close()
+    typer.echo("IceDepot stopped.")

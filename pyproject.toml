@@ -9,7 +9,34 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "fastapi>=0.168.1",
+    "jinja2>=3.1.6",
+    "typer>=0.29.3",
+    "uvicorn>=0.58.0",
+]
+keywords = ["backup", "archive", "photos", "s3", "glacier", "deep-archive"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Archiving :: Backup",
+]
+
+[project.scripts]
+icedepot = "icedepot.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/lossingalex/icedepot"
+Source = "https://github.com/lossingalex/icedepot"
+Issues = "https://github.com/lossingalex/icedepot/issues"
+Changelog = "https://github.com/lossingalex/icedepot/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.11.32,<0.12.0"]
@@ -17,6 +44,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "moto[s3]>=5.2.7",
     "mypy>=2.4.1",
     "poethepoet>=0.49.0",

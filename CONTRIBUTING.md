@@ -18,6 +18,16 @@ npm install -g @fission-ai/openspec@latest  # or: brew install openspec
 
 On Windows, enable symlinks before cloning (`git config --global core.symlinks true`).
 
+## Run the app
+
+```sh
+uv run icedepot                       # start the local web interface and open it in the browser
+uv run icedepot serve --no-browser    # print the link only
+uv run icedepot --help                # all commands
+```
+
+The server listens on 127.0.0.1 only. The printed link carries a one-time token; without it, every page answers 403.
+
 ## Checks
 
 Run this before every commit and pull request. CI runs exactly the same command:
