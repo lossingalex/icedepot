@@ -33,4 +33,4 @@
 
 ## 7. Integration check
 
-- [ ] 7.1 Push and open the pull request with a short manual checklist for the maintainer's real-account test (deploy the stack from the console as root, sign out, sign in as the new user, change the password, `aws login`, `uv run icedepot`, all health checks OK). Verify CI is green and, in a fresh clone, that `uv sync --locked`, `uv run poe check` and `openspec validate --all --strict` pass. No real AWS account is used from this session
+- [x] 7.1 Push and open the pull request with a short manual checklist for the maintainer's real-account test (deploy the stack from the console as root, sign out, sign in as the new user, change the password, `aws login`, `uv run icedepot`, all health checks OK). Verify CI is green and, in a fresh clone, that `uv sync --locked`, `uv run poe check` and `openspec validate --all --strict` pass. No real AWS account is used from this session
