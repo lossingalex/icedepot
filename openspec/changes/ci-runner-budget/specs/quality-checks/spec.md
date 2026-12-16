@@ -1,25 +1,53 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: macOS CI workflow
+macOS (Apple Silicon) SHALL run `uv run poe check` in a workflow separate from the main CI workflow: Python 3.13 on pushes to `main`, and Python 3.11 to 3.13 on manual runs. A macOS job that GitHub never gives a runner SHALL show as cancelled, not as a check failure, and SHALL NOT change the result of the main CI workflow.
+
+#### Scenario: Push to main
+- **WHEN** a commit is pushed to `main`
+- **THEN** the macOS workflow runs the checks on macOS with Python 3.13 only
+
+#### Scenario: Manual run
+- **WHEN** the maintainer starts the macOS workflow by hand
+- **THEN** it runs the checks on macOS with Python 3.11, 3.12 and 3.13
+
+#### Scenario: Pull request
+- **WHEN** a pull request is opened or updated
+- **THEN** the macOS workflow does not run
+
+#### Scenario: No macOS runner
+- **WHEN** GitHub gives a macOS job no runner and cancels it
+- **THEN** the macOS workflow shows as cancelled, the main CI workflow keeps its own result, and the maintainer can re-run the macOS workflow alone
+
+### Requirement: Manual and push runs do not cancel each other
+A manual run and a push run of the same workflow on the same branch SHALL NOT cancel each other. A newer run for the same pull request MAY cancel the older one.
+
+#### Scenario: Manual run during a push run
+- **WHEN** the maintainer starts a manual run while a push run on the same branch is queued or running
+- **THEN** neither run is cancelled
+
 ## MODIFIED Requirements
 
 ### Requirement: Continuous integration
-Every pull request, every push to `main` and every manual run SHALL run `uv run poe check` in GitHub Actions on Linux with Python 3.11 and 3.13. Pushes to other branches SHALL NOT start CI. Pushes to `main` SHALL also run it on macOS (Apple Silicon) with Python 3.13 and on Windows with Python 3.11 to 3.13. Manual runs SHALL also run it on macOS and Windows with Python 3.11 to 3.13. Workflows SHALL have read-only repository permissions.
+Every pull request, every push to `main` and every manual run SHALL run `uv run poe check` in GitHub Actions on Linux with Python 3.11 and 3.13. Pushes to other branches and tag pushes SHALL NOT start CI. Pushes to `main` and manual runs SHALL also run it on Linux with Python 3.12 and on Windows with Python 3.11 to 3.13. Workflows SHALL have read-only repository permissions.
 
 #### Scenario: Pull request
 - **WHEN** a pull request is opened or updated
 - **THEN** the checks run once, on Linux with Python 3.11 and 3.13, and macOS and Windows jobs do not run
 
 #### Scenario: Push to a branch other than main
-- **WHEN** a commit is pushed to any branch other than `main`
+- **WHEN** a commit or a tag is pushed, and it is not a push to `main`
 - **THEN** no CI run starts for that push
 
 #### Scenario: Push to main
 - **WHEN** a commit is pushed to `main`
-- **THEN** the checks run on Linux and Windows with Python 3.11, 3.12 and 3.13, and on macOS with Python 3.13
+- **THEN** the main CI workflow runs the checks on Linux and Windows with Python 3.11, 3.12 and 3.13
 
 #### Scenario: Manual run
-- **WHEN** the maintainer starts the workflow by hand
-- **THEN** the full matrix runs: Linux, macOS and Windows with Python 3.11, 3.12 and 3.13
+- **WHEN** the maintainer starts the main CI workflow by hand
+- **THEN** it runs the checks on Linux and Windows with Python 3.11, 3.12 and 3.13
 
 ### Requirement: OpenSpec validation in CI
 CI SHALL run `openspec validate --all --strict` on Linux for every pull request, every push to `main` and every manual run, and fail if any spec or change is invalid.
