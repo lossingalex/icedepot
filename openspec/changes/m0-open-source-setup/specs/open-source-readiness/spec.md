@@ -35,6 +35,20 @@ The repository SHALL contain the full Apache License 2.0 text in `LICENSE`, and 
 - **WHEN** no release is on PyPI
 - **THEN** the install section says so and shows the command that will work once released (`uvx icedepot`)
 
+### Requirement: How the project is built
+`README.md` SHALL have a short section saying that IceDepot is built with AI coding agents and uses OpenSpec for spec-driven development, with a link to `openspec/specs/`. `CONTRIBUTING.md` SHALL say the same and explain that changes go through OpenSpec whoever writes them.
+
+#### Scenario: Visitor asks how the code was written
+- **WHEN** a visitor reads the README
+- **THEN** it says that AI coding agents write code under the maintainer's review, and that behaviour is specified with OpenSpec
+
+### Requirement: Disclaimer
+`README.md` SHALL state plainly that the software is provided "as is", that users are responsible for their own use of it and for keeping their own backups, and that the no-warranty and limitation-of-liability terms of the Apache License 2.0 (sections 7 and 8) apply.
+
+#### Scenario: User about to archive their only copies
+- **WHEN** a user reads the README before using IceDepot
+- **THEN** the disclaimer tells them that they use it at their own risk, should keep their own backups, and that the license excludes warranty and liability
+
 ### Requirement: Contributor guide
 `CONTRIBUTING.md` SHALL explain the setup in one command, the checks to run before a pull request, the commit style, the OpenSpec workflow for changes, and how to propose a change to the bucket layout spec.
 

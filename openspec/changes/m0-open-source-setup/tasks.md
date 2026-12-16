@@ -9,10 +9,11 @@
 ## 2. README and community files
 
 - [ ] 2.1 Write `README.md` (what it is, pre-alpha status, install once released, the app never deletes local files, no-telemetry statement, AWS non-affiliation notice, links to `docs/SPEC.md` and `CONTRIBUTING.md`), and verify each README requirement point is present
-- [ ] 2.2 Write `CONTRIBUTING.md` (one-command setup, `uv run poe check`, pre-commit, Conventional Commits, the OpenSpec workflow, proposing bucket layout spec changes, safety rules pointer), and verify its commands run as written on a fresh clone
+- [ ] 2.2 Write `CONTRIBUTING.md` (one-command setup, a note that the project is built with AI coding agents and that every change goes through OpenSpec, `uv run poe check`, pre-commit, Conventional Commits, the OpenSpec workflow, proposing bucket layout spec changes, safety rules pointer), and verify its commands run as written on a fresh clone
 - [ ] 2.3 Add `CODE_OF_CONDUCT.md` from the Contributor Covenant 2.1 source with the contact method from design Decision 2, and verify that only the placeholder fields differ from the source
 - [ ] 2.4 Write `SECURITY.md` (private vulnerability reporting, never public issues, never AWS secrets in reports, supported versions), and verify it against the security policy requirement
 - [ ] 2.5 Write `CHANGELOG.md` in Keep a Changelog format with an `Unreleased` section listing S9 and S8, and verify the format
+- [ ] 2.6 Add to `README.md` a short "How IceDepot is built" section (AI coding agents, OpenSpec for spec-driven development, link to `openspec/specs/`) and a "Disclaimer" section (provided as is, users responsible for their own use and backups, Apache-2.0 sections 7 and 8 apply), and verify both against their requirements
 
 ## 3. GitHub files
 
