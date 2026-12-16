@@ -18,8 +18,8 @@
 ## 3. GitHub files
 
 - [x] 3.1 Add `.github/ISSUE_TEMPLATE/bug_report.yml` and `feature_request.yml` (issue forms; bug form requires OS, version and steps, and warns to redact paths and secrets) and `config.yml` (blank issues off, link to private vulnerability reporting). Verify they parse with `check-yaml` and match GitHub's issue-form schema keys
-- [ ] 3.2 Add `.github/pull_request_template.md` (what changed, tests, spec updated yes/no, safety rules respected), and verify it renders on the pull request for this change
-- [ ] 3.3 Add `.github/dependabot.yml` (ecosystems `uv` and `github-actions`, weekly, grouped), and verify that GitHub accepts it: no Dependabot configuration error on the repository after push
+- [x] 3.2 Add `.github/pull_request_template.md` (what changed, tests, spec updated yes/no, safety rules respected), and verify it renders on the pull request for this change
+- [x] 3.3 Add `.github/dependabot.yml` (ecosystems `uv` and `github-actions`, weekly, grouped), and verify that GitHub accepts it: no Dependabot configuration error on the repository after push
 
 ## 4. New checks
 
@@ -34,7 +34,7 @@
 
 ## 6. Integration check
 
-- [ ] 6.1 Push the branch, open the pull request, and verify that every CI job that runs on a pull request is green (including `secrets`), that the PR template was used, and that a fresh clone passes `uv sync --locked` and `uv run poe check` with a clean `git status`
+- [x] 6.1 Push the branch, open the pull request, and verify that every CI job that runs on a pull request is green (including `secrets`), that the PR template was used, and that a fresh clone passes `uv sync --locked` and `uv run poe check` with a clean `git status`
 
 ## Workflow follow-up
 
