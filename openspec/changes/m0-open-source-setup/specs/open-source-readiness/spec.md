@@ -25,11 +25,11 @@ The repository SHALL contain the full Apache License 2.0 text in `LICENSE`, and 
 - **THEN** the third-party section says so
 
 ### Requirement: README content
-`README.md` SHALL say what IceDepot is, its status (pre-alpha), how to install it, that it collects no telemetry, and that IceDepot is an independent project not affiliated with or endorsed by Amazon Web Services. It SHALL link to `docs/SPEC.md` and `CONTRIBUTING.md`.
+`README.md` SHALL say what IceDepot is, its status (pre-alpha), how to install it, that the app never deletes, moves or trashes local files (it reports which local copies are safe for the user to delete), that it collects no telemetry, and that IceDepot is an independent project not affiliated with or endorsed by Amazon Web Services. It SHALL link to `docs/SPEC.md` and `CONTRIBUTING.md`.
 
 #### Scenario: First visit
 - **WHEN** a visitor opens the repository page
-- **THEN** the README shows the pre-alpha status, the no-telemetry statement and the AWS non-affiliation notice
+- **THEN** the README shows the pre-alpha status, the never-deletes-local-files promise, the no-telemetry statement and the AWS non-affiliation notice
 
 #### Scenario: Not yet released
 - **WHEN** no release is on PyPI
