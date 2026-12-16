@@ -1,0 +1,100 @@
+[project]
+name = "icedepot"
+version = "0.1.0a1"
+description = "Move photos and files off your computer into Amazon S3 Glacier Deep Archive, verified, and browse them without restoring."
+authors = [
+    { name = "Alex Lossing", email = "8725595+lossingalex@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "moto[s3]>=5.2.7",
+    "mypy>=2.4.1",
+    "poethepoet>=0.49.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+
+# --- Lint and format -------------------------------------------------------
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert, and fake credentials that look like secrets.
+"tests/**" = ["S101", "S105", "S106"]
+
+# --- Types: strict for core, normal elsewhere -------------------------------
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/icedepot"]
+warn_unused_configs = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# The flags of `mypy --strict`, one by one (overrides cannot set strict = true).
+module = ["icedepot.core", "icedepot.core.*"]
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+warn_unused_ignores = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true
+extra_checks = true
+
+# --- Tests ------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--strict-markers",
+    "--cov=src/icedepot/core",
+    "--cov-branch",
+    "--cov-report=term-missing",
+]
+markers = [
+    "slow: slow test; deselect with -m 'not slow'",
+    "aws: uses a real S3 bucket; runs only when ICEDEPOT_TEST_BUCKET is set",
+]
+
+[tool.coverage.run]
+branch = true
+# core is empty for now, so nothing is measured yet. The change that adds the first
+# core module removes this line and turns on the gate: fail_under = 85 (target: 85%).
+disable_warnings = ["no-data-collected"]
+
+# --- One command --------------------------------------------------------------
+
+[tool.poe.tasks]
+fmt = { cmd = "ruff format", help = "Format the code" }
+lint = { cmd = "ruff check", help = "Lint the code" }
+type = { cmd = "mypy", help = "Type check (strict for core)" }
+test = { cmd = "pytest", help = "Run the tests with coverage of core" }
+
+[tool.poe.tasks.check]
+help = "Format check, lint, type check and tests, exactly as CI runs them"
+sequence = [
+    { cmd = "ruff format --check" },
+    { ref = "lint" },
+    { ref = "type" },
+    { ref = "test" },
+]

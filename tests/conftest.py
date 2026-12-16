@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Test isolation (safety rule 1).
+
+Tests use temporary folders and moto. They never read a real AWS profile and never reach a
+real AWS account, unless the maintainer has set ICEDEPOT_TEST_BUCKET and the test is marked
+``aws``.
+"""
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+TEST_BUCKET_VARIABLE = "ICEDEPOT_TEST_BUCKET"
+
+FAKE_AWS_ENVIRONMENT = {
+    "AWS_ACCESS_KEY_ID": "testing",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "AWS_SESSION_TOKEN": "testing",
+    "AWS_SECURITY_TOKEN": "testing",
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_REGION": "us-east-1",
+}
+
+# Variables that could point boto3 at a real account or profile.
+REAL_AWS_VARIABLES = (
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_ROLE_ARN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL_S3",
+)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip tests marked ``aws`` unless a real test bucket is configured."""
+    if os.environ.get(TEST_BUCKET_VARIABLE):
+        return
+    skip_aws = pytest.mark.skip(reason=f"real-bucket test: set {TEST_BUCKET_VARIABLE} to run it")
+    for item in items:
+        if "aws" in item.keywords:
+            item.add_marker(skip_aws)
+
+
+@pytest.fixture(autouse=True)
+def isolated_aws(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Give every test except ``aws`` tests fake credentials and no real AWS profile."""
+    if request.node.get_closest_marker("aws"):
+        yield
+        return
+    for name in REAL_AWS_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in FAKE_AWS_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    aws_home = tmp_path / "aws-home"
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(aws_home / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(aws_home / "credentials"))
+    yield
