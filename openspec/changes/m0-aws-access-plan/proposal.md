@@ -20,7 +20,7 @@ Plan changes in `docs/SPEC.md` only (no code), keeping what already fits:
   - section 10.2's server hardening;
   - section 10.1's least-privilege rule: the app works through the `IceDepotUser` role and uses `IceDepotAdmin` only for delete and setup screens.
 - **Section 9, AWS setup:**
-  - The stack also creates the everyday sign-in identity: one IAM user, `icedepot`, with a console password. The person types that password into the AWS CloudFormation form, and AWS asks for a new one at the first sign-in.
+  - The stack also creates the everyday sign-in identity: one IAM user with a console password. Its name is a setup-form field with the default `icedepot`. The person types a password of their own choosing into the AWS CloudFormation form. Whether AWS also asks for a new password at the first sign-in is still open (see design.md).
   - That user may only sign in, manage its own password and MFA, and switch to the two IceDepot roles. Nobody creates an IAM user by hand.
   - The template moves into the package, at `src/icedepot/aws/icedepot-setup.yaml`, so the installed app can offer it as a download.
   - Approving the stack is the only time the root user is needed. Creating an IAM user means the person ticks AWS's "create IAM resources" box, and the plan says so.
