@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-IceDepot moves photos and files off a computer into Amazon S3 Glacier Deep Archive, verifies them, then sends the local copies to the Trash.
+IceDepot copies photos and files from a computer into Amazon S3 Glacier Deep Archive, verifies them, and tells the user which local copies are safe to delete. It never deletes local files itself.
 Thumbnails and previews stay in normal S3 storage, so the archive can be browsed and searched without restoring anything.
 One Python package, started with `uvx icedepot`. The plan, roadmap and decisions are in [docs/SPEC.md](docs/SPEC.md).
 
@@ -29,8 +29,8 @@ Tests marked `aws` use a real bucket and run only when `ICEDEPOT_TEST_BUCKET` is
 ## Safety rules (this app moves people's only copies)
 
 1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
-2. No code path deletes a local file. Local files only ever go to the Trash, through one function in `core/` that requires a verified object record.
-3. No code path overwrites or deletes an object under `data/`, except the admin delete feature.
+2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app.
+3. No code path overwrites or deletes an object under `data/`, except the admin delete feature, which always asks the user to confirm first.
 4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
 5. No network calls except to AWS endpoints. All web assets are vendored.
 
