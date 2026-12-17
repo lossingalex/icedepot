@@ -24,6 +24,7 @@ from icedepot.core import (
     archive_job,
     auth,
     awake,
+    browse,
     bucket_files,
     catalog,
     config,
@@ -1477,5 +1478,137 @@ def rebuild_catalog_command(
     """Rebuild the local catalog from the bucket: the newest snapshot, then the manifests and
     object metadata. Only reads the bucket. The current catalog is kept as a copy."""
     code = run_rebuild(from_manifests, snapshot_key, yes, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _file_line(item: browse.Item) -> str:
+    return f"  {item.collection}/{item.path}  {format_size(item.size)}  {item.day}"
+
+
+def _all_pages(read: Callable[[int], browse.Page]) -> Iterator[browse.Item]:
+    """Every item of a paged listing, one page after another."""
+    offset = 0
+    while True:
+        page = read(offset)
+        yield from page.items
+        offset += len(page.items)
+        if not page.items or offset >= page.total:
+            return
+
+
+def run_folders(collection: str | None, path: str) -> int:
+    """Print the collections, or one folder's subfolders and files. Returns the exit code."""
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            bucket = archive_catalog.last_bucket()
+            if not collection:
+                found = browse.collections(archive_catalog, bucket)
+                if not found:
+                    typer.echo("Nothing is archived yet.")
+                    return 0
+                _print_list(
+                    f"Collections in {bucket}",
+                    [f"{c.name}  {plural(c.files, 'file')}, {format_size(c.size)}" for c in found],
+                )
+                return 0
+            view = browse.folder(archive_catalog, bucket, collection, path)
+            files = list(
+                _all_pages(
+                    lambda offset: (
+                        browse.folder(
+                            archive_catalog,
+                            bucket,
+                            collection,
+                            path,
+                            offset=offset,
+                            limit=browse.MAX_PAGE_SIZE,
+                        ).files
+                    )
+                )
+            )
+    except browse.BrowseError as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    except catalog.CatalogError as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    place = f"{collection}/{view.path}" if view.path else collection
+    typer.echo(f"{place}: {plural(len(view.folders), 'folder')}, {plural(len(files), 'file')}.")
+    if view.folders:
+        _print_list(
+            "Folders",
+            [f"{f.name}/  {plural(f.files, 'file')}, {format_size(f.size)}" for f in view.folders],
+        )
+    if files:
+        _print_list("Files", [_file_line(item).strip() for item in files])
+    return 0
+
+
+def run_timeline(month: str | None) -> int:
+    """Print the months with archived files, or one month's files. Returns the exit code."""
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            bucket = archive_catalog.last_bucket()
+            if not month:
+                months = browse.timeline(archive_catalog, bucket)
+                if not months:
+                    typer.echo("Nothing is archived yet.")
+                    return 0
+                _print_list(
+                    "Months with archived files, newest first",
+                    [f"{m.key}  {plural(m.files, 'file')}" for m in months],
+                )
+                return 0
+            year, number = browse.parse_month(month)
+            files = list(
+                _all_pages(
+                    lambda offset: browse.month(
+                        archive_catalog,
+                        bucket,
+                        year,
+                        number,
+                        offset=offset,
+                        limit=browse.MAX_PAGE_SIZE,
+                    )
+                )
+            )
+    except (browse.BrowseError, catalog.CatalogError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    if not files:
+        typer.echo(f"No archived file is dated {year:04d}-{number:02d}.")
+        return 0
+    _print_list(
+        f"{plural(len(files), 'file')} dated {year:04d}-{number:02d}, oldest first",
+        [_file_line(item).strip() for item in files],
+    )
+    return 0
+
+
+@app.command("folders")
+def folders_command(
+    collection: Annotated[
+        str | None, typer.Argument(help="A collection. Default: list the collections.")
+    ] = None,
+    path: Annotated[str, typer.Argument(help="A folder inside the collection.")] = "",
+) -> None:
+    """List the archive by folder: the collections, or one folder's subfolders and files.
+    Reads the local catalog only: no AWS call."""
+    code = run_folders(collection, path)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("timeline")
+def timeline_command(
+    month: Annotated[
+        str | None,
+        typer.Argument(help="A month, written YYYY-MM. Default: list the months."),
+    ] = None,
+) -> None:
+    """List archived files by capture date: the months, or one month's files, oldest first.
+    Reads the local catalog only: no AWS call."""
+    code = run_timeline(month)
     if code:
         raise typer.Exit(code=code)

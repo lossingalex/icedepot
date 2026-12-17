@@ -55,3 +55,24 @@ details { margin: 0.5rem 0; }
 .stack .option { display: flex; gap: 0.5rem; align-items: baseline; font-weight: normal; }
 .stack .option input { width: auto; }
 .hint { font-size: 0.9rem; opacity: 0.8; margin: 0; }
+main.wide { max-width: 72rem; }
+.browse-nav { display: flex; gap: 1rem; margin: 0.5rem 0 1rem; }
+.browse-nav a[aria-current="page"] { font-weight: 700; text-decoration: none; }
+.crumbs { overflow-wrap: anywhere; }
+.months { list-style: none; padding: 0; columns: 12rem; }
+.grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.6rem; }
+.tile { position: relative; display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.tile a { position: relative; display: block; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: rgba(127, 127, 127, 0.15); }
+.tile a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile .placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0.5rem; text-align: center; font-size: 0.85rem; overflow-wrap: anywhere; border-radius: 6px; background: rgba(127, 127, 127, 0.15); }
+.tile a .placeholder { height: 100%; }
+.tile .badge { position: absolute; right: 0.4rem; bottom: 0.4rem; padding: 0.1rem 0.4rem; border-radius: 4px; color: #fff; background: rgba(0, 0, 0, 0.6); font-size: 0.8rem; }
+.tile .caption { font-size: 0.8rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
+dialog.lightbox { max-width: min(96vw, 1700px); max-height: 96vh; padding: 0.75rem; border: none; border-radius: 8px; color: var(--ink); background: var(--paper); }
+dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.8); }
+.lightbox-body img, .lightbox-body video { display: block; max-width: 100%; max-height: 80vh; margin: 0 auto; }
+.lightbox-caption { margin: 0.5rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.lightbox-controls { display: flex; gap: 0.5rem; margin: 0.5rem 0 0; }
+.lightbox-controls button:disabled { opacity: 0.4; cursor: default; }
