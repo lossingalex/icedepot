@@ -1,0 +1,418 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The restore basket, requests and status: specs/restore-requests. moto and memory only."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
+from moto import mock_aws
+
+from icedepot.core import catalog, cost, media, restore, search
+from tests import browse_fixtures as bf
+from tests.s3_checksums import BUCKET, REGION, make_bucket
+
+NOW = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+OTHER = "icedepot-123456789012-eu-west-1"
+
+
+def clock() -> datetime:
+    return NOW
+
+
+@pytest.fixture
+def cat() -> Iterator[catalog.Catalog]:
+    with catalog.open_in_memory() as found:
+        found.start_batch("b1", "Pictures", "trip", bucket=BUCKET)
+        bf.add(
+            found,
+            "a.jpg",
+            collection="trip",
+            bucket=BUCKET,
+            size=100,
+            captured_at="2019-07-02T10:00:00",
+            kind=media.PHOTO,
+        )
+        bf.add(
+            found,
+            "day 2/b.jpg",
+            collection="trip",
+            bucket=BUCKET,
+            size=200,
+            captured_at="2019-07-03T10:00:00",
+            kind=media.PHOTO,
+        )
+        bf.add(
+            found,
+            "day 2/c.mov",
+            collection="trip",
+            bucket=BUCKET,
+            size=300,
+            captured_at="2019-08-01T10:00:00",
+            kind=media.VIDEO,
+        )
+        bf.add(
+            found,
+            "draft.jpg",
+            collection="trip",
+            bucket=BUCKET,
+            size=50,
+            status=catalog.STATUS_UPLOADING,
+        )
+        bf.add(found, "elsewhere.jpg", collection="trip", bucket=OTHER)
+        yield found
+
+
+@pytest.fixture
+def store() -> Iterator[restore.Store]:
+    with restore.open_in_memory() as found:
+        yield found
+
+
+def ids(cat: catalog.Catalog, *paths: str, bucket: str = BUCKET) -> list[int]:
+    found = []
+    for path in paths:
+        item = cat.object_by_key(f"data/trip/{path}", bucket)
+        assert item is not None
+        found.append(item.id)
+    return found
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.Session(region_name=REGION).client("s3")
+        make_bucket(client)
+        for key in ("data/trip/a.jpg", "data/trip/day 2/b.jpg", "data/trip/day 2/c.mov"):
+            client.put_object(Bucket=BUCKET, Key=key, Body=b"x", StorageClass="DEEP_ARCHIVE")
+        yield client
+
+
+# The basket
+
+
+def test_add_keeps_only_verified_files_of_the_bucket(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    pending = ids(cat, "draft.jpg")
+    other = ids(cat, "elsewhere.jpg", bucket=OTHER)
+    result = store.add(cat, BUCKET, [*ids(cat, "a.jpg", "a.jpg"), *pending, *other, 9999])
+    assert result.added == 1
+    assert result.not_archived == ["data/trip/draft.jpg", "data/trip/elsewhere.jpg", "9999"]
+    again = store.add(cat, BUCKET, ids(cat, "a.jpg"))
+    assert (again.added, again.already) == (0, 1)
+    basket = store.open_basket(BUCKET)
+    assert [item.key for item in basket.items] == ["data/trip/a.jpg"]
+    assert basket.state == restore.OPEN
+    assert basket.bytes == 100
+    assert "1 file added to the restore basket." in result.summary()
+
+
+def test_add_by_key(cat: catalog.Catalog, store: restore.Store) -> None:
+    result = store.add_keys(cat, BUCKET, ["data/trip/a.jpg", "data/trip/none.jpg"])
+    assert result.added == 1
+    assert result.not_archived == ["data/trip/none.jpg"]
+    assert "not archived in this bucket" in result.summary()
+
+
+def test_basket_holds_at_most_the_limit(
+    cat: catalog.Catalog, store: restore.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(restore, "MAX_FILES", 2)
+    result = store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov"))
+    assert (result.added, result.left_out) == (2, 1)
+    assert "at most 2 files" in result.summary()
+
+
+def test_remove_and_clear(cat: catalog.Catalog, store: restore.Store) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov"))
+    assert store.remove(BUCKET, ["data/trip/a.jpg", "data/trip/none.jpg"]) == 1
+    assert store.open_basket(BUCKET).files == 2
+    assert store.clear(BUCKET) == 2
+    assert store.open_basket(BUCKET).files == 0
+    assert store.remove("other-bucket", ["x"]) == 0
+    assert store.clear("other-bucket") == 0
+
+
+def test_one_open_basket_per_bucket(store: restore.Store) -> None:
+    first = store.open_basket(BUCKET, clock)
+    assert store.open_basket(BUCKET, clock).id == first.id
+    assert store.open_basket(OTHER, clock).id != first.id
+    assert restore.valid_basket_id(first.id)
+    assert first.id.startswith("20261201T100000Z-")
+    assert first.basket_key == f"_restores/{first.id}.json"
+    assert not restore.valid_basket_id("../x")
+
+
+def test_fill_by_folder_month_and_search(cat: catalog.Catalog) -> None:
+    def keys(found: list[int]) -> list[str]:
+        return [item.key for item in (cat.object_by_id(i) for i in found) if item]
+
+    assert keys(restore.folder_ids(cat, BUCKET, "trip", "day 2")) == [
+        "data/trip/day 2/b.jpg",
+        "data/trip/day 2/c.mov",
+    ]
+    assert len(restore.folder_ids(cat, BUCKET, "trip")) == 3
+    assert restore.folder_ids(cat, BUCKET, "trip", "day") == []
+    assert keys(restore.month_ids(cat, BUCKET, 2019, 7)) == [
+        "data/trip/a.jpg",
+        "data/trip/day 2/b.jpg",
+    ]
+    found = restore.search_ids(cat, BUCKET, search.make_query(kinds=["video"]))
+    assert keys(found) == ["data/trip/day 2/c.mov"]
+
+
+def test_all_ids_stops_past_the_limit() -> None:
+    pages = {0: ([1, 2], 10), 2: ([3, 4], 10), 4: ([5, 6], 10)}
+    assert restore.all_ids(lambda offset: pages[offset], limit=3) == [1, 2, 3]
+
+
+def test_store_on_disk_and_newer_version(tmp_path: Path) -> None:
+    with restore.open_store(tmp_path) as store:
+        basket_id = store.open_basket(BUCKET).id
+    with restore.open_store(tmp_path) as store:
+        assert store.open_basket(BUCKET).id == basket_id
+    with sqlite3.connect(tmp_path / restore.STORE_FILE) as db:
+        db.execute("PRAGMA user_version = 99")
+    with pytest.raises(restore.RestoreError, match="newer IceDepot"):
+        restore.open_store(tmp_path)
+
+
+# Requests
+
+
+def test_request_writes_the_basket_file_then_restores(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"), clock)
+    result = restore.request(store, s3, BUCKET, tier="bulk", days=3, clock=clock)
+    assert result.basket_file_written
+    assert result.requested + result.ready == 2
+    assert result.failed == 0
+    basket = result.basket
+    assert basket.requested_at == "2026-12-01T10:00:00+00:00"
+    assert (basket.tier, basket.days) == ("Bulk", 3)
+    assert basket.ready_by == "2026-12-03T10:00:00+00:00"
+    document = json.loads(s3.get_object(Bucket=BUCKET, Key=basket.basket_key)["Body"].read())
+    assert document["basket"] == basket.id
+    assert document["keys"] == ["data/trip/a.jpg", "data/trip/day 2/b.jpg"]
+    assert (document["tier"], document["days"], document["bytes"]) == ("Bulk", 3, 300)
+    head = s3.head_object(Bucket=BUCKET, Key=basket.basket_key)
+    assert head.get("StorageClass", "STANDARD") == "STANDARD"
+    # A new open basket starts; the requested one is listed.
+    assert store.open_basket(BUCKET).id != basket.id
+    assert [b.id for b in store.requested(BUCKET)] == [basket.id]
+    # The archived files are unchanged: still in Deep Archive.
+    assert s3.head_object(Bucket=BUCKET, Key="data/trip/a.jpg")["StorageClass"] == "DEEP_ARCHIVE"
+
+
+def test_request_refuses_an_empty_basket_or_bad_values(store: restore.Store, s3: Any) -> None:
+    with pytest.raises(restore.RestoreError, match="empty"):
+        restore.request(store, s3, BUCKET)
+    with pytest.raises(cost.RestoreEstimateError):
+        restore.request(store, s3, BUCKET, tier="Expedited")
+    with pytest.raises(cost.RestoreEstimateError):
+        restore.request(store, s3, BUCKET, days=90)
+    with pytest.raises(restore.RestoreError, match="No such"):
+        restore.request(store, s3, BUCKET, "20261201T100000Z-abcdef")
+
+
+def test_file_missing_from_s3_is_recorded_as_failed_and_asked_again(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg"), clock)
+    s3.delete_object(Bucket=BUCKET, Key="data/trip/a.jpg")
+    result = restore.request(store, s3, BUCKET, clock=clock)
+    assert result.failed == 1
+    item = result.basket.items[0]
+    assert item.state == restore.FAILED
+    assert item.error == "the file is not in the bucket"
+    assert result.basket.state == restore.SOME_FAILED
+    s3.put_object(Bucket=BUCKET, Key="data/trip/a.jpg", Body=b"x", StorageClass="DEEP_ARCHIVE")
+    again = restore.request(store, s3, BUCKET, result.basket.id, tier="Standard", clock=clock)
+    assert not again.basket_file_written
+    assert again.failed == 0
+    assert again.basket.tier == "Bulk"  # a requested basket keeps its tier
+
+
+class FakeS3:
+    """Answers of a real bucket that moto does not give: in progress, expired, refused."""
+
+    def __init__(self, heads: dict[str, Any], restores: dict[str, Any] | None = None) -> None:
+        self.heads = heads
+        self.restores = restores or {}
+        self.puts: list[str] = []
+
+    def put_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.puts.append(kwargs["Key"])
+        assert kwargs["IfNoneMatch"] == "*"
+        return {}
+
+    def restore_object(self, **kwargs: Any) -> dict[str, Any]:
+        found = self.restores.get(kwargs["Key"], 202)
+        if isinstance(found, Exception):
+            raise found
+        return {"ResponseMetadata": {"HTTPStatusCode": found}}
+
+    def head_object(self, **kwargs: Any) -> dict[str, Any]:
+        found = self.heads[kwargs["Key"]]
+        if isinstance(found, Exception):
+            raise found
+        return dict(found)
+
+
+def error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "m"}}, "op")
+
+
+def requested(cat: catalog.Catalog, store: restore.Store, fake: FakeS3) -> restore.Requested:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov"), clock)
+    return restore.request(store, fake, BUCKET, clock=clock)
+
+
+def test_restore_answers(cat: catalog.Catalog, store: restore.Store) -> None:
+    fake = FakeS3(
+        {},
+        {
+            "data/trip/a.jpg": error("RestoreAlreadyInProgress"),
+            "data/trip/day 2/b.jpg": 200,
+            "data/trip/day 2/c.mov": error("InvalidObjectState"),
+        },
+    )
+    result = requested(cat, store, fake)
+    states = {item.key: item.state for item in result.basket.items}
+    assert states == {
+        "data/trip/a.jpg": restore.REQUESTED,
+        "data/trip/day 2/b.jpg": restore.READY,
+        "data/trip/day 2/c.mov": restore.READY,
+    }
+    assert fake.puts == [result.basket.basket_key]
+
+
+def test_access_denied_is_said_plainly(cat: catalog.Catalog, store: restore.Store) -> None:
+    fake = FakeS3({}, {"data/trip/a.jpg": error("AccessDenied")})
+    result = requested(cat, store, fake)
+    failed = [item for item in result.basket.items if item.state == restore.FAILED]
+    assert [item.error for item in failed] == [
+        "S3 refused it: the IceDepot role may not do this (AccessDenied)"
+    ]
+
+
+# Status
+
+
+def test_parse_restore_header() -> None:
+    assert restore.parse_restore_header(None) is None
+    assert restore.parse_restore_header('ongoing-request="true"') == restore.RestoreHeader(
+        True, None
+    )
+    found = restore.parse_restore_header(
+        'ongoing-request="false", expiry-date="Fri, 04 Dec 2026 00:00:00 GMT"'
+    )
+    assert found == restore.RestoreHeader(False, datetime(2026, 12, 4, tzinfo=UTC))
+    assert restore.parse_restore_header('ongoing-request="false", expiry-date="soon"') == (
+        restore.RestoreHeader(False, None)
+    )
+
+
+def test_check_reads_each_file(cat: catalog.Catalog, store: restore.Store) -> None:
+    deep = {"StorageClass": "DEEP_ARCHIVE"}
+    fake = FakeS3(
+        {
+            "data/trip/a.jpg": {**deep, "Restore": 'ongoing-request="true"'},
+            "data/trip/day 2/b.jpg": {
+                **deep,
+                "Restore": 'ongoing-request="false", expiry-date="Fri, 04 Dec 2026 00:00:00 GMT"',
+            },
+            "data/trip/day 2/c.mov": EndpointConnectionError(endpoint_url="https://s3"),
+        }
+    )
+    basket = requested(cat, store, fake).basket
+    checked = restore.check(store, fake, basket.id, clock=clock)
+    states = {item.key: (item.state, item.expires_at, item.error) for item in checked.items}
+    assert states["data/trip/a.jpg"] == (restore.REQUESTED, None, None)
+    assert states["data/trip/day 2/b.jpg"] == (
+        restore.READY,
+        "2026-12-04T00:00:00+00:00",
+        None,
+    )
+    state, _, problem = states["data/trip/day 2/c.mov"]
+    assert state == restore.REQUESTED
+    assert problem is not None and problem.startswith("Not checked:")
+    assert checked.state == restore.PARTLY_READY
+    assert checked.checked_at == "2026-12-01T10:00:00+00:00"
+    assert checked.earliest_expiry == "2026-12-04T00:00:00+00:00"
+
+
+def test_expiry_and_files_out_of_deep_archive(cat: catalog.Catalog, store: restore.Store) -> None:
+    deep = {"StorageClass": "DEEP_ARCHIVE"}
+    fake = FakeS3(
+        {
+            "data/trip/a.jpg": {
+                **deep,
+                "Restore": 'ongoing-request="false", expiry-date="Fri, 04 Dec 2026 00:00:00 GMT"',
+            },
+            "data/trip/day 2/b.jpg": {"StorageClass": "STANDARD"},
+            "data/trip/day 2/c.mov": deep,
+        }
+    )
+    basket = requested(cat, store, fake).basket
+    first = restore.check(store, fake, basket.id, clock=clock)
+    states = {item.key: item.state for item in first.items}
+    assert states["data/trip/day 2/b.jpg"] == restore.READY
+    assert states["data/trip/day 2/c.mov"] == restore.REQUESTED
+    assert "S3 shows no restore" in str(
+        next(item.error for item in first.items if item.key.endswith("c.mov"))
+    )
+    # A week later the copy is gone: the header disappears.
+    fake.heads["data/trip/a.jpg"] = deep
+    later = restore.check(store, fake, basket.id, clock=lambda: NOW + timedelta(days=7))
+    assert {item.key: item.state for item in later.items}["data/trip/a.jpg"] == restore.EXPIRED
+
+
+def test_check_an_open_or_unknown_basket(store: restore.Store) -> None:
+    basket = store.open_basket(BUCKET)
+    with pytest.raises(restore.RestoreError, match="not requested yet"):
+        restore.check(store, FakeS3({}), basket.id)
+    with pytest.raises(restore.RestoreError, match="No restore basket"):
+        restore.check(store, FakeS3({}), "20261201T100000Z-abcdef")
+
+
+def test_moto_restore_is_ready_at_once(cat: catalog.Catalog, store: restore.Store, s3: Any) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg"), clock)
+    basket = restore.request(store, s3, BUCKET).basket
+    checked = restore.check(store, s3, basket.id)
+    assert checked.state == restore.ALL_READY
+    assert checked.items[0].expires_at is not None
+
+
+def test_basket_states() -> None:
+    def basket(*states: str, requested: str | None = "t") -> restore.Basket:
+        items = [restore.Item(f"k{i}", "c", "p", 1, "s", state) for i, state in enumerate(states)]
+        return restore.Basket("i", BUCKET, "t", requested, "Bulk", 7, None, None, items)
+
+    assert basket(restore.IN_BASKET, requested=None).state == restore.OPEN
+    assert basket(restore.REQUESTED).state == restore.WAITING
+    assert basket(restore.READY, restore.READY).state == restore.ALL_READY
+    assert basket(restore.EXPIRED).state == restore.ALL_EXPIRED
+    assert basket(restore.READY, restore.EXPIRED).state == restore.PARTLY_READY
+    assert basket(restore.READY, restore.FAILED).state == restore.SOME_FAILED
+
+
+def test_estimate(cat: catalog.Catalog, store: restore.Store) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"))
+    basket = store.open_basket(BUCKET)
+    found = restore.estimate(basket, "us-east-1", "Standard", 2)
+    assert found is not None
+    assert (found.files, found.bytes, found.tier, found.days) == (2, 300, "Standard", 2)
+    assert restore.estimate(basket, "xx-nowhere-1", "Bulk", 7) is None
+    assert restore.estimate(basket, None, "Bulk", 7) is None
+    with pytest.raises(cost.RestoreEstimateError):
+        restore.estimate(basket, None, "Fast", 7)

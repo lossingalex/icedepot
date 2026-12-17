@@ -1,4 +1,6 @@
-{# A grid of archived files (specs/archive-browsing). Expects `files` (browse.Page) and `links`. #}
+{# A grid of archived files (specs/archive-browsing). Expects `files` (browse.Page) and `links`; with `csrf`, tick boxes for the restore basket. #}
+{% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+{% include "_restore_add.html" %}
 <ul class="grid" data-lightbox>
   {% for item in files.items %}
   <li class="tile {{ item.kind }}">
@@ -20,6 +22,7 @@
     <span class="placeholder" title="No preview stored">{{ item.name }}</span>
     {% endif %}
     <span class="caption">{{ item.name }}</span>
+    {% if csrf %}<label class="pick hint"><input type="checkbox" name="id" value="{{ item.id }}" form="restore-pick" aria-label="Tick {{ item.name }} for the restore basket"> Restore</label>{% endif %}
   </li>
   {% endfor %}
 </ul>

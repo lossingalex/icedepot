@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{% if basket %}{{ basket.id }}: {% endif %}Restore: IceDepot{% endblock %}
+{% block content %}
+    {% set active = "restore" %}{% include "_browse_nav.html" %}
+    {% if not basket %}
+      <h2>Restore</h2>
+      <p class="banner">{{ error }}</p>
+    {% else %}
+      <h2><a href="/restore">Restore</a> / <span aria-current="location">{{ basket.id }}</span></h2>
+      {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+      <p><strong>{{ basket.state|capitalize }}.</strong> {{ basket.files|plural("file") }}, {{ basket.bytes|size }}, {{ basket.tier }} tier, copy kept {{ basket.days|plural("day") }}.</p>
+      <ul class="counts">
+        {% for state, count in counts.items() if count %}<li>{{ count }} {{ state }}</li>{% endfor %}
+      </ul>
+      <p>Requested {{ basket.requested_at }} (UTC). Should be ready by {{ basket.ready_by }}.{% if basket.earliest_expiry %} The first restored copy expires {{ basket.earliest_expiry }}.{% endif %}</p>
+      <p class="hint">Last checked with S3: {{ basket.checked_at or "never" }}. Basket file: {{ basket.basket_key }}.</p>
+      <form method="post" action="/restore/{{ basket.id }}/check">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <button type="submit" class="button">Check with S3 now</button>
+      </form>
+      <table class="restore-items">
+        <thead><tr><th>File</th><th>Size</th><th>State</th></tr></thead>
+        <tbody>
+          {% for item in basket.items[:shown] %}
+          <tr>
+            <td>{{ item.collection }}/{{ item.path }}</td>
+            <td>{{ item.size|size }}</td>
+            <td>{{ item.state }}{% if item.state == "ready" and item.expires_at %} until {{ item.expires_at }}{% endif %}{% if item.error %} <span class="hint">({{ item.error }})</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if basket.files > shown %}<p class="hint">And {{ (basket.files - shown)|plural("more file") }}.</p>{% endif %}
+    {% endif %}
+    <p><a href="/restore">Back to the restore basket</a></p>
+{% endblock %}

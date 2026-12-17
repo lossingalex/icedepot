@@ -1726,3 +1726,8 @@ def timeline_command(
     code = run_timeline(month)
     if code:
         raise typer.Exit(code=code)
+
+
+from icedepot.cli.restore import restore_app  # noqa: E402 - needs the helpers above
+
+app.add_typer(restore_app, name="restore")

@@ -317,12 +317,14 @@ s3://icedepot-123456789012-us-east-1/
 | `thumbs` | object_id, variant (s256, p1600, poster, clip480), key, bytes |
 | `batches` | id, source, started_at, finished_at, files, bytes, report |
 | `jobs` | id, type (hash, thumb, upload, verify, restore, download), state, payload JSON, attempts, last_error |
-| `restores` / `restore_items` | basket id, tier, days, estimate; per item state, ready_at, expires_at, downloaded_at, local_path |
+| `restores` / `restore_items` | Not in the catalog: kept in `restores.sqlite`, a separate local file (see below) |
 | `tags`, `notes`, `saved_searches` | user organization |
 | `search` (FTS5) | file name, path, tags, notes, place, caption |
 | `settings`, `profiles` | bucket, region, preview options, ignore rules, bandwidth |
 
 Snapshots: gzip of the SQLite file to `_catalog/` after each session and before risky operations. Rebuild command: `icedepot rebuild-catalog`.
+
+Restore baskets live in their own local file, `restores.sqlite`, next to the catalog: tables `baskets` (id, bucket, created_at, requested_at, tier, days, ready_by, checked_at) and `items` (basket id, key, collection, rel_path, size, sha256, state: basket, requested, ready, expired or failed, requested_at, ready_at, expires_at, error). Catalog sync (8.1) compares and may replace the catalog, so a basket kept there would make it look changed or be lost. One open basket per bucket; a basket holds at most 1,000 files, so the restore email function stays within its time limit (17, question 12). Each request writes `_restores/<basket-id>.json` before the `RestoreObject` calls; the basket file is never replaced.
 
 ### 8.1 Several computers
 The archive is used from more than one computer (for example a desktop and a laptop), each with its own local catalog.
@@ -584,6 +586,7 @@ None of these block the build: each has a build default to follow until decided 
 | Sign-in is `aws login` only; 90-day sessions next; access key in the backlog (2026-12-17) | AWS documents no sign-in client for other apps, so the in-app button is dropped. A built-in Identity Center sign-in and device code are dropped: Identity Center is harder to set up than the stack's IAM user and its sessions cannot reach admin. `aws login` sessions of up to 90 days (since 2026-12-14) cut sign-ins to a few a year; admin keeps a recent-MFA rule. An access key stays possible later, for `IceDepotUser` only |
 | No GPL code in the default install; ffmpeg opt-in (2026-12-17) | IceDepot is Apache-2.0 and a packaged app must not take on GPL duties. `pillow-heif` ships x265 and `imageio-ffmpeg` ships a GPL build of ffmpeg, so neither is required. Media metadata is read from the files in pure Python; macOS Quick Look makes HEIC and video thumbnails; on Windows and Linux, HEIC photos get no thumbnail for now and video thumbnails need an ffmpeg the user installs (system-wide or the `video` extra, never in a bundled installer) |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
+| Restore baskets in their own local file, at most 1,000 files each (2026-12-17) | Catalog sync compares the catalog's content and may replace it, so restore state is kept apart in `restores.sqlite`. The cap keeps the restore email function, which checks each file of a basket, within its time limit; a bigger restore is several baskets |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
 | Spec-driven workflow with OpenSpec (chosen 2026-12-10, added to M0 on 2026-12-16) | One living spec plus change proposals reviewed as deltas fits the "update the spec in the same pull request" rule; light enough for a solo weekend project. Spec Kit to be tried on one feature only, for workshops; BMAD and Kiro set aside |

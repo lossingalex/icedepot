@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The restore pages (specs/restore-requests): the basket, its estimate, requests and status.
+
+Filling the basket and showing it read the local catalog and ``restores.sqlite`` only. A request
+and a status check reach S3 with the signed-in IceDepot user. Every form carries the CSRF token.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from importlib.metadata import version
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+
+from icedepot.core import auth, browse, catalog, cost, restore, search, status
+from icedepot.web import gallery
+from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
+from icedepot.web.settings import ServerSettings
+
+OpenCatalog = Callable[[], catalog.Catalog]
+OpenStore = Callable[[], restore.Store]
+OverviewProvider = Callable[[], status.Overview]
+
+SHOWN = 200
+_REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
+
+
+async def _fields(request: Request, token: str) -> dict[str, list[str]] | None:
+    """Every posted value by name, or None when the CSRF token is missing or wrong."""
+    body = (await request.body()).decode("utf-8", errors="replace")
+    fields = parse_qs(body, keep_blank_values=True)
+    if not csrf_ok(token, (fields.get(CSRF_FIELD) or [""])[0]):
+        return None
+    return fields
+
+
+def _one(fields: dict[str, list[str]], name: str) -> str:
+    return (fields.get(name) or [""])[0].strip()
+
+
+def local_url(text: str, default: str = "/restore") -> str:
+    """``text`` when it is a path on this site, else ``default``: never a link to elsewhere."""
+    parts = urlsplit(text)
+    if parts.scheme or parts.netloc or not text.startswith("/") or text.startswith("//"):
+        return default
+    if "\\" in text:
+        return default
+    return text
+
+
+def with_notice(url: str, added: int) -> str:
+    """The page to go back to, with the number of files just added."""
+    parts = urlsplit(url)
+    kept = [(k, v) for k, v in parse_qs(parts.query).items() if k != "added"]
+    query = urlencode([(k, value) for k, values in kept for value in values] + [("added", added)])
+    return f"{parts.path}?{query}"
+
+
+def _days(text: str) -> int:
+    try:
+        return cost.check_days(int(text or cost.DEFAULT_DAYS))
+    except ValueError:
+        raise cost.RestoreEstimateError(
+            f"Days must be a whole number from {cost.MIN_DAYS} to {cost.MAX_DAYS}."
+        ) from None
+
+
+def _ids(fields: dict[str, list[str]]) -> list[int]:
+    found = []
+    for text in fields.get("id", []):
+        try:
+            found.append(int(text))
+        except ValueError:
+            continue
+    return found
+
+
+def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
+    """The files a form asked for: ticked ids, or a whole folder, month or search."""
+    scope = _one(fields, "scope")
+    if scope == "folder":
+        return restore.folder_ids(cat, bucket, _one(fields, "collection"), _one(fields, "path"))
+    if scope == "month":
+        year, month = browse.parse_month(_one(fields, "month"))
+        return restore.month_ids(cat, bucket, year, month)
+    if scope == "search":
+        values: dict[str, Any] = {name: _one(fields, name) for name in gallery.FIELDS}
+        values["type"] = [kind for kind in fields.get("type", []) if kind in gallery.KIND_LABELS]
+        return restore.search_ids(cat, bucket, gallery.make_query(values, 1))
+    return _ids(fields)
+
+
+def add_restore_routes(
+    app: FastAPI,
+    templates: Jinja2Templates,
+    settings: ServerSettings,
+    overview: OverviewProvider,
+    open_catalog: OpenCatalog = catalog.open_read_only,
+    open_store: OpenStore = restore.open_store,
+) -> None:
+    csrf = csrf_token(settings.token)
+
+    def render(request: Request, name: str, context: dict[str, Any], code: int = 200) -> Any:
+        base = {
+            "version": version("icedepot"),
+            "csrf": csrf,
+            "csrf_field": CSRF_FIELD,
+            "tiers": cost.TIERS,
+            "min_days": cost.MIN_DAYS,
+            "max_days": cost.MAX_DAYS,
+        }
+        return templates.TemplateResponse(request, name, {**base, **context}, code)
+
+    def to(url: str) -> RedirectResponse:
+        return RedirectResponse(url, status_code=303)
+
+    def basket_page(request: Request, error: str | None = None, code: int = 200) -> Any:
+        params = request.query_params
+        try:
+            days = _days(params.get("days", ""))
+        except cost.RestoreEstimateError as problem:
+            days, error, code = cost.DEFAULT_DAYS, str(problem), 400
+        context: dict[str, Any] = {
+            "basket": None,
+            "bucket": None,
+            "requested": [],
+            "estimates": [],
+            "days": days,
+            "error": error,
+            "added": params.get("added"),
+            "shown": SHOWN,
+        }
+        try:
+            with open_catalog() as cat:
+                bucket = cat.last_bucket()
+            context["bucket"] = bucket
+            if bucket is not None:
+                with open_store() as store:
+                    basket = store.open_basket(bucket)
+                    context["basket"] = basket
+                    context["requested"] = store.requested(bucket)
+                region = catalog.bucket_region(bucket)
+                context["estimates"] = [
+                    found
+                    for tier in cost.TIERS
+                    if (found := restore.estimate(basket, region, tier, days)) is not None
+                ]
+        except (catalog.CatalogError, restore.RestoreError) as problem:
+            context["error"] = str(problem)
+            code = 503
+        return render(request, "restore.html", context, code)
+
+    @app.get("/restore", response_class=HTMLResponse)
+    def restore_page(request: Request) -> Any:
+        return basket_page(request)
+
+    @app.post("/restore/add")
+    async def add(request: Request) -> Response:
+        fields = await _fields(request, settings.token)
+        if fields is None:
+            return _REFUSED
+        back = local_url(_one(fields, "back"))
+
+        def work() -> int:
+            with open_catalog() as cat, open_store() as store:
+                bucket = cat.last_bucket()
+                if bucket is None:
+                    raise restore.RestoreError("Nothing is archived yet.")
+                return store.add(cat, bucket, _scope_ids(cat, bucket, fields)).added
+
+        try:
+            added = await run_in_threadpool(work)
+        except (
+            restore.RestoreError,
+            catalog.CatalogError,
+            browse.BrowseError,
+            search.SearchError,
+        ) as problem:
+            return PlainTextResponse(f"{problem}\n", 400)
+        return to(with_notice(back, added))
+
+    @app.post("/restore/remove")
+    async def remove(request: Request) -> Response:
+        fields = await _fields(request, settings.token)
+        if fields is None:
+            return _REFUSED
+
+        def work() -> None:
+            with open_catalog() as cat, open_store() as store:
+                bucket = cat.last_bucket()
+                if bucket is not None:
+                    store.remove(bucket, fields.get("key", []))
+
+        await run_in_threadpool(work)
+        return to("/restore")
+
+    @app.post("/restore/clear")
+    async def clear(request: Request) -> Response:
+        if await _fields(request, settings.token) is None:
+            return _REFUSED
+
+        def work() -> None:
+            with open_catalog() as cat, open_store() as store:
+                bucket = cat.last_bucket()
+                if bucket is not None:
+                    store.clear(bucket)
+
+        await run_in_threadpool(work)
+        return to("/restore")
+
+    def signed_in() -> tuple[auth.Connection | None, str | None]:
+        connection = overview().connection
+        if connection.state is not auth.SignIn.READY or connection.bucket is None:
+            return None, "Sign in first: see the home page."
+        return connection, None
+
+    @app.post("/restore/request")
+    async def request_basket(request: Request) -> Response:
+        fields = await _fields(request, settings.token)
+        if fields is None:
+            return _REFUSED
+        if _one(fields, "confirm") != "yes":
+            return basket_page(request, "Tick the box to confirm the cost first.", 400)
+
+        def work() -> restore.Requested | str:
+            connection, problem = signed_in()
+            if connection is None:
+                return problem or "Not signed in."
+            tier = cost.check_tier(_one(fields, "tier") or cost.BULK)
+            days = _days(_one(fields, "days"))
+            with open_store() as store:
+                return restore.request(
+                    store, connection.client("s3"), str(connection.bucket), tier=tier, days=days
+                )
+
+        try:
+            result = await run_in_threadpool(work)
+        except (restore.RestoreError, cost.RestoreEstimateError) as problem:
+            return basket_page(request, str(problem), 400)
+        if isinstance(result, str):
+            return basket_page(request, result, 409)
+        return to(f"/restore/{result.basket.id}")
+
+    @app.get("/restore/{basket_id}", response_class=HTMLResponse)
+    def basket_status(request: Request, basket_id: str) -> Any:
+        if not restore.valid_basket_id(basket_id):
+            return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
+        try:
+            with open_store() as store:
+                basket = store.basket(basket_id)
+        except restore.RestoreError as problem:
+            return render(request, "restore_basket.html", {"error": str(problem)}, 503)
+        if basket is None or basket.requested_at is None:
+            return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
+        return render(
+            request,
+            "restore_basket.html",
+            {
+                "basket": basket,
+                "counts": basket.counts(),
+                "shown": SHOWN,
+                "error": request.query_params.get("problem"),
+            },
+        )
+
+    @app.post("/restore/{basket_id}/check")
+    async def check(request: Request, basket_id: str) -> Response:
+        if await _fields(request, settings.token) is None:
+            return _REFUSED
+        if not restore.valid_basket_id(basket_id):
+            return PlainTextResponse("No such basket.\n", 404)
+
+        def work() -> str | None:
+            connection, problem = signed_in()
+            if connection is None:
+                return problem
+            with open_store() as store:
+                found = store.basket(basket_id)
+                if found is None or found.bucket != connection.bucket:
+                    return "This basket is not in the bucket you are signed in to."
+                restore.check(store, connection.client("s3"), basket_id)
+            return None
+
+        try:
+            problem = await run_in_threadpool(work)
+        except restore.RestoreError as error:
+            problem = str(error)
+        suffix = f"?{urlencode({'problem': problem})}" if problem else ""
+        return to(f"/restore/{basket_id}{suffix}")

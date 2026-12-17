@@ -85,3 +85,10 @@ form.search { margin: 0 0 1rem; }
 .filters fieldset .option { margin-right: 0.75rem; }
 .filters input, .filters select, form.search select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid rgba(127, 127, 127, 0.5); border-radius: 6px; background: transparent; color: inherit; }
 form.search p a { margin-left: 1rem; }
+.notice { border: 2px solid var(--accent); padding: 0.5rem 1rem; border-radius: 6px; }
+.restore-add { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+.restore-add form { margin: 0; }
+.tile .pick { display: flex; gap: 0.3rem; align-items: center; }
+.basket, .baskets, .estimates, .counts { padding-left: 1.2rem; }
+.restore-items { border-collapse: collapse; width: 100%; }
+.restore-items th, .restore-items td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid rgba(127, 127, 127, 0.3); }
