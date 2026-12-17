@@ -29,7 +29,7 @@ def test_healthy_overview(moto: None) -> None:
     make_healthy(boto3.client("s3", region_name="eu-west-3"))
     result = status.overview(ready)
     assert result.connection.state is auth.SignIn.READY
-    assert len(result.results) == 7
+    assert len(result.results) == 8
     assert result.healthy
 
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,6 +15,7 @@ from moto import mock_aws
 
 from icedepot.core import health
 from icedepot.core.health import Status
+from tests.bucket_policy import template_policy
 
 ACCOUNT = "123456789012"
 REGION = "eu-west-3"
@@ -56,6 +58,9 @@ def make_healthy(s3: Any, bucket: str = BUCKET, region: str = REGION) -> None:
             ]
         },
     )
+    # Note: moto refuses every PutObject under data/ once this policy is on (it ignores the
+    # conditions), so tests that upload never use this bucket.
+    s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(template_policy(bucket)))
     function = make_function(region)
     s3.put_bucket_notification_configuration(
         Bucket=bucket,
@@ -105,6 +110,7 @@ def test_healthy_bucket(s3: Any) -> None:
         "versioning",
         "lifecycle",
         "restore-email",
+        "overwrite-protection",
     ]
     assert all(r.status is Status.OK for r in results), results
     assert all(r.advice == "" for r in results)
@@ -193,6 +199,77 @@ def test_restore_notification_missing(s3: Any) -> None:
     )
 
 
+def test_no_bucket_policy_is_a_warning(s3: Any) -> None:
+    make_healthy(s3)
+    s3.delete_bucket_policy(Bucket=BUCKET)
+    results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
+    result = by_id(results)["overwrite-protection"]
+    assert result.status is Status.WARNING
+    assert "no policy" in result.advice
+    assert "Update the icedepot stack in CloudFormation with the latest template" in result.advice
+    assert not health.has_problem(results)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "x/data/*"},
+        {
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": f"arn:aws:s3:::{BUCKET}/_thumbs/*",
+            "Condition": {"Null": {"s3:if-none-match": "true"}},
+        },
+        {
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:DeleteObject",
+            "Resource": f"arn:aws:s3:::{BUCKET}/data/*",
+        },
+        {
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": f"arn:aws:s3:::{BUCKET}/data/*",
+            "Condition": "not a map",
+        },
+    ],
+)
+def test_policy_without_the_statement_is_a_warning(s3: Any, statement: dict[str, Any]) -> None:
+    make_healthy(s3)
+    text = json.dumps({"Version": "2012-10-17", "Statement": [statement]})
+    s3.delete_bucket_policy(Bucket=BUCKET)
+    with Stubber(s3) as stub:
+        stub.add_response(
+            "get_bucket_policy",
+            {"Policy": text},
+            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
+        result = health._overwrite_protection(health._OwnedBucket(s3, ACCOUNT), BUCKET)
+    assert result.status is Status.WARNING
+    assert "does not refuse replacing" in result.advice
+
+
+def test_unreadable_policy_text_is_a_warning() -> None:
+    s3 = boto3.client("s3", region_name=REGION)
+    with Stubber(s3) as stub:
+        stub.add_response("get_bucket_policy", {"Policy": "not json"}, {"Bucket": BUCKET})
+        result = health._overwrite_protection(s3, BUCKET)
+    assert result.status is Status.WARNING
+
+
+def test_policy_read_error_is_a_warning() -> None:
+    s3 = boto3.client("s3", region_name=REGION)
+    with Stubber(s3) as stub:
+        stub.add_client_error("get_bucket_policy", "SlowDown", http_status_code=503)
+        result = health._guard(
+            "overwrite-protection", "t", lambda: health._overwrite_protection(s3, BUCKET)
+        )
+    assert result.status is Status.WARNING
+    assert "SlowDown" in result.advice
+
+
 def test_denied_check_is_a_warning_and_others_still_run() -> None:
     s3 = boto3.client("s3", region_name=REGION)
     with Stubber(s3) as stub:
@@ -212,12 +289,15 @@ def test_denied_check_is_a_warning_and_others_still_run() -> None:
         )
         stub.add_client_error("get_bucket_lifecycle_configuration", "AccessDenied")
         stub.add_client_error("get_bucket_notification_configuration", "AccessDenied")
+        stub.add_client_error("get_bucket_policy", "AccessDenied", http_status_code=403)
         results = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))
     assert results["public-access"].status is Status.WARNING
     assert "access denied" in results["public-access"].advice
     assert "SlowDown" in results["ownership"].advice
     assert results["versioning"].status is Status.OK
-    assert len(results) == 7
+    assert results["overwrite-protection"].status is Status.WARNING
+    assert "older than this check" in results["overwrite-protection"].advice
+    assert len(results) == 8
 
 
 def test_head_bucket_denied_is_a_warning() -> None:
@@ -231,11 +311,12 @@ def test_head_bucket_denied_is_a_warning() -> None:
             "get_bucket_versioning",
             "get_bucket_lifecycle_configuration",
             "get_bucket_notification_configuration",
+            "get_bucket_policy",
         ):
             stub.add_client_error(name, "AccessDenied", http_status_code=403)
         results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert results[0].status is Status.WARNING
-    assert len(results) == 7
+    assert len(results) == 8
 
 
 def test_only_read_calls(s3: Any) -> None:

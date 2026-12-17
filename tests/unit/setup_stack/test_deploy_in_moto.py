@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Deploy the template in moto's CloudFormation (never in a real account).
 
-moto does not model everything: it skips AWS::SNS::Subscription and AWS::Budgets::Budget,
+moto does not model everything: it skips AWS::SNS::Subscription, AWS::Budgets::Budget and
+AWS::S3::BucketPolicy (test_no_overwrite_policy.py evaluates that policy),
 and does not apply every bucket property or the user's login profile. It runs a custom
 resource's function only with Docker, so the stack is deployed with SignInDays 0 (no sign-in
 duration function); test_sign_in_function.py runs that function on its own. test_template.py
