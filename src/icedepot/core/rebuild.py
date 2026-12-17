@@ -3,9 +3,11 @@
 
 The new catalog is built in memory: from the newest usable snapshot (or none), then every
 manifest whose batch it does not hold yet, then objects under ``data/`` that are in no
-manifest, recovered from their object metadata. Objects recorded as verified that the bucket
-no longer holds become ``missing``. Thumbnails are matched by content. The bucket is only
-listed and read: nothing in it is written or deleted.
+manifest, recovered from their object metadata. Everything found is recorded in the bucket
+being read. Objects of that bucket recorded as verified that it no longer holds become
+``missing``; objects of other buckets that a snapshot holds keep their own bucket and status.
+Thumbnails are matched by content. The bucket is only listed and read: nothing in it is
+written or deleted.
 """
 
 from __future__ import annotations
@@ -142,10 +144,10 @@ class _Builder:
         for line in aliases:
             self._alias(line)
         for item in data.values():
-            if self.cat.object_by_key(item.key) is None:
+            if self.cat.object_by_key(item.key, self.bucket) is None:
                 self._recover(item)
         for obj in self.cat.all_objects():
-            if obj.status == STATUS_VERIFIED and obj.key not in data:
+            if obj.bucket == self.bucket and obj.status == STATUS_VERIFIED and obj.key not in data:
                 self.cat.set_status(obj.id, STATUS_MISSING)
                 self.result.missing.append(obj.key)
         self._thumbnails(thumbs)
@@ -196,9 +198,10 @@ class _Builder:
         return [dict(line, batch_id=batch_id) for line in aliases]
 
     def _object(self, line: dict[str, Any], batch_id: str) -> None:
-        if self.cat.object_by_key(line["key"]) is not None:
+        if self.cat.object_by_key(line["key"], self.bucket) is not None:
             return
         added = self.cat.add_object(
+            bucket=self.bucket,
             key=line["key"],
             collection=line["collection"],
             rel_path=line["rel_path"],
@@ -226,7 +229,7 @@ class _Builder:
                 self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
 
     def _alias(self, line: dict[str, Any]) -> None:
-        target = self.cat.object_by_key(line["key"])
+        target = self.cat.object_by_key(line["key"], self.bucket)
         if target is None:
             self.result.problems.append(
                 f"alias {line['collection']}/{line['rel_path']}: its object {line['key']} "
@@ -278,6 +281,7 @@ class _Builder:
             )
             self.batches.add(batch_id)
         added = self.cat.add_object(
+            bucket=self.bucket,
             key=item.key,
             collection=collection,
             rel_path=rel_path,
@@ -312,7 +316,7 @@ class _Builder:
             match = _THUMB.match(item.key)
             if match is not None:
                 by_sha.setdefault(match.group(1), []).append((match.group(2), item))
-        for obj in self.cat.objects_without_thumbs():
+        for obj in self.cat.objects_without_thumbs(self.bucket):
             for variant, item in by_sha.get(obj.sha256, []):
                 self.cat.add_thumb(obj.id, variant, item.key, item.size)
                 self.result.thumbnails_matched += 1

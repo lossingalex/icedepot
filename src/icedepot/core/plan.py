@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The archive plan: S3 keys and what to do with each hashed file (SPEC 4.1, 5.1 and 7).
 
-Building a plan only reads the catalog. It changes no local file, writes nothing and makes no
-network call. The upload piece carries out the same plan.
+A plan is made for one bucket: only objects in that bucket count as archived, as duplicates
+to alias, or as keys to avoid. Building a plan only reads the catalog. It changes no local
+file, writes nothing and makes no network call. The upload piece carries out the same plan.
 """
 
 from __future__ import annotations
@@ -60,8 +61,11 @@ class PlanEntry:
 
 @dataclass
 class ArchivePlan:
+    """``bucket`` is the bucket the plan was made for; None when no bucket was known."""
+
     collection: str
     entries: list[PlanEntry] = field(default_factory=list)
+    bucket: str | None = None
 
     def with_action(self, action: Action) -> list[PlanEntry]:
         return [entry for entry in self.entries if entry.action is action]
@@ -125,9 +129,9 @@ def numbered_key(key: str, number: int) -> str:
     return f"{stem} ({number}){suffix}"
 
 
-def free_key(key: str, taken: set[str], catalog: Catalog) -> str:
-    """The first numbered key (`` (2)``, `` (3)``...) not in ``taken`` and not in the catalog."""
-    in_catalog = catalog.keys_with_prefix(f"{_split(key)[0]} (")
+def free_key(key: str, taken: set[str], catalog: Catalog, bucket: str | None) -> str:
+    """The first numbered key (`` (2)``, `` (3)``...) not in ``taken`` nor in ``bucket``."""
+    in_catalog = catalog.keys_with_prefix(f"{_split(key)[0]} (", bucket)
     number = 2
     while True:
         candidate = numbered_key(key, number)
@@ -136,9 +140,14 @@ def free_key(key: str, taken: set[str], catalog: Catalog) -> str:
         number += 1
 
 
-def build_plan(hashes: HashResult, collection: str, catalog: Catalog) -> ArchivePlan:
-    """Decide, for each hashed file in scan order, what the archive will do with it."""
-    plan = ArchivePlan(collection=collection)
+def build_plan(
+    hashes: HashResult, collection: str, catalog: Catalog, bucket: str | None
+) -> ArchivePlan:
+    """Decide, for each hashed file in scan order, what an archive to ``bucket`` will do.
+
+    With no bucket known (None), nothing counts as archived: every file is planned for upload.
+    """
+    plan = ArchivePlan(collection=collection, bucket=bucket)
     natural = {
         item.file.rel_path: key_for(collection, item.file.rel_path) for item in hashes.hashed
     }
@@ -146,7 +155,7 @@ def build_plan(hashes: HashResult, collection: str, catalog: Catalog) -> Archive
     taken: set[str] = set(natural.values())
     first_in_batch: dict[str, str] = {}
     for item in hashes.hashed:
-        entry = _plan_one(item, natural[item.file.rel_path], collection, catalog, taken)
+        entry = _plan_one(item, natural[item.file.rel_path], plan, catalog, taken)
         if entry.action is Action.UPLOAD and item.size:
             if item.sha256 in first_in_batch:
                 entry = PlanEntry(item, Action.DUPLICATE_IN_BATCH, first_in_batch[item.sha256])
@@ -159,16 +168,17 @@ def build_plan(hashes: HashResult, collection: str, catalog: Catalog) -> Archive
 
 
 def _plan_one(
-    item: HashedFile, key: str, collection: str, catalog: Catalog, taken: set[str]
+    item: HashedFile, key: str, plan: ArchivePlan, catalog: Catalog, taken: set[str]
 ) -> PlanEntry:
     if too_long(key):
         return PlanEntry(item, Action.KEY_TOO_LONG, key)
-    at_path = catalog.objects_at_path(collection, item.file.rel_path)
+    bucket = plan.bucket
+    at_path = catalog.objects_at_path(plan.collection, item.file.rel_path, bucket)
     for found in at_path:
         if found.sha256 == item.sha256 and found.status == STATUS_VERIFIED:
             return PlanEntry(item, Action.ALREADY_ARCHIVED, found.key, object_id=found.id)
     if item.size:
-        archived = catalog.verified_by_sha256(item.sha256)
+        archived = catalog.verified_by_sha256(item.sha256, bucket)
         if archived is not None:
             return PlanEntry(item, Action.DUPLICATE_OF_ARCHIVE, archived.key, object_id=archived.id)
     # An unfinished (or missing) upload of this same file, possibly under a renamed key:
@@ -176,10 +186,10 @@ def _plan_one(
     for found in at_path:
         if found.sha256 == item.sha256:
             return PlanEntry(item, Action.UPLOAD, found.key, renamed=found.key != key)
-    existing = catalog.object_by_key(key)
+    existing = catalog.object_by_key(key, bucket)
     if existing is None or (existing.sha256 == item.sha256 and existing.status != STATUS_VERIFIED):
         return PlanEntry(item, Action.UPLOAD, key)
-    new_key = free_key(key, taken, catalog)
+    new_key = free_key(key, taken, catalog, bucket)
     if too_long(new_key):
         return PlanEntry(item, Action.KEY_TOO_LONG, new_key)
     return PlanEntry(item, Action.UPLOAD, new_key, renamed=True)

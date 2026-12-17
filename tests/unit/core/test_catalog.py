@@ -9,6 +9,7 @@ import pytest
 
 from icedepot.core import catalog
 from icedepot.core.catalog import STATUS_VERIFIED, CatalogError
+from tests.s3_checksums import BUCKET
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -28,7 +29,7 @@ def add(
         "status": STATUS_VERIFIED,
     }
     values.update(extra)
-    return cat.add_object(**values)  # type: ignore[arg-type]
+    return cat.add_object(bucket=BUCKET, **values)  # type: ignore[arg-type]
 
 
 def raw(path: Path, *statements: str) -> None:
@@ -64,7 +65,7 @@ def test_reopen_keeps_records(tmp_path: Path) -> None:
         add(cat, "data/photos/a.jpg")
     before = (tmp_path / "catalog.sqlite").read_bytes()
     with catalog.open_catalog(tmp_path) as cat:
-        assert cat.object_by_key("data/photos/a.jpg") is not None
+        assert cat.object_by_key("data/photos/a.jpg", bucket=BUCKET) is not None
     assert (tmp_path / "catalog.sqlite").read_bytes() == before
 
 
@@ -101,7 +102,7 @@ def test_read_only_without_a_catalog_creates_nothing(tmp_path: Path) -> None:
     folder = tmp_path / "nothing-here"
     with catalog.open_read_only(folder) as cat:
         assert cat.object_count() == 0
-        assert cat.verified_by_sha256(SHA_A) is None
+        assert cat.verified_by_sha256(SHA_A, bucket=BUCKET) is None
     assert not folder.exists()
 
 
@@ -131,10 +132,10 @@ def test_read_only_upgrades_an_older_catalog_in_memory_only(tmp_path: Path) -> N
 def test_look_up_by_content_verified_only(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
         add(cat, "data/photos/up.jpg", status=catalog.STATUS_UPLOADING)
-        assert cat.verified_by_sha256(SHA_A) is None
+        assert cat.verified_by_sha256(SHA_A, bucket=BUCKET) is None
         first = add(cat, "data/photos/a.jpg")
         add(cat, "data/photos/a2.jpg")
-        found = cat.verified_by_sha256(SHA_A)
+        found = cat.verified_by_sha256(SHA_A, bucket=BUCKET)
         assert found is not None
         assert found.key == "data/photos/a.jpg"
         assert found.id == first.id
@@ -145,7 +146,7 @@ def test_same_key_twice_is_refused(tmp_path: Path) -> None:
         add(cat, "data/photos/a.jpg", SHA_A)
         with pytest.raises(CatalogError, match="refused"):
             add(cat, "data/photos/a.jpg", SHA_B)
-        found = cat.object_by_key("data/photos/a.jpg")
+        found = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
         assert found is not None
         assert found.sha256 == SHA_A
 
@@ -158,7 +159,7 @@ def test_unknown_status_is_refused(tmp_path: Path) -> None:
         with pytest.raises(CatalogError, match="status"):
             cat.set_status(obj.id, "gone")
         cat.set_status(obj.id, catalog.STATUS_MISSING)
-        found = cat.object_by_key("data/photos/a.jpg")
+        found = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
         assert found is not None
         assert found.status == catalog.STATUS_MISSING
 
@@ -167,9 +168,13 @@ def test_path_found_through_an_alias(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
         obj = add(cat, "data/photos/a.jpg")
         cat.add_alias(obj.id, "photos", "b.jpg")
-        assert [o.key for o in cat.objects_at_path("photos", "b.jpg")] == ["data/photos/a.jpg"]
-        assert [o.key for o in cat.objects_at_path("photos", "a.jpg")] == ["data/photos/a.jpg"]
-        assert cat.objects_at_path("other", "b.jpg") == []
+        assert [o.key for o in cat.objects_at_path("photos", "b.jpg", bucket=BUCKET)] == [
+            "data/photos/a.jpg"
+        ]
+        assert [o.key for o in cat.objects_at_path("photos", "a.jpg", bucket=BUCKET)] == [
+            "data/photos/a.jpg"
+        ]
+        assert cat.objects_at_path("other", "b.jpg", bucket=BUCKET) == []
         with pytest.raises(CatalogError):
             cat.add_alias(obj.id, "photos", "b.jpg")
 
@@ -178,7 +183,10 @@ def test_path_can_hold_several_contents(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
         add(cat, "data/photos/a.jpg", SHA_A)
         add(cat, "data/photos/a (2).jpg", SHA_B, rel_path="a.jpg")
-        assert {o.sha256 for o in cat.objects_at_path("photos", "a.jpg")} == {SHA_A, SHA_B}
+        assert {o.sha256 for o in cat.objects_at_path("photos", "a.jpg", bucket=BUCKET)} == {
+            SHA_A,
+            SHA_B,
+        }
 
 
 def test_alias_needs_an_existing_object(tmp_path: Path) -> None:
@@ -203,9 +211,9 @@ def test_keys_with_prefix_is_exact(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
         for key in ("data/p/IMG (2).jpg", "data/p/img (3).jpg", "data/p/IMG_%x.jpg"):
             add(cat, key)
-        assert cat.keys_with_prefix("data/p/IMG (") == {"data/p/IMG (2).jpg"}
-        assert cat.keys_with_prefix("data/p/IMG_%") == {"data/p/IMG_%x.jpg"}
-        assert cat.keys_with_prefix("data/p/IMG_") == {"data/p/IMG_%x.jpg"}
+        assert cat.keys_with_prefix("data/p/IMG (", bucket=BUCKET) == {"data/p/IMG (2).jpg"}
+        assert cat.keys_with_prefix("data/p/IMG_%", bucket=BUCKET) == {"data/p/IMG_%x.jpg"}
+        assert cat.keys_with_prefix("data/p/IMG_", bucket=BUCKET) == {"data/p/IMG_%x.jpg"}
 
 
 # Errors that must never advise moving the catalog
@@ -246,7 +254,7 @@ def test_leftover_journal_recovered_by_a_write_open(tmp_path: Path) -> None:
     crashed = make_hot_journal(tmp_path)
     with catalog.open_catalog(crashed) as cat:
         assert cat.object_count() == 300
-        found = cat.object_by_key("data/photos/7.jpg")
+        found = cat.object_by_key("data/photos/7.jpg", bucket=BUCKET)
         assert found is not None
     with closing(sqlite3.connect(crashed / "catalog.sqlite")) as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -304,7 +312,7 @@ def test_keys_with_prefix_treats_glob_characters_literally(tmp_path: Path) -> No
     with catalog.open_catalog(tmp_path) as cat:
         for key in ("data/p/[1]*? (2).jpg", "data/p/1x? (2).jpg", "data/p/[1]*?x (2).jpg"):
             add(cat, key)
-        assert cat.keys_with_prefix("data/p/[1]*? (") == {"data/p/[1]*? (2).jpg"}
+        assert cat.keys_with_prefix("data/p/[1]*? (", bucket=BUCKET) == {"data/p/[1]*? (2).jpg"}
 
 
 def test_upload_records(tmp_path: Path) -> None:
@@ -338,7 +346,7 @@ def test_upload_records(tmp_path: Path) -> None:
             cat.reuse_for_upload(
                 obj.id, key="data/x", mtime_ns=1, batch_id="b1", source_path=None, version_id=None
             )
-        assert cat.object_by_key("data/photos/a (2).jpg") == verified
+        assert cat.object_by_key("data/photos/a (2).jpg", bucket=BUCKET) == verified
         with pytest.raises(CatalogError):
             cat.mark_verified(999, storage_class="S", s3_checksum="c", version_id=None)
 
@@ -401,11 +409,14 @@ def test_upgrade_from_version_1_keeps_rows_with_empty_values(tmp_path: Path) -> 
         assert batch is not None
         assert batch.bucket is None
         assert batch.source == "/src"
-        records = cat.records_at_path("photos", "b.jpg")
-        assert [(r.key, r.mtime_ns, r.bucket) for r in records] == [
-            ("data/photos/a.jpg", None, None)
-        ]
-        assert cat.records_at_path("photos", "a.jpg")[0].mtime_ns == 5
+        obj = cat.object_by_id(1)
+        assert obj is not None
+        assert (obj.key, obj.mtime_ns, obj.bucket) == ("data/photos/a.jpg", 5, None)
+        # Version 1 recorded no bucket: the file counts as archived in no bucket.
+        assert cat.records_at_path("photos", "b.jpg", bucket=BUCKET) == []
+        assert cat.records_at_path("photos", "a.jpg", bucket=BUCKET) == []
+        assert cat.other_buckets_at_path("photos", "b.jpg", BUCKET) == [None]
+        assert cat.last_bucket() is None
     assert user_version(path) == catalog.SCHEMA_VERSION
 
 
@@ -414,7 +425,8 @@ def test_read_only_open_of_version_1(tmp_path: Path) -> None:
     make_version_1(path)
     before = path.read_bytes()
     with catalog.open_read_only(tmp_path) as cat:
-        assert cat.records_at_path("photos", "b.jpg")[0].mtime_ns is None
+        assert cat.records_at_path("photos", "b.jpg", bucket=BUCKET) == []
+        assert cat.other_buckets_at_path("photos", "a.jpg", BUCKET) == [None]
     assert path.read_bytes() == before
     assert user_version(path) == 1
 
@@ -429,18 +441,18 @@ def test_batch_records_its_bucket(tmp_path: Path) -> None:
 
 def test_records_at_path_use_the_alias_time(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
-        cat.start_batch("b1", "/src", "photos", "bucket-1")
+        cat.start_batch("b1", "/src", "photos", BUCKET)
         obj = add(cat, "data/photos/a.jpg", batch_id="b1", mtime_ns=100)
         cat.add_alias(obj.id, "photos", "copy/a.jpg", "b1", mtime_ns=200)
-        own = cat.records_at_path("photos", "a.jpg")
-        alias = cat.records_at_path("photos", "copy/a.jpg")
+        own = cat.records_at_path("photos", "a.jpg", bucket=BUCKET)
+        alias = cat.records_at_path("photos", "copy/a.jpg", bucket=BUCKET)
         assert [(r.key, r.mtime_ns, r.bucket, r.size) for r in own] == [
-            ("data/photos/a.jpg", 100, "bucket-1", 10)
+            ("data/photos/a.jpg", 100, BUCKET, 10)
         ]
         assert [(r.key, r.mtime_ns, r.bucket) for r in alias] == [
-            ("data/photos/a.jpg", 200, "bucket-1")
+            ("data/photos/a.jpg", 200, BUCKET)
         ]
-        assert cat.records_at_path("photos", "nothing.jpg") == []
+        assert cat.records_at_path("photos", "nothing.jpg", bucket=BUCKET) == []
 
 
 def test_records_at_path_are_verified_only(tmp_path: Path) -> None:
@@ -448,24 +460,24 @@ def test_records_at_path_are_verified_only(tmp_path: Path) -> None:
         obj = add(cat, "data/photos/a.jpg", status=catalog.STATUS_UPLOADING)
         cat.add_alias(obj.id, "photos", "b.jpg", mtime_ns=1)
         add(cat, "data/photos/c.jpg", status=catalog.STATUS_MISSING)
-        assert cat.records_at_path("photos", "a.jpg") == []
-        assert cat.records_at_path("photos", "b.jpg") == []
-        assert cat.records_at_path("photos", "c.jpg") == []
+        assert cat.records_at_path("photos", "a.jpg", bucket=BUCKET) == []
+        assert cat.records_at_path("photos", "b.jpg", bucket=BUCKET) == []
+        assert cat.records_at_path("photos", "c.jpg", bucket=BUCKET) == []
 
 
 def test_record_seen(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path) as cat:
         obj = add(cat, "data/photos/a.jpg", mtime_ns=100)
         cat.add_alias(obj.id, "photos", "copy/a.jpg", mtime_ns=None)
-        own = cat.records_at_path("photos", "a.jpg")[0]
-        alias = cat.records_at_path("photos", "copy/a.jpg")[0]
+        own = cat.records_at_path("photos", "a.jpg", bucket=BUCKET)[0]
+        alias = cat.records_at_path("photos", "copy/a.jpg", bucket=BUCKET)[0]
         assert own.alias_id is None
         assert alias.alias_id is not None
         cat.record_seen(own, 300)
         cat.record_seen(alias, 400)
-        own = cat.records_at_path("photos", "a.jpg")[0]
+        own = cat.records_at_path("photos", "a.jpg", bucket=BUCKET)[0]
         assert (own.mtime_ns, own.seen_mtime_ns, own.recorded_times()) == (100, 300, {100, 300})
-        assert cat.records_at_path("photos", "copy/a.jpg")[0].mtime_ns == 400
+        assert cat.records_at_path("photos", "copy/a.jpg", bucket=BUCKET)[0].mtime_ns == 400
         kept = cat.object_by_id(obj.id)
         assert kept is not None
         assert kept.mtime_ns == 100
@@ -485,12 +497,12 @@ def test_upgrade_from_version_2_adds_media_and_thumbs(tmp_path: Path) -> None:
         "PRAGMA user_version = 2",
     )
     with catalog.open_catalog(tmp_path) as cat:
-        obj = cat.object_by_key("data/photos/a.jpg")
+        obj = cat.object_by_id(1)
         assert obj is not None
         assert obj.status == STATUS_VERIFIED
         assert cat.media_for(obj.id) is None
         assert cat.thumbs_for(obj.id) == []
-    assert user_version(path) == 3
+    assert user_version(path) == catalog.SCHEMA_VERSION
 
 
 def test_media_and_thumbs_are_replaced_not_doubled(tmp_path: Path) -> None:
@@ -540,7 +552,7 @@ def test_copy_to_bytes_and_open_again(tmp_path: Path) -> None:
         add(cat, "data/photos/a.jpg")
         image = cat.image()
     with catalog.from_image(image, "copy") as opened:
-        found = opened.object_by_key("data/photos/a.jpg")
+        found = opened.object_by_key("data/photos/a.jpg", bucket=BUCKET)
         assert found is not None and found.sha256 == SHA_A
         add(opened, "data/photos/b.jpg", SHA_B)  # writable, in memory
         assert opened.path is None
@@ -632,7 +644,7 @@ def test_load_from_replaces_the_content(tmp_path: Path) -> None:
         cat.load_from(other)
     other.close()
     with catalog.open_read_only(folder) as cat:
-        assert cat.object_by_key("data/photos/a.jpg") is None
+        assert cat.object_by_key("data/photos/a.jpg", bucket=BUCKET) is None
         assert cat.object_count() == 2
     assert sorted(p.name for p in folder.iterdir()) == ["catalog.sqlite"]
 
@@ -664,6 +676,6 @@ def test_rebuild_queries(tmp_path: Path) -> None:
         assert cat.batch_ids() == {"B1"}
         assert cat.batch_count() == 1
         assert [obj.key for obj in cat.all_objects()] == [first.key, second.key]
-        assert [obj.key for obj in cat.objects_without_thumbs()] == [second.key]
+        assert [obj.key for obj in cat.objects_without_thumbs(bucket=BUCKET)] == [second.key]
         batch = cat.batch("B1")
         assert batch is not None and batch.finished_at is None and batch.files == 2

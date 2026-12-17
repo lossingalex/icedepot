@@ -133,6 +133,7 @@ def test_snapshot_command(
             sha256="a" * 64,
             mtime_ns=1,
             status=catalog.STATUS_VERIFIED,
+            bucket=BUCKET,
         )
     first = runner.invoke(cli.app, ["snapshot"])
     assert first.exit_code == 0, first.output
@@ -202,6 +203,7 @@ def test_rebuild_keeps_the_old_catalog(
             sha256="d" * 64,
             mtime_ns=1,
             status=catalog.STATUS_UPLOADING,
+            bucket=BUCKET,
         )
     old = keys_in_catalog(path)
     result = runner.invoke(cli.app, ["rebuild-catalog", "--from-manifests"], input="y\n")

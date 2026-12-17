@@ -43,7 +43,7 @@ def archive_folder(
     folder: Path, s3: Any, cat: catalog.Catalog, collection: str = "photos"
 ) -> archive.ArchiveResult:
     hashes = scanner.hash_files(scanner.scan(folder))
-    archive_plan = plan.build_plan(hashes, collection, cat)
+    archive_plan = plan.build_plan(hashes, collection, cat, bucket=BUCKET)
     result = archive.carry_out(
         archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
     )
@@ -66,7 +66,7 @@ def rows(cat: catalog.Catalog) -> list[tuple[object, ...]]:
 
 
 def safe_files(folder: Path, cat: catalog.Catalog) -> list[str]:
-    result = report.build(scanner.scan(folder), "photos", cat)
+    result = report.build(scanner.scan(folder), "photos", cat, bucket=BUCKET)
     return sorted(item.rel_path for item in result.safe)
 
 
@@ -107,8 +107,8 @@ def test_lost_catalog_rebuilt_from_manifests(
         f"{batch_id[9:11]}:{batch_id[11:13]}:{batch_id[13:15]}+00:00"
     )
     assert json.loads(batch.report or "{}") == {"rebuilt_from": f"_manifests/{batch_id}.jsonl.gz"}
-    original = cat.object_by_key("data/photos/c.jpg")
-    copy = rebuilt.object_by_key("data/photos/c.jpg")
+    original = cat.object_by_key("data/photos/c.jpg", bucket=BUCKET)
+    copy = rebuilt.object_by_key("data/photos/c.jpg", bucket=BUCKET)
     assert original is not None and copy is not None
     original_media = cat.media_for(original.id)
     assert original_media is not None
@@ -215,7 +215,7 @@ def test_recovered_from_object_metadata(tmp_path: Path, s3: Any) -> None:
     assert result.recovered == 2
     assert result.unrecoverable == ["data/photos/plain.txt"]
     assert result.thumbnails_matched == 1
-    found = rebuilt.object_by_key("data/photos/trip/a.jpg")
+    found = rebuilt.object_by_key("data/photos/trip/a.jpg", bucket=BUCKET)
     assert found is not None
     assert (found.collection, found.rel_path, found.sha256, found.status) == (
         "photos",
@@ -233,7 +233,7 @@ def test_recovered_from_object_metadata(tmp_path: Path, s3: Any) -> None:
         "exif",
     )
     assert [(t.variant, t.bytes) for t in rebuilt.thumbs_for(found.id)] == [("s256", 5)]
-    other = rebuilt.object_by_key("data/photos/b.txt")
+    other = rebuilt.object_by_key("data/photos/b.txt", bucket=BUCKET)
     assert other is not None and rebuilt.media_for(other.id) is None
     batch = rebuilt.batch("20261217T064209Z-abcdef")
     assert batch is not None
@@ -247,7 +247,7 @@ def test_missing_objects_are_marked(archived: tuple[Path, catalog.Catalog], s3: 
     s3.delete_object(Bucket=BUCKET, Key="data/photos/b.txt")
     result = rebuild.rebuild(s3, BUCKET)
     assert result.missing == ["data/photos/b.txt"]
-    found = result.catalog.object_by_key("data/photos/b.txt")
+    found = result.catalog.object_by_key("data/photos/b.txt", bucket=BUCKET)
     assert found is not None and found.status == STATUS_MISSING
     assert "b.txt" not in safe_files(folder, result.catalog)
     cat.close()
@@ -306,7 +306,7 @@ def test_bad_manifests_and_lines_are_listed(s3: Any) -> None:
     assert result.manifests_read == 2
     assert result.objects_from_manifests == 1
     assert rebuilt.object_count() == 1
-    found = rebuilt.object_by_key("data/photos/a.txt")
+    found = rebuilt.object_by_key("data/photos/a.txt", bucket=BUCKET)
     assert found is not None
     assert rebuilt.media_for(found.id) is None
     assert rebuilt.thumbs_for(found.id) == []
@@ -348,7 +348,7 @@ def test_manifest_with_media_values(s3: Any) -> None:
     )
     result = rebuild.rebuild(s3, BUCKET)
     rebuilt = result.catalog
-    found = rebuilt.object_by_key("data/v/a.mov")
+    found = rebuilt.object_by_key("data/v/a.mov", bucket=BUCKET)
     assert found is not None
     media = rebuilt.media_for(found.id)
     assert media is not None
@@ -418,7 +418,7 @@ def test_bad_key_shapes_are_unrecoverable(s3: Any) -> None:
     s3.put_object(Bucket=BUCKET, Key="data/photos/ok.mov", Body=b"x", Metadata=meta)
     result = rebuild.rebuild(s3, BUCKET)
     assert result.unrecoverable == ["data/no-collection.txt", "data/photos/bad-time.txt"]
-    found = result.catalog.object_by_key("data/photos/ok.mov")
+    found = result.catalog.object_by_key("data/photos/ok.mov", bucket=BUCKET)
     assert found is not None
     media = result.catalog.media_for(found.id)
     assert media is not None
