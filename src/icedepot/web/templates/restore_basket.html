@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block title %}{% if basket %}{{ basket.id }}: {% endif %}Restore: IceDepot{% endblock %}
 {% block content %}
     {% set active = "restore" %}{% include "_browse_nav.html" %}
@@ -8,6 +9,7 @@
     {% else %}
       <h2><a href="/restore">Restore</a> / <span aria-current="location">{{ basket.id }}</span></h2>
       {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+      {% if moved and moved|int %}<p class="notice" role="status">Free-download mode: {{ moved|int|plural("file") }} kept in the restore basket for next month's free downloads.</p>{% endif %}
       <p><strong>{{ basket.state|capitalize }}.</strong> {{ basket.files|plural("file") }}, {{ basket.bytes|size }}, {{ basket.tier }} tier, copy kept {{ basket.days|plural("day") }}.</p>
       <ul class="counts">
         {% for state, count in counts.items() if count %}<li>{{ count }} {{ state }}</li>{% endfor %}
@@ -16,16 +18,41 @@
       <p class="hint">Last checked with S3: {{ basket.checked_at or "never" }}. Basket file: {{ basket.basket_key }}.</p>
       <form method="post" action="/restore/{{ basket.id }}/check">
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-        <button type="submit" class="button">Check with S3 now</button>
+        <button type="submit" class="button secondary">Check with S3 now</button>
       </form>
+      <h3>Download</h3>
+      {% if job and job.running %}
+      <p class="notice" role="status">Downloading: {{ job.progress.files_done }} of {{ job.progress.files_total|plural("file") }}, {{ job.progress.bytes_done|size }} of {{ job.progress.bytes_total|size }}.{% if job.progress.current %} Now: {{ job.progress.current }}.{% endif %} This page refreshes by itself.</p>
+      {% else %}
+      {% if job and job.error %}<p class="banner">{{ job.error }}</p>{% endif %}
+      {% if job and job.result %}{% set r = job.result %}
+      <div class="notice" role="status">
+        <p>{{ r.verified|length|plural("file") }} downloaded and verified, {{ r.already|length + r.done_before }} already there, {{ r.damaged|length }} damaged, {{ r.failed|length }} failed, {{ r.not_ready }} not ready, {{ r.waiting|length }} kept for next month. {{ r.fetched|size }} downloaded into {{ r.folder }}.</p>
+        {% if r.damaged %}<p>Damaged copies (SHA-256 differs from the archive) are left where they are: delete them yourself.</p>{% endif %}
+        {% if r.waiting %}<p>Free-download mode: the other files wait for next month's free downloads, from {{ r.next_month }}. The restored copies may expire before then.</p>{% endif %}
+      </div>
+      {% endif %}
+      {% if counts.ready %}
+      <form method="post" action="/restore/{{ basket.id }}/download" class="stack">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <label>Folder to download into <input type="text" name="folder" value="{{ folder }}" size="60" required></label>
+        <label class="option"><input type="checkbox" name="free_only" value="yes"> Free-download mode: stop at this month's free downloads ({{ free_left|gb }} left, counting only IceDepot's downloads on this computer).</label>
+        <p class="hint">Each file is checked against its SHA-256 from the archive. IceDepot never replaces a file already in the folder: a different file with the same name gets "(restored)" added to the new copy's name.</p>
+        <button type="submit" class="button">Download and verify</button>
+      </form>
+      {% else %}
+      <p>No restored copy is ready to download yet.</p>
+      {% endif %}
+      {% endif %}
       <table class="restore-items">
-        <thead><tr><th>File</th><th>Size</th><th>State</th></tr></thead>
+        <thead><tr><th>File</th><th>Size</th><th>State</th><th>Download</th></tr></thead>
         <tbody>
           {% for item in basket.items[:shown] %}
           <tr>
             <td>{{ item.collection }}/{{ item.path }}</td>
             <td>{{ item.size|size }}</td>
             <td>{{ item.state }}{% if item.state == "ready" and item.expires_at %} until {{ item.expires_at }}{% endif %}{% if item.error %} <span class="hint">({{ item.error }})</span>{% endif %}</td>
+            <td>{% set d = downloads.get(item.key) %}{% if d %}{{ d.state }} <span class="hint">{{ d.path }}{% if d.error %} ({{ d.error }}){% endif %}</span>{% else %}-{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

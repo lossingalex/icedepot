@@ -8,12 +8,13 @@ asks first.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from icedepot.core import browse, catalog, cost, restore, search, status
+from icedepot.core import browse, catalog, cost, download, restore, search, status
 
 restore_app = typer.Typer(
     help="Bring archived files back: fill a restore basket, request it, follow its status.",
@@ -28,6 +29,13 @@ DaysOption = Annotated[
     typer.Option(
         "--days",
         help=f"Days to keep the restored copy, {cost.MIN_DAYS} to {cost.MAX_DAYS}.",
+    ),
+]
+FreeOption = Annotated[
+    bool,
+    typer.Option(
+        "--free-only",
+        help="Free-download mode: stay within the free 100 GB of downloads this month.",
     ),
 ]
 BucketOption = Annotated[
@@ -80,15 +88,24 @@ def _print_estimate(found: cost.RestoreEstimate | None, files: int) -> None:
     typer.echo(f"  Downloads:       {money(found.downloads + found.transfer)}")
     if found.transfer:
         typer.echo(
-            f"  ({found.charged_gb:.1f} GB above the free {found.free_gb} GB per month "
+            f"  ({found.charged_gb:.1f} GB above the free {found.free_gb:.1f} GB left this month "
             "are charged.)"
         )
     else:
         typer.echo(
-            f"  (Downloads fit in the free {found.free_gb} GB per month, if this account has not "
-            "used it elsewhere.)"
+            f"  (Downloads fit in the free {found.free_gb:.1f} GB left this month, if this "
+            "account has not used it elsewhere.)"
         )
     typer.echo(f"Files should be ready within {found.hours} hours of the request.")
+
+
+def _print_allowance(store: restore.Store) -> None:
+    left = restore.free_left(store, datetime.now(UTC))
+    typer.echo(
+        f"Free downloads left this month: {restore.gigabytes(left)} of "
+        f"{restore.gigabytes(cost.free_download_bytes())} (counting only IceDepot's downloads on "
+        "this computer)."
+    )
 
 
 def _print_items(basket: restore.Basket, limit: int = 50) -> None:
@@ -238,12 +255,15 @@ def show_command(
         with catalog.open_read_only() as cat, restore.open_store() as store:
             name = _bucket(cat, bucket)
             basket = store.open_basket(name)
-        found = restore.estimate(basket, catalog.bucket_region(name), tier, days)
+            left = restore.free_left(store, datetime.now(UTC))
+            found = restore.estimate(basket, catalog.bucket_region(name), tier, days, left)
+            if not basket.items:
+                typer.echo("The restore basket is empty. Add files with `icedepot restore add`.")
+                _print_allowance(store)
+                return
+            _print_allowance(store)
     except (catalog.CatalogError, restore.RestoreError, cost.RestoreEstimateError) as error:
         raise _fail(str(error)) from None
-    if not basket.items:
-        typer.echo("The restore basket is empty. Add files with `icedepot restore add`.")
-        return
     typer.echo(
         f"Restore basket of {name}: {_cli().plural(basket.files, 'file')}, "
         f"{_cli().format_size(basket.bytes)}."
@@ -258,6 +278,7 @@ def run_request(
     yes: bool,
     basket_id: str | None,
     overview: Any = None,
+    free_only: bool = False,
 ) -> int:
     """Request the open basket (or run a requested basket's request again). Exit code."""
     main = _cli()
@@ -291,7 +312,15 @@ def run_request(
                 return 0
             if basket.requested_at is not None:
                 tier, days = basket.tier or tier, basket.days or days
-            estimate = restore.estimate_items(todo, ready.connection.region, tier, days)
+            left = restore.free_left(store, datetime.now(UTC))
+            if free_only and basket.requested_at is None:
+                todo, later = restore.free_choice(store, basket, datetime.now(UTC))
+                if later:
+                    typer.echo(
+                        f"Free-download mode: {main.plural(len(later), 'file')} kept in the "
+                        "basket for next month, beyond this month's free downloads."
+                    )
+            estimate = restore.estimate_items(todo, ready.connection.region, tier, days, left)
             typer.echo(
                 f"Restore request for {main.plural(len(todo), 'file')} of {bucket}, "
                 f"{main.format_size(sum(item.size for item in todo))}."
@@ -307,6 +336,7 @@ def run_request(
                 None if basket.requested_at is None else basket.id,
                 tier=tier,
                 days=days,
+                free_only=free_only,
             )
     except (restore.RestoreError, cost.RestoreEstimateError) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -315,6 +345,13 @@ def run_request(
         f"Basket {result.basket.id}: {main.plural(result.requested, 'file')} requested, "
         f"{result.ready} already restored, {result.failed} refused."
     )
+    if result.moved:
+        typer.echo(
+            f"{main.plural(result.moved, 'file')} kept in the restore basket for next month's "
+            f"free downloads. Request the rest from "
+            f"{restore.next_month_start(datetime.now(UTC))} with `icedepot restore request "
+            "--free-only`."
+        )
     for item in result.basket.items:
         if item.state == restore.FAILED:
             typer.echo(f"  Refused: {item.key} ({item.error})")
@@ -340,9 +377,10 @@ def request_command(
         str | None,
         typer.Option("--basket", help="Run a requested basket's request again for files left."),
     ] = None,
+    free_only: FreeOption = False,
 ) -> None:
     """Ask S3 to restore the basket's files. Shows the cost and asks first: restores cost money."""
-    code = run_request(tier, days, yes, basket_id, status.overview)
+    code = run_request(tier, days, yes, basket_id, status.overview, free_only)
     if code:
         raise typer.Exit(code=code)
 
@@ -398,6 +436,92 @@ def status_command(
 ) -> None:
     """Show where restore requests stand: in progress, ready (until when) or expired."""
     code = run_status(basket_id, offline, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _print_download(result: download.Result) -> None:
+    main = _cli()
+    plural = main.plural
+    typer.echo(
+        f"Basket {result.basket.id} in {result.folder}: "
+        f"{plural(len(result.verified), 'file')} downloaded and verified, "
+        f"{len(result.already) + result.done_before} already there, "
+        f"{len(result.damaged)} damaged, {len(result.failed)} failed, "
+        f"{result.not_ready} not ready, {len(result.waiting)} waiting for next month. "
+        f"{main.format_size(result.fetched)} downloaded."
+    )
+    for key, path in result.damaged:
+        typer.echo(f"  Damaged (SHA-256 differs from the archive): {path} ({key})")
+    for key, reason in result.failed:
+        typer.echo(f"  Failed: {key} ({reason})")
+    for path in result.earlier_damaged:
+        typer.echo(f"  A damaged copy from before is still at {path}: you can delete it.")
+    if result.damaged:
+        typer.echo("Damaged copies are left where they are: delete them yourself.")
+    if result.waiting:
+        typer.echo(
+            f"Free-download mode: {plural(len(result.waiting), 'file')} kept for next month's "
+            f"free downloads, from {result.next_month}. The restored copies may expire before "
+            "then: check their dates with `icedepot restore status`, or download without "
+            "--free-only."
+        )
+    if result.not_ready:
+        typer.echo("Files not ready yet: see `icedepot restore status`.")
+
+
+def run_download(
+    basket_id: str | None,
+    folder: Path | None,
+    free_only: bool,
+    overview: Any = None,
+) -> int:
+    """Check a requested basket with S3, then download its ready files. Exit code."""
+    ready = _cli()._signed_in(overview or status.overview)
+    if ready is None:
+        return 1
+    bucket = ready.connection.bucket
+    try:
+        with restore.open_store() as store:
+            if basket_id is None:
+                baskets = store.requested(bucket)
+                if not baskets:
+                    typer.echo("Error: no restore requested yet in this bucket.", err=True)
+                    return 1
+                basket_id = baskets[0].id
+            found = store.basket(basket_id)
+            if found is None or found.bucket != bucket or found.requested_at is None:
+                typer.echo(f"Error: no requested restore basket {basket_id} in {bucket}.", err=True)
+                return 1
+            s3 = ready.connection.client("s3")
+            restore.check(store, s3, basket_id)
+            target = folder or download.default_folder(basket_id)
+            typer.echo(f"Downloading basket {basket_id} into {target}...")
+            result = download.download(store, s3, basket_id, target, free_only=free_only)
+    except (restore.RestoreError, download.DownloadError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    _print_download(result)
+    return 0 if result.ok else 1
+
+
+@restore_app.command("download")
+def download_command(
+    basket_id: Annotated[
+        str | None,
+        typer.Argument(help="A requested basket. Default: the most recent one."),
+    ] = None,
+    to: Annotated[
+        Path | None,
+        typer.Option(
+            "--to",
+            help="Folder to download into. Default: 'IceDepot restore <basket>' in Downloads.",
+        ),
+    ] = None,
+    free_only: FreeOption = False,
+) -> None:
+    """Download restored files and check each one's SHA-256. Never overwrites a local file."""
+    code = run_download(basket_id, to, free_only, status.overview)
     if code:
         raise typer.Exit(code=code)
 

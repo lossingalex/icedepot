@@ -153,6 +153,12 @@ def load_prices() -> dict[str, Prices]:
     return parse_prices(raw)
 
 
+def free_download_bytes() -> int:
+    """The free internet transfer per month (shared by all regions), in bytes."""
+    first = next(iter(load_prices().values()))
+    return int(first.free_internet_gb_month * BYTES_PER_GB)
+
+
 def prices_for(region: str) -> Prices | None:
     """The bundled rates of a region, or None when IceDepot has none for it."""
     return load_prices().get(region)

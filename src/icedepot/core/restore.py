@@ -28,7 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from dataclasses import replace as _with  # a copy, not a file move
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,12 @@ READY = "ready"
 EXPIRED = "expired"
 FAILED = "failed"
 STATES = (IN_BASKET, REQUESTED, READY, EXPIRED, FAILED)
+
+# Download states (specs/restore-downloads).
+DOWNLOADING = "downloading"
+VERIFIED = "verified"
+DAMAGED = "damaged"
+DOWNLOAD_FAILED = "failed"
 
 # Overall state of a requested basket.
 OPEN = "open"
@@ -89,6 +96,23 @@ _MIGRATIONS: tuple[str, ...] = (
         expires_at TEXT,
         error TEXT,
         PRIMARY KEY (basket_id, key)
+    );
+    """,
+    """
+    CREATE TABLE downloads (
+        basket_id TEXT NOT NULL REFERENCES baskets(id),
+        key TEXT NOT NULL,
+        path TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('downloading', 'verified', 'damaged', 'failed')),
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        error TEXT,
+        earlier TEXT,
+        PRIMARY KEY (basket_id, key)
+    );
+    CREATE TABLE fetched (
+        month TEXT PRIMARY KEY,
+        bytes INTEGER NOT NULL
     );
     """,
 )
@@ -130,6 +154,19 @@ class Item:
     ready_at: str | None = None
     expires_at: str | None = None
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class Download:
+    """Where one file's download stands. ``earlier`` lists damaged copies left on disk."""
+
+    key: str
+    path: str
+    state: str
+    started_at: str
+    finished_at: str | None = None
+    error: str | None = None
+    earlier: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -217,11 +254,29 @@ class Requested:
     ready: int = 0
     failed: int = 0
     basket_file_written: bool = False
+    moved: int = 0
+    next_basket: str | None = None
     unmarked: int = 0  # ready files whose email marker could not be written
 
 
 def _files(count: int) -> str:
     return f"{count} file" if count == 1 else f"{count} files"
+
+
+def month_of(moment: datetime) -> str:
+    """The calendar month (UTC) a moment falls in, as ``YYYY-MM``."""
+    return f"{moment.astimezone(UTC):%Y-%m}"
+
+
+def next_month_start(moment: datetime) -> date:
+    """The first day of the month after ``moment`` (UTC)."""
+    day = moment.astimezone(UTC).date()
+    return date(day.year + day.month // 12, day.month % 12 + 1, 1)
+
+
+def gigabytes(size: int) -> str:
+    """A size in GB (10^9 bytes, as AWS bills), for messages."""
+    return f"{size / 10**9:,.1f} GB"
 
 
 def store_path(folder: Path | None = None) -> Path:
@@ -429,17 +484,40 @@ class Store:
 
     # Requests and status
 
-    def _mark_requested(self, basket: Basket, tier: str, days: int, now: datetime) -> None:
+    def _mark_requested(
+        self,
+        basket: Basket,
+        tier: str,
+        days: int,
+        now: datetime,
+        later: Iterable[str] = (),
+        next_id: str | None = None,
+    ) -> None:
+        """Mark a basket requested; move the ``later`` keys to a new open basket ``next_id``."""
         hours = cost.TIER_HOURS[tier]
-        self._write(
-            [
+        statements: list[tuple[str, Iterable[object]]] = [
+            (
+                "UPDATE baskets SET requested_at = ?, tier = ?, days = ?, ready_by = ? "
+                "WHERE id = ?",
+                (_text(now), tier, days, _text(now + timedelta(hours=hours)), basket.id),
+            )
+        ]
+        moved = list(later)
+        if moved and next_id is not None:
+            statements.append(
                 (
-                    "UPDATE baskets SET requested_at = ?, tier = ?, days = ?, ready_by = ? "
-                    "WHERE id = ?",
-                    (_text(now), tier, days, _text(now + timedelta(hours=hours)), basket.id),
+                    "INSERT INTO baskets (id, bucket, created_at) VALUES (?, ?, ?)",
+                    (next_id, basket.bucket, _text(now)),
                 )
-            ]
-        )
+            )
+            statements.extend(
+                (
+                    "UPDATE items SET basket_id = ? WHERE basket_id = ? AND key = ?",
+                    (next_id, basket.id, key),
+                )
+                for key in moved
+            )
+        self._write(statements)
 
     def _record(self, basket_id: str, results: list[tuple[str, Answer]]) -> None:
         self._write(
@@ -464,6 +542,86 @@ class Store:
 
     def _checked(self, basket_id: str, now: datetime) -> None:
         self._write([("UPDATE baskets SET checked_at = ? WHERE id = ?", (_text(now), basket_id))])
+
+    # Downloads and the free allowance
+
+    def downloads(self, basket_id: str) -> dict[str, Download]:
+        """Each recorded download of a basket, by key."""
+        rows = self._rows(
+            "SELECT key, path, state, started_at, finished_at, error, earlier FROM downloads "
+            "WHERE basket_id = ?",
+            (basket_id,),
+        )
+        return {
+            str(row[0]): Download(
+                key=row[0],
+                path=row[1],
+                state=row[2],
+                started_at=row[3],
+                finished_at=row[4],
+                error=row[5],
+                earlier=tuple(line for line in (row[6] or "").split("\n") if line),
+            )
+            for row in rows
+        }
+
+    def _download_started(
+        self, basket_id: str, key: str, path: str, now: datetime, earlier: Iterable[str] = ()
+    ) -> None:
+        self._write(
+            [
+                (
+                    "INSERT INTO downloads (basket_id, key, path, state, started_at, earlier) "
+                    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (basket_id, key) DO UPDATE SET "
+                    "path = excluded.path, state = excluded.state, "
+                    "started_at = excluded.started_at, finished_at = NULL, error = NULL, "
+                    "earlier = excluded.earlier",
+                    (basket_id, key, path, DOWNLOADING, _text(now), "\n".join(earlier) or None),
+                )
+            ]
+        )
+
+    def _download_ended(
+        self, basket_id: str, key: str, state: str, now: datetime, error: str | None = None
+    ) -> None:
+        self._write(
+            [
+                (
+                    "UPDATE downloads SET state = ?, finished_at = ?, error = ? "
+                    "WHERE basket_id = ? AND key = ?",
+                    (state, _text(now), error, basket_id, key),
+                )
+            ]
+        )
+
+    def fetched(self, month: str) -> int:
+        """Bytes IceDepot downloaded from S3 on this computer in ``month`` (``YYYY-MM``)."""
+        rows = self._rows("SELECT bytes FROM fetched WHERE month = ?", (month,))
+        return int(rows[0][0]) if rows else 0
+
+    def _add_fetched(self, month: str, size: int) -> None:
+        if size <= 0:
+            return
+        self._write(
+            [
+                (
+                    "INSERT INTO fetched (month, bytes) VALUES (?, ?) ON CONFLICT (month) "
+                    "DO UPDATE SET bytes = bytes + excluded.bytes",
+                    (month, size),
+                )
+            ]
+        )
+
+    def pending_bytes(self, month: str) -> int:
+        """Size of files requested in ``month`` that are not downloaded and verified yet."""
+        rows = self._rows(
+            "SELECT coalesce(sum(i.size), 0) FROM items i "
+            "WHERE substr(i.requested_at, 1, 7) = ? AND i.state IN (?, ?) "
+            "AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.basket_id = i.basket_id "
+            "AND d.key = i.key AND d.state = ?)",
+            (month, REQUESTED, READY, VERIFIED),
+        )
+        return int(rows[0][0])
 
 
 def _unique(values: Iterable[int]) -> Iterator[int]:
@@ -681,6 +839,41 @@ def _restore_one(s3: Any, bucket: str, key: str, tier: str, days: int, now: str)
     return Answer(REQUESTED, requested_at=now)
 
 
+def free_left(store: Store, now: datetime) -> int:
+    """The free download allowance left this month, in bytes: the monthly allowance minus what
+    IceDepot downloaded on this computer (it cannot see other downloads from the account)."""
+    return max(0, cost.free_download_bytes() - store.fetched(month_of(now)))
+
+
+def free_choice(store: Store, basket: Basket, now: datetime) -> tuple[list[Item], list[Item]]:
+    """The files to request now in free-download mode, and those left for later."""
+    left = free_left(store, now) - store.pending_bytes(month_of(now))
+    now_items: list[Item] = []
+    later: list[Item] = []
+    total = 0
+    for item in basket.items:
+        if total + item.size <= left:
+            now_items.append(item)
+            total += item.size
+        else:
+            later.append(item)
+    if not now_items:
+        message = (
+            f"Nothing fits in this month's free download allowance: {gigabytes(max(0, left))} "
+            "left, counting IceDepot's downloads on this computer and files requested this month "
+            f"that are not downloaded yet. Request again from {next_month_start(now)} (UTC), "
+            "or without free-download mode to pay the download fee."
+        )
+        too_big = [item.key for item in basket.items if item.size > cost.free_download_bytes()]
+        if too_big:
+            message += (
+                f" {too_big[0]} is larger than the whole monthly allowance: "
+                "request it without free-download mode."
+            )
+        raise RestoreError(message)
+    return now_items, later
+
+
 def request(
     store: Store,
     s3: Any,
@@ -691,12 +884,15 @@ def request(
     days: int = cost.DEFAULT_DAYS,
     clock: Clock = _utc_now,
     workers: int = WORKERS,
+    free_only: bool = False,
 ) -> Requested:
     """Request the open basket of ``bucket``, or run a requested basket's request again.
 
     Writes the basket file first, then sends one RestoreObject per file not requested yet (or
     failed before). Raises RestoreError when there is nothing to request or the basket file
-    cannot be written; a file refused by S3 is recorded as failed and the others go on.
+    cannot be written; a file refused by S3 is recorded as failed and the others go on. With
+    ``free_only``, an open basket is requested only up to the free download allowance left
+    this month; its other files move to a new open basket.
     """
     tier = cost.check_tier(tier)
     days = cost.check_days(days)
@@ -714,9 +910,14 @@ def request(
     if basket.requested_at is not None:
         tier, days = basket.tier or tier, basket.days or days
     now = clock()
+    later: list[Item] = []
+    if free_only and basket.requested_at is None:
+        chosen, later = free_choice(store, basket, now)
+        basket = _with(basket, items=chosen)
     written = _put_basket_file(s3, bucket, basket, tier, days, now)
+    next_id = new_basket_id(clock) if later else None
     if basket.requested_at is None:
-        store._mark_requested(basket, tier, days, now)
+        store._mark_requested(basket, tier, days, now, [item.key for item in later], next_id)
     todo = [item.key for item in basket.items if item.state in (IN_BASKET, FAILED)]
     stamp = _text(now)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -733,6 +934,8 @@ def request(
         ready=sum(1 for answer in answers if answer.state == READY),
         failed=sum(1 for answer in answers if answer.state == FAILED),
         basket_file_written=written,
+        moved=len(later),
+        next_basket=next_id,
         unmarked=unmarked,
     )
 
@@ -825,19 +1028,26 @@ def check(
 
 
 def estimate(
-    basket: Basket, region: str | None, tier: str, days: int
+    basket: Basket, region: str | None, tier: str, days: int, free_bytes: int | None = None
 ) -> cost.RestoreEstimate | None:
     """The basket's restore estimate, or None when IceDepot has no rates for the region."""
-    return estimate_items(basket.items, region, tier, days)
+    return estimate_items(basket.items, region, tier, days, free_bytes)
 
 
 def estimate_items(
-    items: list[Item], region: str | None, tier: str, days: int
+    items: list[Item], region: str | None, tier: str, days: int, free_bytes: int | None = None
 ) -> cost.RestoreEstimate | None:
-    """The restore estimate of some files, or None when IceDepot has no rates for the region."""
+    """The restore estimate of some files, or None when IceDepot has no rates for the region.
+
+    ``free_bytes`` is the free download allowance left this month (``free_left``); the whole
+    monthly allowance when not given.
+    """
     prices = cost.prices_for(region) if region else None
     if prices is None:
         cost.check_tier(tier)
         cost.check_days(days)
         return None
-    return cost.restore_estimate(len(items), sum(item.size for item in items), prices, tier, days)
+    free_gb = None if free_bytes is None else Decimal(free_bytes) / cost.BYTES_PER_GB
+    return cost.restore_estimate(
+        len(items), sum(item.size for item in items), prices, tier, days, free_gb
+    )

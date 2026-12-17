@@ -35,6 +35,7 @@
         {% for e in estimates %}{% include "_restore_estimate.html" %}{% endfor %}
       </ul>
       <p class="hint">Rates of {{ estimates[0].prices.region }}, checked {{ estimates[0].prices.checked }}. Taxes are not included.</p>
+      {% if free_left is not none %}<p class="hint">Free downloads left this month: {{ free_left|gb }} of {{ free_total|gb }}, counting only IceDepot's downloads on this computer.</p>{% endif %}
       {% else %}
       <p>No cost estimate: IceDepot has no rates for this bucket's region.</p>
       {% endif %}
@@ -48,6 +49,7 @@
           <label class="option"><input type="radio" name="tier" value="{{ tier }}"{% if loop.first %} checked{% endif %}> {{ tier }}{% if loop.first %} (cheapest, the default){% endif %}</label>
           {% endfor %}
         </fieldset>
+        <label class="option"><input type="checkbox" name="free_only" value="yes"> Free-download mode: request only the files that fit in this month's free downloads, and keep the others in the basket for next month.</label>
         <label class="option"><input type="checkbox" name="confirm" value="yes" required> I understand that this restore costs money, as estimated above.</label>
         <button type="submit" class="button">Request the restore</button>
       </form>
