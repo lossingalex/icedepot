@@ -303,13 +303,16 @@ class _Run:
         object_id, key = target
         collection = self.plan.collection
         if not self.catalog.has_alias(object_id, collection, entry.rel_path):
-            self.catalog.add_alias(object_id, collection, entry.rel_path, self.batch_id)
+            self.catalog.add_alias(
+                object_id, collection, entry.rel_path, self.batch_id, entry.file.mtime_ns
+            )
             self.lines.append(
                 {
                     "type": "alias",
                     "key": key,
                     "collection": collection,
                     "rel_path": entry.rel_path,
+                    "mtime_ns": entry.file.mtime_ns,
                     "batch_id": self.batch_id,
                 }
             )
@@ -346,7 +349,7 @@ def carry_out(
     if not needs_work(plan):
         return ArchiveResult(batch_id=None)
     batch_id = batch_id or new_batch_id()
-    catalog.start_batch(batch_id, str(source), plan.collection)
+    catalog.start_batch(batch_id, str(source), plan.collection, bucket)
     run = _Run(plan, s3, bucket, catalog, batch_id, part_size)
     result = ArchiveResult(batch_id=batch_id)
     try:

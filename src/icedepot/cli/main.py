@@ -16,7 +16,18 @@ import typer
 import uvicorn
 
 from icedepot import setup_guide
-from icedepot.core import archive, auth, catalog, config, health, plan, scanner, status, storage
+from icedepot.core import (
+    archive,
+    auth,
+    catalog,
+    config,
+    health,
+    plan,
+    report,
+    scanner,
+    status,
+    storage,
+)
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
@@ -524,11 +535,119 @@ def _print_summary(
             "Stopped before the end. Run the same command again to carry on: files already "
             "verified are kept and not uploaded again."
         )
-    typer.echo("")
-    typer.echo("Your local files were not changed: IceDepot only read them.")
     if result.interrupted:
         return 130
     return 0 if result.manifest_error is None and not not_archived else 1
+
+
+_LOCAL_FILES_UNCHANGED = "Your local files were not changed: IceDepot only read them."
+
+
+def _print_report(result: report.Report) -> None:
+    typer.echo("")
+    typer.echo(
+        f"Safe to delete (archived, verified and unchanged): "
+        f"{plural(len(result.safe), 'file')}, {format_size(result.safe_bytes)}."
+    )
+    if result.whole_folder:
+        typer.echo(f"The whole folder {result.root} is safe to delete.")
+    else:
+        _print_list(
+            f"Folders safe to delete, in {result.root}",
+            [f"{folder}/" for folder in result.safe_folders],
+        )
+        _print_list(
+            "Files safe to delete, outside those folders",
+            [f"{item.rel_path}" for item in result.loose_files],
+        )
+    _print_list(
+        "Not safe to delete: keep these",
+        [f"{item.rel_path}: {item.text}" for item in result.not_safe],
+    )
+    typer.echo("")
+    typer.echo(
+        "IceDepot did not delete anything and never will. Remove the files listed as safe "
+        "yourself, outside IceDepot, when you are ready."
+    )
+
+
+def _note_path_ok(note: Path | None, folder: Path) -> bool:
+    """Check the note path before any work, so a long archive does not end in a refusal."""
+    if note is None:
+        return True
+    try:
+        report.check_note_path(note, folder)
+    except report.NoteError as error:
+        typer.echo(f"Error: {error} Nothing was read.", err=True)
+        return False
+    return True
+
+
+def _write_note(result: report.Report, note: Path) -> bool:
+    """Write the note, printing the outcome. False when it was not written."""
+    typer.echo("")
+    try:
+        report.write_note(report.note_text(result, version("icedepot")), note, result.root)
+    except report.NoteError as error:
+        typer.echo(f"Error: the note was not written. {error}", err=True)
+        return False
+    typer.echo(f"Note written: {note} ({plural(len(result.safe), 'file')} listed).")
+    return True
+
+
+def _report(
+    folder: Path,
+    name: str,
+    ignore: list[str],
+    note: Path | None,
+    hashes: scanner.HashResult | None = None,
+) -> bool:
+    """List the folder again, print the safe-to-delete report and write the note if asked.
+
+    Files confirmed by this run's hashes have their modified time recorded, so a later
+    `icedepot report` finds them safe too. Returns False when the report could not be made,
+    or the note was asked for and not written.
+    """
+    hashed = None if hashes is None else {item.file.rel_path: item for item in hashes.hashed}
+    try:
+        listing = scanner.scan(folder, extra_ignore=ignore)
+        with catalog.open_catalog() as archive_catalog:
+            result = report.build(listing, name, archive_catalog, hashed=hashed)
+            report.record_confirmations(result, archive_catalog)
+    except (catalog.CatalogError, scanner.ScanError) as error:
+        typer.echo("")
+        typer.echo(
+            f"Error: the safe-to-delete report could not be made: {error} "
+            "Run `icedepot report` on the folder later.",
+            err=True,
+        )
+        return False
+    _print_report(result)
+    return note is None or _write_note(result, note)
+
+
+def run_report(
+    folder: Path, collection: str | None, ignore: list[str], note: Path | None = None
+) -> int:
+    """Print the safe-to-delete report from the catalog alone. Returns the exit code."""
+    if not _note_path_ok(note, folder):
+        return 1
+    try:
+        name = plan.collection_name(folder, collection)
+        listing = scanner.scan(folder, extra_ignore=ignore)
+        with catalog.open_read_only() as archive_catalog:
+            result = report.build(listing, name, archive_catalog)
+    except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    typer.echo(
+        f"Checked {plural(len(listing.files), 'file')} in {listing.root} against the catalog."
+    )
+    _print_report(result)
+    written = note is None or _write_note(result, note)
+    typer.echo("")
+    typer.echo(_LOCAL_FILES_UNCHANGED)
+    return 0 if written else 1
 
 
 def run_archive(
@@ -540,11 +659,21 @@ def run_archive(
     yes: bool = False,
     overview: OverviewProvider = status.overview,
     part_size: int = storage.PART_SIZE,
+    note: Path | None = None,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
 
     Returns the exit code. Kept separate for tests.
     """
+    if dry_run and note is not None:
+        typer.echo(
+            "Error: --note cannot be used with --dry-run: a dry run archives nothing. "
+            "Nothing was read.",
+            err=True,
+        )
+        return 1
+    if not _note_path_ok(note, folder):
+        return 1
     try:
         name = plan.collection_name(folder, collection)
         if dry_run:
@@ -566,7 +695,10 @@ def run_archive(
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
-            return 1 if _left_out(hashes, archive_plan) else 0
+            written = _report(folder, name, ignore, note, hashes)
+            typer.echo("")
+            typer.echo(_LOCAL_FILES_UNCHANGED)
+            return 1 if _left_out(hashes, archive_plan) or not written else 0
         if not yes and not _confirm(archive_plan, bucket):
             typer.echo("Nothing was uploaded and nothing was changed.")
             return 1
@@ -586,7 +718,11 @@ def run_archive(
                 part_size=part_size,
                 progress=_print_progress(todo),
             )
-        return _print_summary(result, archive_plan, hashes)
+        code = _print_summary(result, archive_plan, hashes)
+        written = _report(folder, name, ignore, note, hashes)
+        typer.echo("")
+        typer.echo(_LOCAL_FILES_UNCHANGED)
+        return code or (0 if written else 1)
     except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
@@ -614,8 +750,47 @@ def archive_command(
     yes: Annotated[
         bool, typer.Option("--yes", help="Upload without asking for confirmation.")
     ] = False,
+    note: Annotated[
+        Path | None,
+        typer.Option(
+            "--note",
+            help="Also save a 'where did my files go' note to this new file, listing the "
+            "files safe to delete and how to get them back. Never replaces a file.",
+        ),
+    ] = None,
 ) -> None:
-    """Archive a folder to Deep Archive, verifying every file. Never deletes local files."""
-    code = run_archive(folder, dry_run, collection, ignore or [], yes=yes, overview=status.overview)
+    """Archive a folder to Deep Archive, verifying every file, then say which files are safe
+    to delete. Never deletes local files."""
+    code = run_archive(
+        folder, dry_run, collection, ignore or [], yes=yes, overview=status.overview, note=note
+    )
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("report")
+def report_command(
+    folder: Annotated[Path, typer.Argument(help="The archived folder to check.")],
+    collection: Annotated[
+        str | None,
+        typer.Option("--collection", help="Collection name. Default: the folder's name."),
+    ] = None,
+    ignore: Annotated[
+        list[str] | None,
+        typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
+    ] = None,
+    note: Annotated[
+        Path | None,
+        typer.Option(
+            "--note",
+            help="Also save a 'where did my files go' note to this new file. "
+            "Never replaces a file.",
+        ),
+    ] = None,
+) -> None:
+    """Say which files of an archived folder are safe to delete: archived, verified and
+    unchanged since (same size and modified time). Uses the catalog only: no AWS call, no
+    file content read. Never deletes local files."""
+    code = run_report(folder, collection, ignore or [], note)
     if code:
         raise typer.Exit(code=code)

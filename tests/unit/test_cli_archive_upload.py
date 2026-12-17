@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import builtins
+import os
 import pathlib
 from collections.abc import Iterator
 from pathlib import Path
@@ -79,6 +80,10 @@ def test_first_archive(
     assert "Archived and verified: 2 files, 13 bytes." in result.output
     assert "Recorded as other paths of archived files: 1 file." in result.output
     assert "Manifest written: _manifests/" in result.output
+    assert "Safe to delete (archived, verified and unchanged): 3 files, 23 bytes." in result.output
+    assert f"The whole folder {folder} is safe to delete." in result.output
+    assert "IceDepot did not delete anything" in result.output
+    assert result.output.index("Archived and verified") < result.output.index("Safe to delete")
     assert result.output.rstrip().endswith("IceDepot only read them.")
     s3 = session.client("s3")
     head = s3.head_object(Bucket=BUCKET, Key="data/2019/a.jpg")
@@ -97,6 +102,8 @@ def test_nothing_to_do(
     result = archive(folder)
     assert result.exit_code == 0, result.output
     assert "Nothing to upload" in result.output
+    assert f"The whole folder {folder} is safe to delete." in result.output
+    assert result.output.rstrip().endswith("IceDepot only read them.")
     assert "?" not in result.output.split("Nothing to upload")[0].splitlines()[-1]
 
 
@@ -198,6 +205,8 @@ def test_a_changed_file(
     assert "Archived and verified: 1 file, 6 bytes." in result.output
     assert "Not archived, left in place: archive again later (1):" in result.output
     assert "a.jpg: changed since it was hashed, not archived" in result.output
+    assert "Not safe to delete: keep these (1):\n  a.jpg: not archived" in result.output
+    assert "Files safe to delete, outside those folders (1):\n  b.jpg" in result.output
     assert (folder / "a.jpg").read_bytes() == b"edited after hashing"
 
 
@@ -291,3 +300,128 @@ def test_ctrl_c_stops_cleanly(
     again = archive(folder, "--yes")
     assert again.exit_code == 0, again.output
     assert "[1/1] b.jpg: uploaded and verified" in again.output
+
+
+def test_archive_with_a_note(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    note = tmp_path / "where.txt"
+    result = archive(folder, "--yes", "--note", str(note))
+    assert result.exit_code == 0, result.output
+    assert f"Note written: {note} (1 file listed)." in result.output
+    text = note.read_text(encoding="utf-8")
+    assert f"Bucket: {BUCKET}" in text
+    assert "a.jpg -> data/2019/a.jpg" in text
+
+
+def test_archive_note_path_taken(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    note = tmp_path / "where.txt"
+    write(note, b"keep me")
+    with pytest.MonkeyPatch.context() as reads:
+        no_reads(reads)
+        result = archive(folder, "--yes", "--note", str(note))
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert "Nothing was read." in result.output
+    assert note.read_bytes() == b"keep me"
+    with catalog.open_read_only() as cat:
+        assert cat.object_count() == 0
+
+
+def test_archive_note_taken_during_the_run(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    note = tmp_path / "where.txt"
+    real_hash = scanner.hash_files
+
+    def hash_then_take(*args: Any, **kwargs: Any) -> scanner.HashResult:
+        hashes = real_hash(*args, **kwargs)
+        write(note, b"keep me")
+        return hashes
+
+    monkeypatch.setattr(scanner, "hash_files", hash_then_take)
+    result = archive(folder, "--yes", "--note", str(note))
+    assert result.exit_code == 1
+    assert "Archived and verified: 1 file" in result.output
+    assert "The whole folder" in result.output
+    assert "the note was not written" in result.output
+    assert note.read_bytes() == b"keep me"
+
+
+def test_archive_note_inside_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    no_reads(monkeypatch)
+    result = archive(folder, "--yes", "--note", str(folder / "where.txt"))
+    assert result.exit_code == 1
+    assert "inside" in result.output
+    assert not (folder / "where.txt").exists()
+
+
+def test_touched_file_confirmed_by_a_run(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    path = write_and_return(folder / "a.jpg", b"one")
+    assert archive(folder, "--yes").exit_code == 0
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    report_before = runner.invoke(cli.app, ["report", str(folder)])
+    assert "a.jpg: changed since it was archived" in report_before.output
+    again = archive(folder)
+    assert again.exit_code == 0, again.output
+    assert "Nothing to upload" in again.output
+    assert "The whole folder" in again.output
+    report_after = runner.invoke(cli.app, ["report", str(folder)])
+    assert "The whole folder" in report_after.output
+
+
+def test_report_fails_after_the_uploads(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    real_scan = scanner.scan
+    calls = 0
+
+    def unplugged(*args: Any, **kwargs: Any) -> scanner.ScanResult:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise scanner.ScanError("the drive was unplugged")
+        return real_scan(*args, **kwargs)
+
+    monkeypatch.setattr(scanner, "scan", unplugged)
+    result = archive(folder, "--yes")
+    assert result.exit_code == 1
+    assert "Archived and verified: 1 file" in result.output
+    assert "the safe-to-delete report could not be made" in result.output
+    assert result.output.rstrip().endswith("IceDepot only read them.")
+
+
+def test_note_with_dry_run_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    no_reads(monkeypatch)
+    result = archive(folder, "--dry-run", "--note", str(tmp_path / "where.txt"))
+    assert result.exit_code == 1
+    assert "--note cannot be used with --dry-run" in result.output
+    assert not (tmp_path / "where.txt").exists()
+
+
+def write_and_return(path: Path, content: bytes) -> Path:
+    write(path, content)
+    return path
