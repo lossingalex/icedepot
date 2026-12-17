@@ -19,5 +19,5 @@
 
 ## Workflow follow-up
 
-- Manual real-account test by the maintainer (2026-12-17, fresh stack from this branch): without MFA the console switch to `IceDepotAdmin` was refused; after assigning MFA and signing in again, the switch worked. Not done before merge: the 20-minute check after `aws login`, the app-side check after `aws login`, and the in-place update (not applicable to a fresh stack).
+- Manual real-account test by the maintainer (2026-12-17, fresh stack from this branch): without MFA the console switch to `IceDepotAdmin` was refused; after assigning MFA and signing in again, the switch worked. These were console switches, not `aws login`. Not tested before merge: an `aws login` session with MFA assuming `IceDepotAdmin`, the same after the 15-minute credential refresh, IceDepot's own refusal message, and the CHANGELOG steps for updating an existing stack in place.
 - Archived on this branch before merge.

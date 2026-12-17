@@ -30,7 +30,7 @@ IceDepotAdmin can delete everything in the archive, including the older copies t
 3. Choose **Assign MFA device** and follow the steps with an authenticator app.
 4. Sign out and sign in again, so the new sign-in carries MFA. Then run `aws login` again, so IceDepot gets it too.
 
-If AWS refuses the switch to IceDepotAdmin, your current sign-in was made without MFA: sign out, sign in again with your MFA code, and try again.
+If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA: sign out, sign in again with your MFA code, and try again.
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
