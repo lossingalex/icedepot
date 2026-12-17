@@ -391,12 +391,14 @@ def carry_out(
     part_size: int = storage.PART_SIZE,
     progress: Callable[[FileResult], None] | None = None,
     prepare: Callable[..., media.Prepared] = media.prepare,
+    stop: Callable[[], bool] | None = None,
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
     A plan with nothing to upload or record starts no batch and writes nothing. Ctrl+C stops
     the run after the current file's step: what is verified keeps its manifest, the batch is
     finished, and the result says ``interrupted``. Running the same archive again carries on.
+    ``stop`` is checked before each file; when it returns True the run ends the same way.
     """
     if not needs_work(plan):
         return ArchiveResult(batch_id=None)
@@ -406,6 +408,9 @@ def carry_out(
     result = ArchiveResult(batch_id=batch_id)
     try:
         for entry in plan.entries:
+            if stop is not None and stop():
+                result.interrupted = True
+                break
             if entry.action is Action.UPLOAD:
                 done = run.upload(entry)
             elif entry.action in (Action.DUPLICATE_OF_ARCHIVE, Action.DUPLICATE_IN_BATCH):

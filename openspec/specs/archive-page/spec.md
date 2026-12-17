@@ -1,0 +1,123 @@
+# archive-page Specification
+
+## Purpose
+
+Defines the archive flow in the local web page: picking a folder, the plan with its cost estimate, the confirmation, the upload with progress and stop, and the result with the safe-to-delete report and the note download. It runs the same core steps and checks as `icedepot archive`.
+
+## Requirements
+
+### Requirement: Archive page
+The local web app SHALL serve an archive page at `/archive` with a form that takes a folder path and an optional collection name. The page SHALL state that IceDepot never deletes, moves or trashes local files. When a run is under way, `/archive` SHALL send the user to that run's page.
+
+#### Scenario: Open the archive page
+- **WHEN** the user opens `/archive` with no run under way
+- **THEN** the page shows the folder form and the never-deletes-local-files statement
+
+#### Scenario: Run under way
+- **WHEN** the user opens `/archive` while a plan or an upload runs
+- **THEN** the server redirects to the run's page
+
+### Requirement: Folder browser
+The app SHALL offer its own folder browser at `/archive/browse` that lists the folders (not the files) inside a folder, starting at the user's home folder, with a link to the parent folder and a button that puts the shown folder in the archive form. Listing SHALL only read folder names. A path that is not a readable folder SHALL show a message instead of a listing.
+
+#### Scenario: Browse to a folder
+- **WHEN** the user opens the folder browser and follows a subfolder link
+- **THEN** the page lists that subfolder's own folders and offers to choose it
+
+#### Scenario: Not a folder
+- **WHEN** the browser is asked for a path that does not exist
+- **THEN** the page says the folder cannot be opened and lists nothing
+
+### Requirement: Native folder dialog on macOS
+On macOS the archive page SHALL offer a button that opens the system's folder dialog (`osascript` running `choose folder`, with no shell) and puts the chosen folder in the form. Cancelling the dialog SHALL leave the form as it was. On other systems the button SHALL NOT be shown.
+
+#### Scenario: Folder chosen in Finder
+- **WHEN** the user on macOS presses the button and chooses a folder
+- **THEN** the archive form shows that folder
+
+#### Scenario: Dialog cancelled
+- **WHEN** the user cancels the dialog
+- **THEN** the form is unchanged and nothing is read
+
+### Requirement: Plan before any upload
+Submitting the folder form SHALL start a plan in the background (scan, hash and plan against the local catalog, as `icedepot archive --dry-run` does) and show its progress. It SHALL NOT upload or write anything to the bucket or the catalog.
+
+#### Scenario: Plan runs
+- **WHEN** the user submits a folder
+- **THEN** the page shows the scan and hashing progress, and nothing is uploaded
+
+### Requirement: Plan page
+When the plan is ready, the page SHALL show the files to upload with their size, files already archived, duplicates of archived files, duplicates inside the folder, renamed keys, keys too long, skipped, cloud-only and unreadable files, and the cost estimate in the bucket's region (upload once, storage per month, least storage charge), or why no estimate can be made.
+
+#### Scenario: Plan ready
+- **WHEN** the user submits a folder of new photos
+- **THEN** the page shows the number and size of files to upload and the cost estimate, and nothing is uploaded
+
+#### Scenario: Folder does not exist
+- **WHEN** the user submits a path that is not a folder
+- **THEN** the page says why and nothing is read
+
+#### Scenario: Not enough space for cloud-only files
+- **WHEN** reading the folder's cloud-only files needs more free space than the disk has
+- **THEN** the page says how much space is needed and nothing is read
+
+### Requirement: Confirm before uploading
+The plan page SHALL offer one button that starts the upload, naming the number and size of files, the bucket when known, and the estimated cost, and reminding that Deep Archive bills each file for at least 180 days. Without that button press nothing SHALL be uploaded or written to the catalog. A "Start over" button SHALL drop the plan.
+
+#### Scenario: User confirms
+- **WHEN** the user presses the upload button on a plan
+- **THEN** the upload starts
+
+#### Scenario: User starts over
+- **WHEN** the user presses "Start over"
+- **THEN** the plan is dropped, nothing is uploaded and the folder form is shown again
+
+### Requirement: Checks before uploading from the page
+Before uploading, the page run SHALL check, as `icedepot archive` does, that the user is signed in through the IceDepot role, that the bucket health check finds no problem, and that no other computer holds the archive lock. When a check fails it SHALL say why and upload nothing.
+
+#### Scenario: Not signed in
+- **WHEN** the user confirms a plan without an AWS sign-in
+- **THEN** the page says how to sign in and nothing is uploaded
+
+#### Scenario: Bucket locked by another computer
+- **WHEN** another computer holds the archive lock
+- **THEN** the page names that computer, says how to remove a stale lock, and nothing is uploaded
+
+### Requirement: Upload with progress
+A confirmed upload SHALL take the archive lock, keep it renewed, write the bucket README when needed, upload and verify the planned files with the same core function as the command line, and release the lock. The page SHALL show progress (files done out of the total, bytes uploaded, the last file) and refresh itself while the run lasts, with no JavaScript. Hashing and uploading SHALL each run inside keep-awake.
+
+#### Scenario: Upload progress
+- **WHEN** an upload of ten files is half done
+- **THEN** the page shows five of ten files done and refreshes itself
+
+### Requirement: Stop a page run
+While a plan or an upload runs, the page SHALL offer a "Stop" button. Stopping a plan SHALL end it and upload nothing. Stopping an upload SHALL end it after the current file: files already verified stay archived with their manifest, and the result SHALL say that archiving the same folder again carries on.
+
+#### Scenario: Stop during upload
+- **WHEN** the user presses Stop after three of ten files
+- **THEN** the run ends, the three files stay archived and verified, and the page says archiving the folder again carries on
+
+### Requirement: Result on the page
+When an upload ends, the page SHALL show the summary: files archived and verified with their size, other paths recorded, files already archived, thumbnails made, files without a thumbnail, renamed files, files not archived with the reason, and the manifest key or why it was not written. It SHALL save a catalog snapshot as the command line does, and say that IceDepot did not delete anything.
+
+#### Scenario: Some files fail
+- **WHEN** one file changes during the upload
+- **THEN** the page lists it as not archived, left in place, with the reason
+
+### Requirement: Safe-to-delete report on the page
+After an upload the page SHALL show the safe-to-delete report built by the same core function as `icedepot report` (whole folder, safe folders, loose files, files to keep with the reason), and a link that downloads the "where did my files go" note as a text file.
+
+#### Scenario: Archive finished
+- **WHEN** every file of the folder is archived and verified
+- **THEN** the page says the whole folder is safe to delete and offers the note download
+
+#### Scenario: Note download
+- **WHEN** the user follows the note link
+- **THEN** the browser receives the note as a plain-text attachment, and IceDepot writes no file
+
+### Requirement: One run at a time
+The server SHALL run at most one plan or upload at a time. A new plan or upload while one runs SHALL be refused with a message, and the running one SHALL go on.
+
+#### Scenario: Second plan refused
+- **WHEN** the user submits another folder while an upload runs
+- **THEN** the server refuses it and the upload goes on

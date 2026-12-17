@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Choose a folder: IceDepot{% endblock %}
+{% block content %}
+    <h2>Choose a folder</h2>
+    <p><code>{{ here }}</code></p>
+    <p class="choices">
+      <a class="button" href="/archive?folder={{ here|urlencode }}">Archive this folder</a>
+      {% if parent %}<a href="/archive/browse?path={{ parent|urlencode }}">Up one folder</a>{% endif %}
+    </p>
+    {% if error %}
+      <p class="banner">{{ error }}</p>
+    {% elif folders %}
+      <ul class="folders">
+        {% for name, path in folders %}
+        <li><a href="/archive/browse?path={{ path|urlencode }}">{{ name }}/</a></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>No folders inside this one.</p>
+    {% endif %}
+    <p><a href="/archive">Back to the archive form</a></p>
+{% endblock %}

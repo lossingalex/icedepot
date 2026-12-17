@@ -573,6 +573,32 @@ def test_stopped_halfway_then_run_again(
     assert second.ok
 
 
+def test_stop_check_ends_the_run_before_the_next_file(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    write(folder / "c.jpg", b"three")
+    done: list[str] = []
+
+    _, first = run(
+        folder, s3, cat, progress=lambda r: done.append(r.rel_path), stop=lambda: bool(done)
+    )
+    assert first.interrupted
+    assert [(r.rel_path, r.outcome) for r in first.results] == [("a.jpg", Outcome.UPLOADED)]
+    assert [line["rel_path"] for line in manifest(s3, first)] == ["a.jpg"]
+    assert first.batch_id is not None
+    batch = cat.batch(first.batch_id)
+    assert batch is not None
+    assert '"interrupted": true' in (batch.report or "")
+
+    archive_plan, second = run(folder, s3, cat, stop=lambda: False)
+    assert archive_plan.count(plan.Action.ALREADY_ARCHIVED) == 1
+    assert [r.rel_path for r in second.results] == ["b.jpg", "c.jpg"]
+    assert second.ok
+
+
 # --- Thumbnails and media (specs/thumbnails, archive-upload) ----------------------
 
 
