@@ -39,6 +39,71 @@ If you skip MFA, IceDepot still works for uploading, browsing and restoring. Onl
 
 IceDepot has no delete screen yet (it comes in a later version). Unless it is urgent, wait for it. If you must delete now, use the AWS console with the IceDepotAdmin role, as below, and read [Deleting in the console](#deleting-in-the-console) first.
 
+## What the setup creates, and why
+
+The setup is one CloudFormation stack, `src/icedepot/aws/icedepot-setup.yaml`. This is everything it creates, what each part may and may not do, and the reason.
+
+### The archive bucket
+
+Named `icedepot-<account ID>-<region>`.
+
+| Setting | What it does | Why |
+|---|---|---|
+| Block Public Access (all four switches on) | Nothing in the bucket can be made public, by a policy or an ACL. | Your photos are never on the open internet by mistake. |
+| Encryption (SSE-S3) | AWS encrypts every file at rest. | Standard protection, at no extra cost. |
+| Object ownership: bucket owner enforced | ACLs are switched off; your account owns every file. | Access is decided only by the IAM rules below. |
+| Versioning on | Overwriting or deleting a file keeps the previous version. | A mistake or a bad upload can be undone. |
+| Kept if the stack is deleted (`Retain`) | Deleting the stack removes the users, roles and alerts, but never the bucket. | Your archive cannot vanish with a setup clean-up. |
+| No bucket policy | Nothing outside your account is given access. | Fewer rules, nothing shared. |
+
+**Lifecycle rules** (automatic clean-up):
+
+- Unfinished uploads are removed after 7 days, so you do not pay for broken pieces.
+- Old versions of archived files (`data/`) are removed 180 days after they were replaced or deleted. That is your window to undo a mistake.
+- Old versions of IceDepot's own small files (thumbnails, manifests, catalog, restore lists, `README.txt`, `icedepot.json`) are removed after 30 days.
+- Leftover "delete markers" with nothing behind them are removed.
+
+The stack does not move files between storage classes. When IceDepot uploads (from version 0.1), it sends your files straight to Glacier Deep Archive, and keeps thumbnails and previews in standard storage so you can browse without restoring.
+
+### The restore email
+
+- **Email topic (SNS)** with your address. You must click the confirmation link AWS sends, or no email arrives.
+- **Restore function (Lambda, Python)**: when AWS finishes restoring a file under `data/`, it checks whether every file of that restore request ("basket") is ready, and sends one summary email per basket instead of one per file.
+- **Its permissions**: read and mark the restore lists under `_restores/`, read archived files under `data/` to check their restore status, and publish to the email topic. It **cannot** write or delete archived files, and only S3 events from your own bucket can start it.
+
+### The cost alert
+
+A monthly budget (default 5 US dollars) that emails you when the month's cost passes it, or is forecast to.
+
+### Your IceDepot user (IAM user)
+
+| Allowed | Not allowed |
+|---|---|
+| Sign in on AWS's page and with `aws login` (AWS's managed `SignInLocalDevelopmentAccess` policy) | Any access to the bucket on its own |
+| Change its own password (AWS makes it change the first one) | Access keys: the setup creates none |
+| Set up, use and remove its own MFA device | Change other users, or MFA devices in use by them |
+| Switch to IceDepotUser, and to IceDepotAdmin with MFA | Anything else in your account |
+
+### The two roles
+
+Both roles work only on this bucket, in your own account. A role session lasts at most 1 hour and IceDepot renews it by itself.
+
+| | IceDepotUser (everyday) | IceDepotAdmin (needs MFA) |
+|---|---|---|
+| See the bucket, its contents and its safety settings | Yes | Yes, and all old versions |
+| Upload files and restore them from Deep Archive | Yes | Yes |
+| Overwrite a file (the old version is kept for 180 days) | Yes | Yes |
+| Delete IceDepot's catalog and restore lists | Yes | Yes |
+| Delete archived files under `data/` | **No** (explicitly denied) | Yes |
+| Permanently delete old versions | No | Yes |
+| Change lifecycle, versioning, encryption or the restore event | No | Yes |
+| Make the bucket public, change its access rules or delete the bucket | No | **No** |
+| Anything outside this bucket | No | No |
+
+### What only root can do
+
+Root (your account email) is not limited by any of this. Deleting the bucket, making it public, changing IAM users and roles, or deleting the stack all need root or another account administrator. That is why root should be kept for emergencies, with its own MFA.
+
 ## Look at your archive in the AWS console
 
 **As your IceDepot user (recommended):**
