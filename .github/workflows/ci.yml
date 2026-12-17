@@ -1,10 +1,11 @@
 # CI for IceDepot: the same checks as `uv run poe check`, plus audit, licenses and OpenSpec.
 #
-# Cost plan while the repository is private (docs/SPEC.md, section 13): CI runs on pull
-# requests, pushes to main and manual runs only (not on other branches or tags). Linux with
-# Python 3.11 and 3.13 on every run; Linux 3.12 and Windows 3.11 to 3.13 on pushes to main
-# and manual runs. macOS runs in its own workflow (macos.yml), so a macOS job that GitHub
-# never gives a runner does not turn this workflow red. Once public, run the full matrix on
+# Cost plan while the repository is private (docs/SPEC.md, section 13): routine runs use
+# Linux only. Pull requests and pushes to main run Linux with Python 3.11 and 3.13 plus the
+# audit, license, OpenSpec and secret-scan jobs. Linux 3.12 and Windows 3.11 to 3.13 run only
+# on manual runs and published releases. A newer push to the same pull request or to main
+# cancels the older run; manual and release runs are never cancelled. macOS runs in its own
+# workflow (macos.yml), on manual runs and releases only. Once public, run the full matrix on
 # every pull request.
 
 name: CI
@@ -14,13 +15,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   OPENSPEC_TELEMETRY: "0"
@@ -48,9 +51,7 @@ jobs:
 
   check-full:
     name: check (${{ matrix.os }}, Python ${{ matrix.python }})
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:

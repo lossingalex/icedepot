@@ -1,16 +1,18 @@
 # macOS checks, kept apart from ci.yml (docs/SPEC.md, section 13).
 #
+# Runs only by hand and when a GitHub release is published, with Python 3.11 to 3.13, because
+# macOS minutes count 10 times while the repository is private.
+#
 # GitHub often gives macOS arm64 jobs no runner (a GitHub-wide shortage since November 2026):
 # the job is cancelled after about 15 minutes with no steps run, and this run may show as
-# failed. That is not a test failure: re-run this workflow alone. Pushes to main run Python
-# 3.13 only; manual runs run Python 3.11 to 3.13.
+# failed. That is not a test failure: re-run this workflow alone.
 
 name: macOS
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -30,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["3.11", "3.12", "3.13"]') || fromJSON('["3.13"]') }}
+        python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

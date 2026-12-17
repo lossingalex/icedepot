@@ -448,7 +448,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 - pytest unit tests for the core (scanner, hashing, cost estimator, key naming and collisions, duplicates and aliases, catalog, cloud-only and pointer-file detection).
 - AWS behaviour mocked with moto (check its restore emulation for Deep Archive) and tested end to end against a real test bucket with tiny files once per release.
 - Media fixtures: JPEG, PNG, HEIC, HEIC with GPS, iPhone HEVC MOV, H.264 MP4, a RAW file, odd file names (NFD, emoji, Windows-invalid characters, very long paths).
-- CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. While the repository is private, Actions minutes are limited and macOS minutes count 10 times, so CI runs only on pull requests, pushes to `main` and manual runs: Linux with Python 3.11 and 3.13 on every run; Linux 3.12 and Windows 3.11 to 3.13 on pushes to `main` and manual runs; macOS in its own workflow, Python 3.13 on pushes to `main` and 3.11 to 3.13 on manual runs. GitHub often gives macOS jobs no runner (since November 2026); the macOS workflow is then re-run on its own and does not turn the main CI red. Once public, the full matrix runs on every pull request (free for public repositories).
+- CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. While the repository is private, Actions minutes are limited and macOS minutes count 10 times, so CI runs only on pull requests, pushes to `main`, manual runs and published releases. Routine runs (pull requests and pushes to `main`) use Linux only, with Python 3.11 and 3.13, and a newer push cancels the older run. Linux 3.12, Windows 3.11 to 3.13 and macOS 3.11 to 3.13 (in its own workflow) run only on manual runs and published releases. GitHub often gives macOS jobs no runner (since November 2026); the macOS workflow is then re-run on its own and does not turn the main CI red. Once public, the full matrix runs on every pull request (free for public repositories).
 - Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
 - Automated tests never touch real user folders or a real AWS account: temporary folders and moto only. Real-bucket tests run only when `ICEDEPOT_TEST_BUCKET` is set.
 - Static checks: ruff, mypy (core), dependency audit.
@@ -670,7 +670,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 - pillow-heif and imageio-ffmpeg wheels for macOS arm64, macOS x86-64 and Windows x86-64 on Python 3.11 to 3.13.
 - Current S3 prices for the cost estimator. Rates live in one data file with the date they were checked.
 
-**Done means** the milestone's exit criterion is met, tests pass on the macOS and Windows runners, the spec and README match the code, and nothing from the non-goals list has been added.
+**Done means** the milestone's exit criterion is met, tests pass on the macOS and Windows runners (a manual run while the repository is private), the spec and README match the code, and nothing from the non-goals list has been added.
 
 ---
 
