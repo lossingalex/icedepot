@@ -470,15 +470,24 @@ def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     assert data_keys(session) == ["data/2019/a.jpg"]
 
 
-def test_unexpected_error_ends_the_run(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unexpected_error_ends_the_run(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     page = Page(fakes.overview())
 
     def broken(*_: object, **__: object) -> None:
-        raise ValueError("broken")
+        raise ValueError("secret detail /private/path")
 
     monkeypatch.setattr(archive_job.ArchiveJob, "prepare", broken)
     page.post("/archive/plan", folder=str(folder))
-    assert "IceDepot stopped on an unexpected error: broken" in page.text("/archive/run")
+    text = page.text("/archive/run")
+    assert "IceDepot stopped on an unexpected error." in text
+    # The error's own text stays out of the page, and goes to the log with its traceback.
+    assert "secret detail" not in text
+    assert "/private/path" not in page.get("/archive/run").text
+    [record] = [r for r in caplog.records if r.name == "icedepot.web.archive"]
+    assert record.exc_info is not None
+    assert "secret detail /private/path" in caplog.text
     assert not page.runner.busy
 
 

@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive, auth, catalog, media, plan, scanner, storage
+from icedepot.core import archive, auth, catalog, media, plan, previews, scanner, storage
 from icedepot.web import previews as web_previews
 from icedepot.web.app import create_app
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -130,8 +130,8 @@ def test_not_signed_in_and_not_cached(tmp_path: Path, session: boto3.Session) ->
     response = browser(web_previews.PreviewSource(connect=offline, root=tmp_path / "c")).get(
         f"/previews/{sha}/s256"
     )
-    assert response.status_code == 502
-    assert "Not signed in" in response.text
+    assert response.status_code == 503
+    assert response.text == web_previews.NOT_SIGNED_IN + "\n"
 
 
 def test_file_in_another_bucket(tmp_path: Path, session: boto3.Session) -> None:
@@ -142,7 +142,7 @@ def test_file_in_another_bucket(tmp_path: Path, session: boto3.Session) -> None:
     source = web_previews.PreviewSource(connect=Connector(elsewhere), root=tmp_path / "c")
     response = browser(source).get(f"/previews/{sha}/s256")
     assert response.status_code == 409
-    assert BUCKET in response.text
+    assert response.text == web_previews.OTHER_BUCKET + "\n"
 
 
 def test_preview_route_needs_the_token(tmp_path: Path, client: TestClient) -> None:
@@ -192,3 +192,39 @@ def test_ticked_boxes_choose_the_previews(tmp_path: Path) -> None:
 def test_unticked_clips_box(tmp_path: Path) -> None:
     _, jobs = form_page(tmp_path, previews="1")
     assert jobs[0].previews == media.Previews(photos=True, clips=False)
+
+
+def test_s3_error_text_stays_out_of_the_page(
+    tmp_path: Path,
+    session: boto3.Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sha = archived(tmp_path, session)["a.jpg"]
+
+    def refused(*_: object, **__: object) -> None:
+        raise previews.PreviewError("S3 refused /private/path (AccessDenied)")
+
+    monkeypatch.setattr(previews, "download", refused)
+    connect = Connector(signed_in(session))
+    client = browser(web_previews.PreviewSource(connect=connect, root=tmp_path / "c"))
+    response = client.get(f"/previews/{sha}/s256")
+    assert response.status_code == 502
+    assert response.text == web_previews.NOT_FETCHED + "\n"
+    assert "/private/path" in caplog.text
+    # The sign-in is made again on the next miss.
+    client.get(f"/previews/{sha}/s256")
+    assert connect.calls == 2
+
+
+def test_catalog_error_text_stays_out_of_the_page(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken() -> catalog.Catalog:
+        raise catalog.CatalogError("cannot open /private/path/catalog.sqlite")
+
+    source = web_previews.PreviewSource(open_catalog=broken, root=tmp_path / "c")
+    response = browser(source).get("/previews/" + "0" * 64 + "/s256")
+    assert response.status_code == 503
+    assert response.text == web_previews.NO_CATALOG + "\n"
+    assert "/private/path" in caplog.text

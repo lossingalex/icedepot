@@ -47,6 +47,10 @@ class NotFound(PreviewError):
     """The catalog holds no such thumbnail or preview."""
 
 
+class NotSignedIn(PreviewError):
+    """The preview is not cached, and there is no sign-in to fetch it from the bucket."""
+
+
 class OtherBucket(PreviewError):
     """The file is archived in another bucket than the one signed in to."""
 
