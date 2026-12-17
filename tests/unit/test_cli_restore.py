@@ -175,3 +175,16 @@ def test_request_needs_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Nothing was changed." in out
     code, out = run("status")
     assert code == 1
+
+
+def test_request_says_when_the_email_may_not_come(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    request = {"Days": 1, "GlacierJobParameters": {"Tier": "Bulk"}}
+    session.client("s3").restore_object(Bucket=BUCKET, Key=KEYS[0], RestoreRequest=request)
+    monkeypatch.setattr(restore, "_mark_ready", lambda *args: False)
+    run("add", "--folder", "trip")
+    code, out = run("request", "--yes")
+    assert code == 0, out
+    assert "could not tell the restore email about 1 file already restored" in out
