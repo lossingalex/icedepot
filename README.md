@@ -46,6 +46,10 @@ You do this once, in your own AWS account. It takes about 15 minutes.
 
 IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer.
 
+### See what a folder holds
+
+`uv run icedepot scan <folder>` lists the files IceDepot would archive from a folder, with their total size. It skips system files such as `.DS_Store`, links, Google Docs pointer files (`.gdoc`, `.gsheet`: export those documents first) and photo libraries, and it shows files that are only in iCloud or Google Drive and not yet on this computer. Add `--hash` to read every file, compute its SHA-256 and find duplicates inside the folder; this downloads cloud-only files, so IceDepot first checks that they fit on the disk. The scan only reads: it never changes, moves or deletes a file, and it makes no AWS call.
+
 Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.

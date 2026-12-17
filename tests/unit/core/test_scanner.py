@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Folder scan and hashing: specs/folder-scan. Temporary folders only (safety rule 1)."""
+
+import os
+import sys
+import unicodedata
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from icedepot.core import scanner
+
+ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+def write(path: Path, content: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def rel_paths(result: scanner.ScanResult) -> list[str]:
+    return [f.rel_path for f in result.files]
+
+
+def skipped(result: scanner.ScanResult) -> dict[str, scanner.SkipReason]:
+    return {item.rel_path: item.reason for item in result.skipped}
+
+
+def test_nested_folders_are_listed_in_order_and_unchanged(tmp_path: Path) -> None:
+    b = write(tmp_path / "trip" / "b.jpg", b"bb")
+    a = write(tmp_path / "a.jpg", b"a")
+    before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in (a, b)}
+
+    result = scanner.scan(tmp_path)
+
+    assert rel_paths(result) == ["a.jpg", "trip/b.jpg"]
+    assert [f.size for f in result.files] == [1, 2]
+    assert result.files[0].mtime_ns == a.stat().st_mtime_ns
+    assert result.total_bytes == 3
+    assert {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in (a, b)} == before
+    assert scanner.scan(tmp_path).files == result.files
+
+
+def test_nfd_names_become_nfc(tmp_path: Path) -> None:
+    nfd = unicodedata.normalize("NFD", "Café")
+    write(tmp_path / nfd / f"{nfd}.jpg")
+    assert rel_paths(scanner.scan(tmp_path)) == ["Café/Café.jpg"]
+
+
+@pytest.mark.parametrize("make", ["missing", "file"])
+def test_folder_must_exist(tmp_path: Path, make: str) -> None:
+    target = tmp_path / "target"
+    if make == "file":
+        write(target)
+    with pytest.raises(scanner.ScanError, match="target"):
+        scanner.scan(target)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+def test_links_are_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    write(outside / "secret.jpg")
+    chosen = tmp_path / "chosen"
+    write(chosen / "a.jpg")
+    (chosen / "to-outside").symlink_to(outside, target_is_directory=True)
+    (chosen / "link.jpg").symlink_to(chosen / "a.jpg")
+
+    result = scanner.scan(chosen)
+
+    assert rel_paths(result) == ["a.jpg"]
+    assert skipped(result) == {
+        "link.jpg": scanner.SkipReason.LINK,
+        "to-outside": scanner.SkipReason.LINK,
+    }
+
+
+def test_junction_tag_counts_as_link() -> None:
+    assert scanner._is_junction(SimpleNamespace(st_reparse_tag=scanner.IO_REPARSE_TAG_MOUNT_POINT))
+    assert not scanner._is_junction(SimpleNamespace(st_reparse_tag=0))
+    assert not scanner._is_junction(SimpleNamespace())
+
+
+def test_default_ignore_rules(tmp_path: Path) -> None:
+    for name in (
+        ".DS_Store",
+        "._IMG_1.jpg",
+        "THUMBS.DB",
+        "desktop.ini",
+        "~$report.docx",
+        ".~lock.notes.odt#",
+        "upload.TMP",
+        "IMG_1.jpg",
+    ):
+        write(tmp_path / name)
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["IMG_1.jpg"]
+    assert len(result.ignored) == 7
+
+
+def test_extra_ignore_pattern(tmp_path: Path) -> None:
+    write(tmp_path / "cat.lrcat-wal")
+    write(tmp_path / "a.jpg")
+    result = scanner.scan(tmp_path, extra_ignore=["*.lrcat-wal"])
+    assert rel_paths(result) == ["a.jpg"]
+    assert result.ignored == ["cat.lrcat-wal"]
+
+
+def test_google_pointer_files_are_skipped(tmp_path: Path) -> None:
+    write(tmp_path / "Budget.gsheet", b'{"url": "https://example.invalid"}')
+    write(tmp_path / "Notes.GDOC")
+    write(tmp_path / "a.jpg")
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["a.jpg"]
+    assert skipped(result) == {
+        "Budget.gsheet": scanner.SkipReason.GOOGLE_POINTER,
+        "Notes.GDOC": scanner.SkipReason.GOOGLE_POINTER,
+    }
+    assert "export" in scanner.SkipReason.GOOGLE_POINTER.value
+
+
+def test_library_bundles_are_not_entered(tmp_path: Path) -> None:
+    write(tmp_path / "Photos Library.photoslibrary" / "originals" / "x.heic")
+    write(tmp_path / "a.jpg")
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["a.jpg"]
+    assert skipped(result) == {"Photos Library.photoslibrary": scanner.SkipReason.LIBRARY_BUNDLE}
+    assert "Apple Photos import" in scanner.SkipReason.LIBRARY_BUNDLE.value
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_special_files_are_skipped(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "pipe")
+    assert skipped(scanner.scan(tmp_path)) == {"pipe": scanner.SkipReason.NOT_A_FILE}
+
+
+@pytest.mark.parametrize(
+    ("stat", "expected"),
+    [
+        (SimpleNamespace(st_flags=scanner.SF_DATALESS), True),
+        (SimpleNamespace(st_flags=0x20), False),
+        (SimpleNamespace(st_file_attributes=scanner.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS), True),
+        (SimpleNamespace(st_file_attributes=scanner.FILE_ATTRIBUTE_RECALL_ON_OPEN), True),
+        (SimpleNamespace(st_file_attributes=scanner.FILE_ATTRIBUTE_OFFLINE | 0x20), True),
+        (SimpleNamespace(st_file_attributes=0x20), False),
+        (SimpleNamespace(), False),
+    ],
+)
+def test_cloud_only_detection(stat: object, expected: bool) -> None:
+    assert scanner.is_cloud_only(stat) is expected
+
+
+def cloud_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> scanner.ScanResult:
+    """A scan where files named cloud-* look like placeholders."""
+    write(tmp_path / "local.jpg", b"local")
+    write(tmp_path / "cloud-1.mov", b"12345")
+    write(tmp_path / "cloud-2.mov", b"123")
+    real = scanner.is_cloud_only
+    names = iter(["cloud-1.mov", "cloud-2.mov", "local.jpg"])  # sorted scan order
+
+    def fake(st: object) -> bool:
+        return next(names).startswith("cloud") or real(st)
+
+    monkeypatch.setattr(scanner, "is_cloud_only", fake)
+    return scanner.scan(tmp_path)
+
+
+def test_cloud_only_files_are_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = cloud_scan(tmp_path, monkeypatch)
+    assert [f.rel_path for f in result.cloud_only] == ["cloud-1.mov", "cloud-2.mov"]
+    assert result.cloud_only_bytes == 8
+
+
+def test_not_enough_space_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = cloud_scan(tmp_path, monkeypatch)
+
+    def no_reads(path: Path) -> str:
+        raise AssertionError("a file was read")
+
+    monkeypatch.setattr(scanner, "sha256_of", no_reads)
+    with pytest.raises(scanner.NotEnoughSpace) as caught:
+        scanner.hash_files(result, disk_usage=lambda _: 10**9)
+    assert caught.value.needed == 8 + scanner.FREE_SPACE_HEADROOM
+    assert caught.value.free == 10**9
+
+
+def test_enough_space_hashes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = cloud_scan(tmp_path, monkeypatch)
+    hashes = scanner.hash_files(result, disk_usage=lambda _: 8 + scanner.FREE_SPACE_HEADROOM)
+    assert len(hashes.hashed) == 3
+
+
+def test_no_space_check_without_cloud_only_files(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg")
+
+    def never(path: Path) -> int:
+        raise AssertionError("disk usage checked")
+
+    scanner.check_free_space(scanner.scan(tmp_path), disk_usage=never)
+
+
+def test_real_disk_usage_is_used_by_default(tmp_path: Path) -> None:
+    assert scanner._free_bytes(tmp_path) > 0
+
+
+def test_sha256(tmp_path: Path) -> None:
+    write(tmp_path / "abc.txt", b"abc")
+    hashes = scanner.hash_files(scanner.scan(tmp_path))
+    assert [(h.file.rel_path, h.sha256) for h in hashes.hashed] == [("abc.txt", ABC_SHA256)]
+
+
+def test_large_file_is_hashed_in_chunks(tmp_path: Path) -> None:
+    import hashlib
+
+    content = os.urandom(scanner.CHUNK_SIZE * 2 + 7)
+    path = write(tmp_path / "big.bin", content)
+    assert scanner.sha256_of(path) == hashlib.sha256(content).hexdigest()
+
+
+def test_file_changed_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write(tmp_path / "a.jpg", b"abc")
+    result = scanner.scan(tmp_path)
+    real = scanner.sha256_of
+
+    def change_during_read(target: Path) -> str:
+        digest = real(target)
+        target.write_bytes(b"abcd")
+        return digest
+
+    monkeypatch.setattr(scanner, "sha256_of", change_during_read)
+    hashes = scanner.hash_files(result)
+    assert hashes.hashed == []
+    assert [f.rel_path for f in hashes.changed] == ["a.jpg"]
+    assert path.read_bytes() == b"abcd"
+
+
+def test_file_gone_before_hashing(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg")
+    write(tmp_path / "b.jpg", b"abc")
+    result = scanner.scan(tmp_path)
+    # Swap a.jpg for a folder: the scan list is stale, reading it fails.
+    (tmp_path / "a.jpg").unlink()  # test setup in tmp_path only
+    (tmp_path / "a.jpg").mkdir()
+    seen: list[str] = []
+    hashes = scanner.hash_files(result, progress=lambda f: seen.append(f.rel_path))
+    assert [p.rel_path for p in hashes.unreadable] == ["a.jpg"]
+    assert [h.sha256 for h in hashes.hashed] == [ABC_SHA256]
+    assert seen == ["a.jpg", "b.jpg"]
+
+
+def test_duplicates_inside_the_folder(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg", b"same")
+    write(tmp_path / "copy" / "a.jpg", b"same")
+    write(tmp_path / "other.jpg", b"other")
+    groups = scanner.hash_files(scanner.scan(tmp_path)).duplicates()
+    assert [[h.file.rel_path for h in group] for group in groups] == [["a.jpg", "copy/a.jpg"]]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user",
+)
+def test_unreadable_folder_does_not_stop_the_scan(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg")
+    locked = tmp_path / "locked"
+    write(locked / "b.jpg")
+    locked.chmod(0)
+    try:
+        result = scanner.scan(tmp_path)
+    finally:
+        locked.chmod(0o755)
+    assert rel_paths(result) == ["a.jpg"]
+    assert [p.rel_path for p in result.unreadable] == ["locked"]
+
+
+def test_unreadable_subfolder_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same as above, on every OS and as root: listing the subfolder fails."""
+    write(tmp_path / "a.jpg")
+    write(tmp_path / "locked" / "b.jpg")
+    real = os.scandir
+
+    def refuse(path: "os.PathLike[str] | str") -> "os._ScandirIterator[str]":
+        if Path(path).name == "locked":
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(scanner.os, "scandir", refuse)
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["a.jpg"]
+    assert result.unreadable == [scanner.Problem("locked", "Permission denied")]
+
+
+def test_unreadable_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(path: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(scanner.os, "scandir", refuse)
+    with pytest.raises(scanner.ScanError, match="Permission denied"):
+        scanner.scan(tmp_path)
+
+
+def test_entry_that_cannot_be_statted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "a.jpg")
+    write(tmp_path / "b.jpg")
+    real = os.scandir
+
+    class Broken:
+        def __init__(self, entry: os.DirEntry[str]) -> None:
+            self._entry = entry
+            self.name = entry.name
+
+        def stat(self, follow_symlinks: bool = True) -> os.stat_result:
+            raise OSError(5, "Input/output error")
+
+    class Listing:
+        def __init__(self, path: str) -> None:
+            self._it = real(path)
+
+        def __enter__(self) -> list[object]:
+            entries = list(self._it)
+            return [Broken(e) if e.name == "b.jpg" else e for e in entries]
+
+        def __exit__(self, *args: object) -> None:
+            self._it.close()
+
+    monkeypatch.setattr(scanner.os, "scandir", Listing)
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["a.jpg"]
+    assert result.unreadable == [scanner.Problem("b.jpg", "Input/output error")]
