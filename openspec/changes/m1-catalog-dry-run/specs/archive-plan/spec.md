@@ -14,11 +14,19 @@ The key of a file to upload SHALL be `data/<collection>/<relative path>`, with `
 - **THEN** its key is `data/photos-2019/Koh Samui/IMG_4821.HEIC`
 
 ### Requirement: Collection names
-The collection name SHALL default to the name of the chosen folder, in NFC form. A name that is empty, `.` or `..`, or that holds `/`, `\` or control characters, or starts or ends with a space, SHALL be refused with a message that says why.
+The collection name SHALL default to the name of the chosen folder as given (not the target of a link), in NFC form. A name that is empty, `.` or `..`, longer than 255 bytes in UTF-8, holds `/`, `\`, control or invisible formatting characters or line breaks, or starts or ends with any whitespace, SHALL be refused with a message that says why.
 
 #### Scenario: Default name
 - **WHEN** the user plans the folder `/Users/me/Pictures/photos-2019` without a collection name
 - **THEN** the collection is `photos-2019`
+
+#### Scenario: Linked folder
+- **WHEN** the chosen folder `Trips 2019` is a link to a folder named `real-name`
+- **THEN** the collection is `Trips 2019`
+
+#### Scenario: Invisible character
+- **WHEN** the user gives a collection name holding a zero-width space
+- **THEN** the plan is refused with a message about invisible characters
 
 #### Scenario: Name with a slash
 - **WHEN** the user gives the collection name `2019/trips`
@@ -57,7 +65,7 @@ Empty files SHALL NOT be treated as duplicates, inside the batch or of archived 
 - **THEN** both are planned for upload
 
 ### Requirement: Never overwrite an archived key
-When a file's key is already used in the catalog by an object with different content, the plan SHALL give the file a new key by adding ` (2)` before its extension, or the next free number, never reusing a key held in the catalog or taken by another file of the batch. The plan SHALL list each renamed file with its new key.
+When a file's key is already used in the catalog by an object with different content, the plan SHALL give the file a new key by adding ` (2)` before its extension, or the next free number, never reusing a key held in the catalog or taken by another file of the batch. An unfinished or missing upload of the same content at the same path SHALL be planned again at its existing key. The plan SHALL list each renamed file with its new key.
 
 #### Scenario: Different photo at an archived path
 - **WHEN** `IMG_1.jpg` is planned and `data/photos/IMG_1.jpg` is in the catalog with different content
@@ -74,6 +82,10 @@ When a file's key is already used in the catalog by an object with different con
 #### Scenario: Unfinished upload of the same file
 - **WHEN** `data/photos/IMG_1.jpg` is in the catalog with the status `uploading` and the same SHA-256 as the new `IMG_1.jpg`
 - **THEN** the file is planned for upload at `data/photos/IMG_1.jpg`, not renamed
+
+#### Scenario: Interrupted upload of a renamed file
+- **WHEN** `data/photos/a (2).jpg` is in the catalog for the path `a.jpg` with the status `uploading` or `missing` and the same SHA-256 as the new `a.jpg`
+- **THEN** the file is planned for upload at `data/photos/a (2).jpg` again, not at a new number
 
 #### Scenario: Name without an extension
 - **WHEN** the file `README` gets a new key

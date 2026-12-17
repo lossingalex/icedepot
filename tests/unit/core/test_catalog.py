@@ -206,3 +206,102 @@ def test_keys_with_prefix_is_exact(tmp_path: Path) -> None:
         assert cat.keys_with_prefix("data/p/IMG (") == {"data/p/IMG (2).jpg"}
         assert cat.keys_with_prefix("data/p/IMG_%") == {"data/p/IMG_%x.jpg"}
         assert cat.keys_with_prefix("data/p/IMG_") == {"data/p/IMG_%x.jpg"}
+
+
+# Errors that must never advise moving the catalog
+
+
+def make_hot_journal(folder: Path) -> Path:
+    """A catalog and its leftover journal, as after an IceDepot that stopped while writing."""
+    source = folder / "source"
+    with catalog.open_catalog(source) as cat:
+        for number in range(300):
+            add(cat, f"data/photos/{number}.jpg", f"{number:064x}")
+    writer = sqlite3.connect(source / "catalog.sqlite", isolation_level=None)
+    writer.execute("PRAGMA cache_size = 2")  # spill changed pages to the file mid-transaction
+    writer.execute("BEGIN")
+    writer.execute("UPDATE objects SET source_path = hex(randomblob(500))")
+    crashed = folder / "crashed"
+    crashed.mkdir()
+    for name in ("catalog.sqlite", "catalog.sqlite-journal"):
+        (crashed / name).write_bytes((source / name).read_bytes())
+    writer.execute("ROLLBACK")
+    writer.close()
+    return crashed
+
+
+def test_leftover_journal_read_only(tmp_path: Path) -> None:
+    crashed = make_hot_journal(tmp_path)
+    files = ("catalog.sqlite", "catalog.sqlite-journal")
+    before = {name: (crashed / name).read_bytes() for name in files}
+    with pytest.raises(CatalogError) as raised:
+        catalog.open_read_only(crashed)
+    message = str(raised.value)
+    assert "unfinished changes" in message
+    assert "Move it away" not in message
+    assert {name: (crashed / name).read_bytes() for name in files} == before
+
+
+def test_leftover_journal_recovered_by_a_write_open(tmp_path: Path) -> None:
+    crashed = make_hot_journal(tmp_path)
+    with catalog.open_catalog(crashed) as cat:
+        assert cat.object_count() == 300
+        found = cat.object_by_key("data/photos/7.jpg")
+        assert found is not None
+    with closing(sqlite3.connect(crashed / "catalog.sqlite")) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert (
+            db.execute("SELECT COUNT(*) FROM objects WHERE source_path IS NULL").fetchone()[0]
+            == 300
+        )
+
+
+def test_locked_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(catalog, "BUSY_TIMEOUT_S", 0.05)
+    catalog.open_catalog(tmp_path).close()
+    holder = sqlite3.connect(tmp_path / "catalog.sqlite", isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        for opener in (catalog.open_catalog, catalog.open_read_only):
+            with pytest.raises(CatalogError) as raised:
+                opener(tmp_path)
+            assert "in use" in str(raised.value)
+            assert "Move it away" not in str(raised.value)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_other_programs_database_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite"
+    raw(path, "PRAGMA application_id = 1234", "CREATE TABLE things (x INTEGER)")
+    before = path.read_bytes()
+    for opener in (catalog.open_catalog, catalog.open_read_only):
+        with pytest.raises(CatalogError, match="another program"):
+            opener(tmp_path)
+    assert path.read_bytes() == before
+
+
+def test_new_catalog_is_marked_as_icedepot(tmp_path: Path) -> None:
+    catalog.open_catalog(tmp_path).close()
+    with closing(sqlite3.connect(tmp_path / "catalog.sqlite")) as db:
+        assert db.execute("PRAGMA application_id").fetchone()[0] == catalog.APPLICATION_ID
+
+
+def test_failed_upgrade_keeps_the_first_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalog, "MIGRATIONS", ("CREATE TABLE ok (x)", "THIS IS NOT SQL"))
+    monkeypatch.setattr(catalog, "SCHEMA_VERSION", 2)
+    with pytest.raises(CatalogError, match="syntax error"):
+        catalog.open_catalog(tmp_path)
+    assert user_version(tmp_path / "catalog.sqlite") == 0
+    with closing(sqlite3.connect(tmp_path / "catalog.sqlite")) as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'ok'").fetchone() is None
+
+
+def test_keys_with_prefix_treats_glob_characters_literally(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        for key in ("data/p/[1]*? (2).jpg", "data/p/1x? (2).jpg", "data/p/[1]*?x (2).jpg"):
+            add(cat, key)
+        assert cat.keys_with_prefix("data/p/[1]*? (") == {"data/p/[1]*? (2).jpg"}

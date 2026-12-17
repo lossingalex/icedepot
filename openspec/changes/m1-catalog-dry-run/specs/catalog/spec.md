@@ -7,7 +7,7 @@ Defines the local catalog: the SQLite file that records what IceDepot has archiv
 ## ADDED Requirements
 
 ### Requirement: Catalog file in the app data folder
-IceDepot SHALL keep its catalog in one SQLite file named `catalog.sqlite` in the app data folder (the folder set by `ICEDEPOT_DATA_DIR` when that variable is set). Opening the catalog for writing SHALL create the folder and the file when they do not exist.
+IceDepot SHALL keep its catalog in one SQLite file named `catalog.sqlite` in the app data folder (the folder set by `ICEDEPOT_DATA_DIR` when that variable is set), marked with IceDepot's SQLite application ID. Opening the catalog for writing SHALL create the folder and the file when they do not exist.
 
 #### Scenario: First use
 - **WHEN** the catalog is opened for writing and no catalog file exists
@@ -23,6 +23,25 @@ The catalog SHALL store its schema version in the file. Opening an older catalog
 #### Scenario: Not a catalog
 - **WHEN** `catalog.sqlite` is not an SQLite database
 - **THEN** opening it fails with a message that names the file, and the file is unchanged
+
+### Requirement: Errors never risk records
+A message about a catalog that cannot be opened SHALL tell the user to move the file away only when the file is not an SQLite database, or is the database of another program. A catalog in use by another process, or one with a leftover journal from an IceDepot that stopped while writing, SHALL get its own message that says to keep the file where it is. Opening for writing SHALL recover a leftover journal.
+
+#### Scenario: Catalog in use
+- **WHEN** another process holds the catalog locked for longer than the wait time
+- **THEN** opening it fails with a message that the catalog is in use, which does not say to move it
+
+#### Scenario: Leftover journal, read-only
+- **WHEN** the catalog has a leftover journal and is opened read-only
+- **THEN** opening fails with a message about unfinished changes that says to keep both files where they are, and neither file is changed
+
+#### Scenario: Leftover journal, writing
+- **WHEN** the catalog has a leftover journal and is opened for writing
+- **THEN** the unfinished changes are rolled back and every record from before them is kept
+
+#### Scenario: Another program's database
+- **WHEN** `catalog.sqlite` is an SQLite database marked with another program's application ID
+- **THEN** opening it fails with a message that it is not an IceDepot catalog, and the file is unchanged
 
 ### Requirement: Read-only use
 Opening the catalog read-only SHALL NOT create, upgrade or change the file. When no catalog file exists, a read-only catalog SHALL behave as an empty catalog. When the file has an older schema, a read-only catalog SHALL upgrade an in-memory copy only.

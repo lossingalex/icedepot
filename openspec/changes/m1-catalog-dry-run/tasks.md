@@ -16,6 +16,12 @@
 - [x] 3.1 `icedepot archive FOLDER --dry-run [--collection] [--ignore]`, and the stop without `--dry-run`; verify with CLI tests: first dry run creates no catalog, renamed and duplicate output, invalid collection, not enough space, no dry run reads no file
 - [x] 3.2 README (the new command) and CHANGELOG; verify the README command runs as written against a temporary folder
 
+## 3b. Review round 1
+
+- [x] 3b.1 Catalog errors by SQLite result code: "move it away" only for a non-database or another program's database; own messages for a locked catalog and a leftover journal; write open recovers the journal; tests for each
+- [x] 3b.2 An interrupted or missing upload at the same path and content keeps its (renamed) key; spec scenario and tests
+- [x] 3b.3 Nits: GLOB prefix query on the key index, `os.path.abspath` for the default collection, Cf/Zl/Zp and all whitespace refused, 255-byte collection limit, `PRAGMA application_id`, rollback only inside a transaction, test that the dry run creates no AWS client or session
+
 ## 4. Verify
 
 - [x] 4.1 `uv run poe check` and `openspec validate --all --strict` pass

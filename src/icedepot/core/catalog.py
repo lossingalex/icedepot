@@ -15,6 +15,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from icedepot.core import config
 
@@ -71,6 +72,17 @@ MIGRATIONS: tuple[str, ...] = (
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
+# Marks the file as an IceDepot catalog ("ICED"), so another program's database is refused.
+APPLICATION_ID = 0x49434544
+BUSY_TIMEOUT_S = 5.0
+
+# SQLite result codes (https://sqlite.org/rescode.html).
+SQLITE_BUSY = 5
+SQLITE_LOCKED = 6
+SQLITE_NOTADB = 26
+SQLITE_READONLY_ROLLBACK = 776
+
+
 class CatalogError(Exception):
     """The catalog cannot be opened or used."""
 
@@ -108,8 +120,9 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+def _escape_glob(text: str) -> str:
+    """Make GLOB's special characters literal: ``[`` first, as the others add brackets."""
+    return text.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
 
 
 class Catalog:
@@ -131,9 +144,14 @@ class Catalog:
 
     # Reads
 
+    def _rows(self, sql: str, params: Iterable[object]) -> list[tuple[Any, ...]]:
+        try:
+            return list(self._db.execute(sql, tuple(params)).fetchall())
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+
     def _objects(self, sql: str, params: Iterable[object]) -> list[ArchivedObject]:
-        rows = self._db.execute(sql, tuple(params)).fetchall()
-        return [ArchivedObject(*row) for row in rows]
+        return [ArchivedObject(*row) for row in self._rows(sql, params)]
 
     def object_by_key(self, key: str) -> ArchivedObject | None:
         found = self._objects(
@@ -165,22 +183,23 @@ class Catalog:
         )
 
     def keys_with_prefix(self, prefix: str) -> set[str]:
-        rows = self._db.execute(
-            "SELECT key FROM objects WHERE key LIKE ? ESCAPE '\\'", (_escape_like(prefix) + "%",)
-        ).fetchall()
-        # LIKE is case-insensitive for ASCII in SQLite; keys are case-sensitive.
-        return {row[0] for row in rows if row[0].startswith(prefix)}
+        """Keys starting with ``prefix``, case-sensitively.
+
+        GLOB is case-sensitive and, with a fixed prefix, uses the index on ``key``.
+        """
+        rows = self._rows("SELECT key FROM objects WHERE key GLOB ?", (_escape_glob(prefix) + "*",))
+        return {str(row[0]) for row in rows if str(row[0]).startswith(prefix)}
 
     def batch(self, batch_id: str) -> Batch | None:
-        row = self._db.execute(
+        rows = self._rows(
             "SELECT id, source, collection, started_at, finished_at, files, bytes, report "
             "FROM batches WHERE id = ?",
             (batch_id,),
-        ).fetchone()
-        return Batch(*row) if row else None
+        )
+        return Batch(*rows[0]) if rows else None
 
     def object_count(self) -> int:
-        return int(self._db.execute("SELECT COUNT(*) FROM objects").fetchone()[0])
+        return int(self._rows("SELECT COUNT(*) FROM objects", ())[0][0])
 
     # Writes
 
@@ -192,8 +211,8 @@ class Catalog:
                 cursor = self._db.execute(sql, tuple(params))
         except sqlite3.IntegrityError as error:
             raise CatalogError(f"The catalog refused the record: {error}.") from None
-        except sqlite3.OperationalError as error:
-            raise CatalogError(f"The catalog cannot be written: {error}.") from None
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
         return int(cursor.lastrowid or 0)
 
     def start_batch(self, batch_id: str, source: str, collection: str) -> Batch:
@@ -267,45 +286,77 @@ class Catalog:
 
 
 def _connect(target: str, *, uri: bool = False) -> sqlite3.Connection:
-    connection = sqlite3.connect(target, uri=uri, isolation_level=None)
+    connection = sqlite3.connect(target, uri=uri, isolation_level=None, timeout=BUSY_TIMEOUT_S)
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
-def _version(connection: sqlite3.Connection, path: Path | None) -> int:
-    try:
-        return int(connection.execute("PRAGMA user_version").fetchone()[0])
-    except sqlite3.DatabaseError:
-        raise CatalogError(
+def _explain(error: sqlite3.Error, path: Path | None) -> CatalogError:
+    """A message for an SQLite error that never gives advice that could lose records.
+
+    Only a file that is not an SQLite database is called "not a catalog". A locked catalog
+    or one with a leftover journal must stay where it is, next to its journal.
+    """
+    code = getattr(error, "sqlite_errorcode", None)
+    if code == SQLITE_NOTADB:
+        return CatalogError(
             f"{path} is not an IceDepot catalog (not an SQLite database). "
             "Move it away to start a new catalog."
-        ) from None
+        )
+    if code is not None and code & 0xFF in (SQLITE_BUSY, SQLITE_LOCKED):
+        return CatalogError(
+            f"{path} is in use by another IceDepot or another program. "
+            "Close it and try again. Do not move or delete the catalog."
+        )
+    if code == SQLITE_READONLY_ROLLBACK:
+        return CatalogError(
+            f"{path} has unfinished changes from an IceDepot that stopped while writing "
+            f"(saved in {path.name if path else 'the catalog'}-journal next to it). "
+            "Keep both files where they are: IceDepot finishes the recovery the next time "
+            "it opens the catalog for writing. Do not move or delete either file."
+        )
+    return CatalogError(f"{path} cannot be used: {error}. Do not move or delete the catalog.")
 
 
-def _check_not_newer(version: int, path: Path | None) -> None:
+def _version(connection: sqlite3.Connection) -> int:
+    return int(connection.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _check_identity(connection: sqlite3.Connection, path: Path | None) -> int:
+    """Return the schema version, after checking the file is an IceDepot catalog we know."""
+    application_id = int(connection.execute("PRAGMA application_id").fetchone()[0])
+    if application_id not in (0, APPLICATION_ID):
+        raise CatalogError(
+            f"{path} is an SQLite database of another program, not an IceDepot catalog. "
+            "Move it away to start a new catalog."
+        )
+    version = _version(connection)
     if version > SCHEMA_VERSION:
         raise CatalogError(
             f"{path} was made by a newer IceDepot (catalog version {version}, this IceDepot "
             f"knows up to {SCHEMA_VERSION}). Update IceDepot to use it."
         )
+    return version
 
 
 def _migrate(connection: sqlite3.Connection, path: Path | None) -> None:
     """Bring the catalog to SCHEMA_VERSION in one transaction."""
     connection.execute("BEGIN IMMEDIATE")
     try:
-        version = _version(connection, path)
-        _check_not_newer(version, path)
+        version = _check_identity(connection, path)
         if version == SCHEMA_VERSION:
             connection.execute("COMMIT")
             return
         for number in range(version, SCHEMA_VERSION):
             for statement in _statements(MIGRATIONS[number]):
                 connection.execute(statement)
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         connection.execute("COMMIT")
     except BaseException:
-        connection.execute("ROLLBACK")
+        # A failed statement can end the transaction itself; never hide the first error.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
         raise
 
 
@@ -317,19 +368,19 @@ def _statements(script: str) -> Iterator[str]:
 
 
 def open_catalog(folder: Path | None = None) -> Catalog:
-    """Open the catalog for writing, creating and upgrading it as needed."""
+    """Open the catalog for writing, creating, recovering and upgrading it as needed."""
     path = catalog_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         connection = _connect(str(path))
     except sqlite3.Error as error:
-        raise CatalogError(f"{path} cannot be opened: {error}.") from None
+        raise _explain(error, path) from None
     try:
-        _check_not_newer(_version(connection, path), path)
+        _check_identity(connection, path)
         _migrate(connection, path)
-    except sqlite3.DatabaseError as error:
+    except sqlite3.Error as error:
         connection.close()
-        raise CatalogError(f"{path} cannot be used: {error}.") from None
+        raise _explain(error, path) from None
     except BaseException:
         connection.close()
         raise
@@ -351,10 +402,9 @@ def open_read_only(folder: Path | None = None) -> Catalog:
     try:
         connection = _connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error as error:
-        raise CatalogError(f"{path} cannot be opened: {error}.") from None
+        raise _explain(error, path) from None
     try:
-        version = _version(connection, path)
-        _check_not_newer(version, path)
+        version = _check_identity(connection, path)
         if version < SCHEMA_VERSION:
             memory = _connect(":memory:")
             with closing(connection):
@@ -362,9 +412,9 @@ def open_read_only(folder: Path | None = None) -> Catalog:
             _migrate(memory, path)
             connection = memory
         connection.execute("PRAGMA query_only = ON")
-    except sqlite3.DatabaseError as error:
+    except sqlite3.Error as error:
         connection.close()
-        raise CatalogError(f"{path} cannot be used: {error}.") from None
+        raise _explain(error, path) from None
     except BaseException:
         connection.close()
         raise

@@ -315,3 +315,63 @@ def test_planning_changes_nothing(tmp_path: Path) -> None:
     assert result.count(Action.UPLOAD) == 1
     assert result.count(Action.DUPLICATE_IN_BATCH) == 1
     assert snapshot() == before
+
+
+# Review round 1
+
+
+@pytest.mark.parametrize("status", [STATUS_UPLOADING, catalog.STATUS_MISSING])
+def test_interrupted_renamed_upload_keeps_its_key(cat: catalog.Catalog, status: str) -> None:
+    archive(cat, "data/photos/a.jpg", b"old")
+    archive(cat, "data/photos/a (2).jpg", b"new", status=status, rel_path="a.jpg")
+    entry = only(plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat), "a.jpg")
+    assert entry.action is Action.UPLOAD
+    assert entry.key == "data/photos/a (2).jpg"
+    assert entry.renamed
+
+
+def test_interrupted_upload_prefers_an_archived_copy(cat: catalog.Catalog) -> None:
+    archive(cat, "data/photos/a (2).jpg", b"new", status=STATUS_UPLOADING, rel_path="a.jpg")
+    archive(cat, "data/old/copy.jpg", b"new")
+    entry = only(plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat), "a.jpg")
+    assert entry.action is Action.DUPLICATE_OF_ARCHIVE
+    assert entry.key == "data/old/copy.jpg"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a\u200bb",  # zero-width space (Cf)
+        "a\u202eb",  # right-to-left override (Cf)
+        "a\u2028b",  # line separator (Zl)
+        "a\u2029b",  # paragraph separator (Zp)
+    ],
+)
+def test_invisible_characters_in_collection_names(tmp_path: Path, name: str) -> None:
+    with pytest.raises(PlanError, match="invisible"):
+        plan.collection_name(tmp_path, name)
+
+
+@pytest.mark.parametrize("name", ["photos\u2003", "photos\u00a0", "\u3000photos"])
+def test_other_whitespace_around_collection_names(tmp_path: Path, name: str) -> None:
+    with pytest.raises(PlanError, match="space"):
+        plan.collection_name(tmp_path, name)
+
+
+def test_collection_name_length(tmp_path: Path) -> None:
+    assert plan.collection_name(tmp_path, "a" * 255) == "a" * 255
+    with pytest.raises(PlanError, match="at most 255 bytes"):
+        plan.collection_name(tmp_path, "a" * 256)
+    with pytest.raises(PlanError, match="at most 255 bytes"):
+        plan.collection_name(tmp_path, "é" * 128)  # 256 bytes
+
+
+def test_default_collection_keeps_the_name_of_a_linked_folder(tmp_path: Path) -> None:
+    target = tmp_path / "real-name"
+    target.mkdir()
+    link = tmp_path / "Trips 2019"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not allowed here (Windows without developer mode)")
+    assert plan.collection_name(link) == "Trips 2019"

@@ -8,6 +8,7 @@ network call. The upload piece carries out the same plan.
 from __future__ import annotations
 
 import enum
+import os
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,12 @@ from icedepot.core.scanner import HashedFile, HashResult
 
 DATA_PREFIX = "data/"
 MAX_KEY_BYTES = 1024
+# Same as the longest file name on common file systems, so the collection can be restored
+# as a folder.
+MAX_COLLECTION_BYTES = 255
+# Unicode categories refused in collection names: control, format (invisible, such as
+# zero-width or direction marks), line and paragraph separators.
+_INVISIBLE = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
 class PlanError(Exception):
@@ -71,8 +78,11 @@ class ArchivePlan:
 
 
 def collection_name(folder: Path, given: str | None = None) -> str:
-    """The collection name: ``given``, or the folder's name. Raises PlanError if invalid."""
-    name = given if given is not None else Path(folder).resolve().name
+    """The collection name: ``given``, or the folder's name. Raises PlanError if invalid.
+
+    The folder's own name is used, not the name of a folder a link points to.
+    """
+    name = given if given is not None else Path(os.path.abspath(folder)).name
     name = unicodedata.normalize("NFC", name)
     if not name:
         raise PlanError("The collection name is empty. Choose one with --collection.")
@@ -81,10 +91,17 @@ def collection_name(folder: Path, given: str | None = None) -> str:
     for char in ("/", "\\"):
         if char in name:
             raise PlanError(f"A collection name cannot hold {char!r}: {name!r}.")
-    if any(unicodedata.category(char) == "Cc" for char in name):
-        raise PlanError("A collection name cannot hold control characters.")
-    if name != name.strip(" "):
+    if any(unicodedata.category(char) in _INVISIBLE for char in name):
+        raise PlanError(
+            "A collection name cannot hold control characters, invisible characters or line breaks."
+        )
+    if name != name.strip():
         raise PlanError(f"A collection name cannot start or end with a space: {name!r}.")
+    if len(name.encode("utf-8")) > MAX_COLLECTION_BYTES:
+        raise PlanError(
+            f"A collection name can be at most {MAX_COLLECTION_BYTES} bytes long "
+            "(about 255 letters, fewer with accents or other scripts)."
+        )
     return name
 
 
@@ -145,13 +162,19 @@ def _plan_one(
 ) -> PlanEntry:
     if _too_long(key):
         return PlanEntry(item, Action.KEY_TOO_LONG, key)
-    for found in catalog.objects_at_path(collection, item.file.rel_path):
+    at_path = catalog.objects_at_path(collection, item.file.rel_path)
+    for found in at_path:
         if found.sha256 == item.sha256 and found.status == STATUS_VERIFIED:
             return PlanEntry(item, Action.ALREADY_ARCHIVED, found.key, object_id=found.id)
     if item.size:
         archived = catalog.verified_by_sha256(item.sha256)
         if archived is not None:
             return PlanEntry(item, Action.DUPLICATE_OF_ARCHIVE, archived.key, object_id=archived.id)
+    # An unfinished (or missing) upload of this same file, possibly under a renamed key:
+    # upload to that key again, so a retry never leaves another object behind.
+    for found in at_path:
+        if found.sha256 == item.sha256:
+            return PlanEntry(item, Action.UPLOAD, found.key, renamed=found.key != key)
     existing = catalog.object_by_key(key)
     if existing is None or (existing.sha256 == item.sha256 and existing.status != STATUS_VERIFIED):
         return PlanEntry(item, Action.UPLOAD, key)

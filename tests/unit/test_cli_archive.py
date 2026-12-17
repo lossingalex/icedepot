@@ -7,6 +7,8 @@ import pathlib
 import sqlite3
 from pathlib import Path
 
+import boto3
+import botocore.session
 import pytest
 from typer.testing import CliRunner
 
@@ -153,4 +155,20 @@ def test_key_too_long_is_listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert result.exit_code == 0, result.output
     assert "Not archived, key longer than 1,024 bytes: shorten the path (1):" in result.output
     assert "  a-much-longer-name.jpg" in result.output
+    assert "To upload: 1 file" in result.output
+
+
+def test_dry_run_makes_no_aws_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_aws(*args: object, **kwargs: object) -> None:
+        raise AssertionError("an AWS client or session was created")
+
+    monkeypatch.setattr(boto3, "client", no_aws)
+    monkeypatch.setattr(boto3, "resource", no_aws)
+    monkeypatch.setattr(boto3, "Session", no_aws)
+    monkeypatch.setattr(boto3.session, "Session", no_aws)
+    monkeypatch.setattr(botocore.session, "get_session", no_aws)
+    monkeypatch.setattr(botocore.session, "Session", no_aws)
+    write(tmp_path / "p" / "a.jpg")
+    result = runner.invoke(cli.app, ["archive", str(tmp_path / "p"), "--dry-run"])
+    assert result.exit_code == 0, result.output
     assert "To upload: 1 file" in result.output
