@@ -412,3 +412,27 @@ def test_entry_that_cannot_be_statted(tmp_path: Path, monkeypatch: pytest.Monkey
     result = scanner.scan(tmp_path)
     assert rel_paths(result) == ["a.jpg"]
     assert result.unreadable == [scanner.Problem("b.jpg", "Input/output error")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+def test_file_swapped_for_a_link_is_not_read(tmp_path: Path) -> None:
+    outside = write(tmp_path / "outside.jpg", b"secret")
+    chosen = tmp_path / "chosen"
+    path = write(chosen / "a.jpg")
+    result = scanner.scan(chosen)
+    path.unlink()  # test setup in tmp_path only
+    path.symlink_to(outside)
+    seen: list[str] = []
+    hashes = scanner.hash_files(result, progress=lambda f: seen.append(f.rel_path))
+    assert hashes.hashed == []
+    assert hashes.unreadable == [scanner.Problem("a.jpg", "no longer a regular file")]
+    assert seen == ["a.jpg"]
+
+
+def test_file_deleted_before_hashing(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.jpg")
+    result = scanner.scan(tmp_path)
+    path.unlink()  # test setup in tmp_path only
+    hashes = scanner.hash_files(result)
+    assert [p.rel_path for p in hashes.unreadable] == ["a.jpg"]
+    assert hashes.hashed == []

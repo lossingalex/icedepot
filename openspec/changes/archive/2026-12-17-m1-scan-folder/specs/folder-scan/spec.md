@@ -82,7 +82,7 @@ A file or folder that cannot be read SHALL be listed with the reason, and the sc
 - **THEN** it is listed as unreadable with the reason, and the files elsewhere are still listed
 
 ### Requirement: SHA-256 of each file
-When asked to hash, IceDepot SHALL compute the SHA-256 of every listed file by reading it, opened for reading only. The size and modified time kept with each hash SHALL be the ones read when it was hashed, not the ones from the listing. If a file's size or modified time changes while it is read, it SHALL be reported as changed while reading and get no hash. A file that cannot be read SHALL be reported with the reason, and hashing SHALL go on.
+When asked to hash, IceDepot SHALL compute the SHA-256 of every listed file by reading it, opened for reading only. The size and modified time kept with each hash SHALL be the ones read when it was hashed, not the ones from the listing. If a file's size or modified time changes while it is read, it SHALL be reported as changed while reading and get no hash.
 
 #### Scenario: Hash
 - **WHEN** a file holds the bytes `abc`
@@ -95,6 +95,13 @@ When asked to hash, IceDepot SHALL compute the SHA-256 of every listed file by r
 #### Scenario: File changes during hashing
 - **WHEN** a file's size or modified time differs after it was read
 - **THEN** it is reported as changed while reading and has no hash
+
+### Requirement: Files that cannot be hashed
+A file that cannot be read, or is no longer a regular file (for example replaced by a link after the listing), SHALL be reported with the reason and SHALL NOT be read. Hashing SHALL go on with the other files.
+
+#### Scenario: File replaced by a link
+- **WHEN** a listed file is replaced by a link before it is hashed
+- **THEN** it is reported as no longer a regular file, and nothing is read through the link
 
 ### Requirement: Free space check before reading cloud-only files
 Before hashing, if any listed file is cloud-only, IceDepot SHALL check that the free space on the folder's disk is at least the total size of the cloud-only files plus 1 GB. If not, hashing SHALL stop before reading any file, with a message that gives the space needed and the space free.

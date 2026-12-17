@@ -126,3 +126,10 @@ def test_format_size(size: int, text: str) -> None:
 def test_plural() -> None:
     assert cli.plural(1, "file") == "1 file"
     assert cli.plural(0, "file") == "0 files"
+
+
+def test_duplicate_size_comes_from_hashing(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg", b"x" * 1500)
+    write(tmp_path / "b.jpg", b"x" * 1500)
+    result = runner.invoke(cli.app, ["scan", str(tmp_path), "--hash"])
+    assert "  1.5 KB:" in result.output

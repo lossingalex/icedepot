@@ -254,7 +254,7 @@ def format_size(size: int) -> str:
     value = float(size)
     for unit in ("bytes", "KB", "MB", "GB"):
         if value < 1000:
-            return f"{size} bytes" if unit == "bytes" else f"{value:.1f} {unit}"
+            return plural(size, "byte") if unit == "bytes" else f"{value:.1f} {unit}"
         value /= 1000
     return f"{value:.1f} TB"
 
@@ -305,7 +305,7 @@ def _print_hashes(hashes: scanner.HashResult) -> None:
             f"Duplicates inside this folder ({plural(len(groups), 'group')} of the same content):"
         )
         for group in groups:
-            typer.echo(f"  {format_size(group[0].file.size)}:")
+            typer.echo(f"  {format_size(group[0].size)}:")
             for item in group:
                 typer.echo(f"    {item.file.rel_path}")
 

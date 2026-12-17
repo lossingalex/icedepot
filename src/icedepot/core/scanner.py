@@ -13,6 +13,7 @@ import fnmatch
 import hashlib
 import os
 import shutil
+import stat
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
@@ -328,6 +329,23 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _hash_one(item: ScannedFile, hashes: HashResult) -> None:
+    try:
+        before = os.stat(item.path, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            hashes.unreadable.append(Problem(item.rel_path, "no longer a regular file"))
+            return
+        digest = sha256_of(item.path)
+        after = os.stat(item.path, follow_symlinks=False)
+    except OSError as error:
+        hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
+        return
+    if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
+        hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
+    else:
+        hashes.changed.append(item)
+
+
 def hash_files(
     result: ScanResult,
     progress: Callable[[ScannedFile], None] | None = None,
@@ -341,18 +359,7 @@ def hash_files(
     check_free_space(result, disk_usage)
     hashes = HashResult()
     for item in result.files:
-        try:
-            before = os.stat(item.path, follow_symlinks=False)
-            digest = sha256_of(item.path)
-            after = os.stat(item.path, follow_symlinks=False)
-        except OSError as error:
-            hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
-        else:
-            same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
-            if same:
-                hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
-            else:
-                hashes.changed.append(item)
+        _hash_one(item, hashes)
         if progress is not None:
             progress(item)
     return hashes

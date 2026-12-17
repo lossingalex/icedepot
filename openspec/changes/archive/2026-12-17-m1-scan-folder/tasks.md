@@ -22,7 +22,8 @@
 - [x] 3b.1 Hash keeps the size and modified time read at hashing time; test edits a file between scan and hash
 - [x] 3b.2 Refuse a chosen folder that is, or is inside, a library bundle
 - [x] 3b.3 Explicit stack instead of recursion; empty files left out of duplicates; NFC ignore matching; NFC name clashes and non-Unicode names listed as unreadable; `.Name.icloud` stubs skipped; aliased `os`/`shutil` imports caught by the safety test; singular and plural in the output
-- [ ] 3b.4 Manual CI run with Windows (macOS skipped if no runner comes)
+- [x] 3b.4 Manual CI run with Windows: run 49990445556 on ac2f02d, green on Windows, macOS and Linux, Python 3.11 to 3.13
+- [x] 3b.5 Review round 2 nits: duplicate group size from hashing, "1 byte", a file swapped for a link after the listing is not read
 
 ## 4. Docs and verify
 
