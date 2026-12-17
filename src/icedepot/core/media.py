@@ -181,8 +181,9 @@ def file_date(mtime_ns: int, zone: tzinfo | None = None) -> str:
     Such as ``2020-01-02T10:04:05+07:00``: the day matches the one the user sees for the file.
     """
     seconds = mtime_ns // 1_000_000_000
-    moment = datetime.fromtimestamp(seconds, zone) if zone else datetime.fromtimestamp(seconds)
-    return moment.astimezone(zone).isoformat()
+    # From UTC, not from a naive local time: on Windows, converting a naive time close to
+    # 1970-01-01 to the local zone fails with "Invalid argument".
+    return datetime.fromtimestamp(seconds, UTC).astimezone(zone).isoformat()
 
 
 def prepare(

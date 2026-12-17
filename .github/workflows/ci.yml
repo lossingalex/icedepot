@@ -1,11 +1,10 @@
 # CI for IceDepot: the same checks as `uv run poe check`, plus audit, licenses and OpenSpec.
 #
-# Cost plan while the repository is private (docs/SPEC.md, section 13): CI runs on pull
-# requests, pushes to main and manual runs only (not on other branches or tags). Linux with
-# Python 3.11 and 3.13 on every run; Linux 3.12 and Windows 3.11 to 3.13 on pushes to main
-# and manual runs. macOS runs in its own workflow (macos.yml), so a macOS job that GitHub
-# never gives a runner does not turn this workflow red. Once public, run the full matrix on
-# every pull request.
+# The repository is public, so GitHub Actions minutes are free (docs/SPEC.md, section 13).
+# CI runs on pull requests, pushes to main and manual runs only (not on other branches or
+# tags). Every run checks Linux and Windows with Python 3.11, 3.12 and 3.13. macOS runs in
+# its own workflow (macos.yml), on the same events, so a macOS job that GitHub never gives a
+# runner does not turn this workflow red.
 
 name: CI
 
@@ -29,38 +28,12 @@ jobs:
   check:
     name: check (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - run: uv run poe check
-
-  check-full:
-    name: check (${{ matrix.os }}, Python ${{ matrix.python }})
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12", "3.13"]
-        include:
-          - os: ubuntu-latest
-            python: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

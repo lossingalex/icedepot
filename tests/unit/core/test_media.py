@@ -522,9 +522,12 @@ def test_ffmpeg_on_the_path_comes_first(tmp_path: Path, monkeypatch: pytest.Monk
     program.write_bytes(b"")
     program.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr(media.sys, "platform", "linux")
+    # On Windows, keep the real platform: shutil.which reads sys.platform (Python 3.12+) and
+    # would stop looking for "ffmpeg.exe" under a fake "linux".
+    if sys.platform != "win32":
+        monkeypatch.setattr(media.sys, "platform", "linux")
     tools = REAL_DEFAULT_TOOLS()
-    assert tools.system == "linux"
+    assert tools.system in ("linux", "win32")
     assert tools.ffmpeg is not None
     assert Path(tools.ffmpeg).parent == tmp_path
 
