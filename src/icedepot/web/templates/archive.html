@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Archive a folder: IceDepot{% endblock %}
+{% block content %}
+    <h2>Archive a folder</h2>
+    <p class="promise">IceDepot never deletes, moves or trashes your local files. It only reads them, copies them to Deep Archive and verifies every one. At the end it tells you which local copies are safe to delete, and you remove them yourself.</p>
+    <p>First IceDepot reads the folder and shows what it would upload and what it costs. Nothing is uploaded until you confirm.</p>
+    {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+    <form method="post" action="/archive/plan" class="stack">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <label for="folder">Folder to archive</label>
+      <input id="folder" name="folder" type="text" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" required>
+      <label for="collection">Collection name (optional, default: the folder's name)</label>
+      <input id="collection" name="collection" type="text" value="{{ collection }}">
+      <button type="submit" class="button">See what will be archived</button>
+    </form>
+    <p class="choices">
+      <a href="/archive/browse{% if folder %}?path={{ folder|urlencode }}{% endif %}">Browse folders</a>
+    </p>
+    {% if is_mac %}
+    <form method="post" action="/archive/pick">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="button secondary">Choose in Finder</button>
+    </form>
+    {% endif %}
+    {% if last_run %}<p><a href="/archive/run">See the last run</a></p>{% endif %}
+    <p><a href="/">Back to the home page</a></p>
+{% endblock %}

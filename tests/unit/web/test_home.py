@@ -39,7 +39,8 @@ def test_home_page_content(authed: TestClient) -> None:
     text = response.text
     assert "<title>IceDepot</title>" in text
     assert version("icedepot") in text
-    assert "pre-alpha: archiving is not built yet." in text.lower()
+    assert "pre-alpha: not ready for real data yet." in text.lower()
+    assert 'href="/archive"' in text
     assert "you are not signed in to aws" in text.lower()
     assert 'href="/setup"' in text
     assert "never deletes, moves or trashes your local files" in text

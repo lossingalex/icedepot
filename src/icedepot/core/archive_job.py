@@ -1,0 +1,496 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The archive flow as one job, for callers that show progress instead of printing it.
+
+SPEC 5.1. ``ArchiveJob.prepare`` scans, hashes and plans a folder and estimates the cost,
+writing nothing anywhere (a dry run). ``ArchiveJob.upload`` carries the plan out after the
+same checks as ``icedepot archive``: sign-in, bucket health, the archive lock, then the bucket
+README, upload and verify, the safe-to-delete report and a catalog snapshot. Both are meant to
+run in a worker thread; ``view`` gives a consistent copy of the state at any time, and
+``stop`` asks the running step to end.
+
+Hashing and uploading each run inside keep-awake, entered in the calling thread (on Windows
+the setting belongs to that thread). Local files are only read.
+"""
+
+from __future__ import annotations
+
+import enum
+import os
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import boto3
+from botocore.exceptions import BotoCoreError
+
+from icedepot.core import (
+    archive,
+    auth,
+    awake,
+    catalog,
+    config,
+    cost,
+    health,
+    marker,
+    plan,
+    readme,
+    report,
+    scanner,
+    snapshot,
+    status,
+    storage,
+)
+
+OverviewProvider = Callable[[], status.Overview]
+DiskUsage = Callable[[Path], int]
+
+
+class Phase(enum.Enum):
+    SCANNING = "scanning"
+    HASHING = "hashing"
+    PLANNED = "planned"
+    UPLOADING = "uploading"
+    FINISHING = "finishing"
+    DONE = "done"
+    STOPPED = "stopped"
+    FAILED = "failed"
+
+
+RUNNING = frozenset({Phase.SCANNING, Phase.HASHING, Phase.UPLOADING, Phase.FINISHING})
+
+
+class Stopped(Exception):
+    """Raised inside a step when the job was asked to stop."""
+
+
+def local_region() -> str:
+    """The bucket's region as the archive finds it, without signing in or any network call.
+
+    Same order as the sign-in: the local settings, then the AWS CLI's saved region, then the
+    default. Settings that cannot be read are passed over here; the archive reports them.
+    """
+    try:
+        settings = config.load()
+    except config.ConfigError:
+        settings = config.Settings()
+    try:
+        return auth.resolve_region(settings, boto3.Session())
+    except BotoCoreError:
+        return settings.region or config.DEFAULT_REGION
+
+
+def catalog_info(held: marker.Held, saved: snapshot.Saved | None) -> marker.CatalogInfo | None:
+    """The catalog block for icedepot.json after a snapshot, or None to keep the current one."""
+    if saved is None:
+        return None
+    current = held.marker.catalog
+    if saved.unchanged and current is not None and current.snapshot == saved.key:
+        return None
+    generation = saved.generation if saved.generation is not None else held.marker.generation
+    saved_at = datetime.fromisoformat(snapshot.Snapshot(saved.key, 0).saved_at)
+    return marker.CatalogInfo(generation, saved.key, held.lock.device, marker.format_time(saved_at))
+
+
+@dataclass(frozen=True)
+class EstimateResult:
+    """The cost estimate of the plan's uploads, or why there is none."""
+
+    estimate: cost.Estimate | None = None
+    unavailable: str = ""
+
+
+def estimate_for(
+    archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
+) -> EstimateResult:
+    """Estimate the plan's uploads in ``region``. No estimate when nothing is uploaded."""
+    if not archive_plan.count(plan.Action.UPLOAD):
+        return EstimateResult()
+    try:
+        prices = cost.prices_for(region)
+    except cost.PriceError as error:
+        return EstimateResult(unavailable=str(error))
+    if prices is None:
+        return EstimateResult(
+            unavailable=f"IceDepot has no prices for {region}. Expect a higher bill than in "
+            "US East (N. Virginia), one of the cheapest regions."
+        )
+    return EstimateResult(cost.estimate(archive_plan, prices, part_size))
+
+
+@dataclass
+class State:
+    """Everything a page shows about a job. ``ArchiveJob.view`` returns a copy."""
+
+    folder: Path
+    collection: str
+    phase: Phase = Phase.SCANNING
+    error: str = ""
+    # Sign-in state when a check stopped the upload, so the caller can say how to sign in.
+    sign_in: auth.SignIn | None = None
+    problems: list[health.Result] = field(default_factory=list)
+    lock_device: str = ""
+    warnings: list[str] = field(default_factory=list)
+    stop_requested: bool = False
+    # Progress.
+    to_hash: int = 0
+    hashed: int = 0
+    to_do: int = 0
+    done: int = 0
+    done_bytes: int = 0
+    to_do_bytes: int = 0
+    last_file: str = ""
+    # Results of each step.
+    scan: scanner.ScanResult | None = None
+    hashes: scanner.HashResult | None = None
+    plan: plan.ArchivePlan | None = None
+    estimate: EstimateResult = field(default_factory=EstimateResult)
+    region: str = ""
+    bucket: str | None = None
+    ready: bool = False
+    result: archive.ArchiveResult | None = None
+    report: report.Report | None = None
+    saved: snapshot.Saved | None = None
+    took_over: marker.Lock | None = None
+    readme_outcome: readme.Outcome | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.phase in RUNNING
+
+    @property
+    def can_upload(self) -> bool:
+        """A plan is ready and not carried out: first time, or again after a failed check."""
+        return (
+            self.plan is not None
+            and self.result is None
+            and self.phase in (Phase.PLANNED, Phase.FAILED)
+        )
+
+    @property
+    def needs_work(self) -> bool:
+        return self.plan is not None and archive.needs_work(self.plan)
+
+    @property
+    def left_out(self) -> list[str]:
+        """Files the plan could not include: not hashed, or with a key too long."""
+        if self.hashes is None or self.plan is None:
+            return []
+        return (
+            [f"{item.rel_path}: changed while hashing" for item in self.hashes.changed]
+            + [f"{item.rel_path}: {item.reason}" for item in self.hashes.unreadable]
+            + [
+                f"{entry.rel_path}: key longer than 1,024 bytes"
+                for entry in self.plan.with_action(plan.Action.KEY_TOO_LONG)
+            ]
+        )
+
+
+def _work_entries(archive_plan: plan.ArchivePlan) -> list[plan.PlanEntry]:
+    return [
+        entry
+        for entry in archive_plan.entries
+        if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
+    ]
+
+
+class ArchiveJob:
+    """One archive of one folder: a plan, then an upload once the user confirms."""
+
+    def __init__(
+        self,
+        folder: Path,
+        collection: str | None = None,
+        ignore: list[str] | None = None,
+        *,
+        disk_usage: DiskUsage | None = None,
+        part_size: int = storage.PART_SIZE,
+        keep_awake: Callable[[], Any] = awake.keep_awake,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._ignore = list(ignore or [])
+        self._disk_usage = disk_usage
+        self._part_size = part_size
+        self._keep_awake = keep_awake
+        self._given_collection = collection
+        self._state = State(folder=folder, collection=collection or "")
+
+    # State shared with other threads.
+
+    def view(self) -> State:
+        """A copy of the state, consistent at one moment."""
+        with self._lock:
+            copy = State(**self._state.__dict__)
+            copy.warnings = list(self._state.warnings)
+            copy.problems = list(self._state.problems)
+            return copy
+
+    def stop(self) -> None:
+        """Ask the running step to end: hashing at once, uploading after the current file."""
+        self._stop.set()
+        with self._lock:
+            self._state.stop_requested = True
+
+    def fail(self, text: str) -> None:
+        """End the job with an error the caller caught, so it never looks still running."""
+        self._fail(text)
+
+    def _set(self, **changes: Any) -> None:
+        with self._lock:
+            for name, value in changes.items():
+                setattr(self._state, name, value)
+
+    def _warn(self, text: str) -> None:
+        with self._lock:
+            self._state.warnings.append(text)
+
+    def _fail(self, text: str, **changes: Any) -> None:
+        self._set(phase=Phase.FAILED, error=text, **changes)
+
+    @contextmanager
+    def _awake(self) -> Iterator[None]:
+        with self._keep_awake() as result:
+            if result.state is awake.State.FAILED:
+                self._warn(f"IceDepot could not keep this computer awake: {result.detail}.")
+            yield
+
+    # Plan (dry run).
+
+    def prepare(self, overview: OverviewProvider | None = None) -> None:
+        """Scan, hash, plan and estimate. Writes nothing. Ends in PLANNED, FAILED or STOPPED.
+
+        ``overview`` gives the bucket and its region when signed in; without one, or when
+        not signed in, the region is found as ``icedepot archive --dry-run`` finds it.
+        """
+        try:
+            self._prepare(overview)
+        except Stopped:
+            self._set(phase=Phase.STOPPED)
+        except scanner.NotEnoughSpace as error:
+            self._fail(
+                "Not enough free space to read the cloud-only files. They need "
+                f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
+                f"has {format_size(error.free)} free. Nothing was read."
+            )
+        except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
+            self._fail(str(error))
+
+    def _prepare(self, overview: OverviewProvider | None) -> None:
+        folder = self._state.folder
+        name = plan.collection_name(folder, self._given_collection)
+        self._set(collection=name, phase=Phase.SCANNING)
+        listing = scanner.scan(folder, extra_ignore=self._ignore)
+        self._set(scan=listing, to_hash=len(listing.files), phase=Phase.HASHING)
+
+        def hashed_one(_: scanner.ScannedFile) -> None:
+            with self._lock:
+                self._state.hashed += 1
+            if self._stop.is_set():
+                raise Stopped
+
+        if self._stop.is_set():
+            raise Stopped
+        with self._awake():
+            hashes = scanner.hash_files(listing, progress=hashed_one, disk_usage=self._disk_usage)
+        with catalog.open_read_only() as archive_catalog:
+            archive_plan = plan.build_plan(hashes, name, archive_catalog)
+        region, bucket, ready = self._where(overview)
+        work = _work_entries(archive_plan)
+        self._set(
+            hashes=hashes,
+            plan=archive_plan,
+            region=region,
+            bucket=bucket,
+            ready=ready,
+            estimate=estimate_for(archive_plan, region, self._part_size),
+            to_do=len(work),
+            to_do_bytes=sum(
+                entry.file.size for entry in work if entry.action is plan.Action.UPLOAD
+            ),
+            phase=Phase.PLANNED,
+        )
+
+    @staticmethod
+    def _where(overview: OverviewProvider | None) -> tuple[str, str | None, bool]:
+        """(region, bucket, ready to upload) as far as can be known before the upload."""
+        if overview is not None:
+            result = overview()
+            connection = result.connection
+            if connection.state is auth.SignIn.READY and connection.bucket is not None:
+                ready = not health.has_problem(result.results)
+                return connection.region, connection.bucket, ready
+        return local_region(), None, False
+
+    # Upload.
+
+    def upload(self, overview: OverviewProvider = status.overview) -> None:
+        """Carry out the plan after the checks. Ends in DONE, STOPPED or FAILED."""
+        state = self.view()
+        if not state.can_upload or state.plan is None or state.hashes is None:
+            raise RuntimeError("upload() needs a plan not carried out yet: call prepare() first")
+        self._stop.clear()
+        self._set(
+            phase=Phase.UPLOADING,
+            stop_requested=False,
+            error="",
+            sign_in=None,
+            problems=[],
+            lock_device="",
+            done=0,
+            done_bytes=0,
+            last_file="",
+        )
+        try:
+            self._upload(overview, state.plan, state.hashes)
+        except (catalog.CatalogError, scanner.ScanError) as error:
+            self._fail(str(error))
+
+    def _checks(self, overview: OverviewProvider) -> tuple[Any, str, str] | None:
+        """Sign-in, bucket health and the lock, as the command line checks them.
+
+        Returns (S3 client, bucket, region), or None after failing the job with the reason.
+        """
+        result = overview()
+        connection = result.connection
+        if connection.state is not auth.SignIn.READY or connection.bucket is None:
+            self._fail(
+                connection.detail or "Not signed in through the IceDepot role.",
+                sign_in=connection.state,
+            )
+            return None
+        bucket = str(connection.bucket)
+        if health.has_problem(result.results):
+            self._fail(
+                f"The bucket {bucket} has a problem. Fix it before archiving.",
+                problems=[r for r in result.results if r.status is health.Status.PROBLEM],
+            )
+            return None
+        s3 = connection.client("s3")
+        try:
+            marker.check(s3, bucket)
+        except marker.MarkerError as error:
+            self._lock_failed(error)
+            return None
+        self._set(bucket=bucket, region=connection.region, ready=True)
+        return s3, bucket, connection.region
+
+    def _lock_failed(self, error: marker.MarkerError) -> None:
+        device = ""
+        if isinstance(error, marker.LockBusy) and error.lock is not None:
+            device = error.lock.device
+        self._fail(f"{error}. Nothing was uploaded.", lock_device=device)
+
+    def _upload(
+        self, overview: OverviewProvider, archive_plan: plan.ArchivePlan, hashes: scanner.HashResult
+    ) -> None:
+        checked = self._checks(overview)
+        if checked is None:
+            return
+        s3, bucket, region = checked
+        try:
+            held = marker.acquire(s3, bucket)
+        except marker.MarkerError as error:
+            self._lock_failed(error)
+            return
+        self._set(took_over=held.took_over)
+
+        def progress(done: archive.FileResult) -> None:
+            with self._lock:
+                self._state.done += 1
+                if done.outcome in (archive.Outcome.UPLOADED, archive.Outcome.FOUND):
+                    self._state.done_bytes += done.size
+                self._state.last_file = done.rel_path
+
+        saved: snapshot.Saved | None = None
+        interrupted = False
+        try:
+            with self._awake(), held.keep_alive():
+                self._readme(s3, bucket, region)
+                with catalog.open_catalog() as archive_catalog:
+                    result = archive.carry_out(
+                        archive_plan,
+                        s3,
+                        bucket,
+                        archive_catalog,
+                        source=Path(os.path.abspath(self._state.folder)),
+                        part_size=self._part_size,
+                        progress=progress,
+                        stop=self._stop.is_set,
+                    )
+                interrupted = result.interrupted
+                self._set(result=result, phase=Phase.FINISHING)
+                self._report(hashes)
+                saved = self._snapshot(s3, bucket, held.marker.generation)
+        finally:
+            self._release(held, saved)
+        self._set(phase=Phase.STOPPED if interrupted else Phase.DONE)
+
+    def _readme(self, s3: Any, bucket: str, region: str) -> None:
+        try:
+            self._set(readme_outcome=readme.ensure(s3, bucket, region))
+        except readme.ReadmeError as error:
+            self._warn(f"Bucket README not written: {error}. It is tried again next time.")
+
+    def _report(self, hashes: scanner.HashResult) -> None:
+        state = self._state
+        hashed = {item.file.rel_path: item for item in hashes.hashed}
+        try:
+            listing = scanner.scan(state.folder, extra_ignore=self._ignore)
+            with catalog.open_catalog() as archive_catalog:
+                result = report.build(listing, state.collection, archive_catalog, hashed=hashed)
+                report.record_confirmations(result, archive_catalog)
+        except (catalog.CatalogError, scanner.ScanError) as error:
+            self._warn(
+                f"The safe-to-delete report could not be made: {error} "
+                "Run `icedepot report` on the folder later."
+            )
+            return
+        self._set(report=result)
+
+    def _snapshot(self, s3: Any, bucket: str, generation_after: int) -> snapshot.Saved | None:
+        try:
+            with catalog.open_read_only() as archive_catalog:
+                saved = snapshot.save(
+                    s3, bucket, archive_catalog, generation_after=generation_after
+                )
+        except (catalog.CatalogError, snapshot.SnapshotError) as error:
+            self._warn(f"Catalog snapshot not saved: {error}. Run `icedepot snapshot` later.")
+            return None
+        if saved.removal_error:
+            self._warn(f"Older snapshots not all removed: {saved.removal_error}.")
+        self._set(saved=saved)
+        return saved
+
+    def _release(self, held: marker.Held, saved: snapshot.Saved | None) -> None:
+        if held.renew_error:
+            self._warn(f"The archive lock could not always be renewed: {held.renew_error}.")
+        try:
+            released = held.release(catalog_info(held, saved))
+        except marker.MarkerError as error:
+            minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
+            self._warn(
+                f"Archive lock not released: {error}. It clears by itself within {minutes} "
+                "minutes, or run `icedepot unlock`."
+            )
+            return
+        if not released:
+            self._warn(
+                "The archive lock was taken over by another run while this one worked. "
+                "It was left as it is."
+            )
+
+
+def format_size(size: int) -> str:
+    """Decimal units, as AWS bills them: 1 GB = 10^9 bytes."""
+    value = float(size)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if value < 1000:
+            if unit == "bytes":
+                return f"{size} byte" if size == 1 else f"{size} bytes"
+            return f"{value:.1f} {unit}"
+        value /= 1000
+    return f"{value:.1f} TB"

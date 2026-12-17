@@ -48,6 +48,10 @@ IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` kee
 
 If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack in CloudFormation with the new template and keep **SignInDays** at 90 (it sets the sign-in duration and adds the 12-hour MFA rule for admin), then run `aws login` again. `icedepot status` and the home page show how long your sign-in lasts.
 
+### Archive from the page
+
+The page IceDepot opens has **Archive a folder**. Type the folder's path, pick it with IceDepot's own folder browser, or on macOS press **Choose in Finder**. IceDepot then reads the folder and shows what it would upload, what is already archived, the duplicates and the estimated cost, without uploading anything. Press the upload button to confirm: the page shows the progress, and **Stop** ends the run after the current file (archive the folder again to carry on). At the end it shows what was archived, which local files are safe to delete, and a link to download the "where did my files go" note. It runs the same steps, with the same checks, as `archive` below. The page refreshes itself while IceDepot works and needs no JavaScript. Keep the terminal running IceDepot open until the run ends.
+
 ### See what a folder holds
 
 `uv run icedepot scan <folder>` lists the files IceDepot would archive from a folder, with their total size. It skips system files such as `.DS_Store`, links, Google Docs pointer files (`.gdoc`, `.gsheet`: export those documents first) and photo libraries, and it shows files that are only in iCloud or Google Drive and not yet on this computer. Add `--hash` to read every file, compute its SHA-256 and find duplicates inside the folder; this downloads cloud-only files, so IceDepot first checks that they fit on the disk. The scan only reads: it never changes, moves or deletes a file, and it makes no AWS call.

@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Archive {{ s.collection or s.folder.name }}: IceDepot{% endblock %}
+{% block head %}{% if refresh %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}{% endblock %}
+{% macro listing(title, lines) -%}
+  {% if lines %}
+  <details>
+    <summary>{{ title }} ({{ lines|length }})</summary>
+    <ul class="paths">{% for line in lines %}<li>{{ line }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+{%- endmacro %}
+{% macro hidden() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">{% endmacro %}
+{% macro start_over(label="Start over") %}
+    <form method="post" action="/archive/reset" class="inline">
+      {{ hidden() }}
+      <button type="submit" class="button secondary">{{ label }}</button>
+    </form>
+{% endmacro %}
+{% macro stop_button() %}
+    {% if s.stop_requested %}
+      <p class="next">Stopping{% if s.phase == Phase.UPLOADING %} after the current file{% endif %}.</p>
+    {% else %}
+    <form method="post" action="/archive/stop">
+      {{ hidden() }}
+      <button type="submit" class="button secondary">Stop</button>
+    </form>
+    {% endif %}
+{% endmacro %}
+{% block content %}
+    <h2>Archive <code>{{ s.folder }}</code></h2>
+    {% if s.collection %}<p>Collection: <strong>{{ s.collection }}</strong></p>{% endif %}
+
+    {% if s.phase == Phase.SCANNING %}
+      <p class="status">Reading the folder.</p>
+      {{ stop_button() }}
+
+    {% elif s.phase == Phase.HASHING %}
+      <p class="status">Reading every file to check its content (SHA-256): {{ s.hashed }} of {{ s.to_hash }}.</p>
+      <progress max="{{ s.to_hash or 1 }}" value="{{ s.hashed }}"></progress>
+      {% if s.scan and s.scan.cloud_only %}<p>Cloud-only files are downloaded to be read: {{ s.scan.cloud_only|length|plural("file") }}, {{ s.scan.cloud_only_bytes|size }}.</p>{% endif %}
+      <p class="next">Nothing is uploaded at this step.</p>
+      {{ stop_button() }}
+
+    {% elif s.phase == Phase.FAILED %}
+      <p class="banner">{{ s.error }}</p>
+      {% if s.sign_in is not none %}
+        {% if s.sign_in == SignIn.NOT_SIGNED_IN %}
+          <p>Sign in like this, then press the button again:</p>
+          <ol class="steps">{% for step in sign_in_steps %}<li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>{% endfor %}</ol>
+        {% elif s.sign_in == SignIn.ROOT %}
+          <p>You are signed in as the root user. IceDepot never uses it: sign in as your everyday IceDepot user.</p>
+        {% elif s.sign_in == SignIn.SETUP_MISSING %}
+          <p>The IceDepot setup is not done in this account yet, or this user may not use it. <a href="/setup">Set up IceDepot</a>.</p>
+        {% elif s.sign_in == SignIn.OFFLINE %}
+          <p>AWS cannot be reached. Check your internet connection.</p>
+        {% endif %}
+      {% endif %}
+      {% if s.problems %}
+        <ul class="checks">{% for r in s.problems %}<li class="check problem"><span class="label">{{ r.status.value }}</span> {{ r.title }}{% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if s.lock_device %}<p>If IceDepot is not running on {{ s.lock_device }}, run <code>icedepot unlock</code> in a terminal to remove the lock.</p>{% endif %}
+      {% if s.can_upload %}
+        <form method="post" action="/archive/upload" class="inline">
+          {{ hidden() }}
+          <button type="submit" class="button">Try the upload again</button>
+        </form>
+      {% endif %}
+      {{ start_over() }}
+      <p class="next">Your local files were not changed: IceDepot only read them.</p>
+
+    {% elif s.phase == Phase.STOPPED and not s.result %}
+      <p class="status">Stopped. Nothing was uploaded and nothing was changed.</p>
+      {{ start_over() }}
+
+    {% elif s.phase == Phase.PLANNED %}
+      <h3>What IceDepot found</h3>
+      <p>{{ s.scan.files|length|plural("file") }}, {{ s.scan.total_bytes|size }}, in <code>{{ s.scan.root }}</code>.</p>
+      <ul class="summary">
+        <li><strong>To upload:</strong> {{ s.to_do_bytes|size }} in {{ plan_counts.upload|plural("file") }}.</li>
+        <li><strong>Already archived:</strong> {{ plan_counts.already|plural("file") }}.</li>
+        <li><strong>Duplicates of archived files:</strong> {{ plan_counts.dup_archive|plural("file") }}, not uploaded (recorded as other paths of the same content).</li>
+        <li><strong>Duplicates inside this folder:</strong> {{ plan_counts.dup_batch|plural("file") }}, not uploaded (recorded as other paths of the same content).</li>
+      </ul>
+      {{ listing("Renamed so nothing archived is overwritten", plan_lists.renamed) }}
+      {{ listing("Not archived, key longer than 1,024 bytes: shorten the path", plan_lists.too_long) }}
+      {{ listing("Skipped", plan_lists.skipped) }}
+      {{ listing("Cloud-only, downloaded to be read", plan_lists.cloud_only) }}
+      {{ listing("Cannot be read", plan_lists.unreadable) }}
+      {{ listing("Changed while reading, not included: try again later", plan_lists.changed) }}
+      {{ listing("Ignored", plan_lists.ignored) }}
+
+      {% set e = s.estimate.estimate %}
+      {% if e %}
+      <h3>Cost estimate</h3>
+      <p class="next">{{ e.prices.region_name }} ({{ e.prices.region }}), prices checked {{ e.prices.checked }}.</p>
+      <ul class="summary">
+        <li><strong>Upload, once:</strong> {{ e.upload|money }} ({{ e.upload_requests|plural("upload request") }}, {{ e.check_requests|plural("check") }}).</li>
+        <li><strong>Storage:</strong> {{ e.per_month|money }} a month.</li>
+        <li><strong>Least storage charge:</strong> {{ e.minimum|money }}, as Deep Archive bills each file for {{ e.prices.minimum_days }} days.</li>
+        {% if e.thumbnails %}<li>Includes {{ e.thumbnails|plural("thumbnail") }} of photos and videos, kept in S3 Standard.</li>{% endif %}
+      </ul>
+      {% elif s.estimate.unavailable %}
+      <p class="banner">Cost estimate not available: {{ s.estimate.unavailable }}</p>
+      {% endif %}
+
+      <h3>Confirm</h3>
+      {% if s.needs_work %}
+        {% if plan_counts.upload %}
+        <p>Upload {{ plan_counts.upload|plural("file") }} ({{ s.to_do_bytes|size }}) to Deep Archive{% if s.bucket %} in the bucket <code>{{ s.bucket }}</code>{% endif %}?
+          {% if e %}Estimated cost: {{ e.upload|money }} once, then {{ e.per_month|money }} a month.{% else %}Cost estimate not available.{% endif %}
+          Deep Archive bills each file for at least 180 days, even if it is deleted sooner.</p>
+        {% else %}
+        <p>Nothing to upload. Record the duplicates listed above as other paths of archived files?</p>
+        {% endif %}
+      {% else %}
+        <p>Nothing to upload: every file is already archived or listed above. IceDepot can still make the safe-to-delete report and save a catalog snapshot.</p>
+      {% endif %}
+      {% if not s.ready %}<p class="next">IceDepot checks your AWS sign-in and the bucket when you press the button.</p>{% endif %}
+      <form method="post" action="/archive/upload" class="inline">
+        {{ hidden() }}
+        <button type="submit" class="button">{% if plan_counts.upload %}Upload {{ plan_counts.upload|plural("file") }}{% elif s.needs_work %}Record the duplicates{% else %}Make the report{% endif %}</button>
+      </form>
+      {{ start_over() }}
+      <p class="next">Nothing has been uploaded yet.</p>
+
+    {% elif s.phase in (Phase.UPLOADING, Phase.FINISHING) %}
+      {% if s.phase == Phase.UPLOADING %}
+        <p class="status">Uploading and verifying: {{ s.done }} of {{ s.to_do }} files, {{ s.done_bytes|size }} of {{ s.to_do_bytes|size }}.</p>
+        <progress max="{{ s.to_do or 1 }}" value="{{ s.done }}"></progress>
+        {% if s.last_file %}<p class="next">Last file: {{ s.last_file }}</p>{% endif %}
+        {{ stop_button() }}
+      {% else %}
+        <p class="status">Making the safe-to-delete report and saving a catalog snapshot.</p>
+      {% endif %}
+      <p class="next">Keep this computer on and connected. You can close this tab: the run goes on while IceDepot runs in the terminal.</p>
+
+    {% else %}
+      {% set r = s.result %}
+      {% if s.phase == Phase.STOPPED %}
+        <p class="banner">Stopped before the end. Archive the same folder again to carry on: files already verified are kept and not uploaded again.</p>
+      {% endif %}
+      <h3>Result</h3>
+      <ul class="summary">
+        <li><strong>Archived and verified:</strong> {{ r.archived|length|plural("file") }}, {{ r.archived_bytes|size }}.</li>
+        <li><strong>Recorded as other paths of archived files:</strong> {{ result_counts.aliases|plural("file") }}.</li>
+        <li><strong>Already archived:</strong> {{ plan_counts.already|plural("file") }}.</li>
+        <li><strong>Thumbnails made:</strong> {{ r.thumbnails_made }}.</li>
+      </ul>
+      {{ listing("Archived without a thumbnail (the file is archived safely, only its preview is missing)", result_lists.without_thumbnail) }}
+      {{ listing("Renamed so nothing archived is overwritten", result_lists.renamed) }}
+      {% if result_lists.not_archived %}
+        <p class="banner">Not archived, left in place: {{ result_lists.not_archived|length|plural("file") }}. Archive the folder again later.</p>
+        <ul class="paths">{% for line in result_lists.not_archived %}<li>{{ line }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if r.manifest_key %}<p class="next">Manifest written: <code>{{ r.manifest_key }}</code>.</p>{% endif %}
+      {% if r.manifest_error %}<p class="banner">The batch manifest was not written: {{ r.manifest_error }}.</p>{% endif %}
+      {% if s.saved %}<p class="next">Catalog snapshot {% if s.saved.unchanged %}up to date{% else %}saved{% endif %}: <code>{{ s.saved.key }}</code>.</p>{% endif %}
+
+      {% set rep = s.report %}
+      {% if rep %}
+      <h3>Safe to delete</h3>
+      <p>Archived, verified and unchanged: {{ rep.safe|length|plural("file") }}, {{ rep.safe_bytes|size }}.</p>
+      {% if rep.whole_folder %}
+        <p class="healthy">The whole folder <code>{{ rep.root }}</code> is safe to delete.</p>
+      {% else %}
+        {{ listing("Folders safe to delete, in " ~ rep.root, report_lists.folders) }}
+        {{ listing("Files safe to delete, outside those folders", report_lists.loose) }}
+      {% endif %}
+      {{ listing("Not safe to delete: keep these", report_lists.keep) }}
+      {% if rep.safe %}<p><a class="button" href="/archive/note" download>Download the note</a> lists the files safe to delete and how to get them back. Keep it somewhere you will find it.</p>{% endif %}
+      {% endif %}
+      <p class="promise">IceDepot did not delete anything and never will. Remove the files listed as safe yourself, outside IceDepot, when you are ready.</p>
+      {{ start_over("Archive another folder") }}
+    {% endif %}
+
+    {% if s.warnings %}
+      <ul class="warnings">{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    {% endif %}
+    <p><a href="/">Back to the home page</a></p>
+{% endblock %}
