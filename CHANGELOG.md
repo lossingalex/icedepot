@@ -39,5 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The catalog now records which bucket (and region) holds each archived file, and a file counts as archived only in the bucket that holds it. Before, archiving to another bucket (a new region or account) found the files "already archived", uploaded nothing, and the report called the folder safe to delete. The plan, the archive (command line and web page), the dry run, the cost estimate, the report and the catalog rebuild now all use the current bucket. The dry run and the report name that bucket; the report checks the last bucket archived to on this computer, and a file archived only in another bucket is "not safe to delete". Existing catalogs are upgraded on first use (catalog version 4): each file takes the bucket recorded with its archive run, and files from the first catalog version, which recorded none, count as archived in no bucket until the next archive checks them (when S3 already holds the same file, it is recorded, not stored twice).
+- The restore pages no longer show the text of a restore file or catalog error, which can name a local path: they say what failed and that the details are in the terminal window where IceDepot runs. IceDepot's own messages are unchanged.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main

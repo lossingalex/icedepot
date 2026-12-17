@@ -7,6 +7,7 @@ and a status check reach S3 with the signed-in IceDepot user. Every form carries
 
 from __future__ import annotations
 
+import logging
 import os
 import string
 import sys
@@ -148,7 +149,7 @@ class DownloadRunner:
             try:
                 outcome = work(job)
             except (restore.RestoreError, download.DownloadError) as problem:
-                outcome = str(problem)
+                outcome = shown(problem, "The download could not run")
             except Exception:
                 outcome = "The download stopped on an unexpected error. Try again."
             if isinstance(outcome, str):
@@ -159,6 +160,25 @@ class DownloadRunner:
 
         (self._start or start_thread)(guarded)
         return True
+
+
+log = logging.getLogger(__name__)
+
+DETAILS = "The details are in the terminal window where IceDepot runs."
+
+
+def shown(problem: Exception, failed: str) -> str:
+    """IceDepot's own message for the user, or a fixed text when the error holds a
+    system's text (restore file, catalog). That text goes to the log only."""
+    own = (restore.RestoreError, download.DownloadError, cost.RestoreEstimateError)
+    if isinstance(problem, own) and not isinstance(problem, restore.StoreError):
+        return str(problem)
+    log.warning("%s: %s", failed, problem)
+    return f"{failed}. {DETAILS}"
+
+
+ADD_REFUSED = "That folder, month or search cannot be added. Check it and try again.\n"
+ADD_FAILED = f"The restore basket could not be changed. {DETAILS}\n"
 
 
 OUTSIDE_ROOTS = (
@@ -245,7 +265,7 @@ def add_restore_routes(
                     if (found := restore.estimate(basket, region, tier, days, left)) is not None
                 ]
         except (catalog.CatalogError, restore.RestoreError) as problem:
-            context["error"] = str(problem)
+            context["error"] = shown(problem, "The restore basket could not be read")
             code = 503
         return render(request, "restore.html", context, code)
 
@@ -260,22 +280,24 @@ def add_restore_routes(
             return _REFUSED
         back = local_url(_one(fields, "back"))
 
-        def work() -> int:
+        def work() -> int | None:
             with open_catalog() as cat, open_store() as store:
                 bucket = cat.last_bucket()
                 if bucket is None:
-                    raise restore.RestoreError("Nothing is archived yet.")
+                    return None
                 return store.add(cat, bucket, _scope_ids(cat, bucket, fields)).added
 
+        # Fixed words only: an error's text can hold a path or a database detail.
         try:
             added = await run_in_threadpool(work)
-        except (
-            restore.RestoreError,
-            catalog.CatalogError,
-            browse.BrowseError,
-            search.SearchError,
-        ) as problem:
-            return PlainTextResponse(f"{problem}\n", 400)
+        except (browse.BrowseError, search.SearchError) as problem:
+            log.info("Not added to the restore basket: %s", problem)
+            return PlainTextResponse(ADD_REFUSED, 400)
+        except (restore.RestoreError, catalog.CatalogError) as problem:
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
+        if added is None:
+            return PlainTextResponse("Nothing is archived yet.\n", 400)
         return to(with_notice(back, added))
 
     @app.post("/restore/remove")
@@ -340,7 +362,9 @@ def add_restore_routes(
         try:
             result = await run_in_threadpool(work)
         except (restore.RestoreError, cost.RestoreEstimateError) as problem:
-            return basket_page(request, str(problem), 400)
+            message = shown(problem, "The restore could not be requested")
+            code = 503 if isinstance(problem, restore.StoreError) else 400
+            return basket_page(request, message, code)
         if isinstance(result, str):
             return basket_page(request, result, 409)
         if result.moved:
@@ -357,7 +381,8 @@ def add_restore_routes(
                 records = store.downloads(basket_id)
                 left = restore.free_left(store, datetime.now(UTC))
         except restore.RestoreError as problem:
-            return render(request, "restore_basket.html", {"error": str(problem)}, 503)
+            error = shown(problem, "The restore basket could not be read")
+            return render(request, "restore_basket.html", {"error": error}, 503)
         if basket is None or basket.requested_at is None:
             return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
         return render(
@@ -397,7 +422,7 @@ def add_restore_routes(
         try:
             problem = await run_in_threadpool(work)
         except restore.RestoreError as error:
-            problem = str(error)
+            problem = shown(error, "The restore status could not be checked")
         suffix = f"?{urlencode({'problem': problem})}" if problem else ""
         return to("/restore/" + basket_id + suffix)
 

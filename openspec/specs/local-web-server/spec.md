@@ -85,3 +85,7 @@ When a request fails on an error that is not one of IceDepot's own messages for 
 #### Scenario: Unexpected error during a page run
 - **WHEN** a page run stops on an error IceDepot does not expect
 - **THEN** the run page says IceDepot stopped on an unexpected error and where the details are, without the error's text, and the log holds the error with its traceback
+
+#### Scenario: Adding to the restore basket fails
+- **WHEN** adding files to the restore basket fails because the restore file cannot be written
+- **THEN** the add route answers 503 with a fixed text that points to the terminal window, and the error's text appears only in the log
