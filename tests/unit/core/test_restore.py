@@ -18,6 +18,7 @@ from moto import mock_aws
 from icedepot.core import catalog, cost, media, restore, search
 from tests import browse_fixtures as bf
 from tests.s3_checksums import BUCKET, REGION, make_bucket
+from tests.unit.setup_stack.test_restore_function import load_function as load_restore_function
 
 NOW = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 OTHER = "icedepot-123456789012-eu-west-1"
@@ -249,10 +250,16 @@ class FakeS3:
         self.heads = heads
         self.restores = restores or {}
         self.puts: list[str] = []
+        self.refuse_markers = False
 
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         self.puts.append(kwargs["Key"])
-        assert kwargs["IfNoneMatch"] == "*"
+        if "/ready/" in kwargs["Key"]:
+            if self.refuse_markers:
+                raise error("AccessDenied")
+            assert kwargs["Body"] == b""
+        else:
+            assert kwargs["IfNoneMatch"] == "*"
         return {}
 
     def restore_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -293,7 +300,46 @@ def test_restore_answers(cat: catalog.Catalog, store: restore.Store) -> None:
         "data/trip/day 2/b.jpg": restore.READY,
         "data/trip/day 2/c.mov": restore.READY,
     }
-    assert fake.puts == [result.basket.basket_key]
+    basket_id = result.basket.id
+    # S3 sends no restore event for b.jpg and c.mov: the request marks them for the email.
+    assert fake.puts == [
+        result.basket.basket_key,
+        restore.ready_marker_key(basket_id, "data/trip/day 2/b.jpg"),
+        restore.ready_marker_key(basket_id, "data/trip/day 2/c.mov"),
+    ]
+    assert result.unmarked == 0
+
+
+def test_a_refused_marker_does_not_stop_the_request(
+    cat: catalog.Catalog, store: restore.Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeS3({}, {"data/trip/a.jpg": 200, "data/trip/day 2/b.jpg": 200})
+    fake.refuse_markers = True
+    result = requested(cat, store, fake)
+    assert (result.ready, result.requested, result.unmarked, result.failed) == (2, 1, 2, 0)
+    assert "Ready marker of data/trip/a.jpg" in caplog.text
+
+
+def test_ready_marker_key_matches_the_email_function() -> None:
+    function = load_restore_function()
+    for key in ("data/trip/a.jpg", "data/photos/Été 2026/plage à midi.jpg"):
+        expected = function.marker(f"_restores/{'B' * 6}", key)
+        assert restore.ready_marker_key("B" * 6, key) == expected
+
+
+def test_already_restored_files_are_marked_in_the_bucket(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    request = {"Days": 1, "GlacierJobParameters": {"Tier": "Bulk"}}
+    s3.restore_object(Bucket=BUCKET, Key="data/trip/a.jpg", RestoreRequest=request)
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"), clock)
+    result = restore.request(store, s3, BUCKET, clock=clock)
+    listed = s3.list_objects_v2(Bucket=BUCKET, Prefix=f"_restores/{result.basket.id}/ready/")
+    # moto answers 200 for the file restored before, 202 for the other one.
+    assert [item["Key"] for item in listed["Contents"]] == [
+        restore.ready_marker_key(result.basket.id, "data/trip/a.jpg")
+    ]
+    assert s3.head_object(Bucket=BUCKET, Key="data/trip/a.jpg")["StorageClass"] == "DEEP_ARCHIVE"
 
 
 def test_access_denied_is_said_plainly(cat: catalog.Catalog, store: restore.Store) -> None:

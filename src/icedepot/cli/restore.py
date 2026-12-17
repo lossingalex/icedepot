@@ -318,6 +318,11 @@ def run_request(
     for item in result.basket.items:
         if item.state == restore.FAILED:
             typer.echo(f"  Refused: {item.key} ({item.error})")
+    if result.unmarked:
+        typer.echo(
+            f"IceDepot could not tell the restore email about {main.plural(result.unmarked, 'file')} "
+            "already restored, so this basket may get no email: follow it here instead."
+        )
     typer.echo(
         f"Basket file: {result.basket.basket_key}. Should be ready by "
         f"{_time(result.basket.ready_by)}. Follow it with `icedepot restore status`."
