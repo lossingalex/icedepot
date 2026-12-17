@@ -1,0 +1,101 @@
+# restore-requests Specification
+
+## Purpose
+
+Defines the restore basket and how IceDepot gets archived files back from Deep Archive: filling the basket from the command line and the browse pages, showing the cost and time before a request, writing the basket file and requesting the restores, and following each file until it is ready or its temporary copy expires, without changing archived originals.
+
+## Requirements
+
+### Requirement: Restore basket
+IceDepot SHALL keep one open restore basket per bucket in `restores.sqlite` in the app data folder, apart from the catalog. Only files recorded as verified in that bucket SHALL be added, each at most once. A basket SHALL hold at most 1,000 files; files beyond that SHALL not be added and the count left out SHALL be reported. Files SHALL be removable one by one, and the basket emptied. Filling or emptying a basket SHALL make no AWS call and SHALL not change the catalog.
+
+#### Scenario: Add by key
+- **WHEN** the user adds the key of a verified file of the current bucket
+- **THEN** the basket holds it once, even when it is added a second time
+
+#### Scenario: File not archived here
+- **WHEN** the user adds a key that is not verified in the current bucket
+- **THEN** it is not added and is reported as not archived in this bucket
+
+#### Scenario: Full basket
+- **WHEN** the basket holds 999 files and the user adds 3 more
+- **THEN** one is added and two are reported as left out
+
+### Requirement: Fill the basket by folder, month or search
+IceDepot SHALL add in one step every verified file of the current bucket under a folder of a collection (subfolders included), every file of a month of the timeline, or every file a search with its words and filters finds.
+
+#### Scenario: Whole folder
+- **WHEN** the user adds the folder `2019` of the collection `photos`, which holds 3 files and a subfolder with 2 files
+- **THEN** the basket holds those 5 files
+
+#### Scenario: Search results
+- **WHEN** the user adds the files found by a search for videos of 2019
+- **THEN** the basket holds exactly the files that search finds
+
+### Requirement: Restore estimate before a request
+Before a basket is requested, IceDepot SHALL show its file count, total size, tier, number of days, estimated cost (with the price file's date and region) and the time by which the files should be ready: 48 hours after the request for Bulk, 12 hours for Standard. Bulk SHALL be the default tier and 7 days the default number of days; the days SHALL be between 1 and 30. A region without rates SHALL get no estimate and the request SHALL still be possible after confirmation.
+
+#### Scenario: Default tier
+- **WHEN** the user looks at a basket without choosing a tier
+- **THEN** the estimate is for Bulk and 7 days, ready within 48 hours
+
+#### Scenario: Days out of range
+- **WHEN** the user asks for 45 days
+- **THEN** it fails with a message that gives the allowed range, and nothing is requested
+
+### Requirement: Restore request
+Requesting a basket SHALL first write the basket file `_restores/<basket-id>.json` (basket id, keys, tier, days, request time, file count and size) without ever replacing an existing object, then send one `RestoreObject` with the tier and days for each file not requested yet. The basket id SHALL be the request time in UTC and six random hex digits. Nothing under `data/` SHALL be written, replaced or deleted.
+
+#### Scenario: Bulk request
+- **WHEN** a basket of 3 archived files is requested with Bulk and 7 days
+- **THEN** `_restores/<id>.json` lists the 3 keys, S3 receives 3 restore requests with the tier `Bulk` and 7 days, and the 3 files are recorded as requested
+
+### Requirement: Answers to a restore request
+Each file SHALL be recorded as requested, ready (already restored, or needing no restore) or failed with S3's reason. The basket SHALL then be closed and a new empty one used for later additions. Running the request again SHALL send only the files not requested yet or failed, and SHALL find its basket file already in the bucket without error.
+
+#### Scenario: One file refused
+- **WHEN** one of the files is no longer in the bucket
+- **THEN** that file is recorded as failed with the reason, the other files are requested, and a second request sends only that file
+
+#### Scenario: Already restored
+- **WHEN** a file of the basket already has a restored copy
+- **THEN** it is recorded as ready
+
+### Requirement: Confirmation before a request
+The command line and the web page SHALL show the estimate and ask for confirmation before any restore request, because requests cost money. The command line SHALL accept `--yes` to skip the question. Without a sign-in nothing SHALL be requested.
+
+#### Scenario: User says no
+- **WHEN** the user answers no to the question
+- **THEN** no basket file is written and no restore is requested
+
+### Requirement: Restore status
+For a requested basket, IceDepot SHALL ask S3 (HeadObject) where each file stands and record it: in progress, ready with the time its copy expires, expired (no restored copy any more after it was ready or after its expiry), or failed when the file is not in the bucket. Showing the recorded status without asking S3 SHALL also be possible.
+
+#### Scenario: In progress
+- **WHEN** S3 answers `ongoing-request="true"` for every file
+- **THEN** the basket is shown as waiting, with its ready-by time
+
+### Requirement: Basket status summary
+A basket's status SHALL show the count of files in each state, the overall state (waiting, partly ready, ready, expired, or some failed), the time by which the files should be ready and the earliest expiry.
+
+#### Scenario: Ready
+- **WHEN** S3 answers `ongoing-request="false"` with an expiry date for every file
+- **THEN** the basket is shown as ready, with the earliest expiry
+
+### Requirement: Restore commands
+`icedepot restore` SHALL offer: `add` (keys, `--folder COLLECTION[/PATH]`, `--month YYYY-MM`, or `--search WORDS` with the search filters), `remove` (keys), `clear`, `show` (the basket and its estimate, with `--tier` and `--days`), `request` (`--tier`, `--days`, `--yes`), `status` (one basket or every requested basket; `--offline` shows the recorded status) and `list` (requested baskets). Commands that only change or show the basket SHALL make no AWS call.
+
+#### Scenario: Show without sign-in
+- **WHEN** the user runs `icedepot restore show` while not signed in
+- **THEN** the basket and its estimate are shown
+
+### Requirement: Restore page
+The local web server SHALL serve a Restore page with the open basket (files, total size, remove buttons, empty button), its estimate for Bulk and Standard with the chosen number of days, a request form that names the tier, days and estimated cost, and the list of requested baskets with their recorded status. Each requested basket SHALL have its own page with each file's state, and a button that checks the status with S3. Every form SHALL carry the CSRF token.
+
+#### Scenario: Request from the page
+- **WHEN** the user confirms a Bulk request for a basket of 2 files on the Restore page
+- **THEN** both files are requested and the browser is sent to the page of that basket
+
+#### Scenario: Form without token
+- **WHEN** a form is sent without the CSRF token
+- **THEN** it is refused and nothing changes
