@@ -9,6 +9,7 @@ names, and the note is sent to the browser to save, never written by IceDepot.
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -33,7 +34,13 @@ Start = Callable[[Callable[[], None]], None]
 FolderPicker = Callable[[], str | None]
 JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 
+log = logging.getLogger(__name__)
+
 MACOS = "darwin"
+UNEXPECTED = (
+    "IceDepot stopped on an unexpected error. The details are in the terminal window where "
+    "IceDepot runs. Archiving the folder again carries on where it stopped."
+)
 OSASCRIPT = "/usr/bin/osascript"
 PICK_SCRIPT = 'POSIX path of (choose folder with prompt "Choose a folder to archive")'
 PICK_TIMEOUT = 15 * 60
@@ -94,8 +101,10 @@ class ArchiveRunner:
         def guarded() -> None:
             try:
                 work()
-            except Exception as error:  # never leave a run looking alive
-                job.fail(f"IceDepot stopped on an unexpected error: {error}")
+            except Exception:  # never leave a run looking alive
+                # The page gets a fixed text; the error and its traceback go to the log only.
+                log.exception("Archive run stopped on an unexpected error")
+                job.fail(UNEXPECTED)
             finally:
                 with self._guard:
                     self._busy = False

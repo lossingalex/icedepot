@@ -74,3 +74,14 @@ Every form that changes state SHALL carry a hidden CSRF token derived from the l
 #### Scenario: Form post without the token
 - **WHEN** a POST with the cookie but no form token reaches the server
 - **THEN** the server answers 403 and does nothing
+
+### Requirement: No error details in responses
+When a request fails on an error that is not one of IceDepot's own messages for the user, the server SHALL answer with a fixed text that says what failed and that the details are in the terminal window where IceDepot runs, and SHALL write the error to its log there instead. A response SHALL never hold the text or traceback of such an error.
+
+#### Scenario: Preview download fails
+- **WHEN** S3 refuses the download of a preview with an error naming a local path
+- **THEN** the preview route answers 502 with a fixed text, and the path appears only in the log
+
+#### Scenario: Unexpected error during a page run
+- **WHEN** a page run stops on an error IceDepot does not expect
+- **THEN** the run page says IceDepot stopped on an unexpected error and where the details are, without the error's text, and the log holds the error with its traceback
