@@ -15,7 +15,7 @@ import typer
 import uvicorn
 
 from icedepot import setup_guide
-from icedepot.core import auth, config, health, scanner, status
+from icedepot.core import auth, catalog, config, health, plan, scanner, status
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
@@ -325,8 +325,19 @@ def run_scan(
     _print_scan(result)
     if not hash_files:
         return 0
+    hashes = _hash_or_report(result, disk_usage)
+    if hashes is None:
+        return 1
+    _print_hashes(hashes)
+    return 0
+
+
+def _hash_or_report(
+    result: scanner.ScanResult, disk_usage: Callable[[Path], int] | None
+) -> scanner.HashResult | None:
+    """Hash the files, or print why there is not enough space and return None."""
     try:
-        hashes = scanner.hash_files(result, disk_usage=disk_usage)
+        return scanner.hash_files(result, disk_usage=disk_usage)
     except scanner.NotEnoughSpace as error:
         typer.echo("", err=True)
         typer.echo(
@@ -335,9 +346,7 @@ def run_scan(
             f"{format_size(error.free)} free. Nothing was read.",
             err=True,
         )
-        return 1
-    _print_hashes(hashes)
-    return 0
+        return None
 
 
 @app.command("scan")
@@ -358,5 +367,94 @@ def scan_command(
 ) -> None:
     """List the files IceDepot would archive from a folder. Only reads; no AWS call."""
     code = run_scan(folder, hash_files, ignore or [])
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _print_plan(archive_plan: plan.ArchivePlan) -> None:
+    upload = plan.Action.UPLOAD
+    typer.echo("")
+    typer.echo(f"Archive plan for the collection {archive_plan.collection!r}:")
+    typer.echo(
+        f"  To upload: {plural(archive_plan.count(upload), 'file')}, "
+        f"{format_size(archive_plan.bytes(upload))}."
+    )
+    typer.echo(
+        f"  Already archived: {plural(archive_plan.count(plan.Action.ALREADY_ARCHIVED), 'file')}."
+    )
+    for action, label in (
+        (plan.Action.DUPLICATE_OF_ARCHIVE, "Duplicates of archived files"),
+        (plan.Action.DUPLICATE_IN_BATCH, "Duplicates inside this folder"),
+    ):
+        typer.echo(
+            f"  {label}: {plural(archive_plan.count(action), 'file')}, "
+            f"{format_size(archive_plan.bytes(action))}, not uploaded "
+            "(recorded as other paths of the same content)."
+        )
+    _print_list(
+        "Renamed so nothing archived is overwritten",
+        [f"{entry.rel_path} -> {entry.key}" for entry in archive_plan.renamed],
+    )
+    _print_list(
+        "Not archived, key longer than 1,024 bytes: shorten the path",
+        [entry.rel_path for entry in archive_plan.with_action(plan.Action.KEY_TOO_LONG)],
+    )
+
+
+def run_archive(
+    folder: Path,
+    dry_run: bool,
+    collection: str | None,
+    ignore: list[str],
+    disk_usage: Callable[[Path], int] | None = None,
+) -> int:
+    """Plan an archive of the folder. Returns the exit code. Kept separate for tests."""
+    if not dry_run:
+        typer.echo(
+            "Error: uploading is not built yet. Run with --dry-run to see what would be "
+            "archived. Nothing was read.",
+            err=True,
+        )
+        return 2
+    try:
+        name = plan.collection_name(folder, collection)
+        with catalog.open_read_only() as archive_catalog:
+            result = scanner.scan(folder, extra_ignore=ignore)
+            _print_scan(result)
+            hashes = _hash_or_report(result, disk_usage)
+            if hashes is None:
+                return 1
+            _print_hashes(hashes)
+            _print_plan(plan.build_plan(hashes, name, archive_catalog))
+    except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    typer.echo("")
+    typer.echo("Dry run: nothing was uploaded and nothing was changed.")
+    return 0
+
+
+@app.command("archive")
+def archive_command(
+    folder: Annotated[Path, typer.Argument(help="The folder to archive.")],
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Scan, hash and show what would be archived, without uploading anything. "
+            "Downloads cloud-only files to hash them.",
+        ),
+    ] = False,
+    collection: Annotated[
+        str | None,
+        typer.Option("--collection", help="Collection name. Default: the folder's name."),
+    ] = None,
+    ignore: Annotated[
+        list[str] | None,
+        typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
+    ] = None,
+) -> None:
+    """Archive a folder to Deep Archive. For now only --dry-run. Never deletes local files."""
+    code = run_archive(folder, dry_run, collection, ignore or [])
     if code:
         raise typer.Exit(code=code)
