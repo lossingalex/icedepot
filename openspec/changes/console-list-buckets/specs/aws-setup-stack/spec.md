@@ -1,14 +1,18 @@
 # Spec Delta
 
-## ADDED Requirements
+## MODIFIED Requirements
 
-### Requirement: Bucket names visible in the console
-Both `IceDepotUser` and `IceDepotAdmin` SHALL be allowed `s3:ListAllMyBuckets`, so the S3 console's start page works after switching role. This statement SHALL allow no other action. Because AWS accepts only `"Resource": "*"` for it, it SHALL be the one S3 allow without the `aws:ResourceAccount` condition.
+### Requirement: Least-privilege roles
+The template SHALL create `IceDepotUser` (List, Get, Head, Put and RestoreObject on the bucket; no `DeleteObject` on `data/`) and `IceDepotAdmin` (user rights plus delete and bucket configuration), both assumable by the everyday IAM user and other identities in the account. Both SHALL list the account's bucket names (`s3:ListAllMyBuckets`). Every other S3 permission SHALL hold only for a bucket in the stack's own account (`aws:ResourceAccount`).
 
-#### Scenario: Console start page
+#### Scenario: Only this account's bucket
+- **WHEN** the template's policies are read
+- **THEN** every statement that allows an `s3:` action carries the condition `aws:ResourceAccount` equal to the stack's account ID, except the one statement per role that allows only `s3:ListAllMyBuckets` on `*` (AWS accepts no other resource for it)
+
+#### Scenario: Everyday role cannot delete originals
+- **WHEN** the template's policies are read
+- **THEN** no statement of `IceDepotUser` allows `s3:DeleteObject` or `s3:DeleteObjectVersion` on `data/`
+
+#### Scenario: Console bucket list
 - **WHEN** the template's role policies are read
-- **THEN** each role has one statement that allows only `s3:ListAllMyBuckets` on `*`
-
-#### Scenario: Only exception to the same-account condition
-- **WHEN** every statement of both roles that allows an `s3:` action is read
-- **THEN** all of them except the `s3:ListAllMyBuckets` statement carry `aws:ResourceAccount` equal to the stack's account ID
+- **THEN** each role has one statement, named `ListBucketNames`, that allows only `s3:ListAllMyBuckets` on `*`, so the S3 console's "General purpose buckets" page works after switching role
