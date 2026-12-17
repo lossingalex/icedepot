@@ -1,0 +1,74 @@
+# catalog-snapshots Specification
+
+## Purpose
+
+Defines catalog snapshots in the bucket (where and when they are saved and which are kept) and how `icedepot rebuild-catalog` builds the catalog again from snapshots, manifests and object metadata, while only reading the bucket.
+
+## Requirements
+
+### Requirement: Snapshot objects
+A catalog snapshot SHALL be a gzip copy of the whole catalog file, stored at `_catalog/catalog-<UTC time as YYYYMMDDTHHMMSSZ>-<6 hex characters>.sqlite.gz` in `STANDARD`, with a CRC64NVME checksum, never overwriting an object. Its object metadata SHALL hold `icedepot-sha256` (of the uncompressed catalog), `icedepot-catalog-version`, `icedepot-objects` (the object count) and `icedepot-schema`.
+
+#### Scenario: Snapshot saved
+- **WHEN** a catalog with 2 objects is saved as a snapshot
+- **THEN** the bucket holds one `_catalog/catalog-…sqlite.gz` object in `STANDARD` that unzips to a catalog with those 2 objects, and its metadata holds the catalog's SHA-256 and `2` objects
+
+### Requirement: Unchanged catalog is not saved again
+When the newest snapshot's `icedepot-sha256` equals the SHA-256 of the catalog, IceDepot SHALL NOT save another snapshot and SHALL say the newest snapshot is up to date.
+
+#### Scenario: Saved twice
+- **WHEN** a snapshot is saved and then saved again with no change to the catalog
+- **THEN** the bucket holds one snapshot
+
+### Requirement: The newest 30 snapshots are kept
+After saving a snapshot, IceDepot SHALL remove the snapshots older than the newest 30. It SHALL only remove keys under `_catalog/` that match the snapshot name, and SHALL never write or delete under `data/`. A removal that fails SHALL be reported and SHALL NOT undo the save.
+
+#### Scenario: Thirty-first snapshot
+- **WHEN** the bucket holds 30 snapshots and another file under `_catalog/`, and a new snapshot is saved
+- **THEN** the oldest snapshot is removed, 30 snapshots remain, and the other file is still there
+
+### Requirement: Rebuild base
+`rebuild-catalog` SHALL start from the newest snapshot that can be read and passes the catalog checks (IceDepot's application ID, a known schema version, SQLite integrity check), trying older snapshots in turn and listing each one it could not use. It SHALL start from the snapshot the user names instead, and stop if that one cannot be used. It SHALL start from an empty catalog when asked to use manifests only, or when no snapshot can be used.
+
+#### Scenario: Newest snapshot damaged
+- **WHEN** the newest snapshot is not a valid gzip file and an older one is fine
+- **THEN** the rebuild starts from the older one and lists the newest as not usable
+
+### Requirement: Rebuild from manifests
+The rebuild SHALL read every manifest under `_manifests/` whose batch is not in the base, in name order. Each SHALL add its batch, its objects as verified with their media and thumbnails, and its aliases. A key already in the catalog SHALL NOT be recorded twice. A manifest that cannot be read, or a line with a missing or wrong field, SHALL be listed and skipped.
+
+#### Scenario: Lost catalog
+- **WHEN** a folder was archived, the local catalog is gone, and the bucket has no snapshot
+- **THEN** the rebuilt catalog holds every archived object as verified with its key, size, SHA-256 and modified time, every alias, and the batch, and the safe-to-delete report on that folder gives the same result as before
+
+#### Scenario: Run that stopped before its snapshot
+- **WHEN** the newest snapshot was saved before batch `B`, and batch `B` has a manifest
+- **THEN** the rebuilt catalog holds the snapshot's records and batch `B`'s objects and aliases
+
+### Requirement: Recovery from object metadata
+An object under `data/` that is in no manifest and not in the base SHALL be recovered from its object metadata when it has an `icedepot-sha256`: recorded as verified with the collection and path from its key, the size from the listing, the modified time, batch and capture date from its metadata. An object without `icedepot-sha256` SHALL be listed and not recorded.
+
+#### Scenario: Stopped between upload and manifest
+- **WHEN** `data/photos/a.jpg` is in the bucket with IceDepot metadata but in no manifest
+- **THEN** the rebuilt catalog records it as verified in collection `photos` at path `a.jpg` with the SHA-256 from its metadata
+
+### Requirement: Missing objects
+An object that the base records as verified and that is not under `data/` SHALL be marked `missing` in the rebuilt catalog and listed.
+
+#### Scenario: Object gone from the bucket
+- **WHEN** the snapshot records `data/photos/a.jpg` as verified and the bucket no longer holds it
+- **THEN** the rebuilt catalog marks it missing, and it is not reported safe to delete
+
+### Requirement: Thumbnails matched by content
+For every object with no thumbnail recorded, the rebuild SHALL record the `s256`, `p1600`, `poster` and `clip480` thumbnails found under `_thumbs/` for its SHA-256.
+
+#### Scenario: Recovered photo with a thumbnail
+- **WHEN** a photo is recovered from its object metadata and `_thumbs/<sha>/s256.webp` exists for its content
+- **THEN** the rebuilt catalog records that thumbnail for it
+
+### Requirement: Rebuild only reads the bucket
+The rebuild SHALL only list and read objects in the bucket. It SHALL NOT write, change or delete any object.
+
+#### Scenario: Bucket unchanged
+- **WHEN** a catalog is rebuilt
+- **THEN** the bucket holds the same objects and versions as before
