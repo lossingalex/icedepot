@@ -12,8 +12,10 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
+import boto3
 import typer
 import uvicorn
+from botocore.exceptions import BotoCoreError
 
 from icedepot import setup_guide
 from icedepot.core import (
@@ -21,6 +23,7 @@ from icedepot.core import (
     auth,
     catalog,
     config,
+    cost,
     health,
     plan,
     report,
@@ -432,6 +435,61 @@ def _hash_and_plan(
     return hashes, archive_plan
 
 
+def _local_region() -> str:
+    """The bucket's region as the archive finds it, without signing in or any network call.
+
+    Same order as the sign-in: the local settings, then the AWS CLI's saved region, then the
+    default. Settings that cannot be read are passed over here; the archive reports them.
+    """
+    try:
+        settings = config.load()
+    except config.ConfigError:
+        settings = config.Settings()
+    try:
+        return auth.resolve_region(settings, boto3.Session())
+    except BotoCoreError:
+        return settings.region or config.DEFAULT_REGION
+
+
+def _print_estimate(
+    archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
+) -> cost.Estimate | None:
+    """Print the cost estimate of the plan's uploads in the bucket's region.
+
+    None when there is nothing to upload or no estimate can be made.
+    """
+    if not archive_plan.count(plan.Action.UPLOAD):
+        return None
+    typer.echo("")
+    try:
+        prices = cost.prices_for(region)
+    except cost.PriceError as error:
+        typer.echo(f"Cost estimate not available: {error}")
+        return None
+    if prices is None:
+        typer.echo(
+            f"Cost estimate not available: IceDepot has no prices for {region}. Expect a higher "
+            "bill than in US East (N. Virginia), one of the cheapest regions."
+        )
+        return None
+    estimate = cost.estimate(archive_plan, prices, part_size)
+    checks = plural(estimate.check_requests, "check")
+    typer.echo(
+        f"Cost estimate ({prices.region_name}, {prices.region}; prices checked {prices.checked}):"
+    )
+    typer.echo(
+        f"  Upload, once: {cost.format_money(estimate.upload)} "
+        f"({plural(estimate.upload_requests, 'upload request')}, {checks})."
+    )
+    typer.echo(f"  Storage: {cost.format_money(estimate.per_month)} a month.")
+    typer.echo(
+        f"  Least storage charge, as Deep Archive bills each file for {prices.minimum_days} "
+        f"days: {cost.format_money(estimate.minimum)}."
+    )
+    typer.echo("  Thumbnails are not made yet, so they are not included.")
+    return estimate
+
+
 def _ready_to_upload(overview: OverviewProvider) -> status.Overview | None:
     """Check the sign-in and the bucket. Prints why and returns None when not ready."""
     result = overview()
@@ -458,12 +516,21 @@ def _ready_to_upload(overview: OverviewProvider) -> status.Overview | None:
     return result
 
 
-def _confirm(archive_plan: plan.ArchivePlan, bucket: str) -> bool:
+def _confirm(
+    archive_plan: plan.ArchivePlan, bucket: str, estimate: cost.Estimate | None = None
+) -> bool:
     upload = plan.Action.UPLOAD
     typer.echo("")
+    cost_text = "Cost estimate not available. "
+    if estimate is not None:
+        cost_text = (
+            f"Estimated cost: {cost.format_money(estimate.upload)} once, then "
+            f"{cost.format_money(estimate.per_month)} a month. "
+        )
     question = (
         f"Upload {plural(archive_plan.count(upload), 'file')} "
         f"({format_size(archive_plan.bytes(upload))}) to Deep Archive in the bucket {bucket}? "
+        f"{cost_text}"
         "Deep Archive bills each file for at least 180 days, even if it is deleted sooner."
     )
     if not archive_plan.count(upload):
@@ -678,8 +745,10 @@ def run_archive(
         name = plan.collection_name(folder, collection)
         if dry_run:
             with catalog.open_read_only() as archive_catalog:
-                if _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage) is None:
+                planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
+                if planned is None:
                     return 1
+            _print_estimate(planned[1], _local_region(), part_size)
             typer.echo("")
             typer.echo("Dry run: nothing was uploaded and nothing was changed.")
             return 0
@@ -692,6 +761,7 @@ def run_archive(
         if planned is None:
             return 1
         hashes, archive_plan = planned
+        estimate = _print_estimate(archive_plan, ready.connection.region, part_size)
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
@@ -699,7 +769,7 @@ def run_archive(
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
-        if not yes and not _confirm(archive_plan, bucket):
+        if not yes and not _confirm(archive_plan, bucket, estimate):
             typer.echo("Nothing was uploaded and nothing was changed.")
             return 1
         typer.echo("")

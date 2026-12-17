@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import catalog, plan, scanner
+from icedepot.core import auth, catalog, config, plan, scanner
 
 runner = CliRunner()
 
@@ -150,16 +150,113 @@ def test_key_too_long_is_listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_dry_run_makes_no_aws_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The dry run may read the AWS CLI's saved region (a session reads local settings only), but
+    # it must never create a client, resolve credentials or sign in.
     def no_aws(*args: object, **kwargs: object) -> None:
-        raise AssertionError("an AWS client or session was created")
+        raise AssertionError("an AWS client was created or credentials were read")
 
     monkeypatch.setattr(boto3, "client", no_aws)
     monkeypatch.setattr(boto3, "resource", no_aws)
-    monkeypatch.setattr(boto3, "Session", no_aws)
-    monkeypatch.setattr(boto3.session, "Session", no_aws)
-    monkeypatch.setattr(botocore.session, "get_session", no_aws)
-    monkeypatch.setattr(botocore.session, "Session", no_aws)
+    monkeypatch.setattr(boto3.session.Session, "client", no_aws)
+    monkeypatch.setattr(boto3.session.Session, "resource", no_aws)
+    monkeypatch.setattr(boto3.session.Session, "get_credentials", no_aws)
+    monkeypatch.setattr(botocore.session.Session, "create_client", no_aws)
+    monkeypatch.setattr(botocore.session.Session, "get_credentials", no_aws)
+    monkeypatch.setattr(auth, "connect", no_aws)
     write(tmp_path / "p" / "a.jpg")
     result = runner.invoke(cli.app, ["archive", str(tmp_path / "p"), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "To upload: 1 file" in result.output
+
+
+def test_dry_run_prints_the_cost_estimate(tmp_path: Path) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "c.jpg", b"abc")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "Cost estimate (US East (N. Virginia), us-east-1; prices checked 2026-12-17):"
+        in result.output
+    )
+    assert "Upload, once: under $0.01 (2 upload requests, 2 checks)." in result.output
+    assert "Storage: under $0.01 a month." in result.output
+    assert (
+        "Least storage charge, as Deep Archive bills each file for 180 days: under $0.01."
+        in result.output
+    )
+    assert "Thumbnails are not made yet, so they are not included." in result.output
+    assert result.output.index("Cost estimate") > result.output.index("To upload:")
+    assert result.output.rstrip().endswith("Dry run: nothing was uploaded and nothing was changed.")
+    assert not data_dir(tmp_path).exists()
+
+
+def test_dry_run_with_nothing_to_upload_has_no_estimate(tmp_path: Path) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"archived")
+    with catalog.open_catalog() as cat:
+        cat.add_object(
+            key="data/photos/a.jpg",
+            collection="photos",
+            rel_path="a.jpg",
+            size=8,
+            sha256=hashlib.sha256(b"archived").hexdigest(),
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+        )
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate" not in result.output
+
+
+def test_estimate_in_the_bucket_region(tmp_path: Path) -> None:
+    config.save(config.Settings(region="ap-southeast-2"))
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate (Asia Pacific (Sydney), ap-southeast-2;" in result.output
+
+
+def test_estimate_region_from_the_aws_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No IceDepot setting: the region the AWS CLI saved, as the sign-in uses it.
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-southeast-1")
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate (Asia Pacific (Singapore), ap-southeast-1;" in result.output
+
+
+def test_no_estimate_for_a_region_without_prices(tmp_path: Path) -> None:
+    config.save(config.Settings(region="af-south-1"))
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate not available: IceDepot has no prices for af-south-1." in result.output
+    assert "$" not in result.output.split("Cost estimate not available")[1]
+
+
+def test_estimate_with_unreadable_settings(tmp_path: Path) -> None:
+    data_dir(tmp_path).mkdir(parents=True)
+    (data_dir(tmp_path) / config.CONFIG_FILE).write_text("region = [", encoding="utf-8")
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate (US East (N. Virginia), us-east-1;" in result.output
+
+
+def test_estimate_with_unreadable_aws_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "no-such-profile")
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Cost estimate (US East (N. Virginia), us-east-1;" in result.output
