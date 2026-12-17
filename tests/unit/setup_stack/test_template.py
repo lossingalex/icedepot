@@ -112,7 +112,9 @@ def test_restore_function_rights(template: dict[str, Any]) -> None:
             allowed.setdefault(action, []).append(resource_text(statement["Resource"]))
     assert set(allowed) == {"s3:ListBucket", "s3:GetObject", "s3:PutObject", "sns:Publish"}
     assert all("/_restores/*" in r for r in allowed["s3:PutObject"])
-    assert all("/_restores/*" in r or "/data/*" in r for r in allowed["s3:GetObject"])
+    # Only IceDepot's restore records: the function never reads or touches archived files.
+    assert all("/_restores/*" in r for r in allowed["s3:GetObject"])
+    assert not any("/data/" in r for rs in allowed.values() for r in rs)
 
 
 def user_role_rules(template: dict[str, Any], role: str) -> list[dict[str, Any]]:
@@ -342,7 +344,7 @@ def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> 
             condition = statement.get("Condition", {}).get("StringEquals", {})
             assert condition.get("aws:ResourceAccount") == {"Ref": "AWS::AccountId"}, statement
             checked += 1
-    assert checked >= 9
+    assert checked >= 8
 
 
 def test_no_access_keys(template: dict[str, Any]) -> None:

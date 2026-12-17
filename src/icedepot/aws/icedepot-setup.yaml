@@ -202,13 +202,6 @@ Resources:
                 Condition:
                   StringEquals:
                     aws:ResourceAccount: !Ref AWS::AccountId
-              - Sid: HeadArchivedFiles
-                Effect: Allow
-                Action: s3:GetObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}/data/*
-                Condition:
-                  StringEquals:
-                    aws:ResourceAccount: !Ref AWS::AccountId
               - Sid: SendSummary
                 Effect: Allow
                 Action: sns:Publish
@@ -229,8 +222,13 @@ Resources:
       Code:
         ZipFile: |
           # SPDX-License-Identifier: Apache-2.0
-          # IceDepot restore email: when every file of a basket is restored, publish one summary.
-          # A basket is _restores/<id>.json: {"basket": "<id>", "keys": ["data/...", ...]}.
+          # IceDepot restore email: one summary per basket, once every file of it is restored.
+          # A basket is _restores/<id>.json {"basket", "keys", "days", "bytes"}. Each restored
+          # file gets the marker _restores/<id>/ready/<sha256 of its key>; IceDepot writes the
+          # markers of files that were ready when asked. With a marker for every key, the function
+          # writes _restores/<id>.sent (only if absent) and publishes one summary.
+          import datetime
+          import hashlib
           import json
           import os
           import urllib.parse
@@ -239,34 +237,40 @@ Resources:
 
           s3 = boto3.client("s3")
           sns = boto3.client("sns")
+          BASKETS = {}  # basket files never change: read each one once
 
 
           def _if_none_match(request, **_):
               request.headers["If-None-Match"] = "*"
 
 
-          def _restored(bucket, key):
-              head = s3.head_object(Bucket=bucket, Key=key)
-              return 'ongoing-request="false"' in head.get("Restore", "")
+          def _list(bucket, prefix, delimiter=""):
+              pages = s3.get_paginator("list_objects_v2").paginate(
+                  Bucket=bucket, Prefix=prefix, Delimiter=delimiter
+              )
+              return [item for page in pages for item in page.get("Contents", [])]
 
 
           def _baskets(bucket):
-              """Baskets with no .sent marker yet: a sent basket is skipped before any HEAD."""
-              pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix="_restores/")
-              names = [item["Key"] for page in pages for item in page.get("Contents", [])]
-              sent = {name[: -len(".sent")] for name in names if name.endswith(".sent")}
-              for name in names:
-                  if name.endswith(".json") and name[: -len(".json")] not in sent:
-                      body = s3.get_object(Bucket=bucket, Key=name)["Body"].read()
-                      yield name, json.loads(body)
+              """Baskets with no .sent marker yet; the markers below them are not listed."""
+              names = {item["Key"] for item in _list(bucket, "_restores/", "/")}
+              for name in sorted(names):
+                  if name.endswith(".json") and name[:-5] + ".sent" not in names:
+                      if name not in BASKETS:
+                          body = s3.get_object(Bucket=bucket, Key=name)["Body"].read()
+                          BASKETS[name] = json.loads(body)
+                      yield name[:-5], BASKETS[name]
 
 
-          def _mark_sent(bucket, basket_key):
-              marker = basket_key[: -len(".json")] + ".sent"
+          def marker(base, key):
+              return f"{base}/ready/{hashlib.sha256(key.encode()).hexdigest()}"
+
+
+          def _mark_sent(bucket, base):
               client = boto3.client("s3")
               client.meta.events.register("before-sign.s3.PutObject", _if_none_match)
               try:
-                  client.put_object(Bucket=bucket, Key=marker, Body=b"")
+                  client.put_object(Bucket=bucket, Key=base + ".sent", Body=b"")
               except client.exceptions.ClientError as error:
                   if error.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict"):
                       return False
@@ -274,27 +278,46 @@ Resources:
               return True
 
 
+          def size(n):
+              for unit in ("bytes", "KB", "MB", "GB"):
+                  if n < 1000:
+                      return f"{n} bytes" if unit == "bytes" else f"{n:.1f} {unit}"
+                  n /= 1000
+              return f"{n:.1f} TB"
+
+
+          def summary(basket, keys, first_ready):
+              lines = [f"All {len(keys)} files of restore basket {basket.get('basket')} are ready to download"]
+              lines[0] += f" ({size(basket['bytes'])})." if "bytes" in basket else "."
+              days = basket.get("days")
+              if days:
+                  end = (first_ready + datetime.timedelta(days=days + 1)).date()
+                  lines.append(f"AWS keeps the restored copies for {days} days: download them before about {end} (UTC).")
+              lines.append("Open IceDepot and go to Restore to download them.")
+              names = [k.split("/", 1)[-1] for k in keys[:5]]
+              lines.append("Files: " + ", ".join(names) + (f" and {len(keys) - 5} more." if len(keys) > 5 else "."))
+              return "\n\n".join(lines)
+
+
           def handler(event, context=None):
               sent = []
               for record in event.get("Records", []):
                   bucket = record["s3"]["bucket"]["name"]
                   key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
-                  for basket_key, basket in _baskets(bucket):
-                      keys = basket.get("keys", [])
-                      if key not in keys or not all(_restored(bucket, k) for k in keys):
+                  for base, basket in list(_baskets(bucket)):
+                      keys = list(dict.fromkeys(basket.get("keys", [])))
+                      if key not in keys:
                           continue
-                      if not _mark_sent(bucket, basket_key):
+                      s3.put_object(Bucket=bucket, Key=marker(base, key), Body=b"")
+                      ready = {i["Key"]: i["LastModified"] for i in _list(bucket, base + "/ready/")}
+                      if any(marker(base, k) not in ready for k in keys) or not _mark_sent(bucket, base):
                           continue
-                      name = basket.get("basket", basket_key)
                       sns.publish(
                           TopicArn=os.environ["TOPIC_ARN"],
-                          Subject="IceDepot: your files are ready",
-                          Message=(
-                              f"All {len(keys)} files of restore basket {name} are ready.\n"
-                              "Open IceDepot to download them."
-                          ),
+                          Subject="IceDepot: your restored files are ready",
+                          Message=summary(basket, keys, min(ready.values())),
                       )
-                      sent.append(name)
+                      sent.append(basket.get("basket", base))
               return {"sent": sent}
 
   RestoreFunctionPermission:
