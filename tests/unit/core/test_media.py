@@ -14,10 +14,15 @@ from typing import Any
 
 import imageio_ffmpeg
 import pytest
-from PIL import ExifTags, Image
+from PIL import Image
 
-from icedepot.core import media
+from icedepot.core import bmff, media
+from tests import box_fixtures as boxes
 from tests.media_fixtures import photo, video
+
+LINUX = media.Tools(system="linux", ffmpeg=imageio_ffmpeg.get_ffmpeg_exe())
+NO_FFMPEG = media.Tools(system="linux")
+REAL_DEFAULT_TOOLS = media.default_tools
 
 
 def prepare(path: Path, **extra: Any) -> media.Prepared:
@@ -67,13 +72,14 @@ def test_portrait_photo_is_turned_upright_without_exif(tmp_path: Path) -> None:
     assert not thumb.getexif()
 
 
-def test_heic_photo(tmp_path: Path) -> None:
+def test_heic_photo_off_macos_keeps_its_date_and_size(tmp_path: Path) -> None:
     path = photo(tmp_path / "IMG_2.HEIC", (300, 400), taken="2019:07:14 16:12:33", offset="+07:00")
     prepared = prepare(path)
-    assert prepared.problem == ""
+    assert prepared.thumbnails == {}
+    assert prepared.problem == media.HEIC_ON_MAC_ONLY
     assert prepared.media is not None
     assert prepared.media.captured_at == "2019-07-14T16:12:33+07:00"
-    assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
+    assert (prepared.media.width, prepared.media.height) == (300, 400)
 
 
 def test_exif_date_with_offset_camera_lens_and_gps(tmp_path: Path) -> None:
@@ -229,27 +235,41 @@ def test_palette_png_keeps_its_transparency(tmp_path: Path) -> None:
     assert solid[3] == 255
 
 
-def test_heic_with_phone_orientation_is_upright(tmp_path: Path) -> None:
+def test_heic_with_phone_orientation_has_its_shown_size(tmp_path: Path) -> None:
     # Like a phone's HEIC: stored landscape, turned by its orientation (6: 90 degrees).
-    from pillow_heif import register_heif_opener
-
-    register_heif_opener()
-    path = tmp_path / "IMG_4.HEIC"
-    image = Image.new("RGB", (400, 300), (220, 30, 30))
-    image.paste((30, 30, 220), (0, 0, 200, 300))
-    exif = Image.Exif()
-    exif[ExifTags.Base.Orientation] = 6
-    image.save(path, exif=exif.tobytes())
+    path = photo(tmp_path / "IMG_4.HEIC", (400, 300), orientation=6, camera=("Apple", "iPhone 12"))
     prepared = prepare(path)
-    assert prepared.problem == ""
     assert prepared.media is not None
     assert (prepared.media.width, prepared.media.height) == (300, 400)
-    thumb = picture(prepared.thumbnails[media.GRID]).convert("RGB")
-    assert thumb.size == (192, 256)
-    top, bottom = thumb.getpixel((96, 20)), thumb.getpixel((96, 236))
-    assert isinstance(top, tuple) and isinstance(bottom, tuple)
-    assert top[2] > 150 > top[0]  # the left (blue) half is now on top
-    assert bottom[0] > 150 > bottom[2]
+    assert prepared.media.camera == "Apple iPhone 12"
+
+
+def test_heic_turned_by_its_rotation_box(tmp_path: Path) -> None:
+    exif = boxes.exif_block(taken="2019:07:14 16:12:33", camera=("Apple", "iPhone 12"))
+    path = boxes.still(tmp_path / "IMG_5.HEIC", (4032, 3024), turns=1, exif=exif, in_idat=True)
+    prepared = prepare(path)
+    assert prepared.media is not None
+    assert (prepared.media.width, prepared.media.height) == (3024, 4032)
+    assert prepared.media.captured_at == "2019-07-14T16:12:33"
+    assert prepared.media.captured_from == media.FROM_EXIF
+
+
+def test_heic_with_damaged_exif_keeps_its_size(tmp_path: Path) -> None:
+    path = boxes.still(tmp_path / "IMG_6.HEIC", (640, 480), exif=b"\x00\x00\x00\x06garbage!")
+    prepared = prepare(path)
+    assert prepared.media is not None
+    assert (prepared.media.width, prepared.media.height) == (640, 480)
+    assert prepared.media.captured_from == media.FROM_FILE
+
+
+def test_damaged_heic_gets_a_reason(tmp_path: Path) -> None:
+    path = tmp_path / "IMG_7.HEIC"
+    path.write_bytes(b"not a photo")
+    prepared = prepare(path)
+    assert prepared.thumbnails == {}
+    assert prepared.problem.startswith("the photo cannot be read")
+    assert prepared.media is not None
+    assert prepared.media.captured_from == media.FROM_FILE
 
 
 def test_changed_file_gets_nothing(tmp_path: Path) -> None:
@@ -316,67 +336,76 @@ def test_short_video_uses_its_first_frame(tmp_path: Path) -> None:
     assert prepared.media.captured_from == media.FROM_FILE
 
 
-def test_ffmpeg_not_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing() -> str:
-        raise RuntimeError("No ffmpeg exe could be found")
-
-    monkeypatch.setattr(imageio_ffmpeg, "get_ffmpeg_exe", missing)
-    path = tmp_path / "clip.mp4"
-    path.write_bytes(b"video")
-    prepared = prepare(path)
+def test_no_ffmpeg_still_reads_the_video_date(tmp_path: Path) -> None:
+    path = video(tmp_path / "clip.mp4", (640, 360), 2, created="2019-07-14T09:12:33Z")
+    prepared = prepare(path, tools=NO_FFMPEG)
     assert prepared.thumbnails == {}
-    assert prepared.problem == "ffmpeg is not available (No ffmpeg exe could be found)"
-    assert prepared.media is not None
-    assert prepared.media.kind == media.VIDEO
-    assert prepared.media.captured_from == media.FROM_FILE
+    assert prepared.problem == media.NO_FFMPEG
+    assert prepared.problem in media.LIMITATIONS
+    found = prepared.media
+    assert found is not None
+    assert found.captured_at == "2019-07-14T09:12:33Z"
+    assert found.captured_from == media.FROM_VIDEO
+    assert (found.width, found.height) == (640, 360)
+    assert found.duration_s == pytest.approx(2.0)
 
 
 def test_ffmpeg_cannot_be_started(tmp_path: Path) -> None:
     path = tmp_path / "clip.mp4"
     path.write_bytes(b"video")
-    prepared = prepare(path, ffmpeg=lambda: str(tmp_path / "no-such-program"))
+    prepared = prepare(path, tools=media.Tools(system="linux", ffmpeg=str(tmp_path / "nothing")))
     assert prepared.problem.startswith("ffmpeg could not be started")
+    assert prepared.media is not None
+    assert prepared.media.captured_from == media.FROM_FILE
 
 
-def test_ffmpeg_too_slow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def slow(*args: Any, **kwargs: Any) -> Any:
-        raise subprocess.TimeoutExpired("ffmpeg", media.FFMPEG_TIMEOUT_S)
+def fake(
+    output: bytes = b"", seen: list[list[str]] | None = None, *, system: str = "linux"
+) -> media.Tools:
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        if seen is not None:
+            seen.append(command)
+        return subprocess.CompletedProcess(command, 0, output, b"")
 
-    monkeypatch.setattr(media.subprocess, "run", slow)
+    return media.Tools(system=system, ffmpeg="ffmpeg", run=run)
+
+
+def test_ffmpeg_too_slow(tmp_path: Path) -> None:
+    def slow(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        raise subprocess.TimeoutExpired(command, timeout)
+
     path = tmp_path / "clip.mp4"
     path.write_bytes(b"video")
-    prepared = prepare(path, ffmpeg=lambda: "ffmpeg")
+    prepared = prepare(path, tools=media.Tools(system="linux", ffmpeg="ffmpeg", run=slow))
     assert prepared.problem == "ffmpeg took longer than 120 seconds"
 
 
-def test_ffmpeg_command_allows_local_files_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ffmpeg_command_allows_local_files_only(tmp_path: Path) -> None:
     seen: list[list[str]] = []
-
-    def record(command: list[str], **kwargs: Any) -> Any:
-        seen.append(command)
-        return subprocess.CompletedProcess(command, 1, b"", b"")
-
-    monkeypatch.setattr(media.subprocess, "run", record)
     path = tmp_path / "http:clip.mp4"
     path.write_bytes(b"video")
-    prepared = prepare(path, ffmpeg=lambda: "ffmpeg")
+    prepared = prepare(path, tools=fake(seen=seen))
     assert prepared.problem == "ffmpeg found no picture in the video"
+    assert len(seen) == 2  # a short or unknown video is tried again at its first frame
     command = seen[0]
     assert command[command.index("-protocol_whitelist") + 1] == "file,pipe"
     assert command[command.index("-i") + 1] == f"file:{path.resolve()}"
     assert command[-1] == "pipe:1"
+    assert seen[1][seen[1].index("-ss") + 1] == "0.000"
 
 
-def test_unreadable_video_frame(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def garbage(command: list[str], **kwargs: Any) -> Any:
-        return subprocess.CompletedProcess(command, 0, b"not a png", b"")
+def test_long_video_is_not_tried_twice(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = boxes.movie(tmp_path / "long.mov", seconds=60)
+    prepared = prepare(path, tools=fake(seen=seen))
+    assert prepared.problem == "ffmpeg found no picture in the video"
+    assert len(seen) == 1
 
-    monkeypatch.setattr(media.subprocess, "run", garbage)
+
+def test_unreadable_video_frame(tmp_path: Path) -> None:
     path = tmp_path / "clip.mp4"
     path.write_bytes(b"video")
-    prepared = prepare(path, ffmpeg=lambda: "ffmpeg")
+    prepared = prepare(path, tools=fake(b"not a png"))
     assert prepared.problem.startswith("the video frame cannot be read")
 
 
@@ -386,33 +415,154 @@ def test_damaged_video(tmp_path: Path) -> None:
     prepared = prepare(path)
     assert prepared.thumbnails == {}
     assert prepared.problem == "ffmpeg found no picture in the video"
+    assert prepared.media is not None
+    assert prepared.media.kind == media.VIDEO
 
 
-IPHONE = """\
-Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'file:/tmp/IMG_0001.MOV':
-  Metadata:
-    major_brand     : qt
-    creation_time   : 2019-07-14T09:12:33.000000Z
-    com.apple.quicktime.location.ISO6709: +07.8900+098.3980+005.000/
-    com.apple.quicktime.make: Apple
-    com.apple.quicktime.model: iPhone 12
-    com.apple.quicktime.creationdate: 2019-07-14T16:12:33+0700
-  Duration: 00:01:02.50, start: 0.000000, bitrate: 15000 kb/s
-  Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv, bt709), \
-1920x1080, 14000 kb/s, 30 fps (default)
-    Metadata:
-      creation_time   : 2019-07-14T09:12:34.000000Z
-    Side data:
-      displaymatrix: rotation of -90.00 degrees
-Stream mapping:
-Output #0, image2pipe, to 'pipe:1':
-  Metadata:
-    creation_time   : 2030-01-01T00:00:00.000000Z
-"""
+# --- macOS Quick Look (faked: tests run on any computer) -----------------------
 
 
-def test_parse_iphone_video() -> None:
-    found = media.parse_ffmpeg(IPHONE)
+def quick_look(
+    size: tuple[int, int] | None = (300, 400),
+    seen: list[list[str]] | None = None,
+    error: BaseException | None = None,
+) -> media.Tools:
+    """A fake ``qlmanage``: writes a PNG of ``size`` into the folder given after ``-o``."""
+
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        if seen is not None:
+            seen.append(list(command))
+        if error is not None:
+            raise error
+        if size is not None:
+            folder = Path(command[command.index("-o") + 1])
+            image = Image.new("RGB", size, (220, 30, 30))
+            image.save(folder / (Path(command[-1]).name + ".png"))
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    return media.Tools(system="darwin", run=run)
+
+
+def test_heic_thumbnail_on_macos(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = photo(tmp_path / "IMG_2.HEIC", (300, 400), taken="2019:07:14 16:12:33")
+    before = files_in(tmp_path)
+    prepared = prepare(path, tools=quick_look(seen=seen))
+    assert prepared.problem == ""
+    assert set(prepared.thumbnails) == {media.GRID}
+    assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
+    assert prepared.media is not None
+    assert prepared.media.captured_at == "2019-07-14T16:12:33"
+    command = seen[0]
+    assert command[:3] == [media.QUICK_LOOK, "-t", "-s"]
+    assert command[-1] == str(path.resolve())
+    output = Path(command[command.index("-o") + 1])
+    assert output.parent != tmp_path  # a private temporary folder, removed afterwards
+    assert not output.exists()
+    assert files_in(tmp_path) == before
+
+
+def test_video_thumbnails_on_macos(tmp_path: Path) -> None:
+    path = boxes.movie(
+        tmp_path / "IMG_0001.MOV", created=datetime(2019, 7, 14, 9, 12, 33, tzinfo=UTC)
+    )
+    prepared = prepare(path, tools=quick_look((640, 360)))
+    assert prepared.problem == ""
+    assert picture(prepared.thumbnails[media.POSTER]).size == (640, 360)
+    assert picture(prepared.thumbnails[media.GRID]).size == (256, 144)
+    assert prepared.media is not None
+    assert prepared.media.captured_at == "2019-07-14T09:12:33Z"
+
+
+@pytest.mark.parametrize(
+    ("tools", "problem"),
+    [
+        (quick_look(None), "macOS made no thumbnail for this file"),
+        (
+            quick_look(error=subprocess.TimeoutExpired("qlmanage", 120)),
+            "Quick Look took longer than 120 seconds",
+        ),
+        (quick_look(error=FileNotFoundError("qlmanage")), "Quick Look could not be started"),
+    ],
+)
+def test_quick_look_failures(tmp_path: Path, tools: media.Tools, problem: str) -> None:
+    for path in (photo(tmp_path / "a.heic"), boxes.movie(tmp_path / "b.mov")):
+        prepared = prepare(path, tools=tools)
+        assert prepared.thumbnails == {}
+        assert prepared.problem.startswith(problem)
+        assert prepared.media is not None
+
+
+def test_unreadable_quick_look_picture(tmp_path: Path) -> None:
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        (Path(command[command.index("-o") + 1]) / "x.png").write_bytes(b"not a png")
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    prepared = prepare(boxes.movie(tmp_path / "b.mov"), tools=media.Tools(system="darwin", run=run))
+    assert prepared.problem.startswith("the thumbnail from macOS cannot be read")
+
+
+def test_macos_never_uses_ffmpeg(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    tools = media.Tools(system="darwin", ffmpeg="ffmpeg", run=quick_look(seen=seen).run)
+    prepare(boxes.movie(tmp_path / "b.mov"), tools=tools)
+    assert [command[0] for command in seen] == [media.QUICK_LOOK]
+
+
+# --- Finding the tools of this computer ---------------------------------------
+
+
+def test_default_tools_on_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(media.sys, "platform", "darwin")
+    assert REAL_DEFAULT_TOOLS() == media.Tools(system="darwin")
+
+
+def test_ffmpeg_on_the_path_comes_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = tmp_path / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+    program.write_bytes(b"")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(media.sys, "platform", "linux")
+    tools = REAL_DEFAULT_TOOLS()
+    assert tools.system == "linux"
+    assert tools.ffmpeg is not None
+    assert Path(tools.ffmpeg).parent == tmp_path
+
+
+def test_ffmpeg_from_the_video_extra(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert media.find_ffmpeg() == imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def test_no_ffmpeg_at_all(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def missing() -> str:
+        raise RuntimeError("No ffmpeg exe could be found")
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(imageio_ffmpeg, "get_ffmpeg_exe", missing)
+    assert media.find_ffmpeg() is None
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)  # the extra is not installed
+    assert media.find_ffmpeg() is None
+
+
+# --- Video metadata read from the file itself ---------------------------------
+
+
+def test_phone_video_metadata(tmp_path: Path) -> None:
+    tags = {
+        "com.apple.quicktime.creationdate": "2019-07-14T16:12:33+0700",
+        "com.apple.quicktime.make": "Apple",
+        "com.apple.quicktime.model": "iPhone 12",
+        "com.apple.quicktime.location.ISO6709": "+07.8900+098.3980+005.000/",
+    }
+    path = boxes.movie(
+        tmp_path / "IMG_0001.MOV",
+        created=datetime(2019, 7, 14, 9, 12, 34, tzinfo=UTC),
+        seconds=62.5,
+        matrix=boxes.QUARTER_TURN,
+        extra=boxes.quicktime_meta(tags),
+    )
+    found = media.movie_media(bmff.read_movie(path))
     assert found.captured_at == "2019-07-14T16:12:33+07:00"
     assert found.captured_from == media.FROM_VIDEO
     assert found.duration_s == pytest.approx(62.5)
@@ -421,43 +571,51 @@ def test_parse_iphone_video() -> None:
     assert (found.lat, found.lon) == (7.89, 98.398)
 
 
-def test_parse_plain_video() -> None:
-    text = (
-        "Input #0, mov, from 'file:/x.mp4':\n"
-        "  Metadata:\n"
-        "    creation_time   : 2019-07-14T09:12:33.000000Z\n"
-        "    location        : -33.8667+151.2000/\n"
-        "    rotate          : 180\n"
-        "  Duration: 00:00:10.05, start: 0.0\n"
-        "  Stream #0:0: Video: h264, yuv420p, 1280x720 [SAR 1:1 DAR 16:9], 25 fps\n"
+def test_plain_video_metadata(tmp_path: Path) -> None:
+    path = boxes.movie(
+        tmp_path / "x.mp4",
+        created=datetime(2019, 7, 14, 9, 12, 33, tzinfo=UTC),
+        size=(1280, 720),
+        matrix=boxes.HALF_TURN,
+        extra=boxes.box(b"udta", boxes.xyz("-33.8667+151.2000/")),
     )
-    found = media.parse_ffmpeg(text)
+    found = media.movie_media(bmff.read_movie(path))
     assert found.captured_at == "2019-07-14T09:12:33Z"
     assert (found.width, found.height) == (1280, 720)
     assert (found.lat, found.lon) == (-33.8667, 151.2)
     assert found.camera is None
 
 
+def test_camera_model_that_names_the_maker(tmp_path: Path) -> None:
+    tags = {"com.apple.quicktime.make": "Canon", "com.apple.quicktime.model": "Canon EOS R6"}
+    path = boxes.movie(tmp_path / "x.mov", extra=boxes.quicktime_meta(tags, full_box=True))
+    assert media.movie_media(bmff.read_movie(path)).camera == "Canon EOS R6"
+
+
 @pytest.mark.parametrize(
-    ("line", "expected"),
+    ("value", "expected"),
     [
-        ("    creation_time   : not a date\n", None),
-        ("    creation_time   : 1904-01-01T00:00:00.000000Z\n", "1904-01-01T00:00:00Z"),
-        ("    creation_time   : 1850-01-01T00:00:00Z\n", None),
-        ("    creation_time   : 2019-07-14T09:12:33\n", "2019-07-14T09:12:33"),
+        ("not a date", None),
+        ("1850-01-01T00:00:00Z", None),
+        ("2019-07-14T09:12:33", "2019-07-14T09:12:33"),
+        ("2019-07-14T09:12:33.250Z", "2019-07-14T09:12:33Z"),
     ],
 )
-def test_parse_video_dates(line: str, expected: str | None) -> None:
-    assert media.parse_ffmpeg("  Metadata:\n" + line).captured_at == expected
+def test_video_dates(tmp_path: Path, value: str, expected: str | None) -> None:
+    path = boxes.movie(tmp_path / "x.mov", extra=boxes.quicktime_meta({bmff.CREATION_DATE: value}))
+    assert media.movie_media(bmff.read_movie(path)).captured_at == expected
 
 
-def test_parse_ignores_bad_positions() -> None:
-    found = media.parse_ffmpeg("    location        : +95.0000+200.0000/\n")
+def test_video_positions_out_of_range_are_left_out(tmp_path: Path) -> None:
+    path = boxes.movie(
+        tmp_path / "x.mp4", extra=boxes.box(b"udta", boxes.xyz("+95.0000+200.0000/"))
+    )
+    found = media.movie_media(bmff.read_movie(path))
     assert (found.lat, found.lon) == (None, None)
 
 
-def test_parse_empty_output() -> None:
-    assert media.parse_ffmpeg("") == media.Media(kind=media.VIDEO)
+def test_video_with_nothing_known() -> None:
+    assert media.movie_media(bmff.Movie()) == media.Media(kind=media.VIDEO)
 
 
 def test_file_date_in_a_time_zone() -> None:

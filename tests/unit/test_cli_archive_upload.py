@@ -478,3 +478,19 @@ def test_thumbnails_in_the_summary(
     assert result.output.count("Thumbnails made: 1.") == 1
     assert result.output.count("Archived without a thumbnail (1):") == 1
     assert "broken.jpg: the picture cannot be read" in result.output
+    assert cli.LIMITATIONS_HINT not in result.output
+
+
+def test_missing_previews_point_to_the_limitations(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from icedepot.core import media
+
+    ready(monkeypatch, session)
+    monkeypatch.setattr(media, "default_tools", lambda: media.Tools(system="linux"))
+    folder = tmp_path / "2019"
+    write(folder / "clip.mp4", b"not really a video")
+    result = archive(folder, "--yes")
+    assert result.exit_code == 0, result.output
+    assert f"clip.mp4: {media.NO_FFMPEG}" in result.output
+    assert result.output.count(cli.LIMITATIONS_HINT) == 1

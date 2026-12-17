@@ -2,10 +2,16 @@
 """Thumbnails and media metadata of photos and videos (SPEC 4.2, 5.1 step 5, 6 and 8).
 
 ``prepare`` reads one local file and returns its media metadata and its thumbnails as WebP
-bytes in memory. It only reads the file: no temporary file, no network call (safety rules 2
-and 5). Videos go through the ffmpeg program bundled with imageio-ffmpeg, run as a separate
-process that may open local files and pipes only. Any problem with a file becomes a short
-reason in the result; it never raises, so a thumbnail never stops an archive.
+bytes in memory. It only reads the file and makes no network call (safety rules 2 and 5).
+
+IceDepot needs no GPL-licensed code for this. Pillow makes the thumbnails of common pictures.
+Video and HEIC metadata are read from the file's boxes (``bmff``). Frames that Pillow cannot
+decode come from tools already on the computer: on macOS, Quick Look (``qlmanage``) for HEIC
+photos and videos; on Windows and Linux, an ffmpeg the user installed (on the PATH, or from
+the optional ``video`` extra), for videos only. Those tools run as separate processes; Quick
+Look writes its picture into a private temporary folder of IceDepot's own, never next to the
+user's files. Any problem with a file becomes a short reason in the result; it never raises,
+so a thumbnail never stops an archive.
 """
 
 from __future__ import annotations
@@ -13,7 +19,10 @@ from __future__ import annotations
 import io
 import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import unicodedata
 import warnings
 from collections.abc import Callable
@@ -24,6 +33,8 @@ from typing import Any
 
 from PIL import ExifTags, Image, ImageOps
 
+from icedepot.core import bmff
+
 PHOTO = "photo"
 VIDEO = "video"
 OTHER = "other"
@@ -32,6 +43,7 @@ PHOTO_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".jpe", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 )
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v"})
+HEIF_EXTENSIONS = frozenset({".heic", ".heif"})
 
 # Variants and their longer side in pixels (SPEC 7).
 GRID = "s256"
@@ -47,13 +59,60 @@ FROM_VIDEO = "video"
 FROM_FILE = "file"
 
 FFMPEG_TIMEOUT_S = 120
+TOOL_TIMEOUT_S = FFMPEG_TIMEOUT_S
+QUICK_LOOK = "/usr/bin/qlmanage"
+MACOS = "darwin"
 POSTER_AT_S = 1.0
 TEXT_LIMIT = 100
 EARLIEST_YEAR = 1900
 SIXTEEN_BIT_TOP = 65535.0
 TOO_LARGE = "the picture is too large to make a thumbnail safely"
+NO_FFMPEG = "no ffmpeg on this computer to make video thumbnails"
+HEIC_ON_MAC_ONLY = "HEIC thumbnails are made on macOS only"
+LIMITATIONS = (NO_FFMPEG, HEIC_ON_MAC_ONLY)
 
-_heif_registered = False
+
+def _run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(  # noqa: S603 - fixed arguments, no shell
+        command,
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+@dataclass(frozen=True)
+class Tools:
+    """The programs thumbnails may use. Tests give fakes; ``default_tools`` finds the real ones.
+
+    ``system`` is ``sys.platform``. ``ffmpeg`` is the path of an ffmpeg the user installed,
+    or None. ``run`` runs a command and returns its output.
+    """
+
+    system: str
+    ffmpeg: str | None = None
+    run: Callable[[list[str], float], subprocess.CompletedProcess[bytes]] = _run
+
+
+def find_ffmpeg() -> str | None:
+    """The user's own ffmpeg: on the PATH, else the one from the optional ``video`` extra."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg  # optional extra, GPL: never a required dependency
+
+        return str(imageio_ffmpeg.get_ffmpeg_exe())
+    except Exception:
+        return None
+
+
+def default_tools() -> Tools:
+    """The tools of this computer. ffmpeg is looked for on Windows and Linux only."""
+    if sys.platform == MACOS:
+        return Tools(system=MACOS)
+    return Tools(system=sys.platform, ffmpeg=find_ffmpeg())
 
 
 @dataclass(frozen=True)
@@ -131,23 +190,26 @@ def prepare(
     *,
     size: int,
     mtime_ns: int,
-    ffmpeg: Callable[[], str] | None = None,
+    tools: Tools | None = None,
 ) -> Prepared:
     """Read the media metadata of one file and make its thumbnails.
 
     ``size`` and ``mtime_ns`` are the values read when the file was hashed; a file that no
-    longer has them gets nothing (its upload then reports it as changed). ``ffmpeg`` returns
-    the path of the ffmpeg program; by default, the one bundled with imageio-ffmpeg.
+    longer has them gets nothing (its upload then reports it as changed). ``tools`` are the
+    programs to use; by default, those of this computer.
     """
     kind = kind_of(path.name)
     if kind == OTHER:
         return Prepared(media=None)
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed since it was hashed")
-    if kind == PHOTO:
+    tools = tools or default_tools()
+    if kind == PHOTO and path.suffix.lower() in HEIF_EXTENSIONS:
+        media, thumbnails, problem = _heif(path, tools)
+    elif kind == PHOTO:
         media, thumbnails, problem = _photo(path)
     else:
-        media, thumbnails, problem = _video(path, ffmpeg or _bundled_ffmpeg)
+        media, thumbnails, problem = _video(path, tools)
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed while its thumbnail was made")
     media = _with_file_date(media or Media(kind=kind), mtime_ns)
@@ -171,15 +233,6 @@ def _with_file_date(media: Media, mtime_ns: int) -> Media:
 
 
 # Pictures
-
-
-def _register_heif() -> None:
-    global _heif_registered
-    if not _heif_registered:
-        from pillow_heif import register_heif_opener
-
-        register_heif_opener()
-        _heif_registered = True
 
 
 def _webp(image: Image.Image, longest: int, quality: int) -> bytes:
@@ -222,7 +275,6 @@ def _too_large(image: Image.Image) -> bool:
 
 
 def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
-    _register_heif()
     media = Media(kind=PHOTO)
     try:
         with warnings.catch_warnings():
@@ -251,10 +303,7 @@ def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
 
 
 def _shown_size(size: tuple[int, int], orientation: object) -> tuple[int, int]:
-    """Width and height as the photo is shown, from its full size (not a reduced draft).
-
-    pillow-heif turns HEIC photos upright itself and then reports orientation 1.
-    """
+    """Width and height as the photo is shown, from its full size (not a reduced draft)."""
     width, height = size
     if orientation in (5, 6, 7, 8):
         return height, width
@@ -357,28 +406,79 @@ def _degrees(value: object, ref: object, limit: int) -> float | None:
     return round(total, 6)
 
 
+# HEIC photos and Quick Look
+
+
+def _heif(path: Path, tools: Tools) -> tuple[Media, dict[str, bytes], str]:
+    """A HEIC photo: metadata read from its boxes; a thumbnail on macOS only."""
+    media = Media(kind=PHOTO)
+    try:
+        still = bmff.read_still(path)
+    except (bmff.BoxError, OSError, ValueError) as error:
+        return media, {}, f"the photo cannot be read ({_short(error)})"
+    width, height = still.width, still.height
+    if still.exif:
+        exif = Image.Exif()
+        try:
+            exif.load(still.exif)
+            media = _exif_media(exif)
+            if not still.rotated and width and height:
+                # No rotation box: the EXIF orientation says how the photo is shown.
+                width, height = _shown_size((width, height), exif.get(ExifTags.Base.Orientation))
+        except Exception:  # a damaged EXIF block: keep the size, use the file date
+            media = Media(kind=PHOTO)
+    media = Media(**{**media.__dict__, "width": width, "height": height})
+    if tools.system != MACOS:
+        return media, {}, HEIC_ON_MAC_ONLY
+    picture, problem = _quick_look(path, GRID_SIZE * 2, tools)
+    if picture is None:
+        return media, {}, problem
+    return media, {GRID: picture[GRID]}, ""
+
+
+def _quick_look(path: Path, size: int, tools: Tools) -> tuple[dict[str, bytes] | None, str]:
+    """macOS Quick Look's thumbnail (upright, as the Finder shows it), as WebP variants.
+
+    ``qlmanage`` writes a PNG into a private temporary folder, removed right after; nothing
+    is written next to the user's file.
+    """
+    with tempfile.TemporaryDirectory(prefix="icedepot-thumb-") as folder:
+        command = [QUICK_LOOK, "-t", "-s", str(size), "-o", folder, str(path.resolve())]
+        try:
+            tools.run(command, TOOL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return None, f"Quick Look took longer than {TOOL_TIMEOUT_S} seconds"
+        except OSError as error:
+            return None, f"Quick Look could not be started ({_short(error)})"
+        made = sorted(Path(folder).glob("*.png"))
+        if not made:
+            return None, "macOS made no thumbnail for this file"
+        try:
+            with Image.open(made[0]) as image:
+                image.load()
+                return _variants(image), ""
+        except Exception as error:
+            return None, f"the thumbnail from macOS cannot be read ({_short(error)})"
+
+
+def _variants(image: Image.Image) -> dict[str, bytes]:
+    return {
+        GRID: _webp(image, GRID_SIZE, GRID_QUALITY),
+        POSTER: _webp(image, POSTER_SIZE, POSTER_QUALITY),
+    }
+
+
 # Videos
 
 
-class _NoFfmpeg(Exception):
-    pass
-
-
-def _bundled_ffmpeg() -> str:
-    try:
-        import imageio_ffmpeg
-
-        return str(imageio_ffmpeg.get_ffmpeg_exe())
-    except Exception as error:
-        raise _NoFfmpeg(_short(error)) from None
-
-
-def _ffmpeg_frame(program: str, path: Path, at: float) -> tuple[bytes, str]:
-    """One PNG frame ``at`` seconds in, and ffmpeg's description of the file."""
+def _ffmpeg_frame(program: str, path: Path, at: float, tools: Tools) -> bytes:
+    """One PNG frame ``at`` seconds in, upright as the video plays."""
     command = [
         program,
         "-hide_banner",
         "-nostdin",
+        "-loglevel",
+        "error",
         # Local files and pipes only: never a network address (safety rule 5).
         "-protocol_whitelist",
         "file,pipe",
@@ -395,27 +495,24 @@ def _ffmpeg_frame(program: str, path: Path, at: float) -> tuple[bytes, str]:
         "png",
         "pipe:1",
     ]
-    done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-        command,
-        capture_output=True,
-        timeout=FFMPEG_TIMEOUT_S,
-        check=False,
-        stdin=subprocess.DEVNULL,
-    )
-    return done.stdout, done.stderr.decode("utf-8", errors="replace")
+    return tools.run(command, FFMPEG_TIMEOUT_S).stdout
 
 
-def _video(path: Path, ffmpeg: Callable[[], str]) -> tuple[Media, dict[str, bytes], str]:
-    media = Media(kind=VIDEO)
+def _video(path: Path, tools: Tools) -> tuple[Media, dict[str, bytes], str]:
+    """A video: metadata read from its boxes; a frame from Quick Look or the user's ffmpeg."""
     try:
-        program = ffmpeg()
-    except Exception as error:
-        return media, {}, f"ffmpeg is not available ({_short(error)})"
+        media = movie_media(bmff.read_movie(path))
+    except (bmff.BoxError, OSError, ValueError):
+        media = Media(kind=VIDEO)
+    if tools.system == MACOS:
+        picture, problem = _quick_look(path, POSTER_SIZE, tools)
+        return (media, picture, "") if picture is not None else (media, {}, problem)
+    if tools.ffmpeg is None:
+        return media, {}, NO_FFMPEG
     try:
-        frame, described = _ffmpeg_frame(program, path, POSTER_AT_S)
-        media = parse_ffmpeg(described)
-        if not frame and media.duration_s is not None and media.duration_s < 2 * POSTER_AT_S:
-            frame, _ = _ffmpeg_frame(program, path, 0.0)
+        frame = _ffmpeg_frame(tools.ffmpeg, path, POSTER_AT_S, tools)
+        if not frame and (media.duration_s is None or media.duration_s < 2 * POSTER_AT_S):
+            frame = _ffmpeg_frame(tools.ffmpeg, path, 0.0, tools)
     except subprocess.TimeoutExpired:
         return media, {}, f"ffmpeg took longer than {FFMPEG_TIMEOUT_S} seconds"
     except OSError as error:
@@ -425,67 +522,31 @@ def _video(path: Path, ffmpeg: Callable[[], str]) -> tuple[Media, dict[str, byte
     try:
         with Image.open(io.BytesIO(frame)) as image:
             image.load()
-            return (
-                media,
-                {
-                    GRID: _webp(image, GRID_SIZE, GRID_QUALITY),
-                    POSTER: _webp(image, POSTER_SIZE, POSTER_QUALITY),
-                },
-                "",
-            )
+            return media, _variants(image), ""
     except Exception as error:
         return media, {}, f"the video frame cannot be read ({_short(error)})"
 
 
-_DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
-_VIDEO_STREAM = re.compile(r"Stream #\d+:\d+.*?: Video: (.*)")
-_DIMENSIONS = re.compile(r"\b(\d{2,5})x(\d{2,5})\b")
-_ROTATION = re.compile(r"rotation of (-?\d+(?:\.\d+)?) degrees|^\s*rotate\s*:\s*(-?\d+)", re.M)
-_TAG = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*:\s?(.*)$")
 _ISO6709 = re.compile(r"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)")
 
 
-def parse_ffmpeg(text: str) -> Media:
-    """Media metadata from what ``ffmpeg -i`` writes about its first input."""
-    section = text.split("Output #", 1)[0]
-    tags: dict[str, str] = {}
-    for line in section.splitlines():
-        found = _TAG.match(line)
-        if found is not None:
-            tags.setdefault(found.group(1).lower(), found.group(2).strip())
-    duration = None
-    found_duration = _DURATION.search(section)
-    if found_duration is not None:
-        hours, minutes, seconds = found_duration.groups()
-        duration = round(int(hours) * 3600 + int(minutes) * 60 + float(seconds), 3)
-    width = height = None
-    stream = _VIDEO_STREAM.search(section)
-    if stream is not None:
-        size = _DIMENSIONS.search(stream.group(1))
-        if size is not None:
-            width, height = int(size.group(1)), int(size.group(2))
-    rotation = _ROTATION.search(section)
-    if rotation is not None and width is not None and height is not None:
-        angle = round(float(rotation.group(1) or rotation.group(2))) % 180
-        if angle == 90:
-            width, height = height, width
-    captured = _video_date(tags.get("com.apple.quicktime.creationdate")) or _video_date(
-        tags.get("creation_time")
-    )
-    make = _clean(tags.get("com.apple.quicktime.make"))
-    model = _clean(tags.get("com.apple.quicktime.model"))
+def movie_media(movie: bmff.Movie) -> Media:
+    """Media metadata from what a video's boxes say."""
+    tags = movie.tags
+    created = movie.created.strftime("%Y-%m-%dT%H:%M:%SZ") if movie.created else None
+    captured = _video_date(tags.get(bmff.CREATION_DATE)) or _video_date(created)
+    make = _clean(tags.get(bmff.MAKE))
+    model = _clean(tags.get(bmff.MODEL))
     camera = model if make and model and model.lower().startswith(make.lower()) else None
     camera = camera or _clean(" ".join(part for part in (make, model) if part))
-    lat, lon = _iso6709(
-        tags.get("com.apple.quicktime.location.iso6709") or tags.get("location") or ""
-    )
+    lat, lon = _iso6709(tags.get(bmff.LOCATION) or tags.get(bmff.USER_LOCATION) or "")
     return Media(
         kind=VIDEO,
         captured_at=captured,
         captured_from=FROM_VIDEO if captured else None,
-        width=width,
-        height=height,
-        duration_s=duration,
+        width=movie.width,
+        height=movie.height,
+        duration_s=movie.duration_s,
         camera=camera,
         lat=lat,
         lon=lon,

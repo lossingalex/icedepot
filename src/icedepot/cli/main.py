@@ -28,6 +28,7 @@ from icedepot.core import (
     cost,
     health,
     marker,
+    media,
     plan,
     readme,
     rebuild,
@@ -579,6 +580,13 @@ def _left_out(hashes: scanner.HashResult, archive_plan: plan.ArchivePlan) -> lis
     )
 
 
+LIMITATIONS_HINT = (
+    "Those files are archived safely; only their preview is missing. On Windows and Linux, "
+    "HEIC photos get no thumbnail, and videos get one once ffmpeg is installed: see "
+    "Limitations in the README."
+)
+
+
 def _print_summary(
     result: archive.ArchiveResult, archive_plan: plan.ArchivePlan, hashes: scanner.HashResult
 ) -> int:
@@ -597,6 +605,8 @@ def _print_summary(
         "Archived without a thumbnail",
         [f"{item.rel_path}: {item.thumbnail_problem}" for item in result.without_thumbnail],
     )
+    if any(item.thumbnail_problem in media.LIMITATIONS for item in result.without_thumbnail):
+        typer.echo(LIMITATIONS_HINT)
     _print_list(
         "Renamed so nothing archived is overwritten",
         [f"{item.rel_path} -> {item.key}" for item in result.renamed],
