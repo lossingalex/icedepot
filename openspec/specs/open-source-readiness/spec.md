@@ -117,7 +117,7 @@ The GitHub repository SHALL allow squash merges only, delete branches after merg
 - **THEN** `docs/going-public.md` lists every step needed, in order
 
 ### Requirement: Public template hosting step
-`docs/going-public.md` SHALL list hosting a public copy of the CloudFormation template `aws/icedepot-setup.yaml` as an optional step kept in the backlog, not needed to make the repository public and done only if the maintainer decides so later. The download from the setup page and `icedepot setup aws` SHALL stay the supported ways to get the template. If the step is done, the template SHALL be hosted in a small S3 bucket used for templates only, never an archive bucket. Only the template files SHALL be public, each under a versioned file name, and the step SHALL end with adding the "Launch stack" link to the README.
+`docs/going-public.md` SHALL list hosting a public copy of the setup template `aws/icedepot-setup.yaml` as an optional backlog step, not needed to make the repository public. The download from the setup page and `icedepot setup aws` SHALL stay the supported ways to get the template. If the step is done, the template SHALL be hosted in an S3 bucket used for templates only, never an archive bucket, with only the template files public, each under a versioned name.
 
 #### Scenario: Going public without the templates bucket
 - **WHEN** the maintainer makes the repository public
