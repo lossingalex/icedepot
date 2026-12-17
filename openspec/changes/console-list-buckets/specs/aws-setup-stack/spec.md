@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Least-privilege roles
-The template SHALL create `IceDepotUser` (List, Get, Head, Put and RestoreObject on the bucket; no `DeleteObject` on `data/`) and `IceDepotAdmin` (user rights plus delete and bucket configuration), both assumable by the everyday IAM user and other identities in the account. Both SHALL list the account's bucket names (`s3:ListAllMyBuckets`). Every other S3 permission SHALL hold only for a bucket in the stack's own account (`aws:ResourceAccount`).
+The template SHALL create `IceDepotUser` (List, Get, Head, Put and RestoreObject on the bucket; no `DeleteObject` on `data/`) and `IceDepotAdmin` (user rights plus delete and bucket configuration), both assumable by the everyday IAM user and other identities in the account. Both SHALL list the account's bucket names (`s3:ListAllMyBuckets`). Every other S3 permission of both roles and of the restore function SHALL hold only for a bucket in the stack's own account (`aws:ResourceAccount`).
 
 #### Scenario: Only this account's bucket
 - **WHEN** the template's policies are read
