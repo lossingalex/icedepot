@@ -92,6 +92,8 @@ At the end of every run, `archive` lists which files and folders are safe to del
 
 At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 30 copies are kept. `uv run icedepot snapshot` saves one at any time.
 
+`uv run icedepot sync` keeps the catalogs of several computers level with the bucket. On a computer with no changes of its own, it downloads the newest catalog saved in the bucket, so a second computer sees the whole archive. On a computer with new archive runs, it sends its catalog to the bucket, and when both changed, it merges the two and keeps the old local catalog as `catalog-before-sync-<time>.sqlite`. `archive` syncs first, and the home page syncs once when it opens. It never touches a local file or an archived original.
+
 `uv run icedepot rebuild-catalog` builds the catalog again from the bucket alone, for example on a new computer: it starts from the newest copy, adds every archive run listed under `_manifests/` that the copy does not hold yet, recovers files that are in `data/` but in no list from their own metadata, and marks files that are no longer in the bucket as missing. It only reads the bucket. Before it replaces a catalog you already have, it asks, and keeps the old one as `catalog-before-rebuild-<time>.sqlite` next to it. `--from-manifests` ignores the copies; `--snapshot <key>` starts from a copy you choose.
 
 ### Getting files back without IceDepot

@@ -24,6 +24,15 @@
           {% endfor %}
         </ul>
         {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
+        <h3>Catalog</h3>
+        <p class="catalog-sync{% if sync.problem %} problem{% endif %}">{{ sync.line or "The catalog is synced with the bucket when this page opens." }}</p>
+        {% for line in sync.warnings %}<p class="advice">{{ line }}.</p>{% endfor %}
+        {% if not sync.running %}
+        <form method="post" action="/catalog/sync">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit">Sync now</button>
+        </form>
+        {% endif %}
       {% elif c.state == SignIn.ROOT %}
         <p class="banner">You are signed in as the root user of account {{ c.identity.account_id }}. IceDepot never uses the root user for your archive. Sign in as your everyday IceDepot user instead: see <a href="/setup">the setup steps</a>.</p>
       {% elif c.state == SignIn.SETUP_MISSING %}

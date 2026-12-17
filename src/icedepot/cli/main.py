@@ -43,6 +43,7 @@ from icedepot.core import (
     snapshot,
     status,
     storage,
+    sync,
 )
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.archive import ArchiveRunner
@@ -900,12 +901,15 @@ def _ensure_readme(s3: object, bucket: str, region: str) -> None:
         )
 
 
-def _release(held: marker.Held, saved: snapshot.Saved | None) -> None:
-    """Give the archive lock back, with the new catalog generation. Never raises."""
+def _release(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> None:
+    """Give the archive lock back, with the new catalog generation, and note the snapshot as
+    this computer's catalog for the next sync. Never raises."""
     if held.renew_error:
         typer.echo(f"The archive lock could not always be renewed: {held.renew_error}.", err=True)
     try:
-        released = held.release(archive_job.catalog_info(held, saved))
+        released = held.release(sync.catalog_info(held, saved))
+        if released:
+            sync.note_released(bucket, held, saved)
     except marker.MarkerError as error:
         typer.echo(
             f"Archive lock not released: {error}. It clears by itself within "
@@ -960,7 +964,7 @@ def run_snapshot(overview: OverviewProvider = status.overview) -> int:
                 typer.echo(f"Error: the catalog snapshot was not saved: {error}.", err=True)
                 return 1
     finally:
-        _release(held, saved)
+        _release(held, saved, bucket)
     _print_saved(saved)
     return 0
 
@@ -1017,6 +1021,54 @@ def run_unlock(yes: bool, overview: OverviewProvider = status.overview) -> int:
         return 1
     typer.echo("Archive lock removed.")
     return 0
+
+
+def _print_sync(result: sync.SyncResult) -> None:
+    typer.echo(result.summary())
+    if result.kept is not None:
+        typer.echo(f"The previous local catalog is kept as {result.kept}.")
+    if result.snapshot and result.action in (sync.Action.UPLOADED, sync.Action.MERGED):
+        typer.echo(f"Catalog snapshot saved: {result.snapshot}.")
+    if result.action is sync.Action.BUSY and result.lock is not None:
+        typer.echo(
+            f"The archive lock is held by {result.lock.device} since {result.lock.since}. "
+            "Run `icedepot sync` again later.",
+            err=True,
+        )
+    _print_list("Recorded as archived but no longer in the bucket, marked missing", result.missing)
+    for line in result.warnings:
+        typer.echo(f"Warning: {line}.", err=True)
+
+
+def _sync_before_archive(s3: object, bucket: str) -> None:
+    """Sync the catalog before planning an archive. Never raises: a failure is a warning."""
+    try:
+        result = sync.sync(s3, bucket)
+    except sync.SyncError as error:
+        typer.echo(
+            f"Warning: the catalog was not synced with the bucket: {error}. "
+            "The archive goes on with this computer's catalog.",
+            err=True,
+        )
+        return
+    _print_sync(result)
+    typer.echo("")
+
+
+def run_sync(overview: OverviewProvider = status.overview) -> int:
+    """Sync the local catalog with the bucket's. Returns the exit code."""
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    typer.echo(f"Syncing the catalog with the bucket {bucket}.")
+    try:
+        result = sync.sync(ready.connection.client("s3"), bucket)
+    except sync.SyncError as error:
+        typer.echo(f"Error: {error}.", err=True)
+        return 1
+    _print_sync(result)
+    return 1 if result.action is sync.Action.BUSY else 0
 
 
 def _ask(question: str) -> bool:
@@ -1170,7 +1222,7 @@ def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
             _finish_unfinished(s3, bucket)
             saved = _save_snapshot(s3, bucket, held.marker.generation)
     finally:
-        _release(held, saved)
+        _release(held, saved, bucket)
 
 
 def run_archive(
@@ -1220,6 +1272,7 @@ def run_archive(
         s3 = ready.connection.client("s3")
         if not _check_marker(s3, bucket):
             return 1
+        _sync_before_archive(s3, bucket)
         with catalog.open_read_only() as archive_catalog:
             planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage, bucket)
         if planned is None:
@@ -1265,7 +1318,7 @@ def run_archive(
                 written = _report(folder, name, ignore, note, hashes, bucket)
                 saved = _save_snapshot(s3, bucket, held.marker.generation)
         finally:
-            _release(held, saved)
+            _release(held, saved, bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return code or (0 if written else 1)
@@ -1552,6 +1605,15 @@ def snapshot_command() -> None:
     """Save a copy of the local catalog to the bucket now (archive runs do this by themselves).
     Keeps the newest 30."""
     code = run_snapshot(status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("sync")
+def sync_command() -> None:
+    """Sync this computer's catalog with the bucket: download the newest one, send this one,
+    or merge both. Only the catalog is changed, never the archived files."""
+    code = run_sync(status.overview)
     if code:
         raise typer.Exit(code=code)
 

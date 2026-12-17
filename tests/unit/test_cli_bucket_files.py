@@ -266,6 +266,9 @@ def test_lost_lock_and_failed_release_are_reported(
         raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")
 
     monkeypatch.setattr(marker.Held, "release", fail)
+    # The sync before the archive would take and keep the lock too: this test is about the
+    # archive's own release.
+    monkeypatch.setattr(cli, "_sync_before_archive", lambda *_: None)
     s3(session).delete_object(Bucket=BUCKET, Key=bucket_files.MARKER_KEY)  # the lock left above
     write(folder / "c.txt", b"new")
     failed = archive_folder(folder)

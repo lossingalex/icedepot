@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The catalog sync line and the Sync now button of the home page: specs/catalog-sync."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from typing import Any
+
+import boto3
+import pytest
+from fastapi.testclient import TestClient
+from moto import mock_aws
+
+from icedepot.core import auth, marker, sync
+from icedepot.core import status as core_status
+from icedepot.web import archive as web_archive
+from icedepot.web.app import create_app
+from icedepot.web.catalog_sync import CatalogSyncer
+from icedepot.web.security import csrf_token
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import fakes
+from tests.s3_checksums import ACCOUNT, BUCKET, REGION, make_bucket
+from tests.unit.web.conftest import PORT
+
+UP_TO_DATE = sync.SyncResult(sync.Action.UP_TO_DATE, BUCKET)
+
+
+def at_once(work: Any) -> None:
+    work()
+
+
+class Page:
+    """A signed-in browser tab on a server whose runs happen at once."""
+
+    def __init__(self, overview: Any, run: Any | None = None, start: Any = at_once) -> None:
+        self.settings = ServerSettings(port=PORT)
+        self.runner = web_archive.ArchiveRunner(overview, start=start)
+        self.syncer = CatalogSyncer(self.runner, run)
+        app = create_app(self.settings, overview=overview, runner=self.runner, syncer=self.syncer)
+        self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
+        self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
+        self.csrf = csrf_token(self.settings.token)
+
+    def text(self) -> str:
+        response = self.client.get("/")
+        assert response.status_code == 200
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
+
+    def sync_now(self, csrf: str | None = None) -> Any:
+        return self.client.post("/catalog/sync", data={"csrf": self.csrf if csrf is None else csrf})
+
+
+class Calls:
+    def __init__(self, result: sync.SyncResult | Exception = UP_TO_DATE) -> None:
+        self.result = result
+        self.count = 0
+
+    def __call__(self, connection: auth.Connection, bucket: str) -> sync.SyncResult:
+        self.count += 1
+        assert bucket.startswith("icedepot-")
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def test_home_page_syncs_once_per_server_run() -> None:
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
+    assert "Catalog up to date with the bucket." in page.text()
+    page.text()
+    assert calls.count == 1
+
+
+def test_signed_out_home_page_does_not_sync() -> None:
+    calls = Calls()
+    page = Page(fakes.overview(), calls)
+    text = page.text()
+    assert calls.count == 0
+    assert "Sync now" not in text
+
+
+def test_sync_now_runs_again_and_returns_home() -> None:
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
+    html = page.client.get("/").text
+    assert 'action="/catalog/sync"' in html
+    assert f'name="csrf" value="{page.csrf}"' in html
+    response = page.sync_now()
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert calls.count == 2
+
+
+def test_sync_now_without_csrf_is_refused() -> None:
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
+    page.text()
+    assert page.sync_now(csrf="wrong").status_code == 403
+    assert page.client.post("/catalog/sync", data={}).status_code == 403
+    assert calls.count == 1
+
+
+def test_sync_error_is_shown_as_a_problem() -> None:
+    page = Page(
+        fakes.overview(auth.SignIn.READY, fakes.all_ok()),
+        Calls(sync.SyncError("the bucket could not be read")),
+    )
+    assert "The catalog was not synced: the bucket could not be read." in page.text()
+
+
+def test_unexpected_error_is_shown_and_the_runner_is_free() -> None:
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), Calls(RuntimeError("boom")))
+    assert "unexpected error (RuntimeError)" in page.text()
+    assert not page.runner.busy
+
+
+def test_busy_lock_is_shown_as_a_problem() -> None:
+    lock = marker.Lock("id", "laptop", "2026-12-17T10:00:00Z", "2026-12-17T10:15:00Z")
+    busy = sync.SyncResult(sync.Action.BUSY, BUCKET, lock=lock)
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), Calls(busy))
+    html = page.client.get("/").text
+    assert "catalog-sync problem" in html
+    assert "archive is in use by laptop" in html
+
+
+def test_sync_waits_while_another_run_is_under_way() -> None:
+    held: list[Any] = []
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls, start=held.append)
+    text = page.text()
+    assert "Syncing the catalog with the bucket" in text
+    assert "Sync now" not in text
+    assert page.sync_now().status_code == 303  # refused quietly: a run is under way
+    held.pop()()
+    assert calls.count == 1
+    assert "Catalog up to date with the bucket." in page.text()
+
+
+@pytest.fixture
+def session() -> Iterator[boto3.Session]:
+    with mock_aws():
+        boto_session = boto3.Session(region_name=REGION)
+        make_bucket(boto_session.client("s3"))
+        yield boto_session
+
+
+def test_real_sync_with_an_empty_bucket(session: boto3.Session) -> None:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/x")
+    connection = auth.Connection(auth.SignIn.READY, REGION, identity, session=session)
+    overview = core_status.Overview(connection, fakes.all_ok())
+    page = Page(lambda: overview)
+    assert "No catalog in the bucket or on this computer yet: nothing to sync." in page.text()

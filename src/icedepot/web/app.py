@@ -8,14 +8,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.web import archive, browse, gallery, previews
-from icedepot.web.security import SecurityMiddleware
+from icedepot.web.catalog_sync import CatalogSyncer
+from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
 
 HERE = Path(__file__).resolve().parent
@@ -83,6 +85,7 @@ def create_app(
     system: str = sys.platform,
     pick_folder: archive.FolderPicker = archive.pick_with_finder,
     preview_source: previews.PreviewSource | None = None,
+    syncer: CatalogSyncer | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -93,18 +96,35 @@ def create_app(
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    runner = runner or archive.ArchiveRunner(overview)
+    syncer = syncer or CatalogSyncer(runner)
+    csrf = csrf_token(settings.token)
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
+        current = overview()
+        if current.connection.state is auth.SignIn.READY:
+            syncer.start_once(current.connection)
         return templates.TemplateResponse(
             request,
             "home.html",
             {
                 "version": app_version(),
-                "overview": overview(),
+                "overview": current,
                 "sign_in_steps": setup_guide.sign_in_steps(),
+                "sync": syncer.view(),
+                "csrf": csrf,
+                "csrf_field": CSRF_FIELD,
             },
         )
+
+    @app.post("/catalog/sync")
+    async def sync_now(request: Request) -> Response:
+        if await archive.form_fields(request, settings.token) is None:
+            return archive.REFUSED
+        current = await run_in_threadpool(overview)
+        syncer.start(current.connection)
+        return RedirectResponse("/", status_code=303)
 
     @app.get("/setup", response_class=HTMLResponse)
     def setup(request: Request) -> HTMLResponse:
@@ -130,7 +150,7 @@ def create_app(
         app,
         templates,
         settings,
-        runner or archive.ArchiveRunner(overview),
+        runner,
         system=system,
         pick_folder=pick_folder,
     )
