@@ -19,6 +19,8 @@
 
 - [x] 4.1 Implement `carry_out(plan, …)`: batch start and finish, upload, verify, catalog rows in the designed order, taken-key handling (same content verified and recorded, other content renamed), aliases for both duplicate kinds, manifest, result with per-file outcomes and a progress callback; verify with tests covering each requirement of `specs/archive-upload` (including the earlier-run and key-taken scenarios, a failure that does not stop other files, and that the folder's files are unchanged afterwards)
 
+- [x] 4.2 Review round 1: look before a large upload (HeadObject, local CRC for the same content), clean stop on Ctrl+C (manifest and batch finished, `interrupted`), and `uploaded_in_batch` in the manifest; verify with tests for a large file found, renamed before sending, changed or unreadable, and a run stopped halfway then run again
+
 ## 5. Command line
 
 - [x] 5.1 Make `icedepot archive FOLDER` archive: sign-in and health checks before reading, plan, confirmation and `--yes`, one line per file, summary and exit codes; update `--help` texts; verify with `tests/unit/test_cli_archive.py` using a moto-backed fake connection (first archive, nothing to do, user says no, not signed in, bucket problem, a changed file)

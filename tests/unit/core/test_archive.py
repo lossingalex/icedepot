@@ -231,10 +231,23 @@ def test_earlier_run_stopped_before_the_catalog(
         key: s3.head_object(Bucket=BUCKET, Key=key)["VersionId"]
         for key in ("data/photos/a.jpg", "data/photos/big.mov")
     }
+    started: list[str] = []
+    real_create = s3.create_multipart_upload
+
+    def create(**kwargs: Any) -> Any:
+        started.append(kwargs["Key"])
+        return real_create(**kwargs)
+
+    s3.create_multipart_upload = create
     result = archive.carry_out(
         archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
     )
     assert [r.outcome for r in result.results] == [Outcome.FOUND, Outcome.FOUND]
+    # The large file was looked up first, not sent again.
+    assert started == []
+    lines = manifest(s3, result)
+    assert {line["uploaded_in_batch"] for line in lines} == {"old"}
+    assert {line["batch_id"] for line in lines} == {result.batch_id}
     for key, version in versions.items():
         assert s3.head_object(Bucket=BUCKET, Key=key)["VersionId"] == version
         obj = cat.object_by_key(key)
@@ -456,3 +469,100 @@ def test_empty_files_are_each_uploaded(
     write(folder / "b.txt", b"")
     _, result = run(folder, s3, cat)
     assert [r.outcome for r in result.results] == [Outcome.UPLOADED, Outcome.UPLOADED]
+
+
+def test_large_file_at_a_taken_key_is_renamed_before_sending(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/photos/big.mov", Body=b"someone else")
+    folder = tmp_path / "photos"
+    write(folder / "big.mov", os.urandom(storage.MIN_PART_SIZE + 3))
+    started: list[str] = []
+    real_create = s3.create_multipart_upload
+
+    def create(**kwargs: Any) -> Any:
+        started.append(kwargs["Key"])
+        return real_create(**kwargs)
+
+    monkeypatch.setattr(s3, "create_multipart_upload", create)
+    _, result = run(folder, s3, cat)
+    assert [(r.outcome, r.key) for r in result.results] == [
+        (Outcome.UPLOADED, "data/photos/big (2).mov")
+    ]
+    assert started == ["data/photos/big (2).mov"]
+
+
+@pytest.mark.parametrize("problem", ["changed", "unreadable"])
+def test_large_file_found_but_changed_or_unreadable(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "big.mov", os.urandom(storage.MIN_PART_SIZE + 3))
+    archive_plan = make_plan(folder, cat)
+    entry = archive_plan.entries[0]
+    storage.upload(
+        s3,
+        BUCKET,
+        entry.key,
+        entry.file.file.path,
+        sha256=entry.file.sha256,
+        size=entry.file.size,
+        mtime_ns=entry.file.mtime_ns,
+        batch_id="old",
+        part_size=storage.MIN_PART_SIZE,
+    )
+    if problem == "changed":
+        write(folder / "big.mov", os.urandom(storage.MIN_PART_SIZE + 3))
+        expected = Outcome.CHANGED
+    else:
+
+        def deny(*_: Any, **__: Any) -> Any:
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "open", deny)
+        expected = Outcome.FAILED
+    result = archive.carry_out(
+        archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
+    )
+    assert [r.outcome for r in result.results] == [expected]
+    assert cat.object_count() == 0
+
+
+def test_stopped_halfway_then_run_again(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    write(folder / "c.jpg", b"three")
+
+    def stop_after_first(result: archive.FileResult) -> None:
+        raise KeyboardInterrupt
+
+    _, first = run(folder, s3, cat, progress=stop_after_first)
+    assert first.interrupted
+    assert not first.ok
+    assert [(r.rel_path, r.outcome) for r in first.results] == [("a.jpg", Outcome.UPLOADED)]
+    assert [line["rel_path"] for line in manifest(s3, first)] == ["a.jpg"]
+    assert first.batch_id is not None
+    batch = cat.batch(first.batch_id)
+    assert batch is not None
+    assert batch.finished_at is not None
+    assert '"interrupted": true' in (batch.report or "")
+
+    archive_plan, second = run(folder, s3, cat)
+    assert archive_plan.count(plan.Action.ALREADY_ARCHIVED) == 1
+    assert [(r.rel_path, r.outcome) for r in second.results] == [
+        ("b.jpg", Outcome.UPLOADED),
+        ("c.jpg", Outcome.UPLOADED),
+    ]
+    assert second.ok

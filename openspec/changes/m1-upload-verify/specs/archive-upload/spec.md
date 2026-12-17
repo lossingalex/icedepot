@@ -36,11 +36,18 @@ Every write under `data/` and `_manifests/` SHALL be conditional on no object ex
 
 #### Scenario: Earlier run stopped before writing the catalog
 - **WHEN** the bucket already holds `data/photos/a.jpg` with the same SHA-256 and size as `a.jpg`, and the catalog does not know it
-- **THEN** nothing is uploaded, the object is checked and recorded as verified for `a.jpg`
+- **THEN** that object is kept as it is, checked and recorded as verified for `a.jpg` in the current batch, and its manifest line also names the batch in its metadata
 
 #### Scenario: Key taken by other content
 - **WHEN** the bucket holds `data/photos/a.jpg` with other content that the catalog does not know
 - **THEN** that object is unchanged, and `a.jpg` is stored at `data/photos/a (2).jpg` and reported as renamed
+
+### Requirement: Large files are not sent to a taken key
+Before uploading a file that goes up in parts, IceDepot SHALL read the details of any object at its key and handle a taken key as above before sending any part. When the object there has the same SHA-256 and size, IceDepot SHALL check it against a checksum of the local file read on this computer, without sending the file.
+
+#### Scenario: Large video already stored by an earlier run
+- **WHEN** the bucket already holds the same 200 MiB video at its key, unknown to the catalog
+- **THEN** no part is sent, the object is checked and recorded as verified
 
 ### Requirement: Each object is checked after upload
 After each upload IceDepot SHALL read the object's details from S3 and compare its size, full-object CRC64NVME checksum, checksum type, storage class and `icedepot-sha256` with the local values. Only an object whose details all match SHALL be recorded as verified. A mismatch SHALL be reported with what differed.
@@ -68,7 +75,7 @@ Each file planned as a duplicate of an archived file SHALL be recorded as an ali
 - **THEN** one object is uploaded for `a.jpg`, and `copy/a.jpg` is recorded as its alias
 
 ### Requirement: Batch manifest
-After the files of a batch are processed, IceDepot SHALL write `_manifests/<batch-id>.jsonl.gz` in `STANDARD`: gzip-compressed UTF-8 JSON lines, one per object verified in the batch (`"type": "object"` with key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class and batch ID) and one per alias recorded (`"type": "alias"` with the object's key, collection, relative path and batch ID). A batch that recorded nothing SHALL write no manifest.
+After the files of a batch are processed, IceDepot SHALL write `_manifests/<batch-id>.jsonl.gz` in `STANDARD`: gzip-compressed UTF-8 JSON lines, one per object verified in the batch (`"type": "object"`) and one per alias recorded (`"type": "alias"`). A batch that recorded nothing SHALL write no manifest.
 
 #### Scenario: Manifest written
 - **WHEN** a batch uploads `a.jpg` and records `copy/a.jpg` as its alias
@@ -77,6 +84,20 @@ After the files of a batch are processed, IceDepot SHALL write `_manifests/<batc
 #### Scenario: Manifest cannot be written
 - **WHEN** S3 refuses the manifest upload
 - **THEN** the objects stay verified in the catalog and the report says the manifest was not written
+
+### Requirement: Manifest lines
+An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. An alias line SHALL hold the object's key, the collection, the relative path and the batch ID.
+
+#### Scenario: Object line
+- **WHEN** `a.jpg` is uploaded and verified in batch `B`
+- **THEN** its manifest line holds its key, collection, `a.jpg`, size, SHA-256, modified time, CRC64NVME, version ID, `DEEP_ARCHIVE`, and `B` as both batch ID and the batch from its metadata
+
+### Requirement: Stopping a run
+When the user stops an archive (Ctrl+C), IceDepot SHALL stop after the current step, keep every object already verified, write the manifest for them, finish the batch with a report that says it was stopped, and report the run as stopped. Running the same archive again SHALL carry on with the files not yet archived.
+
+#### Scenario: Stopped after the first file
+- **WHEN** the user stops an archive of 3 files after the first is verified
+- **THEN** the manifest lists that file, the batch is finished and marked as stopped, and the next run uploads only the other 2
 
 ### Requirement: Local files are only read
 Archiving SHALL only read local files. It SHALL NOT delete, move, rename, trash or change any of them, whatever the outcome of the upload.

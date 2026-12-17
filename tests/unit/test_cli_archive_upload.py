@@ -262,3 +262,32 @@ def test_archive_has_a_yes_option() -> None:
     command = typer.main.get_command(cli.app).commands["archive"]  # type: ignore[attr-defined]
     options = {opt for param in command.params for opt in param.opts}
     assert "--yes" in options
+
+
+def test_ctrl_c_stops_cleanly(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    real_progress = cli._print_progress
+
+    def stop_after_first(total: int) -> Any:
+        show = real_progress(total)
+
+        def progress(result: Any) -> None:
+            show(result)
+            raise KeyboardInterrupt
+
+        return progress
+
+    monkeypatch.setattr(cli, "_print_progress", stop_after_first)
+    result = archive(folder, "--yes")
+    assert result.exit_code == 130
+    assert "Archived and verified: 1 file, 3 bytes." in result.output
+    assert "Stopped before the end. Run the same command again" in result.output
+    monkeypatch.setattr(cli, "_print_progress", real_progress)
+    again = archive(folder, "--yes")
+    assert again.exit_code == 0, again.output
+    assert "[1/1] b.jpg: uploaded and verified" in again.output

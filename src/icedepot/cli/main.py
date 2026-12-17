@@ -518,8 +518,16 @@ def _print_summary(
     if result.manifest_error:
         typer.echo("")
         typer.echo(f"The batch manifest was not written: {result.manifest_error}.")
+    if result.interrupted:
+        typer.echo("")
+        typer.echo(
+            "Stopped before the end. Run the same command again to carry on: files already "
+            "verified are kept and not uploaded again."
+        )
     typer.echo("")
     typer.echo("Your local files were not changed: IceDepot only read them.")
+    if result.interrupted:
+        return 130
     return 0 if result.manifest_error is None and not not_archived else 1
 
 

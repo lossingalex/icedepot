@@ -38,6 +38,15 @@ A changed file's multipart upload is never completed. `IceDepotUser` cannot abor
 ### Taken keys
 A 412 from `PutObject` or `CompleteMultipartUpload` means the key holds a current object. IceDepot calls HeadObject: the same `icedepot-sha256` and size means an earlier run stored it, so it is verified and recorded (the bytes are not sent again). Otherwise the file gets the next free numbered key, avoiding keys in the catalog and keys of this batch, and is uploaded again (at most 20 tries, then reported). A multipart upload that hits 412 at completion is left for the lifecycle rule; the retry starts a new one.
 
+### Look before a large upload
+For a file that goes up in parts, IceDepot calls HeadObject on the key first. A taken key is handled as above before any part is sent; for the same content, the local file is read once more to compute its CRC64NVME (and check its SHA-256), which is far cheaper than sending it. Single uploads skip the look: a refused PutObject costs one request, and If-None-Match still covers the race for both.
+
+### Stopping
+Ctrl+C raises KeyboardInterrupt between or inside S3 calls. `carry_out` catches it, writes the manifest for what is verified, finishes the batch with `interrupted` in its report, and returns the result marked `interrupted`; the command prints the summary, says to run the same command again, and exits with 130. A part upload in flight is abandoned to the lifecycle rule. The next run's plan sees verified files as already archived, and anything S3 stored without a catalog record is found by the taken-key path.
+
+### Batches of objects found in the bucket
+An object found already stored (same content at the key) is recorded in the current batch, the one that checked it. Its manifest line also carries `uploaded_in_batch`, the batch from its own `icedepot-batch` metadata, so the two can be told apart. The catalog's `batch_id` stays the recording batch, since the uploading batch may not exist in this catalog (foreign key).
+
 ### Verification
 HeadObject with `ChecksumMode=ENABLED`, then compare `ContentLength`, `ChecksumCRC64NVME`, `ChecksumType` (`FULL_OBJECT` when present), `StorageClass` and `Metadata["icedepot-sha256"]`. Deep Archive objects answer HeadObject without a restore.
 

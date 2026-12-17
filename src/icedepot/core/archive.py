@@ -57,6 +57,7 @@ class ArchiveResult:
     results: list[FileResult] = field(default_factory=list)
     manifest_key: str | None = None
     manifest_error: str | None = None
+    interrupted: bool = False
 
     def with_outcome(self, *outcomes: Outcome) -> list[FileResult]:
         return [result for result in self.results if result.outcome in outcomes]
@@ -79,7 +80,7 @@ class ArchiveResult:
 
     @property
     def ok(self) -> bool:
-        return not self.failures and self.manifest_error is None
+        return not self.failures and self.manifest_error is None and not self.interrupted
 
     def report(self) -> str:
         """A short JSON summary, kept with the batch in the catalog."""
@@ -90,6 +91,7 @@ class ArchiveResult:
                 "bytes": self.archived_bytes,
                 "manifest": self.manifest_key,
                 "manifest_error": self.manifest_error,
+                "interrupted": self.interrupted,
             },
             sort_keys=True,
         )
@@ -141,6 +143,17 @@ class _Run:
         for _ in range(MAX_RENAMES + 1):
             if too_long(key):
                 return self._result(entry, Outcome.FAILED, key, "key longer than 1,024 bytes")
+            if storage.needs_parts(item.size, self.part_size):
+                # Look before a large upload, so it is not sent only to be refused at the end.
+                found = self._head(entry, key)
+                if isinstance(found, FileResult):
+                    return found
+                if found is not None:
+                    done = self._taken(entry, key, found, None)
+                    if done is not None:
+                        return done
+                    key = free_key(natural, self.taken, self.catalog)
+                    continue
             try:
                 sent = storage.upload(
                     self.s3,
@@ -157,9 +170,9 @@ class _Run:
                 found = self._head(entry, key)
                 if isinstance(found, FileResult):
                     return found
-                if found is not None and found.sha256 == item.sha256 and found.size == item.size:
-                    return self._record(entry, key, found.version_id, taken.crc64nvme, found=True)
-                self.taken.add(key)
+                done = self._taken(entry, key, found, taken.crc64nvme)
+                if done is not None:
+                    return done
                 key = free_key(natural, self.taken, self.catalog)
                 continue
             except storage.FileChanged as error:
@@ -170,6 +183,29 @@ class _Run:
         return self._result(
             entry, Outcome.FAILED, key, f"no free name found after {MAX_RENAMES} tries"
         )
+
+    def _taken(
+        self, entry: PlanEntry, key: str, found: storage.Stored | None, crc: str | None
+    ) -> FileResult | None:
+        """The key holds an object. Record it if it is this file; None means use another key.
+
+        ``crc`` is the CRC64NVME of the file when it was just read for an upload; otherwise
+        the file is read locally to get it, which is far cheaper than sending it again.
+        """
+        item = entry.file
+        if found is not None and found.sha256 == item.sha256 and found.size == item.size:
+            if crc is None:
+                try:
+                    crc = storage.file_crc64nvme(
+                        item.file.path, sha256=item.sha256, size=item.size, mtime_ns=item.mtime_ns
+                    )
+                except storage.FileChanged as error:
+                    return self._result(entry, Outcome.CHANGED, key, str(error))
+                except storage.StorageError as error:
+                    return self._result(entry, Outcome.FAILED, key, str(error))
+            return self._record(entry, key, found.version_id, crc, found=True)
+        self.taken.add(key)
+        return None
 
     def _head(self, entry: PlanEntry, key: str) -> storage.Stored | FileResult | None:
         try:
@@ -242,6 +278,9 @@ class _Run:
                 "version_id": stored.version_id,
                 "storage_class": stored.storage_class,
                 "batch_id": self.batch_id,
+                # The batch named in the object's own metadata: an earlier one when a run
+                # stopped after S3 stored the file and before the catalog recorded it.
+                "uploaded_in_batch": stored.batch_id,
             }
         )
         outcome = Outcome.FOUND if found else Outcome.UPLOADED
@@ -300,7 +339,9 @@ def carry_out(
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
-    A plan with nothing to upload or record starts no batch and writes nothing.
+    A plan with nothing to upload or record starts no batch and writes nothing. Ctrl+C stops
+    the run after the current file's step: what is verified keeps its manifest, the batch is
+    finished, and the result says ``interrupted``. Running the same archive again carries on.
     """
     if not needs_work(plan):
         return ArchiveResult(batch_id=None)
@@ -308,16 +349,29 @@ def carry_out(
     catalog.start_batch(batch_id, str(source), plan.collection)
     run = _Run(plan, s3, bucket, catalog, batch_id, part_size)
     result = ArchiveResult(batch_id=batch_id)
-    for entry in plan.entries:
-        if entry.action is Action.UPLOAD:
-            done = run.upload(entry)
-        elif entry.action in (Action.DUPLICATE_OF_ARCHIVE, Action.DUPLICATE_IN_BATCH):
-            done = run.alias(entry)
-        else:
-            continue
-        result.results.append(done)
-        if progress is not None:
-            progress(done)
+    try:
+        for entry in plan.entries:
+            if entry.action is Action.UPLOAD:
+                done = run.upload(entry)
+            elif entry.action in (Action.DUPLICATE_OF_ARCHIVE, Action.DUPLICATE_IN_BATCH):
+                done = run.alias(entry)
+            else:
+                continue
+            result.results.append(done)
+            if progress is not None:
+                progress(done)
+    except KeyboardInterrupt:
+        # Stopped by the user: keep what is verified, write its manifest, finish the batch.
+        # The next run carries on, as the catalog and the bucket already show what is done.
+        # The caller sees ``interrupted`` and reports that the run stopped.
+        result.interrupted = True
+    _close(result, run, s3, bucket, catalog, batch_id)
+    return result
+
+
+def _close(
+    result: ArchiveResult, run: _Run, s3: Any, bucket: str, catalog: Catalog, batch_id: str
+) -> None:
     if run.lines:
         try:
             result.manifest_key = storage.put_manifest(s3, bucket, batch_id, run.lines)
@@ -329,4 +383,3 @@ def carry_out(
         size=result.archived_bytes,
         report=result.report(),
     )
-    return result

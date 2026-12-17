@@ -354,3 +354,32 @@ def test_manifest_error(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(s3, "put_object", refuse)
     with pytest.raises(storage.StorageError):
         storage.put_manifest(s3, BUCKET, "b", [{"type": "object"}])
+
+
+def test_needs_parts() -> None:
+    assert not storage.needs_parts(storage.PART_SIZE)
+    assert storage.needs_parts(storage.PART_SIZE + 1)
+    assert storage.needs_parts(SMALL_PART + 1, SMALL_PART)
+
+
+def test_file_crc64nvme(tmp_path: Path) -> None:
+    path = write(tmp_path / "big.mov", os.urandom(3 * storage.MIB + 5))
+    values = facts(path)
+    assert storage.file_crc64nvme(path, **values) == crc_b64(path.read_bytes())
+    path.write_bytes(os.urandom(3 * storage.MIB + 5))
+    os.utime(path, ns=(values["mtime_ns"], values["mtime_ns"]))
+    with pytest.raises(storage.FileChanged):
+        storage.file_crc64nvme(path, **values)
+    other = facts(path)
+    path.write_bytes(b"short")
+    with pytest.raises(storage.FileChanged):
+        storage.file_crc64nvme(path, **other)
+    with pytest.raises(storage.FileChanged):
+        storage.file_crc64nvme(tmp_path / "gone", sha256="0", size=1, mtime_ns=1)
+
+
+def test_head_reads_the_batch(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/x", Body=b"x", Metadata={"icedepot-batch": "b7"})
+    found = storage.head(s3, BUCKET, "data/x")
+    assert found is not None
+    assert found.batch_id == "b7"

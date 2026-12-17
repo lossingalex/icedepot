@@ -13,6 +13,10 @@
 - **WHEN** every file of the folder is already archived
 - **THEN** it says there is nothing to upload, asks nothing, and exits with status 0
 
+#### Scenario: Stopped with Ctrl+C
+- **WHEN** the user presses Ctrl+C during the uploads
+- **THEN** the summary covers the files done so far, says to run the same command again to carry on, and the command exits with status 130
+
 #### Scenario: Some files fail
 - **WHEN** one file changes during the archive
 - **THEN** the other files are archived, the summary lists that file as changed since hashing and left in place, and the command exits with a non-zero status

@@ -85,6 +85,7 @@ class Stored:
     checksum_type: str | None
     storage_class: str
     version_id: str | None
+    batch_id: str | None = None
 
 
 def crc64nvme_b64(value: int) -> str:
@@ -325,7 +326,43 @@ def head(s3: Any, bucket: str, key: str) -> Stored | None:
         # S3 leaves StorageClass out for STANDARD objects.
         storage_class=str(answer.get("StorageClass") or STANDARD),
         version_id=answer.get("VersionId"),
+        batch_id=meta.get(META_BATCH),
     )
+
+
+def needs_parts(size: int, part_size: int = PART_SIZE) -> bool:
+    """True when the file goes up as a multipart upload."""
+    return size > part_size_for(size, part_size)
+
+
+def file_crc64nvme(path: Path, *, sha256: str, size: int, mtime_ns: int) -> str:
+    """CRC64NVME of the file, read locally, after checking it is still the hashed file.
+
+    Used when the object is already in S3, to check it without sending the file again.
+    Raises FileChanged or StorageError.
+    """
+    try:
+        with path.open("rb") as handle:
+            if not _same_file(handle, path, size, mtime_ns):
+                raise FileChanged(f"{path.name} changed since it was hashed.")
+            digest = hashlib.sha256()
+            crc = 0
+            read = 0
+            while data := handle.read(MIB):
+                read += len(data)
+                digest.update(data)
+                crc = crc64nvme(data, crc)
+            if (
+                read != size
+                or digest.hexdigest() != sha256
+                or not _same_file(handle, path, size, mtime_ns)
+            ):
+                raise FileChanged(f"{path.name} changed since it was hashed.")
+    except FileNotFoundError:
+        raise FileChanged(f"{path.name} is no longer there.") from None
+    except OSError as error:
+        raise StorageError(f"{path.name} cannot be read: {error.strerror or error}.") from None
+    return crc64nvme_b64(crc)
 
 
 def differences(
