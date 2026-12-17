@@ -20,17 +20,19 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 2. IceDepot reads that sign-in and **switches to IceDepotUser by itself**. You never switch roles by hand for everyday work, and IceDepot never uses your sign-in's own rights directly.
 3. Uploading, browsing and restoring all go through IceDepotUser. None of this needs MFA.
 
-IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes, for up to 12 hours by default, or up to 90 days if you set your IceDepot user's sign-in duration (below); after that, run `aws login` again.
+IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes, for up to your IceDepot user's sign-in duration (90 days with the setup's default, below); after that, run `aws login` again.
 
 ## How long a sign-in lasts
 
-Each IAM user has a **Sign-in duration** for `aws login`, from 1 hour to 90 days (12 hours unless you change it). It does not change how long console sign-ins last. The setup steps suggest 90 days for your IceDepot user, so you sign in a few times a year.
+Each IAM user has a **Sign-in duration** for `aws login`, from 1 hour to 90 days (12 hours unless it is changed). It does not change how long console sign-ins last.
 
-To set it, sign in to the console as root (only root or another account administrator can change it), open **IAM**, choose **Users**, then your IceDepot user. In the **Summary** section, choose **Edit**. For **Sign-in duration**, choose 90 days (or **Custom duration** and 90 days), then choose **Save changes**. The new duration counts only for sign-ins made after the change, so run `aws login` again.
+The setup stack sets it for your IceDepot user: the **SignInDays** field of the stack form, 90 days by default. A small function in the stack does it, and it may change only this setting of your IceDepot user (your IceDepot user itself still cannot change it, so a stolen sign-in cannot make itself last longer). To change it, update your `icedepot` stack in CloudFormation (**Update**, **Use existing template**) with another number of days; 0 clears it, so AWS's default of 12 hours applies again. The stack's **Outputs** tab shows the result in **SignInDuration**, and `icedepot status` and the IceDepot home page show how long your sign-in lasts. The new duration counts only for sign-ins made after the change, so run `aws login` again.
+
+If your setup is older than this feature, or **SignInDuration** says "Not set", you can set it in the console instead: sign in as root (or another account administrator), open **IAM**, choose **Users**, then your IceDepot user. In the **Summary** section, choose **Edit**. For **Sign-in duration**, choose 90 days (or **Custom duration** and 90 days), then choose **Save changes**, and run `aws login` again. A value set this way stays until **SignInDays** changes.
 
 Think about the trade-off before you choose 90 days:
 
-- The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose a shorter duration or keep the default.
+- The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose fewer days, or 0 for AWS's default of 12 hours.
 - Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
 - Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, AWS's [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) page explains how an account administrator ends it.
 

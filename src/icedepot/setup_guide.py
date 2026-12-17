@@ -14,7 +14,7 @@ TEMPLATE_NAME = "icedepot-setup.yaml"
 STACK_NAME = "icedepot"
 AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
-SIGN_IN_DAYS = 90
+SIGN_IN_DAYS = 90  # the template's SignInDays default
 ADMIN_MFA_MAX_AGE_HOURS = 12  # the IceDepotAdmin trust policy's aws:MultiFactorAuthAge limit
 
 
@@ -55,7 +55,13 @@ def steps() -> list[Step]:
             "Fill in the form",
             f"Stack name: {STACK_NAME}. Enter your email address and the monthly cost alert. "
             'Keep the user name "icedepot" or choose another, and type a first password of at '
-            'least 14 characters. Choose "Next", then "Next" again.',
+            f'least 14 characters. Keep SignInDays at {SIGN_IN_DAYS}: "aws login" then keeps '
+            f"you signed in for up to {SIGN_IN_DAYS} days, so you sign in a few times a year. "
+            "Console sign-ins are not affected, and the duration counts only for sign-ins made "
+            "after it is set. The sign-in is a file on your computer: a copy on another computer "
+            "may give the same access until it ends, so on a shared computer choose fewer days. "
+            "0 keeps AWS's default of 12 hours. "
+            'Choose "Next", then "Next" again.',
         ),
         Step(
             "Allow the sign-in user and submit",
@@ -67,19 +73,6 @@ def steps() -> list[Step]:
             "Confirm the email from AWS",
             'Open the email "AWS Notification - Subscription Confirmation" and choose '
             '"Confirm subscription", so you get an email when restored files are ready.',
-        ),
-        Step(
-            f"Let your IceDepot sign-in last {SIGN_IN_DAYS} days",
-            'Still as root, open IAM, choose "Users", then your IceDepot user. In the '
-            '"Summary" section, choose "Edit". For "Sign-in duration", choose '
-            f'{SIGN_IN_DAYS} days (or "Custom duration" and {SIGN_IN_DAYS} days), then choose '
-            f'"Save changes". "aws login" then keeps you signed in for up to {SIGN_IN_DAYS} '
-            "days. Console sign-ins are not affected, and the new duration counts only for "
-            "sign-ins made after the change. The sign-in is a file on your computer: a copy "
-            "on another computer may give the same access until it ends, so on a shared "
-            "computer choose a shorter duration. You can skip this step; sign-ins then last "
-            "12 hours. Deleting and bucket settings still need a sign-in with MFA in the "
-            "last 12 hours.",
         ),
         Step(
             "Sign out of root and sign in as your IceDepot user",
