@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
+from icedepot.core import restore as restore_core
 from icedepot.web import archive, browse, gallery, previews, restore, share
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
@@ -23,7 +24,9 @@ from icedepot.web.settings import ServerSettings
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals.update(SignIn=auth.SignIn, Status=health.Status)
-templates.env.filters.update(size=archive_job.format_size, money=cost.format_money)
+templates.env.filters.update(
+    size=archive_job.format_size, money=cost.format_money, gb=restore_core.gigabytes
+)
 
 
 def _plural(count: int, word: str) -> str:

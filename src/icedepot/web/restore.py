@@ -7,8 +7,12 @@ and a status check reach S3 with the signed-in IceDepot user. Every form carries
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from importlib.metadata import version
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -17,7 +21,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import auth, browse, catalog, cost, restore, search, status
+from icedepot.core import auth, browse, catalog, cost, download, restore, search, status
 from icedepot.web import gallery
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -25,6 +29,7 @@ from icedepot.web.settings import ServerSettings
 OpenCatalog = Callable[[], catalog.Catalog]
 OpenStore = Callable[[], restore.Store]
 OverviewProvider = Callable[[], status.Overview]
+Start = Callable[[Callable[[], None]], None]
 
 SHOWN = 200
 _REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
@@ -95,6 +100,64 @@ def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) 
     return _ids(fields)
 
 
+def start_thread(work: Callable[[], None]) -> None:
+    """Run a download in the background; the page shows its progress."""
+    threading.Thread(target=work, name="icedepot-download", daemon=True).start()
+
+
+@dataclass
+class DownloadJob:
+    """The download a page started: its progress while it runs, then its result or error."""
+
+    basket_id: str
+    running: bool = True
+    progress: download.Progress = field(default_factory=download.Progress)
+    result: download.Result | None = None
+    error: str | None = None
+
+
+class DownloadRunner:
+    """One download at a time, started from a basket page."""
+
+    def __init__(self, start: Start | None = None) -> None:
+        self._start = start
+        self._guard = threading.Lock()
+        self.job: DownloadJob | None = None
+
+    def busy(self) -> bool:
+        with self._guard:
+            return self.job is not None and self.job.running
+
+    def job_for(self, basket_id: str) -> DownloadJob | None:
+        with self._guard:
+            job = self.job
+        return job if job is not None and job.basket_id == basket_id else None
+
+    def run(self, basket_id: str, work: Callable[[DownloadJob], download.Result | str]) -> bool:
+        """Start ``work`` unless a download runs already. ``work`` returns a problem as text."""
+        with self._guard:
+            if self.job is not None and self.job.running:
+                return False
+            job = DownloadJob(basket_id)
+            self.job = job
+
+        def guarded() -> None:
+            try:
+                outcome = work(job)
+            except (restore.RestoreError, download.DownloadError) as problem:
+                outcome = str(problem)
+            except Exception:
+                outcome = "The download stopped on an unexpected error. Try again."
+            if isinstance(outcome, str):
+                job.error = outcome
+            else:
+                job.result = outcome
+            job.running = False
+
+        (self._start or start_thread)(guarded)
+        return True
+
+
 def add_restore_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -102,8 +165,10 @@ def add_restore_routes(
     overview: OverviewProvider,
     open_catalog: OpenCatalog = catalog.open_read_only,
     open_store: OpenStore = restore.open_store,
+    runner: DownloadRunner | None = None,
 ) -> None:
     csrf = csrf_token(settings.token)
+    downloads = runner or DownloadRunner()
 
     def render(request: Request, name: str, context: dict[str, Any], code: int = 200) -> Any:
         base = {
@@ -134,6 +199,8 @@ def add_restore_routes(
             "error": error,
             "added": params.get("added"),
             "shown": SHOWN,
+            "free_left": None,
+            "free_total": cost.free_download_bytes(),
         }
         try:
             with open_catalog() as cat:
@@ -144,11 +211,13 @@ def add_restore_routes(
                     basket = store.open_basket(bucket)
                     context["basket"] = basket
                     context["requested"] = store.requested(bucket)
+                    left = restore.free_left(store, datetime.now(UTC))
+                context["free_left"] = left
                 region = catalog.bucket_region(bucket)
                 context["estimates"] = [
                     found
                     for tier in cost.TIERS
-                    if (found := restore.estimate(basket, region, tier, days)) is not None
+                    if (found := restore.estimate(basket, region, tier, days, left)) is not None
                 ]
         except (catalog.CatalogError, restore.RestoreError) as problem:
             context["error"] = str(problem)
@@ -235,7 +304,12 @@ def add_restore_routes(
             days = _days(_one(fields, "days"))
             with open_store() as store:
                 return restore.request(
-                    store, connection.client("s3"), str(connection.bucket), tier=tier, days=days
+                    store,
+                    connection.client("s3"),
+                    str(connection.bucket),
+                    tier=tier,
+                    days=days,
+                    free_only=_one(fields, "free_only") == "yes",
                 )
 
         try:
@@ -244,6 +318,8 @@ def add_restore_routes(
             return basket_page(request, str(problem), 400)
         if isinstance(result, str):
             return basket_page(request, result, 409)
+        if result.moved:
+            return to(f"/restore/{result.basket.id}?{urlencode({'moved': result.moved})}")
         return to(f"/restore/{result.basket.id}")
 
     @app.get("/restore/{basket_id}", response_class=HTMLResponse)
@@ -253,6 +329,8 @@ def add_restore_routes(
         try:
             with open_store() as store:
                 basket = store.basket(basket_id)
+                records = store.downloads(basket_id)
+                left = restore.free_left(store, datetime.now(UTC))
         except restore.RestoreError as problem:
             return render(request, "restore_basket.html", {"error": str(problem)}, 503)
         if basket is None or basket.requested_at is None:
@@ -265,6 +343,11 @@ def add_restore_routes(
                 "counts": basket.counts(),
                 "shown": SHOWN,
                 "error": request.query_params.get("problem"),
+                "moved": request.query_params.get("moved"),
+                "downloads": records,
+                "job": downloads.job_for(basket_id),
+                "folder": str(download.default_folder(basket_id)),
+                "free_left": left,
             },
         )
 
@@ -292,3 +375,42 @@ def add_restore_routes(
             problem = str(error)
         suffix = f"?{urlencode({'problem': problem})}" if problem else ""
         return to(f"/restore/{basket_id}{suffix}")
+
+    @app.post("/restore/{basket_id}/download")
+    async def start_download(request: Request, basket_id: str) -> Response:
+        fields = await _fields(request, settings.token)
+        if fields is None:
+            return _REFUSED
+        if not restore.valid_basket_id(basket_id):
+            return PlainTextResponse("No such basket.\n", 404)
+        folder = _one(fields, "folder")
+        if not folder:
+            return to(f"/restore/{basket_id}?{urlencode({'problem': 'Give a folder.'})}")
+        target = Path(folder).expanduser()
+        if not target.is_absolute():
+            problem = "Give the full path of the folder, such as /Users/me/Downloads/restore."
+            return to(f"/restore/{basket_id}?{urlencode({'problem': problem})}")
+        free_only = _one(fields, "free_only") == "yes"
+
+        def work(job: DownloadJob) -> download.Result | str:
+            connection, problem = signed_in()
+            if connection is None:
+                return problem or "Not signed in."
+            with open_store() as store:
+                found = store.basket(basket_id)
+                if found is None or found.bucket != connection.bucket:
+                    return "This basket is not in the bucket you are signed in to."
+                s3 = connection.client("s3")
+                restore.check(store, s3, basket_id)
+
+                def told(progress: download.Progress) -> None:
+                    job.progress = progress
+
+                return download.download(
+                    store, s3, basket_id, target, free_only=free_only, progress=told
+                )
+
+        if not downloads.run(basket_id, work):
+            problem = "A download is already running. Wait for it to finish."
+            return to(f"/restore/{basket_id}?{urlencode({'problem': problem})}")
+        return to(f"/restore/{basket_id}")
