@@ -1,14 +1,17 @@
 # CI for IceDepot: the same checks as `uv run poe check`, plus audit, licenses and OpenSpec.
 #
-# Cost plan while the repository is private (docs/SPEC.md, section 13): Linux with Python
-# 3.11 and 3.13 on every push and pull request; the full matrix (macOS, Windows, Python
-# 3.11 to 3.13) on pushes to main and on manual runs. Once public, run the full matrix on
+# Cost plan while the repository is private (docs/SPEC.md, section 13): CI runs on pull
+# requests, pushes to main and manual runs only (not on other branches or tags). Linux with
+# Python 3.11 and 3.13 on every run; Linux 3.12 and Windows 3.11 to 3.13 on pushes to main
+# and manual runs. macOS runs in its own workflow (macos.yml), so a macOS job that GitHub
+# never gives a runner does not turn this workflow red. Once public, run the full matrix on
 # every pull request.
 
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
         python: ["3.11", "3.12", "3.13"]
         include:
           - os: ubuntu-latest
