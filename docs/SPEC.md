@@ -468,7 +468,7 @@ Effort is a rough estimate for part-time weekends with Claude Code.
 | **M4 UX/UI review (v0.4)** | A review pass over the user experience and interface of the main screens: archive, browse, search and restore. Done after M3 | Each main screen reviewed with the maintainer, and the agreed fixes merged | 0.5 weekend |
 | **M5 Mac power features (v0.5)** | Apple Photos import (Live Photos kept together), chunked mode for cloud-synced folders, background service, pause, resume and bandwidth limit | Several years of iPhone photos archived from an Apple Photos library with metadata intact | 1.5-2 weekends |
 | **M6 Windows parity and 1.0** | Windows path handling, delete from the archive, integrity audit report, launch | Same test plan passes on Windows; public launch | 1-1.5 weekends |
-| **Backlog** | RAW thumbnails, tags and saved searches, iCloud for Windows source | No milestone yet: scheduled when there is time or demand | Open |
+| **Backlog** | RAW thumbnails, tags and saved searches, iCloud for Windows source, optional storage class choice: S3 Glacier Instant Retrieval for rarely opened files that must come back at once, beside the default Deep Archive | No milestone yet: scheduled when there is time or demand | Open |
 | **After 1.0** | AI search, map and places, duplicate finder, restore drill scheduler, cost dashboard, second copy via rclone, watch folder, small-file packs, optional encryption, EN/FR | Driven by user feedback | Open |
 
 Total to 1.0: about 7-9 weekends.
