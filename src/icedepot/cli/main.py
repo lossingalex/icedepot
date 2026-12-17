@@ -486,7 +486,11 @@ def _print_estimate(
         f"  Least storage charge, as Deep Archive bills each file for {prices.minimum_days} "
         f"days: {cost.format_money(estimate.minimum)}."
     )
-    typer.echo("  Thumbnails are not made yet, so they are not included.")
+    if estimate.thumbnails:
+        typer.echo(
+            f"  Includes {plural(estimate.thumbnails, 'thumbnail')} of photos and videos, "
+            "kept in S3 Standard."
+        )
     return estimate
 
 
@@ -581,6 +585,16 @@ def _print_summary(
     typer.echo(f"Recorded as other paths of archived files: {plural(len(aliases), 'file')}.")
     typer.echo(
         f"Already archived: {plural(archive_plan.count(plan.Action.ALREADY_ARCHIVED), 'file')}."
+    )
+    typer.echo(f"Thumbnails made: {result.thumbnails_made}.")
+    _print_list(
+        "Archived without a thumbnail",
+        [f"{item.rel_path}: {item.thumbnail_problem}" for item in result.without_thumbnail],
+    )
+    typer.echo(f"Thumbnails made: {result.thumbnails_made}.")
+    _print_list(
+        "Archived without a thumbnail",
+        [f"{item.rel_path}: {item.thumbnail_problem}" for item in result.without_thumbnail],
     )
     _print_list(
         "Renamed so nothing archived is overwritten",

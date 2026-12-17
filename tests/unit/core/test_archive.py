@@ -15,8 +15,9 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, plan, scanner, storage
+from icedepot.core import archive, catalog, media, plan, scanner, storage
 from icedepot.core.archive import Outcome
+from tests.media_fixtures import photo, video
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
 
 
@@ -570,3 +571,178 @@ def test_stopped_halfway_then_run_again(
         ("c.jpg", Outcome.UPLOADED),
     ]
     assert second.ok
+
+
+# --- Thumbnails and media (specs/thumbnails, archive-upload) ----------------------
+
+
+def sha_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_photo_and_video_get_thumbnails_media_and_capture_date(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg", taken="2019:07:14 16:12:33", offset="+07:00")
+    mp4 = video(folder / "clip.mp4", (320, 240), 3, created="2019-07-14T09:12:33Z")
+    write(folder / "notes.txt", b"text")
+    write(folder / "copy" / "a.jpg", jpg.read_bytes())
+    before = snapshot(folder)
+
+    _, result = run(folder, s3, cat)
+
+    assert result.ok
+    assert result.thumbnails_made == 3
+    assert result.without_thumbnail == []
+    head = s3.head_object(Bucket=BUCKET, Key="data/photos/a.jpg")
+    assert head["Metadata"]["icedepot-captured"] == "2019-07-14T16:12:33+07:00"
+    notes = s3.head_object(Bucket=BUCKET, Key="data/photos/notes.txt")
+    assert "icedepot-captured" not in notes["Metadata"]
+    jpg_key = storage.thumbnail_key(sha_of(jpg), media.GRID)
+    thumb = s3.head_object(Bucket=BUCKET, Key=jpg_key)
+    assert thumb.get("StorageClass", "STANDARD") == "STANDARD"
+    assert thumb["ContentType"] == "image/webp"
+    for variant in media.VARIANTS:
+        s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), variant))
+    # Catalog
+    obj = cat.object_by_key("data/photos/a.jpg")
+    assert obj is not None
+    record = cat.media_for(obj.id)
+    assert record is not None
+    assert (record.kind, record.captured_at, record.captured_from) == (
+        "photo",
+        "2019-07-14T16:12:33+07:00",
+        "exif",
+    )
+    assert [(t.variant, t.key) for t in cat.thumbs_for(obj.id)] == [("s256", jpg_key)]
+    film = cat.object_by_key("data/photos/clip.mp4")
+    assert film is not None
+    assert [t.variant for t in cat.thumbs_for(film.id)] == ["poster", "s256"]
+    text = cat.object_by_key("data/photos/notes.txt")
+    assert text is not None
+    assert cat.media_for(text.id) is None
+    # Manifest
+    lines = {line["rel_path"]: line for line in manifest(s3, result)}
+    assert lines["a.jpg"]["media"]["captured_at"] == "2019-07-14T16:12:33+07:00"
+    assert lines["a.jpg"]["media"]["width"] == 400
+    assert lines["a.jpg"]["thumbs"] == [
+        {"variant": "s256", "key": jpg_key, "bytes": thumb["ContentLength"]}
+    ]
+    assert lines["clip.mp4"]["media"]["duration_s"] == pytest.approx(3.0)
+    assert "media" not in lines["notes.txt"]
+    assert "thumbs" not in lines["copy/a.jpg"]
+    assert snapshot(folder) == before
+
+
+def test_failed_upload_leaves_no_thumbnail(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_put = s3.put_object
+
+    def refuse_originals(**kwargs: Any) -> Any:
+        if kwargs["Key"].startswith("data/"):
+            raise ClientError({"Error": {"Code": "InternalError"}}, "PutObject")
+        return real_put(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", refuse_originals)
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg")
+    _, result = run(folder, s3, cat)
+    assert [r.outcome for r in result.results] == [Outcome.FAILED]
+    assert result.thumbnails_made == 0
+    listed = s3.list_objects_v2(Bucket=BUCKET, Prefix="_thumbs/")
+    assert listed.get("KeyCount", 0) == 0
+    assert cat.object_by_key("data/photos/a.jpg") is None
+
+
+def test_thumbnail_already_there_is_kept_and_recorded(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    key, _ = storage.put_thumbnail(s3, BUCKET, sha_of(jpg), media.GRID, b"earlier")
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert result.thumbnails_made == 1
+    assert s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"earlier"
+    obj = cat.object_by_key("data/photos/a.jpg")
+    assert obj is not None
+    assert [(t.key, t.bytes) for t in cat.thumbs_for(obj.id)] == [(key, 7)]
+
+
+def test_s3_refuses_a_thumbnail(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_put = s3.put_object
+
+    def refuse_thumbnails(**kwargs: Any) -> Any:
+        if kwargs["Key"].startswith("_thumbs/"):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+        return real_put(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", refuse_thumbnails)
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg")
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
+    assert [r.rel_path for r in result.without_thumbnail] == ["a.jpg"]
+    assert result.without_thumbnail[0].thumbnail_problem.startswith("thumbnail not stored:")
+    obj = cat.object_by_key("data/photos/a.jpg")
+    assert obj is not None
+    assert obj.status == catalog.STATUS_VERIFIED
+    assert cat.media_for(obj.id) is not None
+    assert cat.thumbs_for(obj.id) == []
+
+
+def test_damaged_photo_is_archived_without_thumbnail(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "broken.jpg", b"not a picture")
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
+    assert result.without_thumbnail[0].thumbnail_problem.startswith("the picture cannot be read")
+    obj = cat.object_by_key("data/photos/broken.jpg")
+    assert obj is not None
+    record = cat.media_for(obj.id)
+    assert record is not None
+    assert record.captured_from == "file"
+    batch = cat.batch(result.batch_id or "")
+    assert batch is not None
+    assert batch.report is not None
+    assert '"without_thumbnail": 1' in batch.report
+
+
+def test_found_object_gets_its_thumbnail(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    facts = jpg.stat()
+    storage.upload(
+        s3,
+        BUCKET,
+        "data/photos/a.jpg",
+        jpg,
+        sha256=sha_of(jpg),
+        size=facts.st_size,
+        mtime_ns=facts.st_mtime_ns,
+        batch_id="earlier",
+    )
+    _, result = run(folder, s3, cat)
+    assert [r.outcome for r in result.results] == [Outcome.FOUND]
+    assert result.thumbnails_made == 1
+    obj = cat.object_by_key("data/photos/a.jpg")
+    assert obj is not None
+    assert [t.variant for t in cat.thumbs_for(obj.id)] == ["s256"]

@@ -1,6 +1,6 @@
 {
   "checked": "2026-12-17",
-  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for each region, and the S3 pricing page for the per-object overhead",
+  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for each region (S3 Standard PUT: Requests-Tier1), and the S3 pricing page for the per-object overhead",
   "currency": "USD",
   "overhead_standard_kb": "8",
   "overhead_deep_archive_kb": "32",
@@ -12,7 +12,8 @@
       "standard_storage_gb_month": "0.023",
       "deep_archive_put_per_1000": "0.05",
       "deep_archive_part_per_1000": "0.005",
-      "deep_archive_other_per_1000": "0.0004"
+      "deep_archive_other_per_1000": "0.0004",
+      "standard_put_per_1000": "0.005"
     },
     "us-west-2": {
       "name": "US West (Oregon)",
@@ -20,7 +21,8 @@
       "standard_storage_gb_month": "0.023",
       "deep_archive_put_per_1000": "0.05",
       "deep_archive_part_per_1000": "0.005",
-      "deep_archive_other_per_1000": "0.0004"
+      "deep_archive_other_per_1000": "0.0004",
+      "standard_put_per_1000": "0.005"
     },
     "eu-west-1": {
       "name": "Europe (Ireland)",
@@ -28,7 +30,8 @@
       "standard_storage_gb_month": "0.023",
       "deep_archive_put_per_1000": "0.055",
       "deep_archive_part_per_1000": "0.005",
-      "deep_archive_other_per_1000": "0.0004"
+      "deep_archive_other_per_1000": "0.0004",
+      "standard_put_per_1000": "0.005"
     },
     "eu-central-1": {
       "name": "Europe (Frankfurt)",
@@ -36,7 +39,8 @@
       "standard_storage_gb_month": "0.0245",
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.0054",
-      "deep_archive_other_per_1000": "0.00043"
+      "deep_archive_other_per_1000": "0.00043",
+      "standard_put_per_1000": "0.0054"
     },
     "ap-southeast-1": {
       "name": "Asia Pacific (Singapore)",
@@ -44,7 +48,8 @@
       "standard_storage_gb_month": "0.025",
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.005",
-      "deep_archive_other_per_1000": "0.0004"
+      "deep_archive_other_per_1000": "0.0004",
+      "standard_put_per_1000": "0.005"
     },
     "ap-southeast-2": {
       "name": "Asia Pacific (Sydney)",
@@ -52,7 +57,8 @@
       "standard_storage_gb_month": "0.025",
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.0055",
-      "deep_archive_other_per_1000": "0.00044"
+      "deep_archive_other_per_1000": "0.00044",
+      "standard_put_per_1000": "0.0055"
     }
   }
 }

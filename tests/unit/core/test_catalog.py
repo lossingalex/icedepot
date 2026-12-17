@@ -406,7 +406,7 @@ def test_upgrade_from_version_1_keeps_rows_with_empty_values(tmp_path: Path) -> 
             ("data/photos/a.jpg", None, None)
         ]
         assert cat.records_at_path("photos", "a.jpg")[0].mtime_ns == 5
-    assert user_version(path) == 2
+    assert user_version(path) == catalog.SCHEMA_VERSION
 
 
 def test_read_only_open_of_version_1(tmp_path: Path) -> None:
@@ -471,3 +471,62 @@ def test_record_seen(tmp_path: Path) -> None:
         assert kept.mtime_ns == 100
     with catalog.open_read_only(tmp_path) as cat, pytest.raises(CatalogError, match="read-only"):
         cat.record_seen(own, 500)
+
+
+# --- Version 3: media and thumbnails -------------------------------------------
+
+
+def test_upgrade_from_version_2_adds_media_and_thumbs(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite"
+    make_version_1(path)
+    raw(
+        path,
+        *[part for part in catalog.MIGRATIONS[1].split(";") if part.strip()],
+        "PRAGMA user_version = 2",
+    )
+    with catalog.open_catalog(tmp_path) as cat:
+        obj = cat.object_by_key("data/photos/a.jpg")
+        assert obj is not None
+        assert obj.status == STATUS_VERIFIED
+        assert cat.media_for(obj.id) is None
+        assert cat.thumbs_for(obj.id) == []
+    assert user_version(path) == 3
+
+
+def test_media_and_thumbs_are_replaced_not_doubled(tmp_path: Path) -> None:
+    from icedepot.core.media import Media
+
+    with catalog.open_catalog(tmp_path) as cat:
+        cat.start_batch("b1", "/src", "photos")
+        obj = add(cat, "data/photos/a.jpg")
+        cat.set_media(obj.id, Media(kind="photo", captured_at="2020-01-01T00:00:00Z"))
+        cat.set_media(
+            obj.id,
+            Media(
+                kind="photo",
+                captured_at="2019-07-14T16:12:33+07:00",
+                captured_from="exif",
+                width=4032,
+                height=3024,
+                camera="Apple iPhone 12",
+                lat=7.89,
+                lon=98.398,
+            ),
+        )
+        cat.add_thumb(obj.id, "s256", "_thumbs/aa/aaaa/s256.webp", 10)
+        cat.add_thumb(obj.id, "s256", "_thumbs/aa/aaaa/s256.webp", 12)
+        cat.add_thumb(obj.id, "poster", "_thumbs/aa/aaaa/poster.webp", 30)
+        record = cat.media_for(obj.id)
+        assert record is not None
+        assert record.captured_at == "2019-07-14T16:12:33+07:00"
+        assert (record.captured_from, record.width, record.height) == ("exif", 4032, 3024)
+        assert (record.camera, record.lat, record.lon, record.place) == (
+            "Apple iPhone 12",
+            7.89,
+            98.398,
+            None,
+        )
+        assert [(t.variant, t.bytes) for t in cat.thumbs_for(obj.id)] == [
+            ("poster", 30),
+            ("s256", 12),
+        ]

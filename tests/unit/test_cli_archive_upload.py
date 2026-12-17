@@ -457,3 +457,19 @@ def test_estimate_uses_the_signed_in_region(
     write(folder / "a.jpg", b"0123456789")
     result = archive(folder, answer="n\n")
     assert "Cost estimate (Asia Pacific (Sydney), ap-southeast-2;" in result.output
+
+
+def test_thumbnails_in_the_summary(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.media_fixtures import photo
+
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    photo(folder / "a.jpg")
+    write(folder / "broken.jpg", b"not a picture")
+    result = archive(folder, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "Thumbnails made: 1." in result.output
+    assert "Archived without a thumbnail (1):" in result.output
+    assert "broken.jpg: the picture cannot be read" in result.output

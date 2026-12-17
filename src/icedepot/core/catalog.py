@@ -2,9 +2,10 @@
 """The local catalog: one SQLite file in the app data folder (SPEC section 8).
 
 It records archived objects, the other paths where their content was found (aliases) and
-archive batches. The schema version is kept in ``PRAGMA user_version``; each entry of
-``MIGRATIONS`` takes the file one version up. Tables for media, thumbnails, jobs, restores and
-search are added by the pieces that use them, as new migrations.
+archive batches, and the media metadata and thumbnails of photos and videos. The schema
+version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the file one
+version up. Tables for jobs, restores and search are added by the pieces that use them, as new
+migrations.
 """
 
 from __future__ import annotations
@@ -15,9 +16,12 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from icedepot.core import config
+
+if TYPE_CHECKING:
+    from icedepot.core.media import Media
 
 CATALOG_FILE = "catalog.sqlite"
 
@@ -77,6 +81,32 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE aliases ADD COLUMN mtime_ns INTEGER;
     ALTER TABLE objects ADD COLUMN seen_mtime_ns INTEGER;
     """,
+    # Version 3: media metadata and thumbnails of photos and videos (SPEC 8). captured_from
+    # says where the capture date came from: exif, video or file (the modified time).
+    """
+    CREATE TABLE media (
+        object_id INTEGER PRIMARY KEY REFERENCES objects(id),
+        kind TEXT NOT NULL CHECK (kind IN ('photo', 'video', 'other')),
+        captured_at TEXT,
+        captured_from TEXT,
+        width INTEGER,
+        height INTEGER,
+        duration_s REAL,
+        camera TEXT,
+        lens TEXT,
+        lat REAL,
+        lon REAL,
+        place TEXT
+    );
+    CREATE INDEX media_captured ON media(captured_at);
+    CREATE TABLE thumbs (
+        object_id INTEGER NOT NULL REFERENCES objects(id),
+        variant TEXT NOT NULL,
+        key TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (object_id, variant)
+    );
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -107,6 +137,34 @@ class ArchivedObject:
     mtime_ns: int
     status: str
     batch_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MediaRecord:
+    """A row of the ``media`` table."""
+
+    object_id: int
+    kind: str
+    captured_at: str | None
+    captured_from: str | None
+    width: int | None
+    height: int | None
+    duration_s: float | None
+    camera: str | None
+    lens: str | None
+    lat: float | None
+    lon: float | None
+    place: str | None
+
+
+@dataclass(frozen=True)
+class Thumb:
+    """A row of the ``thumbs`` table."""
+
+    object_id: int
+    variant: str
+    key: str
+    bytes: int
 
 
 @dataclass(frozen=True)
@@ -263,6 +321,22 @@ class Catalog:
 
     def object_count(self) -> int:
         return int(self._rows("SELECT COUNT(*) FROM objects", ())[0][0])
+
+    def media_for(self, object_id: int) -> MediaRecord | None:
+        rows = self._rows(
+            "SELECT object_id, kind, captured_at, captured_from, width, height, duration_s, "
+            "camera, lens, lat, lon, place FROM media WHERE object_id = ?",
+            (object_id,),
+        )
+        return MediaRecord(*rows[0]) if rows else None
+
+    def thumbs_for(self, object_id: int) -> list[Thumb]:
+        rows = self._rows(
+            "SELECT object_id, variant, key, bytes FROM thumbs WHERE object_id = ? "
+            "ORDER BY variant",
+            (object_id,),
+        )
+        return [Thumb(*row) for row in rows]
 
     # Writes
 
@@ -437,6 +511,33 @@ class Catalog:
                 (mtime_ns, record.object_id, STATUS_VERIFIED),
                 f"The verified object with id {record.object_id}",
             )
+
+    def set_media(self, object_id: int, media: Media) -> None:
+        """Record an object's media metadata, replacing an earlier record for it."""
+        self._write(
+            "INSERT OR REPLACE INTO media (object_id, kind, captured_at, captured_from, width, "
+            "height, duration_s, camera, lens, lat, lon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                object_id,
+                media.kind,
+                media.captured_at,
+                media.captured_from,
+                media.width,
+                media.height,
+                media.duration_s,
+                media.camera,
+                media.lens,
+                media.lat,
+                media.lon,
+            ),
+        )
+
+    def add_thumb(self, object_id: int, variant: str, key: str, size: int) -> None:
+        """Record a thumbnail of an object, replacing an earlier one of the same variant."""
+        self._write(
+            "INSERT OR REPLACE INTO thumbs (object_id, variant, key, bytes) VALUES (?, ?, ?, ?)",
+            (object_id, variant, key, size),
+        )
 
     def set_status(self, object_id: int, status: str) -> None:
         if status not in STATUSES:
