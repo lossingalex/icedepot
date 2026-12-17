@@ -123,7 +123,7 @@ Archiving SHALL only read local files. It SHALL NOT delete, move, rename, trash 
 - **THEN** every file in the folder is still there with the same content and modified time
 
 ### Requirement: Thumbnails after verification
-IceDepot SHALL read a photo's or video's media metadata and make its thumbnails before uploading the original. It SHALL upload the thumbnails, and record the media and thumbnails in the catalog, only once the original is verified, including an original found already stored by an earlier run. A file that is not verified SHALL leave no thumbnail and no media record.
+IceDepot SHALL read a photo's or video's media metadata and make its thumbnails before uploading the original. It SHALL upload the thumbnails, and record the media and thumbnails in the catalog, only once the original is verified, including an original found already stored by an earlier run. A file that is not verified SHALL leave no thumbnail and no media record. A verified file SHALL be in the manifest even when the run stops while its thumbnails are stored.
 
 #### Scenario: Photo archived
 - **WHEN** `a.jpg` is uploaded and verified
@@ -132,6 +132,10 @@ IceDepot SHALL read a photo's or video's media metadata and make its thumbnails 
 #### Scenario: Upload fails
 - **WHEN** the upload of `a.jpg` fails
 - **THEN** no thumbnail is stored for it and the catalog holds no media record for it
+
+#### Scenario: Stopped during the thumbnails
+- **WHEN** the user stops the run while the thumbnail of the verified `a.jpg` is being stored
+- **THEN** the run's manifest lists `a.jpg`
 
 ### Requirement: Thumbnail writes
 Each thumbnail write SHALL be conditional on no object existing at its key; when the key is taken, the object there SHALL be kept and recorded as the thumbnail. A thumbnail that cannot be stored SHALL be reported with the reason and SHALL NOT change the file's outcome.
