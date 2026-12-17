@@ -52,6 +52,7 @@ With IceDepotUser in the console, only look. Do not upload, rename or delete any
 
 - **IceDepot is not told.** Its records still list the file until its own delete screen exists.
 - **A plain Delete only hides the file.** The bucket keeps older versions, so the file can be brought back: turn on **Show versions** (only IceDepotAdmin sees them) and delete the "delete marker". After 180 days a lifecycle rule removes the hidden version for good.
+- **Deleting with Show versions turned on cannot be undone.** It removes that version at once and for good; the console asks you to type "permanently delete" first. Only do this if you are sure.
 - **It does not save money right away.** Deep Archive bills every file for at least 180 days, even if you delete it sooner.
 
 ## Identity Center (`aws sso login`)
