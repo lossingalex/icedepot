@@ -167,6 +167,23 @@ def test_roles_are_assumable_by_the_user_and_the_account(
     assert {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"} in principals
 
 
+@pytest.mark.parametrize("role", ["UserRole", "AdminRole"])
+def test_roles_can_list_bucket_names_only(template: dict[str, Any], role: str) -> None:
+    [statement] = [
+        s for s in statements(template["Resources"][role]) if s.get("Sid") == "ListBucketNames"
+    ]
+    assert statement == {
+        "Sid": "ListBucketNames",
+        "Effect": "Allow",
+        "Action": "s3:ListAllMyBuckets",
+        "Resource": "*",
+    }
+    others = [
+        s for s in statements(template["Resources"][role]) if s.get("Sid") != "ListBucketNames"
+    ]
+    assert not any("s3:ListAllMyBuckets" in as_list(s["Action"]) for s in others)
+
+
 def test_admin_role_needs_mfa(template: dict[str, Any]) -> None:
     [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
         "Statement"
@@ -221,6 +238,8 @@ def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> 
             actions = as_list(statement["Action"])
             if statement["Effect"] != "Allow" or not any(a.startswith("s3:") for a in actions):
                 continue
+            if statement.get("Sid") == "ListBucketNames":
+                continue  # the one exception: AWS accepts only "*" for s3:ListAllMyBuckets
             condition = statement.get("Condition", {}).get("StringEquals", {})
             assert condition.get("aws:ResourceAccount") == {"Ref": "AWS::AccountId"}, statement
             checked += 1
