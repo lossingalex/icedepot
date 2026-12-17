@@ -56,7 +56,7 @@ IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` kee
 
 ### Archive a folder
 
-`uv run icedepot archive <folder>` does the same, then, once you confirm the files and the estimated cost (`--yes` skips the question), uploads the files to Deep Archive one by one and checks each one: S3 verifies a checksum of the whole file on arrival, and IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. IceDepot reads each file only once while uploading, so if a file changes after it was hashed, nothing is stored and it is listed to archive again later. It never overwrites anything in the archive. Copies are recorded as other paths of the archived file, and a list of everything archived in the run is saved in the bucket under `_manifests/`. After each file is verified, IceDepot makes a small thumbnail for photos (JPEG, PNG, HEIC and other common formats) and a poster frame for videos, stores them in S3 Standard under `_thumbs/` so the archive can be browsed without restoring anything, and records the capture date (from the photo's EXIF or the video's metadata, or the file date when there is none), the size, the camera and the place in the catalog. A file whose thumbnail cannot be made is still archived, and is listed. Files that could not be archived are listed and left where they are. Your local files are only read, never changed or deleted. Before reading anything, `archive` checks that you are signed in and that the bucket is healthy.
+`uv run icedepot archive <folder>` does the same, then, once you confirm the files and the estimated cost (`--yes` skips the question), uploads the files to Deep Archive one by one and checks each one: S3 verifies a checksum of the whole file on arrival, and IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. IceDepot reads each file only once while uploading, so if a file changes after it was hashed, nothing is stored and it is listed to archive again later. It never overwrites anything in the archive. Copies are recorded as other paths of the archived file, and a list of everything archived in the run is saved in the bucket under `_manifests/`. After each file is verified, IceDepot makes a small thumbnail for photos (JPEG, PNG, HEIC and other common formats) and a poster frame for videos (see [Limitations](#limitations) for Windows and Linux), stores them in S3 Standard under `_thumbs/` so the archive can be browsed without restoring anything, and records the capture date (from the photo's EXIF or the video's metadata, or the file date when there is none), the size, the camera and the place in the catalog. A file whose thumbnail cannot be made is still archived, and is listed. Files that could not be archived are listed and left where they are. Your local files are only read, never changed or deleted. Before reading anything, `archive` checks that you are signed in and that the bucket is healthy.
 
 ### Which files can I delete?
 
@@ -75,6 +75,22 @@ Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, M
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.
 
 To work on IceDepot itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Limitations
+
+On macOS, IceDepot makes thumbnails of HEIC photos and videos with the system's own Quick Look, so there is no limitation.
+
+On Windows and Linux:
+
+- HEIC photos get no thumbnail for now. They are still archived and verified, with their capture date, size and camera.
+- Videos get a poster and thumbnail only if ffmpeg is installed. Without it, videos are still archived and verified, with their capture date, and the archive summary lists them.
+
+IceDepot does not include ffmpeg because the common ffmpeg builds, and the HEIC and H.265 (HEVC) codecs they contain, are licensed under the GPL, while IceDepot is Apache-2.0. You can decide to install ffmpeg yourself, in one of two ways:
+
+- **With uv:** in your IceDepot folder, run `uv sync --extra video`. This adds the optional `imageio-ffmpeg` package, which brings its own ffmpeg.
+- **System-wide:** install ffmpeg so that the `ffmpeg` command works in a terminal, for example `winget install ffmpeg` on Windows, or `sudo apt install ffmpeg` on Debian and Ubuntu (or your distribution's package manager). IceDepot uses the `ffmpeg` it finds on the PATH first.
+
+IceDepot runs ffmpeg as a separate program, only to read a frame from your local video files.
 
 ## Privacy
 

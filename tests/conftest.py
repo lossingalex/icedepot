@@ -64,3 +64,18 @@ def isolated_aws(
     # IceDepot's own app data folder (config.toml) also goes under tmp_path.
     monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(tmp_path / "icedepot-data"))
     yield
+
+
+@pytest.fixture(autouse=True)
+def linux_media_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make thumbnails the same way on every computer: Linux, with the test ffmpeg.
+
+    The ffmpeg comes from imageio-ffmpeg, a development dependency only. Tests of macOS
+    Quick Look and of a missing ffmpeg pass their own fake tools.
+    """
+    import imageio_ffmpeg
+
+    from icedepot.core import media
+
+    tools = media.Tools(system="linux", ffmpeg=imageio_ffmpeg.get_ffmpeg_exe())
+    monkeypatch.setattr(media, "default_tools", lambda: tools)

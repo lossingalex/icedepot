@@ -108,9 +108,9 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 ### 4.2 Thumbnails and previews
 | Feature | Priority | Notes |
 |---|---|---|
-| Photo grid thumbnail (256 px WebP) for JPEG, PNG, HEIC, WebP, TIFF | Must | HEIC through pillow-heif (prebuilt for Intel Mac, Apple Silicon and Windows). |
+| Photo grid thumbnail (256 px WebP) for JPEG, PNG, HEIC, WebP, TIFF | Must | Pillow for JPEG, PNG, WebP, TIFF. HEIC through macOS Quick Look, on macOS only (no GPL code: see 6). |
 | Photo preview (1600 px WebP) for the lightbox | Must | Configurable: thumbnails only, or thumbnails plus previews. |
-| Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | ffmpeg through imageio-ffmpeg (bundled binary, run as a separate process). |
+| Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | macOS Quick Look on macOS; on Windows and Linux an ffmpeg the user installed (or the opt-in `video` extra), run as a separate process. |
 | Video preview clip (480p, about 10 s, H.264 MP4) playable without restore | Should | About 2 MB per video. Off or on per batch. |
 | RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. v0.4. |
 | Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
@@ -227,7 +227,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 │   auth       credential chain (aws login), role switching           │
 │   storage    boto3 S3: upload (s3transfer), restore, head, list     │
 │   catalog    SQLite + FTS5, snapshots, rebuild from bucket          │
-│   media      Pillow + pillow-heif, ffmpeg (imageio-ffmpeg), EXIF    │
+│   media      Pillow, MP4/HEIC box reader, Quick Look or user ffmpeg │
 │   scanner    walk, ignore rules, hashing, dedupe                    │
 │   jobs       persistent queue in SQLite, worker threads, resume     │
 │   cost       estimator (storage, requests, restore, egress)         │
@@ -256,8 +256,8 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | Web | FastAPI + Uvicorn, Jinja2, HTMX | No JavaScript build chain; easy for contributors. |
 | Gallery | A small vendored MIT-licensed lightbox library | Works offline; no CDN calls. |
 | Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
-| Images | Pillow + pillow-heif; rawpy (optional extra) | HEIC on Mac and Windows from prebuilt wheels. |
-| Video | ffmpeg through imageio-ffmpeg | Posters and preview clips, including iPhone HEVC. The package bundles ffmpeg only, not ffprobe: read duration, dimensions, capture date and GPS by parsing the output of `ffmpeg -i`. |
+| Images | Pillow; rawpy (optional extra) | HEIC thumbnails through macOS Quick Look only; none on Windows and Linux for now. No GPL code in the default install (`pillow-heif` ships x265, GPL). |
+| Video | macOS Quick Look; elsewhere an ffmpeg the user installed, or the opt-in `video` extra (imageio-ffmpeg) | Posters, including iPhone HEVC. Duration, dimensions, capture date and GPS are read from the MP4/MOV boxes in pure Python, with no outside program. ffmpeg is never bundled (common builds are GPL); a bundled installer must not include the `video` extra. |
 | Apple Photos | osxphotos (optional extra `icedepot[apple-photos]`, macOS only) | Keeps metadata that Photos' own export drops; can download missing originals from iCloud. |
 | Paths | platformdirs | `~/Library/Application Support/IceDepot` on Mac, `%LOCALAPPDATA%\IceDepot` on Windows. |
 | CLI | Typer | Every web action also available from the terminal; easier testing. |
@@ -503,7 +503,7 @@ Total to 1.0: about 6.5-8.5 weekends.
 | File | Content |
 |---|---|
 | `LICENSE` | Apache License 2.0, full text |
-| `NOTICE` | Copyright 2026 Alex Lossing; third-party notices (ffmpeg through imageio-ffmpeg, vendored web assets) |
+| `NOTICE` | Copyright 2026 Alex Lossing; third-party notices (installed packages, the opt-in `video` extra, vendored web assets) |
 | `README.md` | What it is, status (pre-alpha), install, screenshots later, no-telemetry statement, AWS non-affiliation notice, link to the spec |
 | `CONTRIBUTING.md` | Setup in one command, checks to run, commit style, how to propose a change to the bucket layout spec |
 | `CODE_OF_CONDUCT.md` | Contributor Covenant 2.1 |
@@ -578,6 +578,7 @@ None of these block the build: each has a build default to follow until decided 
 | The app never deploys the setup stack; sign-in uses `aws login` for now (2026-12-16) | The stack sets the everyday user's console password, and the app must never ask for or handle an AWS secret (safety rule 4), so the person deploys the stack on AWS's own page and `icedepot setup aws` only saves the template. AWS documents no sign-in client for apps other than its own tools, so a built-in sign-in button waited for a later change (open question 11; dropped 2026-12-17) |
 | Archived originals are protected by versioning and the app's conditional writes, not by an IAM rule on `If-None-Match` (2026-12-16) | A Deny on `s3:PutObject` under `data/` without `s3:if-none-match` would also block the upload-part calls of large multipart uploads, which carry no such header, and it cannot be tested without a real account. The app writes every new original with `If-None-Match: *` (M1), versioning keeps any overwritten version for 180 days, and the everyday role cannot delete under `data/`. Revisit once multipart behaviour is tried on a real account |
 | Sign-in is `aws login` only; 90-day sessions next; access key in the backlog (2026-12-17) | AWS documents no sign-in client for other apps, so the in-app button is dropped. A built-in Identity Center sign-in and device code are dropped: Identity Center is harder to set up than the stack's IAM user and its sessions cannot reach admin. `aws login` sessions of up to 90 days (since 2026-12-14) cut sign-ins to a few a year; admin keeps a recent-MFA rule. An access key stays possible later, for `IceDepotUser` only |
+| No GPL code in the default install; ffmpeg opt-in (2026-12-17) | IceDepot is Apache-2.0 and a packaged app must not take on GPL duties. `pillow-heif` ships x265 and `imageio-ffmpeg` ships a GPL build of ffmpeg, so neither is required. Media metadata is read from the files in pure Python; macOS Quick Look makes HEIC and video thumbnails; on Windows and Linux, HEIC photos get no thumbnail for now and video thumbnails need an ffmpeg the user installs (system-wide or the `video` extra, never in a bundled installer) |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
@@ -667,7 +668,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 - `AssumeRole` from an `aws login` session into `IceDepotUser`.
 - Full-object CRC64NVME on single and multipart uploads through s3transfer, and what HeadObject returns for a Deep Archive object.
 - moto support for Deep Archive restore and for checksums. Where it falls short, isolate the gap behind a small interface and cover it in the real-bucket test.
-- pillow-heif and imageio-ffmpeg wheels for macOS arm64, macOS x86-64 and Windows x86-64 on Python 3.11 to 3.13.
+- Pillow wheels for macOS arm64, macOS x86-64 and Windows x86-64 on Python 3.11 to 3.13; `qlmanage` on macOS for HEIC and video thumbnails.
 - Current S3 prices for the cost estimator. Rates live in one data file with the date they were checked.
 
 **Done means** the milestone's exit criterion is met, tests pass on the macOS and Windows runners, the spec and README match the code, and nothing from the non-goals list has been added.
@@ -682,7 +683,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 | Sign-in | boto3 needs the CRT extra for `aws login`; the app works through the `IceDepotUser` and `IceDepotAdmin` roles (6, 9, 10.1) |
 | Restore emails | One summary email per basket through a small Lambda function, instead of one raw email per object (4.4, 5.3, 9) |
 | Share links | Limited to the sign-in session lifetime, not 7 days (4.4) |
-| Video metadata | imageio-ffmpeg has no ffprobe: parse `ffmpeg -i` output (6) |
+| Video metadata | Read the MP4/MOV boxes in pure Python, so dates work without ffmpeg (6) |
 | Cloud-synced folders | New section 5.5: cloud-only files, Google pointer files, cloud trash still counting against quota |
 | Several computers | New section 8.1: catalog generation, sync on start, write lock |
 | Free space | Separate confirmation step, keep by default, re-check each file before the Trash, send2trash (4.1, 5.1, 6) |
