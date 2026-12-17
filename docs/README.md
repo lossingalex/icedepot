@@ -4,6 +4,7 @@ This folder holds the specs written before the build started. They are the sourc
 
 | File | What it is |
 |---|---|
+| `aws-access.md` | For people using IceDepot: who can do what in the AWS account (the IceDepot user, the two roles, MFA, root) and how to open the archive in the console. |
 | `SPEC.md` | IceDepot project spec v0.1 (2026-12-09, pre-build review applied 2026-12-10). It covers the product scope, architecture, roadmap, decisions and the build brief for coding agents (section 20). |
 
 ## How these files are used

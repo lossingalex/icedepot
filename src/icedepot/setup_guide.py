@@ -72,9 +72,11 @@ def steps() -> list[Step]:
             "IceDepot user name and first password. AWS asks you to choose a new password.",
         ),
         Step(
-            "Turn on MFA (recommended)",
+            "Turn on MFA",
             'Choose your user name at the top right, then "Security credentials", then '
-            '"Assign MFA device", and follow the steps with an authenticator app.',
+            '"Assign MFA device", and follow the steps with an authenticator app. '
+            "MFA is needed to delete from the archive and to change bucket settings. "
+            'Everyday work does not need it. If you turn it on later, run "aws login" again.',
         ),
         Step(
             "Sign in for IceDepot",

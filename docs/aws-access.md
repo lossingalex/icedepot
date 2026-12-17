@@ -1,0 +1,67 @@
+# Who can do what in your AWS archive
+
+This page explains, in plain words, the sign-ins and roles that the IceDepot setup creates in your AWS account, what each one can do, and when you need MFA (multi-factor authentication: besides your password, a code from an app on your phone or a security key).
+
+## The short version
+
+| Who | What it can do | MFA needed? |
+|---|---|---|
+| **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Almost nothing on its own. It can sign in, change its own password, set up its own MFA, and switch to the two roles below. | No, but turn it on (see below) |
+| **IceDepotUser** (role) | Everyday work: upload files to the archive, browse it, restore files. It **cannot** delete archived files. | No |
+| **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes** |
+| **Root** (your account email) | Everything in the account. Use it only to create the setup, and for emergencies. | Turn it on for root too |
+
+## How IceDepot connects
+
+1. You run `aws login` and sign in, in your browser, as your IceDepot user.
+2. IceDepot reads that sign-in and **switches to IceDepotUser by itself**. You never switch roles by hand for everyday work, and IceDepot never uses your sign-in's own rights directly.
+3. Uploading, browsing and restoring all go through IceDepotUser. None of this needs MFA.
+
+IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes for up to 12 hours; after that, run `aws login` again.
+
+## Why admin needs MFA
+
+IceDepotAdmin can delete everything in the archive, including the older copies that versioning keeps. Your archive may hold your only copy of your photos, so a password alone is not enough to reach that role: AWS refuses the switch unless you signed in with MFA (a code from an authenticator app on your phone, or a security key).
+
+### Turn on MFA for your IceDepot user
+
+1. Sign in to the AWS console as your IceDepot user.
+2. Choose your user name at the top right, then **Security credentials**.
+3. Choose **Assign MFA device** and follow the steps with an authenticator app.
+4. Sign out and sign in again, so the new sign-in carries MFA. Then run `aws login` again, so IceDepot gets it too.
+
+If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA: sign out, sign in again with your MFA code, and try again.
+
+If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
+
+IceDepot has no delete screen yet (it comes in a later version). Unless it is urgent, wait for it. If you must delete now, use the AWS console with the IceDepotAdmin role, as below, and read [Deleting in the console](#deleting-in-the-console) first.
+
+## Look at your archive in the AWS console
+
+**As your IceDepot user (recommended):**
+
+1. Sign in to the console as your IceDepot user. The sign-in address is in the setup stack's **Outputs** tab (`SignInPage`).
+2. On its own, this user cannot see the bucket. Choose your user name at the top right, then **Switch role**.
+3. Enter your 12-digit account ID (shown in the menu under your user name, and in the bucket name) and the exact role name: `IceDepotUser` to look, or `IceDepotAdmin` to delete (needs MFA, see above).
+4. Open your bucket with its direct address: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>/`, for example `icedepot-123456789012-us-east-1`. The exact name is in the setup stack's **Outputs** tab (`BucketName`). The roles are not allowed to list every bucket in the account, so the S3 start page shows "Access denied"; that is expected.
+5. To go back, choose your user name, then **Switch back**.
+
+With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can overwrite archived files and delete IceDepot's own records under `_catalog/` and `_restores/`, and IceDepot would not know.
+
+**As root, if you really need to:** root can do everything, without switching roles. Keep it for the setup and emergencies, protect it with its own MFA, and keep its password somewhere safe and offline. Root cannot switch to the IceDepot roles, and IceDepot refuses to work with a root sign-in.
+
+## Deleting in the console
+
+- **IceDepot is not told.** Its records still list the file until its own delete screen exists.
+- **A plain Delete only hides the file.** The bucket keeps older versions, so the file can be brought back: turn on **Show versions** (only IceDepotAdmin sees them) and delete the "delete marker". After 180 days a lifecycle rule removes the hidden version for good.
+- **Deleting a file's version (not its delete marker) with Show versions on cannot be undone.** It removes that version at once and for good; the console asks you to type "permanently delete" first. Only do this if you are sure.
+- **It does not save money right away.** Deep Archive bills every file for at least 180 days, even if you delete it sooner.
+
+## Locked out?
+
+- **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one.
+- **Lost access to root:** use AWS's "Forgot password" link on the root sign-in page, or contact AWS Support. This is why root's password and MFA should be kept safe and offline.
+
+## Identity Center (`aws sso login`)
+
+If you sign in through IAM Identity Center instead of an IAM user, IceDepot can use IceDepotUser if your permission set allows switching roles (`sts:AssumeRole`), but IceDepotAdmin is not available: AWS does not pass the MFA proof through an Identity Center sign-in in a way the role can check. Use your IceDepot user with MFA for admin work. A built-in Identity Center sign-in is planned for a later version.

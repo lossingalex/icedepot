@@ -167,6 +167,20 @@ def test_roles_are_assumable_by_the_user_and_the_account(
     assert {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"} in principals
 
 
+def test_admin_role_needs_mfa(template: dict[str, Any]) -> None:
+    [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
+        "Statement"
+    ]
+    assert trust["Condition"] == {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+
+
+def test_everyday_role_does_not_need_mfa(template: dict[str, Any]) -> None:
+    [trust] = template["Resources"]["UserRole"]["Properties"]["AssumeRolePolicyDocument"][
+        "Statement"
+    ]
+    assert "Condition" not in trust
+
+
 def test_everyday_user(template: dict[str, Any]) -> None:
     [user] = resources(template, "AWS::IAM::User").values()
     props = user["Properties"]
