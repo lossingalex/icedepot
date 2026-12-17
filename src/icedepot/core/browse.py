@@ -13,16 +13,11 @@ from dataclasses import dataclass, field
 
 from icedepot.core import media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+from icedepot.core.search import WHEN_SQL
 
 PAGE_SIZE = 200
 MAX_PAGE_SIZE = 1000
 
-# When a file was taken: its capture date, or its modified time (local time) with no media
-# record. The same rule as search.
-WHEN_SQL = (
-    "coalesce(m.captured_at, "
-    "strftime('%Y-%m-%dT%H:%M:%S', o.mtime_ns / 1000000000, 'unixepoch', 'localtime'))"
-)
 _MONTH = re.compile(r"^(\d{4})-(\d{2})$")
 _VERIFIED = f"o.bucket = ? AND o.status = '{STATUS_VERIFIED}'"
 
@@ -152,7 +147,7 @@ def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
     return [Folder(row[0], "", int(row[1]), int(row[2])) for row in rows]
 
 
-def _items(cat: Catalog, ids: list[int]) -> list[Item]:
+def items(cat: Catalog, ids: list[int]) -> list[Item]:
     """The items of ``ids``, in that order."""
     if not ids:
         return []
@@ -237,7 +232,7 @@ def folder(
         collection=collection,
         path=path,
         folders=folders,
-        files=Page(_items(cat, ids), total, offset, limit),
+        files=Page(items(cat, ids), total, offset, limit),
         parents=parents,
     )
 
@@ -280,4 +275,4 @@ def month(
             [*params, limit, offset],
         )
     ]
-    return Page(_items(cat, ids), total, offset, limit)
+    return Page(items(cat, ids), total, offset, limit)
