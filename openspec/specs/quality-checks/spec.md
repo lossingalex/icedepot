@@ -98,11 +98,11 @@ The repository SHALL provide pre-commit hooks that run ruff, ruff format, end-of
 - **THEN** the commit is blocked
 
 ### Requirement: Continuous integration
-Every pull request, every push to `main` and every manual run SHALL run `uv run poe check` in GitHub Actions on Linux with Python 3.11 and 3.13. Pushes to other branches and tag pushes SHALL NOT start CI. Pushes to `main` and manual runs SHALL also run it on Linux with Python 3.12 and on Windows with Python 3.11 to 3.13. Workflows SHALL have read-only repository permissions.
+Every pull request, every push to `main` and every manual run SHALL run `uv run poe check` in GitHub Actions on Linux and Windows with Python 3.11, 3.12 and 3.13. Pushes to other branches and tag pushes SHALL NOT start CI. Workflows SHALL have read-only repository permissions.
 
 #### Scenario: Pull request
 - **WHEN** a pull request is opened or updated
-- **THEN** the checks run once, on Linux with Python 3.11 and 3.13, and macOS and Windows jobs do not run
+- **THEN** the main CI workflow runs the checks on Linux and Windows with Python 3.11, 3.12 and 3.13
 
 #### Scenario: Push to a branch other than main
 - **WHEN** a commit or a tag is pushed, and it is not a push to `main`
@@ -157,19 +157,19 @@ CI SHALL scan the full git history of every pull request, every push to `main` a
 - **THEN** the secret-scan job passes
 
 ### Requirement: macOS CI workflow
-macOS (Apple Silicon) SHALL run `uv run poe check` in a workflow separate from the main CI workflow: Python 3.13 on pushes to `main`, and Python 3.11 to 3.13 on manual runs. A macOS job that GitHub never gives a runner SHALL NOT change the result of the main CI workflow, and the macOS workflow SHALL be re-runnable on its own.
+macOS (Apple Silicon) SHALL run `uv run poe check` with Python 3.11, 3.12 and 3.13 in a workflow separate from the main CI workflow, on every pull request, every push to `main` and every manual run. A macOS job that GitHub never gives a runner SHALL NOT change the result of the main CI workflow, and the macOS workflow SHALL be re-runnable on its own.
+
+#### Scenario: Pull request
+- **WHEN** a pull request is opened or updated
+- **THEN** the macOS workflow runs the checks on macOS with Python 3.11, 3.12 and 3.13
 
 #### Scenario: Push to main
 - **WHEN** a commit is pushed to `main`
-- **THEN** the macOS workflow runs the checks on macOS with Python 3.13 only
+- **THEN** the macOS workflow runs the checks on macOS with Python 3.11, 3.12 and 3.13
 
 #### Scenario: Manual run
 - **WHEN** the maintainer starts the macOS workflow by hand
 - **THEN** it runs the checks on macOS with Python 3.11, 3.12 and 3.13
-
-#### Scenario: Pull request
-- **WHEN** a pull request is opened or updated
-- **THEN** the macOS workflow does not run
 
 #### Scenario: No macOS runner
 - **WHEN** GitHub gives a macOS job no runner and cancels it

@@ -129,6 +129,33 @@ Resources:
                   - Name: prefix
                     Value: data/
 
+  # Archived originals and run manifests are written once and never replaced. S3 enforces it
+  # for every principal (both roles, other identities of the account and root): a write that
+  # creates an object under data/ or _manifests/ must carry If-None-Match: *, which S3 refuses
+  # when an object is already at the key. CreateMultipartUpload and UploadPart cannot carry
+  # the header and are not object-creating calls (s3:ObjectCreationOperation is false), so
+  # large uploads still work; their CompleteMultipartUpload is checked. CopyObject into these
+  # prefixes is refused too. This policy grants nothing, so the bucket stays private.
+  ArchiveBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArchiveBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: NeverReplaceArchivedFiles
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource:
+              - !Sub ${ArchiveBucket.Arn}/data/*
+              - !Sub ${ArchiveBucket.Arn}/_manifests/*
+            Condition:
+              Bool:
+                s3:ObjectCreationOperation: "true"
+              "Null":
+                s3:if-none-match: "true"
+
   # --- Restore email: one summary per basket ---------------------------------------
 
   RestoreTopic:
@@ -489,7 +516,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: IceDepotUser
-      Description: IceDepot everyday work. Cannot delete archived originals.
+      Description: IceDepot everyday work. Cannot delete or replace archived originals.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -522,6 +549,7 @@ Resources:
                   - s3:GetBucketVersioning
                   - s3:GetLifecycleConfiguration
                   - s3:GetBucketNotification
+                  - s3:GetBucketPolicy
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
                 Condition:
                   StringEquals:
@@ -595,6 +623,7 @@ Resources:
                   - s3:GetBucketVersioning
                   - s3:GetLifecycleConfiguration
                   - s3:GetBucketNotification
+                  - s3:GetBucketPolicy
                 Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
                 Condition:
                   StringEquals:

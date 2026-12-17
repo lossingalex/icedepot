@@ -68,7 +68,7 @@ Named `icedepot-<account ID>-<region>`.
 | Object ownership: bucket owner enforced | ACLs are switched off; your account owns every file. | Access is decided only by the IAM rules below. |
 | Versioning on | Overwriting or deleting a file keeps the previous version. | A mistake or a bad upload can be undone. |
 | Kept if the stack is deleted (`Retain`) | Deleting the stack removes the users, roles and alerts, but never the bucket. | Your archive cannot vanish with a setup clean-up. |
-| No bucket policy | Nothing outside your account is given access. | Fewer rules, nothing shared. |
+| A bucket policy that only refuses: no one may replace a file under `data/` or `_manifests/` | Any upload there must carry the condition "only if no file is at this name yet" (`If-None-Match`), so S3 refuses to replace an archived file, for every sign-in, admin and root included. Copying a file into `data/` is refused too. The policy gives nothing to anyone. | A file you archived can never be swapped for another one, even by a script or a mistake in the console. Versioning alone keeps a replaced original only 180 days. |
 
 **Lifecycle rules** (automatic clean-up):
 
@@ -107,12 +107,13 @@ Both roles work only on this bucket, in your own account; the one exception is s
 | See the names of the buckets in your account (for the S3 console's bucket list) | Yes | Yes |
 | See the bucket, its contents and its safety settings | Yes | Yes, and all old versions |
 | Upload files and restore them from Deep Archive | Yes | Yes |
-| Overwrite a file (the old version is kept for 180 days) | Yes | Yes |
+| Replace an archived file under `data/`, or a run list under `_manifests/` | **No** (refused by the bucket policy) | **No** |
+| Replace IceDepot's other files (`README.txt`, `icedepot.json`, thumbnails, catalog copies) | Yes | Yes |
 | Delete IceDepot's catalog and restore lists | Yes | Yes |
 | Delete archived files under `data/` | **No** (explicitly denied) | Yes |
 | Permanently delete old versions | No | Yes |
 | Change lifecycle, versioning, encryption or the restore event | No | Yes |
-| Make the bucket public, change its access rules or delete the bucket | No | **No** |
+| Make the bucket public, change its access rules (including the bucket policy) or delete the bucket | No | **No** |
 | Anything else outside this bucket | No | No |
 
 ### What only root can do
@@ -129,7 +130,7 @@ Root (your account email) is not limited by any of this. Deleting the bucket, ma
 4. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. The roles can see the names of the buckets in your account, but only this bucket's contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`).
 5. To go back, choose your user name, then **Switch back**.
 
-With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can overwrite archived files and delete IceDepot's own records under `_catalog/` and `_restores/`, and IceDepot would not know.
+With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can delete IceDepot's own records under `_catalog/` and `_restores/` and replace its other files, and IceDepot would not know. The console's plain upload is refused under `data/`, because it does not ask for "only if no file is there yet".
 
 **As root, if you really need to:** root can do everything, without switching roles. Keep it for the setup and emergencies, protect it with its own MFA, and keep its password somewhere safe and offline. Root cannot switch to the IceDepot roles, and IceDepot refuses to work with a root sign-in.
 
