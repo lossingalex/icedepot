@@ -19,5 +19,5 @@
 
 ## Workflow follow-up
 
-- Manual real-account test (maintainer), the five steps in design.md Verification: refused without MFA (CLI and IceDepot), allowed after MFA and a new `aws login`, still allowed 20+ minutes later, existing stack updated in place and current password still works
-- Archive this change on the same branch before merge
+- Manual real-account test by the maintainer (2026-12-17, fresh stack from this branch): without MFA the console switch to `IceDepotAdmin` was refused; after assigning MFA and signing in again, the switch worked. Not done before merge: the 20-minute check after `aws login`, the app-side check after `aws login`, and the in-place update (not applicable to a fresh stack).
+- Archived on this branch before merge.

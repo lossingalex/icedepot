@@ -1,6 +1,6 @@
 # Who can do what in your AWS archive
 
-This page explains, in plain words, the sign-ins and roles that the IceDepot setup creates in your AWS account, what each one can do, and when you need MFA.
+This page explains, in plain words, the sign-ins and roles that the IceDepot setup creates in your AWS account, what each one can do, and when you need MFA (multi-factor authentication: besides your password, a code from an app on your phone or a security key).
 
 ## The short version
 
@@ -30,6 +30,8 @@ IceDepotAdmin can delete everything in the archive, including the older copies t
 3. Choose **Assign MFA device** and follow the steps with an authenticator app.
 4. Sign out and sign in again, so the new sign-in carries MFA. Then run `aws login` again, so IceDepot gets it too.
 
+If AWS refuses the switch to IceDepotAdmin, your current sign-in was made without MFA: sign out, sign in again with your MFA code, and try again.
+
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
 IceDepot has no delete screen yet (it comes in a later version). Unless it is urgent, wait for it. If you must delete now, use the AWS console with the IceDepotAdmin role, as below, and read [Deleting in the console](#deleting-in-the-console) first.
@@ -40,8 +42,8 @@ IceDepot has no delete screen yet (it comes in a later version). Unless it is ur
 
 1. Sign in to the console as your IceDepot user. The sign-in address is in the setup stack's **Outputs** tab (`SignInPage`).
 2. On its own, this user cannot see the bucket. Choose your user name at the top right, then **Switch role**.
-3. Enter your 12-digit account ID and the exact role name: `IceDepotUser` to look, or `IceDepotAdmin` to delete (needs MFA, see above).
-4. Open your bucket with its direct address: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>/`. The roles are not allowed to list every bucket in the account, so the S3 start page shows "Access denied"; that is expected.
+3. Enter your 12-digit account ID (shown in the menu under your user name, and in the bucket name) and the exact role name: `IceDepotUser` to look, or `IceDepotAdmin` to delete (needs MFA, see above).
+4. Open your bucket with its direct address: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>/`, for example `icedepot-123456789012-us-east-1`. The exact name is in the setup stack's **Outputs** tab (`BucketName`). The roles are not allowed to list every bucket in the account, so the S3 start page shows "Access denied"; that is expected.
 5. To go back, choose your user name, then **Switch back**.
 
 With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can overwrite archived files and delete IceDepot's own records under `_catalog/` and `_restores/`, and IceDepot would not know.
@@ -54,6 +56,11 @@ With IceDepotUser in the console, only look. Do not upload, rename or delete any
 - **A plain Delete only hides the file.** The bucket keeps older versions, so the file can be brought back: turn on **Show versions** (only IceDepotAdmin sees them) and delete the "delete marker". After 180 days a lifecycle rule removes the hidden version for good.
 - **Deleting a file's version (not its delete marker) with Show versions on cannot be undone.** It removes that version at once and for good; the console asks you to type "permanently delete" first. Only do this if you are sure.
 - **It does not save money right away.** Deep Archive bills every file for at least 180 days, even if you delete it sooner.
+
+## Locked out?
+
+- **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one.
+- **Lost access to root:** use AWS's "Forgot password" link on the root sign-in page, or contact AWS Support. This is why root's password and MFA should be kept safe and offline.
 
 ## Identity Center (`aws sso login`)
 
