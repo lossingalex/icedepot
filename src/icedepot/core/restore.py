@@ -6,8 +6,10 @@ the catalog: the catalog is copied between computers and compared by content (SP
 basket must neither make it look changed nor be lost when another computer's copy replaces it.
 Each bucket has one open basket. Requesting it writes the basket file ``_restores/<id>.json``
 (never replacing an object), then asks S3 to restore each file; the setup stack's email function
-reads that file to send one summary when every file is ready. Status comes from S3 itself
-(HeadObject's ``Restore`` header).
+reads that file to send one summary when every file is ready. It marks each restored file in
+``_restores/<id>/ready/``; S3 sends no event for a file that was already restored or is not in
+an archive storage class, so the request writes those markers itself. Status comes from S3
+itself (HeadObject's ``Restore`` header).
 
 Nothing under ``data/`` is written, replaced or deleted: a restore makes a temporary copy and
 leaves the archived object as it is. No local file is touched besides ``restores.sqlite``.
@@ -15,7 +17,9 @@ leaves the archived object as it is. No local file is touched besides ``restores
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -33,6 +37,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from icedepot.core import browse, config, cost, search
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+
+log = logging.getLogger(__name__)
 
 STORE_FILE = "restores.sqlite"
 BASKETS_PREFIX = "_restores/"
@@ -211,6 +217,7 @@ class Requested:
     ready: int = 0
     failed: int = 0
     basket_file_written: bool = False
+    unmarked: int = 0  # ready files whose email marker could not be written
 
 
 def _files(count: int) -> str:
@@ -223,6 +230,12 @@ def store_path(folder: Path | None = None) -> Path:
 
 def basket_key(basket_id: str) -> str:
     return f"{BASKETS_PREFIX}{basket_id}.json"
+
+
+def ready_marker_key(basket_id: str, key: str) -> str:
+    """The email function's marker that ``key`` is ready in a basket (same rule as the stack)."""
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return f"{BASKETS_PREFIX}{basket_id}/ready/{digest}"
 
 
 def new_basket_id(clock: Clock = _utc_now) -> str:
@@ -623,6 +636,27 @@ def _put_basket_file(
     return True
 
 
+def _mark_ready(s3: Any, bucket: str, basket_id: str, key: str) -> bool:
+    """Write the email marker of a file S3 will send no event for; False when refused."""
+    try:
+        s3.put_object(
+            Bucket=bucket,
+            Key=ready_marker_key(basket_id, key),
+            Body=b"",
+            StorageClass="STANDARD",
+            IfNoneMatch="*",
+        )
+    except ClientError as error:
+        if _code(error) in _KEY_TAKEN:
+            return True  # marked already, by a request run before or by the email function
+        log.warning("Ready marker of %s in basket %s not written: %s", key, basket_id, error)
+        return False
+    except BotoCoreError as error:
+        log.warning("Ready marker of %s in basket %s not written: %s", key, basket_id, error)
+        return False
+    return True
+
+
 def _restore_one(s3: Any, bucket: str, key: str, tier: str, days: int, now: str) -> Answer:
     try:
         answer = s3.restore_object(
@@ -689,6 +723,8 @@ def request(
         answers = list(pool.map(lambda key: _restore_one(s3, bucket, key, tier, days, stamp), todo))
     results = list(zip(todo, answers, strict=True))
     store._record(basket.id, results)
+    ready_keys = [key for key, answer in results if answer.state == READY]
+    unmarked = sum(1 for key in ready_keys if not _mark_ready(s3, bucket, basket.id, key))
     updated = store.basket(basket.id)
     assert updated is not None  # noqa: S101
     return Requested(
@@ -697,6 +733,7 @@ def request(
         ready=sum(1 for answer in answers if answer.state == READY),
         failed=sum(1 for answer in answers if answer.state == FAILED),
         basket_file_written=written,
+        unmarked=unmarked,
     )
 
 

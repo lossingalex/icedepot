@@ -81,9 +81,10 @@ The stack does not move files between storage classes. When IceDepot uploads (fr
 
 ### The restore email
 
-- **Email topic (SNS)** with your address. You must click the confirmation link AWS sends, or no email arrives.
-- **Restore function (Lambda, Python)**: when AWS finishes restoring a file under `data/`, it checks whether every file of that restore request ("basket") is ready, and sends one summary email per basket instead of one per file.
-- **Its permissions**: read and mark the restore lists under `_restores/`, read archived files under `data/` to check their restore status, and publish to the email topic. It **cannot** write or delete archived files, and only S3 events from your own bucket can start it.
+- **Email topic (SNS)** with your address. AWS sends an email "AWS Notification - Subscription Confirmation" when the stack is created: you must click its "Confirm subscription" link, or no restore email arrives. IceDepot cannot do this step for you.
+- **Restore function (Lambda, Python)**: when AWS finishes restoring a file under `data/`, it leaves a small "ready" mark for that file in each restore request ("basket") that holds it, under `_restores/<basket>/ready/`. When every file of a basket has its mark, it sends one summary email for the whole basket: how many files, their total size, until about when AWS keeps the restored copies, and the first few file names. IceDepot itself writes the marks of files that were already restored when you asked, because AWS sends no event for those. A basket whose files were all ready at once gets no email: IceDepot shows them as ready straight away.
+- **Its permissions**: read and mark the restore lists under `_restores/`, and publish to the email topic. It **cannot** read, write or delete archived files under `data/`, and only S3 events from your own bucket can start it.
+- **Cost**: a few S3 requests per restored file, about 1.5 US cents per 1,000 files, plus well under one cent of function run time.
 
 ### The cost alert
 
