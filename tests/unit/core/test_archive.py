@@ -704,6 +704,30 @@ def test_s3_refuses_a_thumbnail(
     assert cat.thumbs_for(obj.id) == []
 
 
+def test_stopped_during_thumbnails_keeps_the_verified_file_in_the_manifest(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(storage, "put_thumbnail", stop)
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg")
+    _, result = run(folder, s3, cat)
+    assert result.interrupted
+    obj = cat.object_by_key("data/photos/a.jpg")
+    assert obj is not None
+    assert obj.status == catalog.STATUS_VERIFIED
+    lines = manifest(s3, result)
+    assert [line["rel_path"] for line in lines] == ["a.jpg"]
+    assert "media" in lines[0]
+    assert "thumbs" not in lines[0]
+
+
 def test_damaged_photo_is_archived_without_thumbnail(
     tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
 ) -> None:

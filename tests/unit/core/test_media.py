@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
-from datetime import UTC, datetime
+import sys
+import time
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import imageio_ffmpeg
 import pytest
-from PIL import Image
+from PIL import ExifTags, Image
 
 from icedepot.core import media
 from tests.media_fixtures import photo, video
@@ -136,20 +139,19 @@ def test_bad_offset_is_left_out(tmp_path: Path) -> None:
 def test_png_without_exif_uses_the_file_date(tmp_path: Path) -> None:
     path = photo(tmp_path / "screen.png", (100, 50))
     moment = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp()
-    import os
-
     os.utime(path, (moment, moment))
+    local = datetime.fromtimestamp(moment).astimezone().isoformat()
     prepared = prepare(path)
     assert prepared.media == media.Media(
         kind=media.PHOTO,
-        captured_at="2020-01-02T03:04:05Z",
+        captured_at=local,
         captured_from=media.FROM_FILE,
         width=100,
         height=50,
     )
     assert prepared.media.as_dict() == {
         "kind": "photo",
-        "captured_at": "2020-01-02T03:04:05Z",
+        "captured_at": local,
         "captured_from": "file",
         "width": 100,
         "height": 50,
@@ -173,6 +175,81 @@ def test_very_large_picture_is_refused(tmp_path: Path, monkeypatch: pytest.Monke
     prepared = prepare(path)
     assert prepared.thumbnails == {}
     assert prepared.problem == "the picture is too large to make a thumbnail safely"
+
+
+def test_picture_over_the_safe_size_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pillow only warns between its limit and twice its limit: that is too large too.
+    path = photo(tmp_path / "a.png", (50, 30))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    prepared = prepare(path)
+    assert prepared.thumbnails == {}
+    assert prepared.problem == media.TOO_LARGE
+    assert prepared.media is not None
+    assert (prepared.media.width, prepared.media.height) == (50, 30)
+
+
+def test_large_jpeg_is_read_at_a_reduced_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = photo(tmp_path / "a.jpg", (50, 30))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    prepared = prepare(path)
+    monkeypatch.undo()
+    assert prepared.problem == ""
+    assert picture(prepared.thumbnails[media.GRID]).size == (50, 30)
+
+
+def test_16_bit_grey_png_keeps_its_tones(tmp_path: Path) -> None:
+    path = tmp_path / "scan.png"
+    image = Image.new("I;16", (64, 32))
+    for x in range(64):
+        for y in range(32):
+            image.putpixel((x, y), x * 1000)
+    image.save(path)
+    thumb = picture(prepare(path).thumbnails[media.GRID]).convert("RGB")
+    dark, light = thumb.getpixel((1, 16)), thumb.getpixel((62, 16))
+    assert isinstance(dark, tuple) and isinstance(light, tuple)
+    assert dark[0] < 20
+    assert 200 < light[0] < 255
+
+
+def test_palette_png_keeps_its_transparency(tmp_path: Path) -> None:
+    path = tmp_path / "icon.png"
+    image = Image.new("P", (40, 40), 0)
+    image.putpalette([255, 0, 0, 0, 255, 0])
+    image.paste(1, (20, 0, 40, 40))
+    image.save(path, transparency=0)
+    thumb = picture(prepare(path).thumbnails[media.GRID])
+    assert thumb.mode == "RGBA"
+    clear, solid = thumb.getpixel((2, 20)), thumb.getpixel((37, 20))
+    assert isinstance(clear, tuple) and isinstance(solid, tuple)
+    assert clear[3] == 0
+    assert solid[3] == 255
+
+
+def test_heic_with_phone_orientation_is_upright(tmp_path: Path) -> None:
+    # Like a phone's HEIC: stored landscape, turned by its orientation (6: 90 degrees).
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+    path = tmp_path / "IMG_4.HEIC"
+    image = Image.new("RGB", (400, 300), (220, 30, 30))
+    image.paste((30, 30, 220), (0, 0, 200, 300))
+    exif = Image.Exif()
+    exif[ExifTags.Base.Orientation] = 6
+    image.save(path, exif=exif.tobytes())
+    prepared = prepare(path)
+    assert prepared.problem == ""
+    assert prepared.media is not None
+    assert (prepared.media.width, prepared.media.height) == (300, 400)
+    thumb = picture(prepared.thumbnails[media.GRID]).convert("RGB")
+    assert thumb.size == (192, 256)
+    top, bottom = thumb.getpixel((96, 20)), thumb.getpixel((96, 236))
+    assert isinstance(top, tuple) and isinstance(bottom, tuple)
+    assert top[2] > 150 > top[0]  # the left (blue) half is now on top
+    assert bottom[0] > 150 > bottom[2]
 
 
 def test_changed_file_gets_nothing(tmp_path: Path) -> None:
@@ -383,6 +460,25 @@ def test_parse_empty_output() -> None:
     assert media.parse_ffmpeg("") == media.Media(kind=media.VIDEO)
 
 
-def test_file_date() -> None:
-    moment = datetime(2020, 1, 2, 3, 4, 5, 600_000, tzinfo=UTC)
-    assert media.file_date(int(moment.timestamp() * 1e9)) == "2020-01-02T03:04:05Z"
+def test_file_date_in_a_time_zone() -> None:
+    moment = int(datetime(2020, 1, 2, 3, 4, 5, 600_000, tzinfo=UTC).timestamp() * 1e9)
+    assert media.file_date(moment, UTC) == "2020-01-02T03:04:05+00:00"
+    east = timezone(timedelta(hours=10))
+    assert media.file_date(moment, east) == "2020-01-02T13:04:05+10:00"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="time.tzset is not on Windows")
+def test_file_date_uses_the_computers_time_zone() -> None:
+    # 23:30 UTC on 1 January is already 2 January in Sydney (summer time, +11:00).
+    moment = int(datetime(2020, 1, 1, 23, 30, tzinfo=UTC).timestamp() * 1e9)
+    before = os.environ.get("TZ")
+    os.environ["TZ"] = "Australia/Sydney"
+    time.tzset()
+    try:
+        assert media.file_date(moment) == "2020-01-02T10:30:00+11:00"
+    finally:
+        if before is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = before
+        time.tzset()
