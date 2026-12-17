@@ -20,7 +20,6 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +42,7 @@ from icedepot.core import (
     snapshot,
     status,
     storage,
+    sync,
 )
 
 OverviewProvider = Callable[[], status.Overview]
@@ -93,16 +93,8 @@ def local_bucket(last_bucket: str | None) -> str | None:
     return auth.bucket_name(account, local_region()) if account else None
 
 
-def catalog_info(held: marker.Held, saved: snapshot.Saved | None) -> marker.CatalogInfo | None:
-    """The catalog block for icedepot.json after a snapshot, or None to keep the current one."""
-    if saved is None:
-        return None
-    current = held.marker.catalog
-    if saved.unchanged and current is not None and current.snapshot == saved.key:
-        return None
-    generation = saved.generation if saved.generation is not None else held.marker.generation
-    saved_at = datetime.fromisoformat(snapshot.Snapshot(saved.key, 0).saved_at)
-    return marker.CatalogInfo(generation, saved.key, held.lock.device, marker.format_time(saved_at))
+# Kept here for callers that use it from this module.
+catalog_info = sync.catalog_info
 
 
 @dataclass(frozen=True)
@@ -446,7 +438,7 @@ class ArchiveJob:
                 self._report(hashes, bucket)
                 saved = self._snapshot(s3, bucket, held.marker.generation)
         finally:
-            self._release(held, saved)
+            self._release(held, saved, bucket)
         self._set(phase=Phase.STOPPED if interrupted else Phase.DONE)
 
     def _readme(self, s3: Any, bucket: str, region: str) -> None:
@@ -487,11 +479,13 @@ class ArchiveJob:
         self._set(saved=saved)
         return saved
 
-    def _release(self, held: marker.Held, saved: snapshot.Saved | None) -> None:
+    def _release(self, held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> None:
         if held.renew_error:
             self._warn(f"The archive lock could not always be renewed: {held.renew_error}.")
         try:
             released = held.release(catalog_info(held, saved))
+            if released:
+                sync.note_released(bucket, held, saved)
         except marker.MarkerError as error:
             minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
             self._warn(

@@ -182,7 +182,11 @@ def test_rebuild_with_no_local_catalog(
     assert "Objects in the rebuilt catalog: 2." in result.output
     assert "Replace the local catalog" not in result.output
     assert keys_in_catalog(path) == expected
-    assert [p.name for p in data_dir(tmp_path).iterdir()] == ["catalog.sqlite"]
+    # The archive also wrote its sync record (catalog-sync.json); no copy of the catalog is kept.
+    assert sorted(p.name for p in data_dir(tmp_path).iterdir()) == [
+        "catalog-sync.json",
+        "catalog.sqlite",
+    ]
     report = runner.invoke(cli.app, ["report", str(folder)])
     assert "Safe to delete (archived, verified and unchanged): 3 files" in report.output
 

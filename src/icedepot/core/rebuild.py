@@ -112,12 +112,26 @@ def _base(
 
 
 def rebuild(
-    s3: Any, bucket: str, *, use_snapshots: bool = True, snapshot_key: str | None = None
+    s3: Any,
+    bucket: str,
+    *,
+    use_snapshots: bool = True,
+    snapshot_key: str | None = None,
+    base: Catalog | None = None,
+    base_name: str | None = None,
 ) -> RebuildResult:
-    """Build a new catalog from the bucket, in memory. Raises RebuildError when it cannot."""
+    """Build a new catalog from the bucket, in memory. Raises RebuildError when it cannot.
+
+    ``base`` (an in-memory catalog, for example a copy of the local one) is used as the start
+    instead of a snapshot; it is changed in place and returned in the result, named
+    ``base_name``.
+    """
     unusable: list[str] = []
-    cat, base = _base(s3, bucket, unusable, use_snapshots, snapshot_key)
-    result = RebuildResult(cat, base, unusable)
+    if base is not None:
+        cat, start = base, base_name
+    else:
+        cat, start = _base(s3, bucket, unusable, use_snapshots, snapshot_key)
+    result = RebuildResult(cat, start, unusable)
     try:
         data = {item.key: item for item in _list(s3, bucket, DATA_PREFIX)}
         manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda m: m.key)
