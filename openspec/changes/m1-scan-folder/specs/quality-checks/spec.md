@@ -5,4 +5,4 @@ A test SHALL fail if the source code calls a function that deletes, moves, renam
 
 #### Scenario: A delete call is added
 - **WHEN** code under `src/icedepot` calls `os.remove` or `Path.unlink`
-- **THEN** the test fails and names the file and line
+- **THEN** the test fails and names the file and line, also when the module is imported under another name (`import shutil as sh`)

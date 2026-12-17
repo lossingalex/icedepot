@@ -51,7 +51,7 @@ def test_hash_and_duplicates(tmp_path: Path) -> None:
     result = runner.invoke(cli.app, ["scan", str(tmp_path), "--hash"])
     assert result.exit_code == 0, result.output
     assert "2 files hashed" in result.output
-    assert "Duplicates inside this folder (1 groups" in result.output
+    assert "Duplicates inside this folder (1 group of" in result.output
     assert "    copy/a.jpg" in result.output
 
 
@@ -70,7 +70,10 @@ def test_cloud_only_listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     cloud_only_scan(tmp_path, monkeypatch)
     result = runner.invoke(cli.app, ["scan", str(tmp_path)])
     assert result.exit_code == 0
-    assert "1 of them are cloud-only: reading them downloads 2.5 KB." in result.output
+    assert (
+        "Cloud-only, not on this computer yet: 1 file. Reading them downloads 2.5 KB."
+        in result.output
+    )
     assert "movie.mov (2.5 KB)" in result.output
 
 
@@ -118,3 +121,8 @@ def test_changed_and_unreadable_are_printed(
 )
 def test_format_size(size: int, text: str) -> None:
     assert cli.format_size(size) == text
+
+
+def test_plural() -> None:
+    assert cli.plural(1, "file") == "1 file"
+    assert cli.plural(0, "file") == "0 files"

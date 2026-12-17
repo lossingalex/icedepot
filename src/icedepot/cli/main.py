@@ -259,6 +259,10 @@ def format_size(size: int) -> str:
     return f"{value:.1f} TB"
 
 
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def _print_list(title: str, lines: list[str]) -> None:
     if not lines:
         return
@@ -270,13 +274,14 @@ def _print_list(title: str, lines: list[str]) -> None:
 
 def _print_scan(result: scanner.ScanResult) -> None:
     typer.echo(
-        f"{len(result.files)} files to archive, {format_size(result.total_bytes)}, "
+        f"{plural(len(result.files), 'file')} to archive, {format_size(result.total_bytes)}, "
         f"in {result.root}."
     )
     cloud = result.cloud_only
     if cloud:
         typer.echo(
-            f"{len(cloud)} of them are cloud-only: reading them downloads "
+            f"Cloud-only, not on this computer yet: {plural(len(cloud), 'file')}. "
+            "Reading them downloads "
             f"{format_size(result.cloud_only_bytes)}."
         )
     _print_list("Ignored", result.ignored)
@@ -287,7 +292,7 @@ def _print_scan(result: scanner.ScanResult) -> None:
 
 def _print_hashes(hashes: scanner.HashResult) -> None:
     typer.echo("")
-    typer.echo(f"{len(hashes.hashed)} files hashed (SHA-256).")
+    typer.echo(f"{plural(len(hashes.hashed), 'file')} hashed (SHA-256).")
     _print_list(
         "Changed while reading, not hashed: scan again later",
         [item.rel_path for item in hashes.changed],
@@ -296,7 +301,9 @@ def _print_hashes(hashes: scanner.HashResult) -> None:
     groups = hashes.duplicates()
     if groups:
         typer.echo("")
-        typer.echo(f"Duplicates inside this folder ({len(groups)} groups of the same content):")
+        typer.echo(
+            f"Duplicates inside this folder ({plural(len(groups), 'group')} of the same content):"
+        )
         for group in groups:
             typer.echo(f"  {format_size(group[0].file.size)}:")
             for item in group:

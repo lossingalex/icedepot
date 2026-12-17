@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Folder scan and hashing: specs/folder-scan. Temporary folders only (safety rule 1)."""
 
+import inspect
 import os
 import sys
 import unicodedata
@@ -247,6 +248,89 @@ def test_file_gone_before_hashing(tmp_path: Path) -> None:
     assert [p.rel_path for p in hashes.unreadable] == ["a.jpg"]
     assert [h.sha256 for h in hashes.hashed] == [ABC_SHA256]
     assert seen == ["a.jpg", "b.jpg"]
+
+
+def test_hash_keeps_the_values_read_at_hashing_time(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.jpg", b"ab")
+    result = scanner.scan(tmp_path)
+    path.write_bytes(b"abc")  # edited between scan and hash
+    os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    [hashed] = scanner.hash_files(result).hashed
+    assert hashed.sha256 == ABC_SHA256
+    assert (hashed.size, hashed.mtime_ns) == (3, 1_700_000_000_000_000_000)
+    assert hashed.file.size == 2  # the scan's values stay as they were
+
+
+@pytest.mark.parametrize("chosen", ["Photos Library.photoslibrary", "Old.aplibrary/Masters"])
+def test_choosing_a_bundle_is_refused(tmp_path: Path, chosen: str) -> None:
+    target = tmp_path / chosen
+    write(target / "x.heic")
+    with pytest.raises(scanner.ScanError, match="library bundle"):
+        scanner.scan(target)
+
+
+def test_icloud_stubs_are_skipped(tmp_path: Path) -> None:
+    write(tmp_path / ".IMG_1.jpg.icloud")
+    write(tmp_path / "IMG_2.jpg")
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["IMG_2.jpg"]
+    assert skipped(result) == {".IMG_1.jpg.icloud": scanner.SkipReason.ICLOUD_STUB}
+
+
+def test_deep_folders_do_not_hit_the_recursion_limit(tmp_path: Path) -> None:
+    folder = tmp_path
+    for _ in range(60):
+        folder = folder / "d"
+    write(folder / "deep.jpg")
+    depth = len(inspect.stack())
+    previous = sys.getrecursionlimit()
+    sys.setrecursionlimit(depth + 40)  # less than the 60 levels of folders
+    try:
+        result = scanner.scan(tmp_path)
+    finally:
+        sys.setrecursionlimit(previous)
+    assert rel_paths(result) == ["d/" * 60 + "deep.jpg"]
+
+
+def test_empty_files_are_not_duplicates(tmp_path: Path) -> None:
+    write(tmp_path / "a.txt", b"")
+    write(tmp_path / "b.txt", b"")
+    assert scanner.hash_files(scanner.scan(tmp_path)).duplicates() == []
+
+
+def test_names_that_clash_after_nfc(tmp_path: Path) -> None:
+    nfc = unicodedata.normalize("NFC", "Café.jpg")
+    nfd = unicodedata.normalize("NFD", "Café.jpg")
+    write(tmp_path / nfc)
+    try:
+        write(tmp_path / nfd)
+    except OSError:
+        pytest.skip("this file system cannot hold both forms")
+    if len(list(tmp_path.iterdir())) < 2:
+        pytest.skip("this file system treats both forms as one name")
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == [nfc]
+    assert [p.reason for p in result.unreadable] == [
+        "another file has the same name in a different Unicode form"
+    ]
+
+
+def test_ignore_rules_compare_nfc(tmp_path: Path) -> None:
+    write(tmp_path / unicodedata.normalize("NFD", "Brouillé.tmp2"))
+    result = scanner.scan(tmp_path, extra_ignore=[unicodedata.normalize("NFC", "brouillé.*")])
+    assert result.files == []
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="needs non-UTF-8 file names")
+def test_names_that_are_not_unicode(tmp_path: Path) -> None:
+    write(tmp_path / "ok.jpg")
+    try:
+        (Path(os.fsdecode(bytes(tmp_path) + b"/bad-\xff.jpg"))).write_bytes(b"x")
+    except OSError:
+        pytest.skip("this file system refuses non-UTF-8 names")
+    result = scanner.scan(tmp_path)
+    assert rel_paths(result) == ["ok.jpg"]
+    assert [p.reason for p in result.unreadable] == ["name is not valid Unicode"]
 
 
 def test_duplicates_inside_the_folder(tmp_path: Path) -> None:

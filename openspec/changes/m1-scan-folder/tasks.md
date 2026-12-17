@@ -17,6 +17,13 @@
 
 - [x] 3.1 `tests/unit/test_no_local_deletes.py`: AST check for delete, move, rename and trash calls, with the settings-file exception named
 
+## 3b. Review round 1
+
+- [x] 3b.1 Hash keeps the size and modified time read at hashing time; test edits a file between scan and hash
+- [x] 3b.2 Refuse a chosen folder that is, or is inside, a library bundle
+- [x] 3b.3 Explicit stack instead of recursion; empty files left out of duplicates; NFC ignore matching; NFC name clashes and non-Unicode names listed as unreadable; `.Name.icloud` stubs skipped; aliased `os`/`shutil` imports caught by the safety test; singular and plural in the output
+- [ ] 3b.4 Manual CI run with Windows (macOS skipped if no runner comes)
+
 ## 4. Docs and verify
 
 - [x] 4.1 README (the new command) and CHANGELOG

@@ -29,8 +29,20 @@ FORBIDDEN_MODULES = {"send2trash"}
 ALLOWED = {("core/config.py", "replace")}
 
 
+def _module_aliases(tree: ast.AST) -> dict[str, str]:
+    """Local names bound to os or shutil, such as `import shutil as sh`."""
+    aliases = {"os": "os", "shutil": "shutil"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in {"os", "shutil"}:
+                    aliases[alias.asname or alias.name] = alias.name
+    return aliases
+
+
 def _violations(path: Path, rel: str) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    aliases = _module_aliases(tree)
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import | ast.ImportFrom):
@@ -49,8 +61,9 @@ def _violations(path: Path, rel: str) -> list[str]:
             continue
         attr = node.func.attr
         owner = node.func.value
-        if isinstance(owner, ast.Name) and (owner.id, attr) in FORBIDDEN_FUNCTIONS:
-            found.append(f"{rel}:{node.lineno} calls {owner.id}.{attr}")
+        module = aliases.get(owner.id) if isinstance(owner, ast.Name) else None
+        if module is not None and (module, attr) in FORBIDDEN_FUNCTIONS:
+            found.append(f"{rel}:{node.lineno} calls {module}.{attr}")
         elif attr in FORBIDDEN_METHODS:
             # str.replace(old, new) has two arguments; Path.replace(target) has one.
             if attr == "replace" and len(node.args) >= 2:
@@ -75,21 +88,24 @@ def test_the_check_catches_deletes(tmp_path: Path) -> None:
         "from pathlib import Path\n"
         "from os import remove\n"
         "import send2trash\n"
+        "import shutil as sh\n"
         "os.remove('a')\n"
         "shutil.rmtree('b')\n"
         "Path('c').unlink()\n"
         "Path('d').replace('e')\n"
-        "'text'.replace('a', 'b')\n",
+        "'text'.replace('a', 'b')\n"
+        "sh.move('f', 'g')\n",
         encoding="utf-8",
     )
     found = _violations(sample, "sample.py")
     assert found == [
         "sample.py:3 imports os.remove",
         "sample.py:4 imports send2trash",
-        "sample.py:5 calls os.remove",
-        "sample.py:6 calls shutil.rmtree",
-        "sample.py:7 calls .unlink()",
-        "sample.py:8 calls .replace()",
+        "sample.py:6 calls os.remove",
+        "sample.py:7 calls shutil.rmtree",
+        "sample.py:8 calls .unlink()",
+        "sample.py:9 calls .replace()",
+        "sample.py:11 calls shutil.move",
     ]
 
 

@@ -8,7 +8,9 @@ M1 archives a folder. Every later step (estimate, thumbnails, upload, verify, "s
 
 - New core scanner: walks the chosen folder without following symbolic links or junctions, and lists each file with its relative path (Unicode NFC, `/` separators), size and modified time.
 - Ignore rules (built-in defaults: `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, and temporary files), plus extra patterns given by the caller. Ignored files are counted and listed in the result.
-- Cloud-synced folders (5.5): cloud-only files are flagged (the dataless flag on macOS; the recall-on-access, recall-on-open and offline attributes on Windows), with their total size; Google pointer files (`.gdoc`, `.gsheet`, `.gslides` and the like) are skipped and listed; library bundles such as `.photoslibrary` are never entered and are listed.
+- Choosing a library bundle (or a folder inside one) as the folder is refused.
+- File names are checked: names that are not valid Unicode, and names that become the same after NFC normalization, are listed as unreadable instead of archived under a clashing key.
+- Cloud-synced folders (5.5): hidden `.Name.icloud` stubs (macOS 13 and earlier) are skipped and listed; cloud-only files are flagged (the dataless flag on macOS; the recall-on-access, recall-on-open and offline attributes on Windows), with their total size; Google pointer files (`.gdoc`, `.gsheet`, `.gslides` and the like) are skipped and listed; library bundles such as `.photoslibrary` are never entered and are listed.
 - Files and folders that cannot be read are listed with the reason; the scan goes on.
 - Hashing: SHA-256 for every file, read in chunks. A file whose size or modified time changes while it is read is reported as changed, not given a hash. Before reading cloud-only files, the free disk space is checked against their total size, and hashing stops with a clear message if there is not enough room.
 - Duplicates inside the folder (same SHA-256) are grouped and reported. Duplicates against the archive need the catalog and come in a later piece.
@@ -21,6 +23,8 @@ Carried to later M1 pieces, so nothing from the plan is dropped:
 - Duplicates against the catalog and aliases (4.1, 8): the catalog piece.
 - Size and type filters, and editing ignore rules in settings (4.1): the archive flow piece, which also adds the folder picker and the web page for scanning (5.1 step 1). The convention "core, CLI, then web page" is met there, because a scan page alone would have nothing to do next.
 - Key length limit (1,024 bytes) and collection names (7): the upload piece, which builds keys.
+- Progress while hashing: the core takes a progress callback; the archive flow piece shows it in the CLI and the web page, together with upload progress.
+- Cloud-only detection is tested with fake stat values. Google Drive for desktop on Windows (its own `G:` drive) is not known to set the recall attributes; the maintainer's manual check on Windows confirms it or it is noted as a gap.
 
 ## Capabilities
 
