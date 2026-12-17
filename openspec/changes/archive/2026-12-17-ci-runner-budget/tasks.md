@@ -20,5 +20,6 @@
 
 ## Workflow follow-up
 
+- Verified on the pull request (2026-12-17): one `ci.yml` run per push (event `pull_request`), Linux jobs only, no `macos.yml` run.
 - After merge: the push to `main` starts `ci.yml` (Linux and Windows) and `macos.yml` with one job; a manual run of `macos.yml` lists three jobs; re-run `macos.yml` if it gets no runner
 - Archive this change on the same branch before merge
