@@ -36,6 +36,7 @@ from icedepot.core import (
     cost,
     health,
     marker,
+    media,
     plan,
     readme,
     report,
@@ -114,7 +115,10 @@ class EstimateResult:
 
 
 def estimate_for(
-    archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
+    archive_plan: plan.ArchivePlan,
+    region: str,
+    part_size: int = storage.PART_SIZE,
+    previews: media.Previews = media.ALL_PREVIEWS,
 ) -> EstimateResult:
     """Estimate the plan's uploads in ``region``. No estimate when nothing is uploaded."""
     if not archive_plan.count(plan.Action.UPLOAD):
@@ -128,7 +132,7 @@ def estimate_for(
             unavailable=f"IceDepot has no prices for {region}. Expect a higher bill than in "
             "US East (N. Virginia), one of the cheapest regions."
         )
-    return EstimateResult(cost.estimate(archive_plan, prices, part_size))
+    return EstimateResult(cost.estimate(archive_plan, prices, part_size, previews))
 
 
 @dataclass
@@ -219,8 +223,10 @@ class ArchiveJob:
         disk_usage: DiskUsage | None = None,
         part_size: int = storage.PART_SIZE,
         keep_awake: Callable[[], Any] = awake.keep_awake,
+        previews: media.Previews = media.ALL_PREVIEWS,
     ) -> None:
         self._lock = threading.Lock()
+        self.previews = previews
         self._stop = threading.Event()
         self._ignore = list(ignore or [])
         self._disk_usage = disk_usage
@@ -319,7 +325,7 @@ class ArchiveJob:
             region=region,
             bucket=bucket,
             ready=ready,
-            estimate=estimate_for(archive_plan, region, self._part_size),
+            estimate=estimate_for(archive_plan, region, self._part_size, self.previews),
             to_do=len(work),
             to_do_bytes=sum(
                 entry.file.size for entry in work if entry.action is plan.Action.UPLOAD
@@ -438,6 +444,7 @@ class ArchiveJob:
                         part_size=self._part_size,
                         progress=progress,
                         stop=self._stop.is_set,
+                        previews=self.previews,
                     )
                 interrupted = result.interrupted
                 for line in archive.recovered_lines(result.recovered):

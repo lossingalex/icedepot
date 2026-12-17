@@ -52,3 +52,6 @@ progress { width: 100%; height: 1rem; }
 .paths { font-size: 0.9em; overflow-wrap: anywhere; }
 details { margin: 0.5rem 0; }
 .warnings { border-left: 4px solid #b7791f; padding-left: 1.5rem; }
+.stack .option { display: flex; gap: 0.5rem; align-items: baseline; font-weight: normal; }
+.stack .option input { width: auto; }
+.hint { font-size: 0.9rem; opacity: 0.8; margin: 0; }

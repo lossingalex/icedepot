@@ -64,6 +64,8 @@ class FileResult:
     renamed: bool = False
     thumbnails: tuple[str, ...] = ()
     thumbnail_problem: str = ""
+    previews: tuple[str, ...] = ()
+    preview_problem: str = ""
 
     @property
     def failed(self) -> bool:
@@ -118,6 +120,19 @@ class ArchiveResult:
         return [result for result in self.archived if result.thumbnail_problem]
 
     @property
+    def previews_made(self) -> int:
+        return sum(len(result.previews) for result in self.results)
+
+    @property
+    def without_preview(self) -> list[FileResult]:
+        """Archived files with no preview, for a reason other than their thumbnail's."""
+        return [
+            result
+            for result in self.archived
+            if result.preview_problem and result.preview_problem != result.thumbnail_problem
+        ]
+
+    @property
     def ok(self) -> bool:
         return not self.failures and self.manifest_error is None and not self.interrupted
 
@@ -133,6 +148,8 @@ class ArchiveResult:
                 "interrupted": self.interrupted,
                 "thumbnails": self.thumbnails_made,
                 "without_thumbnail": len(self.without_thumbnail),
+                "previews": self.previews_made,
+                "without_preview": len(self.without_preview),
             },
             sort_keys=True,
         )
@@ -279,8 +296,10 @@ class _Run:
         batch_id: str,
         part_size: int,
         prepare: Callable[..., media.Prepared] = media.prepare,
+        previews: media.Previews = media.ALL_PREVIEWS,
     ) -> None:
         self.plan = plan
+        self.previews = previews
         self.s3 = s3
         self.bucket = bucket
         self.catalog = catalog
@@ -304,7 +323,9 @@ class _Run:
         natural = key_for(self.plan.collection, entry.rel_path)
         key = entry.key
         try:
-            self.prepared = self.prepare(item.file.path, size=item.size, mtime_ns=item.mtime_ns)
+            self.prepared = self.prepare(
+                item.file.path, size=item.size, mtime_ns=item.mtime_ns, previews=self.previews
+            )
         except Exception as error:  # a thumbnail never stops an archive
             self.prepared = media.Prepared(media=None, problem=f"media not read: {error}")
         captured = self.prepared.media.own_capture_date if self.prepared.media else None
@@ -453,37 +474,47 @@ class _Run:
         }
         # The line goes in first: a run stopped during the thumbnails still lists the file.
         self.lines.append(line)
-        made, problem = self._thumbnails(object_id, item.sha256, line)
+        made = self._thumbnails(object_id, item.sha256, line)
         outcome = Outcome.FOUND if found else Outcome.UPLOADED
-        return FileResult(entry.rel_path, outcome, key, item.size, "", renamed, made, problem)
+        return FileResult(entry.rel_path, outcome, key, item.size, "", renamed, *made)
 
     def _thumbnails(
         self, object_id: int, sha256: str, line: dict[str, object]
-    ) -> tuple[tuple[str, ...], str]:
-        """Store the verified file's thumbnails and record its media. Never raises for S3."""
+    ) -> tuple[tuple[str, ...], str, tuple[str, ...], str]:
+        """Store the verified file's thumbnails and previews and record its media.
+
+        Returns the thumbnails stored and why one is missing, then the same for previews.
+        Never raises for S3: a thumbnail or preview never changes the file's outcome.
+        """
         prepared = self.prepared
         if prepared.media is None:
-            return (), prepared.problem
+            return (), prepared.problem, (), ""
         self.catalog.set_media(object_id, prepared.media)
         line["media"] = prepared.media.as_dict()
         made: list[str] = []
+        previews: list[str] = []
         thumbs: list[dict[str, object]] = []
         problem = prepared.problem
+        preview_problem = prepared.preview_problem
         for variant in media.VARIANTS:
             data = prepared.thumbnails.get(variant)
             if data is None:
                 continue
+            is_preview = variant in media.PREVIEW_VARIANTS
             try:
                 key, size = storage.put_thumbnail(self.s3, self.bucket, sha256, variant, data)
             except storage.StorageError as error:
-                problem = f"thumbnail not stored: {error}"
+                if is_preview:
+                    preview_problem = f"preview not stored: {error}"
+                else:
+                    problem = f"thumbnail not stored: {error}"
                 continue
             self.catalog.add_thumb(object_id, variant, key, size)
-            made.append(variant)
+            (previews if is_preview else made).append(variant)
             thumbs.append({"variant": variant, "key": key, "bytes": size})
         if thumbs:
             line["thumbs"] = thumbs
-        return tuple(made), problem
+        return tuple(made), problem, tuple(previews), preview_problem
 
     # Aliases
 
@@ -551,6 +582,7 @@ def carry_out(
     progress: Callable[[FileResult], None] | None = None,
     prepare: Callable[..., media.Prepared] = media.prepare,
     stop: Callable[[], bool] | None = None,
+    previews: media.Previews = media.ALL_PREVIEWS,
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
@@ -561,6 +593,7 @@ def carry_out(
     the batch is finished, and the result says ``interrupted``. Running the same archive
     again carries on. ``stop`` is checked before each file; when it returns True the run ends
     the same way. An unexpected error ends it the same way too, then is raised again.
+    ``previews`` says which previews to make besides the thumbnails.
     """
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
@@ -569,7 +602,7 @@ def carry_out(
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()
     catalog.start_batch(batch_id, str(source), plan.collection, bucket)
-    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare)
+    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews)
     result = ArchiveResult(batch_id=batch_id, recovered=recovered)
     try:
         for entry in plan.entries:

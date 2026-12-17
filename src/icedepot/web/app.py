@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
-from icedepot.web import archive
+from icedepot.web import archive, previews
 from icedepot.web.security import SecurityMiddleware
 from icedepot.web.settings import ServerSettings
 
@@ -82,12 +82,14 @@ def create_app(
     runner: archive.ArchiveRunner | None = None,
     system: str = sys.platform,
     pick_folder: archive.FolderPicker = archive.pick_with_finder,
+    preview_source: previews.PreviewSource | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
     `overview` reaches AWS; tests pass a fake. Routes are plain functions, so FastAPI runs the
     AWS calls in its thread pool and the server stays responsive. Archive work runs in its
-    own worker thread (`runner`); tests pass one that runs it at once.
+    own worker thread (`runner`); tests pass one that runs it at once. `preview_source`
+    reaches the catalog, the preview cache and, on a cache miss, AWS; tests pass their own.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -137,6 +139,8 @@ def create_app(
     def search_api(request: Request) -> JSONResponse:
         """Search the local catalog (specs/catalog-search). Only reads; no AWS call."""
         return JSONResponse(*find(request))
+
+    previews.add_preview_routes(app, preview_source or previews.PreviewSource())
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
