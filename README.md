@@ -72,7 +72,11 @@ While it hashes and uploads, `archive` keeps the computer from going to sleep on
 
 Besides the small thumbnail, `archive` makes a 1600 px preview of each photo (WebP) and a 10-second preview clip of each video (MP4, H.264, at most 480 pixels on its shorter side, with sound). They are stored next to the thumbnails under `_thumbs/`, in S3 Standard, so a photo can be seen large and a video played without restoring anything from Deep Archive. The clips carry no metadata from the video: no date, place or device. `--no-previews` leaves out the photo previews and `--no-clips` the video clips; the archive page has the same choices. Previews are made the same way as thumbnails, never stop a file from being archived, and the archive summary lists any file archived without one.
 
-`uv run icedepot preview <key>`, such as `uv run icedepot preview data/2019/clip.mp4`, fetches the largest preview of an archived file and prints where it is saved: a copy is kept in the `previews` folder of IceDepot's app data folder, so the next time it is shown without signing in. `--output <file>` also copies it to a new file (never replacing one). The local web page serves the same previews at `/previews/<sha256>/<variant>` for the gallery to come.
+`uv run icedepot preview <key>`, such as `uv run icedepot preview data/2019/clip.mp4`, fetches the largest preview of an archived file and prints where it is saved: a copy is kept in the `previews` folder of IceDepot's app data folder, so the next time it is shown without signing in. `--output <file>` also copies it to a new file (never replacing one). The local web page serves the same previews at `/previews/<sha256>/<variant>`.
+
+### Browse the archive
+
+The local web page shows the archive without restoring anything: **Folders** lists your collections, then their folders and files as they were on your computer, and **Timeline** groups the files by the month they were taken (the file date when a photo or video gives none). Each file shows its thumbnail; choose it to see the photo large or play the video clip, with previous and next buttons and the arrow keys. The pages read only the catalog on this computer; thumbnails and previews are fetched from the bucket the first time they are shown and then kept on this computer. In a terminal, `uv run icedepot folders [collection [folder]]` and `uv run icedepot timeline [YYYY-MM]` print the same lists.
 
 ### Which files can I delete?
 

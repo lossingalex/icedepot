@@ -1,0 +1,41 @@
+{# A grid of archived files (specs/archive-browsing). Expects `files` (browse.Page) and `links`. #}
+<ul class="grid" data-lightbox>
+  {% for item in files.items %}
+  <li class="tile {{ item.kind }}">
+    {% if item.still %}
+    <a href="/previews/{{ item.sha256 }}/{{ item.still }}"
+       data-kind="{{ item.kind }}"
+       data-still="/previews/{{ item.sha256 }}/{{ item.still }}"
+       {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
+       data-name="{{ item.name }}"
+       data-detail="{{ item.collection }}/{{ item.path }}: {{ item.size|size }}, {{ item.day }}">
+      {% if item.thumb %}
+      <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
+      {% else %}
+      <span class="placeholder">{{ item.name }}</span>
+      {% endif %}
+      {% if item.kind == "video" %}<span class="badge" aria-hidden="true">&#9654;</span>{% endif %}
+    </a>
+    {% else %}
+    <span class="placeholder" title="No preview stored">{{ item.name }}</span>
+    {% endif %}
+    <span class="caption">{{ item.name }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% if links.previous or links.next %}
+<p class="pages">
+  {% if links.previous %}<a href="{{ links.previous }}">Previous page</a>{% endif %}
+  <span>Files {{ files.offset + 1 }} to {{ files.offset + files.items|length }} of {{ files.total }}</span>
+  {% if links.next %}<a href="{{ links.next }}">Next page</a>{% endif %}
+</p>
+{% endif %}
+<dialog class="lightbox" aria-label="Preview">
+  <div class="lightbox-body"></div>
+  <p class="lightbox-caption"></p>
+  <p class="lightbox-controls">
+    <button type="button" class="button secondary" data-action="previous">Previous</button>
+    <button type="button" class="button secondary" data-action="next">Next</button>
+    <button type="button" class="button" data-action="close">Close</button>
+  </p>
+</dialog>

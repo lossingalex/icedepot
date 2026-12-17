@@ -336,6 +336,10 @@ class Catalog:
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
 
+    def query(self, sql: str, params: Iterable[object] = ()) -> list[tuple[Any, ...]]:
+        """Rows of a read query, for modules that read the catalog in their own way (search)."""
+        return self._rows(sql, params)
+
     def _objects(self, sql: str, params: Iterable[object]) -> list[ArchivedObject]:
         return [ArchivedObject(*row) for row in self._rows(sql, params)]
 
