@@ -76,3 +76,12 @@ dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.8); }
 .lightbox-caption { margin: 0.5rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
 .lightbox-controls { display: flex; gap: 0.5rem; margin: 0.5rem 0 0; }
 .lightbox-controls button:disabled { opacity: 0.4; cursor: default; }
+form.search { margin: 0 0 1rem; }
+.search-box { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.search-box label { flex-basis: 100%; font-weight: 600; }
+.search-box input { flex: 1 1 16rem; padding: 0.45rem 0.6rem; font: inherit; border: 1px solid rgba(127, 127, 127, 0.5); border-radius: 6px; background: transparent; color: inherit; }
+.filters { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: end; margin-top: 0.5rem; }
+.filters fieldset { border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 6px; padding: 0.25rem 0.75rem 0.5rem; }
+.filters fieldset .option { margin-right: 0.75rem; }
+.filters input, .filters select, form.search select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid rgba(127, 127, 127, 0.5); border-radius: 6px; background: transparent; color: inherit; }
+form.search p a { margin-left: 1rem; }

@@ -76,7 +76,7 @@ Besides the small thumbnail, `archive` makes a 1600 px preview of each photo (We
 
 ### Browse the archive
 
-The local web page shows the archive without restoring anything: **Folders** lists your collections, then their folders and files as they were on your computer, and **Timeline** groups the files by the month they were taken (the file date when a photo or video gives none). Each file shows its thumbnail; choose it to see the photo large or play the video clip, with previous and next buttons and the arrow keys. The pages read only the catalog on this computer; thumbnails and previews are fetched from the bucket the first time they are shown and then kept on this computer. In a terminal, `uv run icedepot folders [collection [folder]]` and `uv run icedepot timeline [YYYY-MM]` print the same lists.
+The local web page shows the archive without restoring anything: **Gallery** has a search box and filters (type, capture dates, size, camera, collection) over the whole archive, the same search as `icedepot search`, **Folders** lists your collections, then their folders and files as they were on your computer, and **Timeline** groups the files by the month they were taken (the file date when a photo or video gives none). Each file shows its thumbnail; choose it to see the photo large or play the video clip, with previous and next buttons and the arrow keys. The pages read only the catalog on this computer; thumbnails and previews are fetched from the bucket the first time they are shown and then kept on this computer. In a terminal, `uv run icedepot folders [collection [folder]]` and `uv run icedepot timeline [YYYY-MM]` print the same lists.
 
 ### Which files can I delete?
 
