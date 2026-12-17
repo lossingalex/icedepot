@@ -218,3 +218,58 @@ def test_unknown_basket() -> None:
     assert page.client.get("/restore/nope").status_code == 404
     assert page.client.get("/restore/20261201T100000Z-abcdef").status_code == 404
     assert page.post("/restore/nope/check", {}).status_code == 404
+
+
+SECRET = "/private/secret-path/restores.sqlite: disk I/O error"
+
+
+def broken_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The restore file fails with a system error that names a local path."""
+
+    def failing(*_args: object, **_kwargs: object) -> Any:
+        raise restore.StoreError(f"The restore file cannot be read: {SECRET}.")
+
+    monkeypatch.setattr(restore.Store, "_rows", failing)
+
+
+def test_add_answers_fixed_words_when_the_restore_file_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    page = Page()
+    broken_store(monkeypatch)
+    response = page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    assert response.status_code == 503
+    assert response.text == restore_pages.ADD_FAILED
+    assert "terminal window" in response.text
+    assert SECRET not in response.text
+    assert SECRET in caplog.text
+
+
+def test_add_answers_fixed_words_for_a_bad_scope(caplog: pytest.LogCaptureFixture) -> None:
+    page = Page()
+    response = page.post("/restore/add", {"scope": "month", "month": "2019-13"})
+    assert response.status_code == 400
+    assert response.text == restore_pages.ADD_REFUSED
+
+
+def test_pages_hide_restore_file_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    page = Page()
+    broken_store(monkeypatch)
+    for url in ("/restore", "/restore/20261217T000000Z-abcdef"):
+        response = page.client.get(url)
+        assert response.status_code == 503
+        assert SECRET not in unescape(response.text)
+        assert "terminal window" in unescape(response.text)
+    response = page.client.get("/restore")
+    assert "The restore basket could not be read." in unescape(response.text)
+    assert SECRET in caplog.text
+
+
+def test_own_messages_are_still_shown(caplog: pytest.LogCaptureFixture) -> None:
+    own = restore.RestoreError("The restore basket is empty: add files first.")
+    assert restore_pages.shown(own, "Failed") == str(own)
+    system = restore.StoreError(f"The restore file cannot be read: {SECRET}.")
+    assert restore_pages.shown(system, "Failed") == f"Failed. {restore_pages.DETAILS}"
+    assert SECRET in caplog.text

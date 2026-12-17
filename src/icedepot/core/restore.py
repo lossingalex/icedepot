@@ -140,6 +140,11 @@ class RestoreError(Exception):
     """A basket could not be changed, requested or checked. The message says why."""
 
 
+class StoreError(RestoreError):
+    """The restore file could not be opened, read or written. The message holds the
+    system's own error text, so web pages log it instead of showing it."""
+
+
 @dataclass(frozen=True)
 class Item:
     """A file of a basket and where its restore stands."""
@@ -321,7 +326,7 @@ class Store:
         try:
             return list(self._db.execute(sql, tuple(params)).fetchall())
         except sqlite3.Error as error:
-            raise RestoreError(f"The restore file cannot be read: {error}.") from None
+            raise StoreError(f"The restore file cannot be read: {error}.") from None
 
     def _write(self, statements: Iterable[tuple[str, Iterable[object]]]) -> None:
         try:
@@ -329,7 +334,7 @@ class Store:
                 for sql, params in statements:
                     self._db.execute(sql, tuple(params))
         except sqlite3.Error as error:
-            raise RestoreError(f"The restore file cannot be written: {error}.") from None
+            raise StoreError(f"The restore file cannot be written: {error}.") from None
 
     # Baskets
 
@@ -637,7 +642,7 @@ def _connect(path: Path) -> sqlite3.Connection:
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
     except (OSError, sqlite3.Error) as error:
-        raise RestoreError(f"The restore file {path} cannot be opened: {error}.") from None
+        raise StoreError(f"The restore file {path} cannot be opened: {error}.") from None
     return connection
 
 
@@ -657,7 +662,7 @@ def _migrate(connection: sqlite3.Connection, path: Path | None) -> None:
         connection.execute("PRAGMA foreign_keys = ON")
     except sqlite3.Error as error:
         connection.close()
-        raise RestoreError(f"The restore file {path} cannot be used: {error}.") from None
+        raise StoreError(f"The restore file {path} cannot be used: {error}.") from None
 
 
 def open_store(folder: Path | None = None) -> Store:
