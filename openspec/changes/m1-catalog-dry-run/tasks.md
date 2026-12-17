@@ -1,0 +1,25 @@
+# Tasks
+
+## 1. Catalog
+
+- [ ] 1.1 `core/catalog.py`: open for writing (create folder and file, migrations in one transaction, refuse newer versions and non-SQLite files); verify with tests for first use, newer version, not a catalog
+- [ ] 1.2 Read-only open (missing file gives an empty in-memory catalog, `mode=ro`, older schema upgraded in memory only); verify with tests that no file or folder is created and writes fail
+- [ ] 1.3 Records: add object, add alias, start batch; lookups by key, by SHA-256 (verified only), by path (own path and aliases), keys with a prefix; verify with tests for each `catalog` scenario
+
+## 2. Archive plan
+
+- [ ] 2.1 `core/plan.py`: collection name default and validation; verify with tests for default name, slash, `.`/`..`, control characters, spaces, root folder
+- [ ] 2.2 `build_plan`: keys, already archived, duplicates of archive and in batch, empty files, renamed keys, key length, totals; verify with tests for every `archive-plan` scenario, and that the catalog file and folder files are unchanged
+
+## 3. Command
+
+- [ ] 3.1 `icedepot archive FOLDER --dry-run [--collection] [--ignore]`, and the stop without `--dry-run`; verify with CLI tests: first dry run creates no catalog, renamed and duplicate output, invalid collection, not enough space, no dry run reads no file
+- [ ] 3.2 README (the new command) and CHANGELOG; verify the README command runs as written against a temporary folder
+
+## 4. Verify
+
+- [ ] 4.1 `uv run poe check` and `openspec validate --all --strict` pass
+
+## Workflow follow-up
+
+- Review, then archive this change on the same branch before merge.
