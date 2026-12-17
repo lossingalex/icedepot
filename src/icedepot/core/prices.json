@@ -1,15 +1,58 @@
 {
-  "region": "us-east-1",
-  "region_name": "US East (N. Virginia)",
   "checked": "2026-12-17",
-  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for us-east-1, and the S3 pricing page for the per-object overhead",
+  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for each region, and the S3 pricing page for the per-object overhead",
   "currency": "USD",
-  "deep_archive_storage_gb_month": "0.00099",
-  "standard_storage_gb_month": "0.023",
-  "deep_archive_put_per_1000": "0.05",
-  "deep_archive_part_per_1000": "0.005",
-  "deep_archive_other_per_1000": "0.0004",
   "overhead_standard_kb": "8",
   "overhead_deep_archive_kb": "32",
-  "minimum_days": "180"
+  "minimum_days": "180",
+  "regions": {
+    "us-east-1": {
+      "name": "US East (N. Virginia)",
+      "deep_archive_storage_gb_month": "0.00099",
+      "standard_storage_gb_month": "0.023",
+      "deep_archive_put_per_1000": "0.05",
+      "deep_archive_part_per_1000": "0.005",
+      "deep_archive_other_per_1000": "0.0004"
+    },
+    "us-west-2": {
+      "name": "US West (Oregon)",
+      "deep_archive_storage_gb_month": "0.00099",
+      "standard_storage_gb_month": "0.023",
+      "deep_archive_put_per_1000": "0.05",
+      "deep_archive_part_per_1000": "0.005",
+      "deep_archive_other_per_1000": "0.0004"
+    },
+    "eu-west-1": {
+      "name": "Europe (Ireland)",
+      "deep_archive_storage_gb_month": "0.00099",
+      "standard_storage_gb_month": "0.023",
+      "deep_archive_put_per_1000": "0.055",
+      "deep_archive_part_per_1000": "0.005",
+      "deep_archive_other_per_1000": "0.0004"
+    },
+    "eu-central-1": {
+      "name": "Europe (Frankfurt)",
+      "deep_archive_storage_gb_month": "0.0018",
+      "standard_storage_gb_month": "0.0245",
+      "deep_archive_put_per_1000": "0.06",
+      "deep_archive_part_per_1000": "0.0054",
+      "deep_archive_other_per_1000": "0.00043"
+    },
+    "ap-southeast-1": {
+      "name": "Asia Pacific (Singapore)",
+      "deep_archive_storage_gb_month": "0.002",
+      "standard_storage_gb_month": "0.025",
+      "deep_archive_put_per_1000": "0.06",
+      "deep_archive_part_per_1000": "0.005",
+      "deep_archive_other_per_1000": "0.0004"
+    },
+    "ap-southeast-2": {
+      "name": "Asia Pacific (Sydney)",
+      "deep_archive_storage_gb_month": "0.002",
+      "standard_storage_gb_month": "0.025",
+      "deep_archive_put_per_1000": "0.06",
+      "deep_archive_part_per_1000": "0.0055",
+      "deep_archive_other_per_1000": "0.00044"
+    }
+  }
 }

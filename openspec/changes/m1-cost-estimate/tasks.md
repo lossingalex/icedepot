@@ -14,6 +14,12 @@
 - [x] 3.2 Describe the estimate in `README.md`
 - [x] 3.3 Run `uv run poe check` and `openspec validate --all --strict` and verify both pass
 
+## 4. Review round 1
+
+- [x] 4.1 Rates per region in `prices.json` (six regions, Sydney included), estimate at the bucket's region found as the sign-in finds it (real archive: the connection's region; dry run: `auth.resolve_region` from local settings only), and no amounts for a region without rates; verify with tests (Sydney, AWS CLI region, region without prices, unreadable AWS settings, dry run creates no client)
+- [x] 4.2 Count the check before a multipart upload, and state in `design.md` that the batch manifest is left out; verify with the large-file test
+- [x] 4.3 Say "Cost estimate not available" in the question when there is no estimate; verify with a CLI test
+
 ## Workflow follow-up
 
 - Review, then archive the change on the same branch before merge.

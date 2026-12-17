@@ -35,7 +35,9 @@ def a_plan(*entries: plan.PlanEntry) -> plan.ArchivePlan:
 
 @pytest.fixture
 def prices() -> cost.Prices:
-    return cost.load_prices()
+    found = cost.prices_for("us-east-1")
+    assert found is not None
+    return found
 
 
 def overhead(prices: cost.Prices) -> Decimal:
@@ -64,7 +66,30 @@ def test_bundled_rates(prices: cost.Prices) -> None:
     assert prices.minimum_days == 180
 
 
-@pytest.mark.parametrize("key", ["checked", "deep_archive_put_per_1000", "minimum_days"])
+def test_sydney_rates() -> None:
+    sydney = cost.prices_for("ap-southeast-2")
+    assert sydney is not None
+    assert sydney.region_name == "Asia Pacific (Sydney)"
+    assert sydney.checked == "2026-12-17"
+    assert sydney.deep_archive_storage_gb_month == Decimal("0.002")
+    assert sydney.deep_archive_put_per_1000 == Decimal("0.06")
+    assert sydney.deep_archive_part_per_1000 == Decimal("0.0055")
+
+
+def test_every_region_has_every_rate() -> None:
+    table = cost.load_prices()
+    assert {"us-east-1", "ap-southeast-1", "ap-southeast-2"} <= set(table)
+    for prices in table.values():
+        assert prices.region_name
+        assert prices.deep_archive_storage_gb_month > 0
+        assert prices.deep_archive_put_per_1000 > 0
+
+
+def test_region_without_prices() -> None:
+    assert cost.prices_for("af-south-1") is None
+
+
+@pytest.mark.parametrize("key", ["checked", "minimum_days", "regions"])
 def test_missing_entry_is_named(key: str) -> None:
     raw = bundled()
     del raw[key]
@@ -72,12 +97,33 @@ def test_missing_entry_is_named(key: str) -> None:
         cost.parse_prices(raw)
 
 
+@pytest.mark.parametrize("key", ["name", "deep_archive_put_per_1000"])
+def test_missing_region_entry_is_named(key: str) -> None:
+    raw = bundled()
+    del raw["regions"]["ap-southeast-2"][key]
+    with pytest.raises(PriceError, match=f"ap-southeast-2: '{key}'"):
+        cost.parse_prices(raw)
+
+
 @pytest.mark.parametrize("value", ["cheap", "-0.01", "NaN", 0.05])
 def test_bad_rate_is_named(value: object) -> None:
     raw = bundled()
-    raw["deep_archive_storage_gb_month"] = value
+    raw["regions"]["us-east-1"]["deep_archive_storage_gb_month"] = value
     with pytest.raises(PriceError, match="deep_archive_storage_gb_month"):
         cost.parse_prices(raw)
+
+
+def test_region_without_its_rates() -> None:
+    raw = bundled()
+    raw["regions"]["us-east-1"] = "cheap"
+    with pytest.raises(PriceError, match="us-east-1"):
+        cost.parse_prices(raw)
+
+
+def test_unreadable_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cost, "PRICES_FILE", "missing.json")
+    with pytest.raises(PriceError, match="cannot be read"):
+        cost.load_prices()
 
 
 def test_not_an_object() -> None:
@@ -125,9 +171,9 @@ def test_small_files(prices: cost.Prices) -> None:
 
 def test_large_file(prices: cost.Prices) -> None:
     result = cost.estimate(a_plan(entry("film.mov", 200 * MIB)), prices)
-    # One start and 4 parts at the part rate, one finish at the PUT rate, one check.
-    assert (result.put_requests, result.part_requests, result.check_requests) == (1, 5, 1)
-    assert result.upload == (Decimal("0.05") + 5 * Decimal("0.005") + Decimal("0.0004")) / 1000
+    # One start and 4 parts at the part rate, one finish at the PUT rate, a check before and after.
+    assert (result.put_requests, result.part_requests, result.check_requests) == (1, 5, 2)
+    assert result.upload == (Decimal("0.05") + 5 * Decimal("0.005") + 2 * Decimal("0.0004")) / 1000
 
 
 def test_file_of_exactly_one_part_is_one_put() -> None:
@@ -177,20 +223,24 @@ def test_format_money(amount: str, shown: str) -> None:
     assert cost.format_money(Decimal(amount)) == shown
 
 
-def test_other_region(prices: cost.Prices) -> None:
-    assert cost.other_region(prices, "ap-southeast-1")
-    assert not cost.other_region(prices, "us-east-1")
-    assert not cost.other_region(prices, None)
+def test_sydney_costs_more(prices: cost.Prices) -> None:
+    sydney = cost.prices_for("ap-southeast-2")
+    assert sydney is not None
+    one_file = a_plan(entry("a.jpg", 5 * MB))
+    assert cost.estimate(one_file, sydney).per_month > cost.estimate(one_file, prices).per_month
+    assert cost.estimate(one_file, sydney).upload > cost.estimate(one_file, prices).upload
 
 
 # --- Changes nothing --------------------------------------------------------
 
 
-def test_estimate_offline(prices: cost.Prices, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_estimate_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_network(*args: object, **kwargs: object) -> None:
         raise AssertionError("network call")
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
-    result = cost.estimate(a_plan(entry("a.jpg", 5 * MB)), cost.load_prices())
+    prices = cost.prices_for("us-east-1")
+    assert prices is not None
+    result = cost.estimate(a_plan(entry("a.jpg", 5 * MB)), prices)
     assert result.files == 1

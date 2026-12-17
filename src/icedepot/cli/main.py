@@ -12,8 +12,10 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
+import boto3
 import typer
 import uvicorn
+from botocore.exceptions import BotoCoreError
 
 from icedepot import setup_guide
 from icedepot.core import (
@@ -433,29 +435,48 @@ def _hash_and_plan(
     return hashes, archive_plan
 
 
-def _bucket_region() -> str | None:
-    """The bucket's region from the local settings, or None when unknown or unreadable."""
+def _local_region() -> str:
+    """The bucket's region as the archive finds it, without signing in or any network call.
+
+    Same order as the sign-in: the local settings, then the AWS CLI's saved region, then the
+    default. Settings that cannot be read are passed over here; the archive reports them.
+    """
     try:
-        return config.load().region
+        settings = config.load()
     except config.ConfigError:
-        return None
+        settings = config.Settings()
+    try:
+        return auth.resolve_region(settings, boto3.Session())
+    except BotoCoreError:
+        return settings.region or config.DEFAULT_REGION
 
 
 def _print_estimate(
-    archive_plan: plan.ArchivePlan, part_size: int = storage.PART_SIZE
+    archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
 ) -> cost.Estimate | None:
-    """Print the cost estimate of the plan's uploads. None when there is nothing to upload."""
+    """Print the cost estimate of the plan's uploads in the bucket's region.
+
+    None when there is nothing to upload or no estimate can be made.
+    """
     if not archive_plan.count(plan.Action.UPLOAD):
         return None
+    typer.echo("")
     try:
-        prices = cost.load_prices()
+        prices = cost.prices_for(region)
     except cost.PriceError as error:
-        typer.echo(f"Cost estimate not available: {error}", err=True)
+        typer.echo(f"Cost estimate not available: {error}")
+        return None
+    if prices is None:
+        typer.echo(
+            f"Cost estimate not available: IceDepot has no prices for {region}. Expect a higher "
+            "bill than in US East (N. Virginia), one of the cheapest regions."
+        )
         return None
     estimate = cost.estimate(archive_plan, prices, part_size)
     checks = plural(estimate.check_requests, "check")
-    typer.echo("")
-    typer.echo(f"Cost estimate ({prices.region_name} prices, checked {prices.checked}):")
+    typer.echo(
+        f"Cost estimate ({prices.region_name}, {prices.region}; prices checked {prices.checked}):"
+    )
     typer.echo(
         f"  Upload, once: {cost.format_money(estimate.upload)} "
         f"({plural(estimate.upload_requests, 'upload request')}, {checks})."
@@ -466,9 +487,6 @@ def _print_estimate(
         f"days: {cost.format_money(estimate.minimum)}."
     )
     typer.echo("  Thumbnails are not made yet, so they are not included.")
-    region = _bucket_region()
-    if region is not None and cost.other_region(prices, region):
-        typer.echo(f"  Your bucket is in {region}, where prices may differ.")
     return estimate
 
 
@@ -503,7 +521,7 @@ def _confirm(
 ) -> bool:
     upload = plan.Action.UPLOAD
     typer.echo("")
-    cost_text = ""
+    cost_text = "Cost estimate not available. "
     if estimate is not None:
         cost_text = (
             f"Estimated cost: {cost.format_money(estimate.upload)} once, then "
@@ -730,7 +748,7 @@ def run_archive(
                 planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
                 if planned is None:
                     return 1
-            _print_estimate(planned[1], part_size)
+            _print_estimate(planned[1], _local_region(), part_size)
             typer.echo("")
             typer.echo("Dry run: nothing was uploaded and nothing was changed.")
             return 0
@@ -743,7 +761,7 @@ def run_archive(
         if planned is None:
             return 1
         hashes, archive_plan = planned
-        estimate = _print_estimate(archive_plan, part_size)
+        estimate = _print_estimate(archive_plan, ready.connection.region, part_size)
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")

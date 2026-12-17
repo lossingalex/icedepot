@@ -17,7 +17,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, health, scanner, status, storage
+from icedepot.core import auth, catalog, cost, health, scanner, status, storage
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -73,7 +73,7 @@ def test_first_archive(
     result = archive(folder, answer="y\n")
     assert result.exit_code == 0, result.output
     assert f"Upload 2 files (13 bytes) to Deep Archive in the bucket {BUCKET}?" in result.output
-    assert "Cost estimate (US East (N. Virginia) prices" in result.output
+    assert f"Cost estimate (US East (N. Virginia), {REGION};" in result.output
     assert "Estimated cost: under $0.01 once, then under $0.01 a month." in result.output
     assert result.output.index("Estimated cost") < result.output.index("at least 180 days")
     assert "[1/3] a.jpg: uploaded and verified" in result.output
@@ -427,3 +427,33 @@ def test_note_with_dry_run_is_refused(tmp_path: Path, monkeypatch: pytest.Monkey
 def write_and_return(path: Path, content: bytes) -> Path:
     write(path, content)
     return path
+
+
+def test_question_without_an_estimate(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+
+    def broken(region: str) -> None:
+        raise cost.PriceError("prices.json cannot be read: test.")
+
+    monkeypatch.setattr(cost, "prices_for", broken)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = archive(folder, answer="n\n")
+    assert "Cost estimate not available: prices.json cannot be read: test." in result.output
+    assert "? Cost estimate not available. Deep Archive bills each file" in result.output
+    assert result.exit_code != 0
+
+
+def test_estimate_uses_the_signed_in_region(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
+    connection = auth.Connection(auth.SignIn.READY, "ap-southeast-2", identity, session=session)
+    overview = status.Overview(connection, fakes.all_ok())
+    monkeypatch.setattr(status, "overview", lambda: overview)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    result = archive(folder, answer="n\n")
+    assert "Cost estimate (Asia Pacific (Sydney), ap-southeast-2;" in result.output
