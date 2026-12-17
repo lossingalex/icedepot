@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Folder view and timeline over the catalog (specs/archive-browsing). In-memory catalog only."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+
+from icedepot.core import browse, catalog, media
+from tests.browse_fixtures import BUCKET, COLLECTION, OTHER_BUCKET, add, sample
+
+
+@pytest.fixture
+def cat() -> Iterator[catalog.Catalog]:
+    with catalog.open_in_memory() as opened:
+        yield opened
+
+
+def test_collections_count_files_and_size(cat: catalog.Catalog) -> None:
+    sample(cat)
+    add(cat, "a.jpg", collection="Alpha", size=7)
+    found = browse.collections(cat, BUCKET)
+    assert [(c.name, c.files, c.size) for c in found] == [
+        ("Alpha", 1, 7),
+        (COLLECTION, 4, 8010),
+    ]
+
+
+def test_nested_folders(cat: catalog.Catalog) -> None:
+    sample(cat)
+    top = browse.folder(cat, BUCKET, COLLECTION)
+    assert [(f.name, f.path, f.files, f.size) for f in top.folders] == [
+        ("Koh Samui", "Koh Samui", 2, 3000)
+    ]
+    assert [item.name for item in top.files.items] == ["clip.mp4", "notes.txt"]
+    assert top.parents == [(COLLECTION, "")]
+
+    inside = browse.folder(cat, BUCKET, COLLECTION, "Koh Samui/")
+    assert inside.path == "Koh Samui"
+    assert [(f.name, f.path, f.files) for f in inside.folders] == [("beach", "Koh Samui/beach", 1)]
+    assert [item.path for item in inside.files.items] == ["Koh Samui/IMG_1.jpg"]
+    assert inside.parents == [(COLLECTION, ""), ("Koh Samui", "Koh Samui")]
+
+
+def test_unknown_folder(cat: catalog.Catalog) -> None:
+    sample(cat)
+    with pytest.raises(browse.NotFound, match="photos-2019/nowhere"):
+        browse.folder(cat, BUCKET, COLLECTION, "nowhere")
+    with pytest.raises(browse.NotFound):
+        browse.folder(cat, BUCKET, "no such collection")
+
+
+def test_prefix_is_not_a_pattern(cat: catalog.Catalog) -> None:
+    sample(cat)
+    add(cat, "a_b/x.jpg")
+    add(cat, "a%b/y.jpg")
+    add(cat, "axb/z.jpg")
+    view = browse.folder(cat, BUCKET, COLLECTION, "a_b")
+    assert [item.path for item in view.files.items] == ["a_b/x.jpg"]
+
+
+def test_only_verified_objects_of_the_bucket(cat: catalog.Catalog) -> None:
+    sample(cat)
+    add(cat, "uploading.jpg", status=catalog.STATUS_UPLOADING)
+    add(cat, "missing.jpg", status=catalog.STATUS_MISSING)
+    add(cat, "elsewhere.jpg", bucket=OTHER_BUCKET)
+    names = [item.name for item in browse.folder(cat, BUCKET, COLLECTION).files.items]
+    assert names == ["clip.mp4", "notes.txt"]
+    assert browse.collections(cat, None) == []
+    assert browse.timeline(cat, None) == []
+
+
+def test_items_carry_their_variants(cat: catalog.Catalog) -> None:
+    shas = sample(cat)
+    items = {item.name: item for item in browse.folder(cat, BUCKET, COLLECTION).files.items}
+    video = items["clip.mp4"]
+    assert video.sha256 == shas["clip.mp4"]
+    assert video.kind == media.VIDEO
+    assert video.thumb == media.GRID
+    assert video.still == media.POSTER
+    assert video.clip == media.CLIP
+    text = items["notes.txt"]
+    assert text.kind == media.OTHER
+    assert (text.thumb, text.still, text.clip) == (None, None, None)
+    assert text.day == "2019-07-25"
+    photo = browse.folder(cat, BUCKET, COLLECTION, "Koh Samui").files.items[0]
+    assert photo.still == media.PREVIEW
+    beach = browse.folder(cat, BUCKET, COLLECTION, "Koh Samui/beach").files.items[0]
+    assert beach.still == media.GRID
+
+
+def test_pages_of_files(cat: catalog.Catalog) -> None:
+    cat.start_batch("b1", "Pictures/x", "many", bucket=BUCKET)
+    for number in range(250):
+        add(cat, f"IMG_{number:04d}.jpg", collection="many")
+    first = browse.folder(cat, BUCKET, "many")
+    assert (len(first.files.items), first.files.total) == (200, 250)
+    assert first.files.has_next and not first.files.has_previous
+    second = browse.folder(cat, BUCKET, "many", offset=200)
+    assert len(second.files.items) == 50
+    assert second.files.items[0].name == "IMG_0200.jpg"
+    assert second.files.has_previous and not second.files.has_next
+
+
+def test_page_values_checked(cat: catalog.Catalog) -> None:
+    with pytest.raises(browse.BrowseError, match="negative"):
+        browse.folder(cat, BUCKET, COLLECTION, offset=-1)
+    with pytest.raises(browse.BrowseError, match="between"):
+        browse.month(cat, BUCKET, 2019, 7, limit=0)
+
+
+def test_timeline_months_newest_first(cat: catalog.Catalog) -> None:
+    sample(cat)
+    months = browse.timeline(cat, BUCKET)
+    assert [(m.key, m.files) for m in months] == [("2021-03", 1), ("2019-07", 3)]
+
+
+def test_month_files_oldest_first(cat: catalog.Catalog) -> None:
+    sample(cat)
+    page = browse.month(cat, BUCKET, 2019, 7)
+    assert [item.name for item in page.items] == ["IMG_1.jpg", "IMG_2.jpg", "notes.txt"]
+    assert page.total == 3
+    assert browse.month(cat, BUCKET, 2018, 1).items == []
+
+
+@pytest.mark.parametrize("text", ["2019-13", "2019-7", "July 2019", "", "2019-00"])
+def test_wrong_month(text: str) -> None:
+    with pytest.raises(browse.BrowseError, match="YYYY-MM"):
+        browse.parse_month(text)
+
+
+def test_month_parsed() -> None:
+    assert browse.parse_month(" 2019-07 ") == (2019, 7)
+
+
+def test_clean_path() -> None:
+    assert browse.clean_path("/a//b/./c/") == "a/b/c"
+    assert browse.clean_path("a\\b") == "a/b"
+    assert browse.clean_path("") == ""

@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, cost, health, status
-from icedepot.web import archive, previews
+from icedepot.web import archive, browse, previews
 from icedepot.web.security import SecurityMiddleware
 from icedepot.web.settings import ServerSettings
 
@@ -96,7 +96,9 @@ def create_app(
         pick_folder=pick_folder,
     )
 
-    previews.add_preview_routes(app, preview_source or previews.PreviewSource())
+    source = preview_source or previews.PreviewSource()
+    previews.add_preview_routes(app, source)
+    browse.add_browse_routes(app, templates, source.open_catalog)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
