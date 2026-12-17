@@ -350,7 +350,7 @@ Delivered as one CloudFormation template inside the package (`src/icedepot/aws/i
 Notes for the template:
 - Deploying the stack needs administrator rights once. For a new account that is the root user: the person signs in as root, approves the stack, signs out, and from then on signs in only as the everyday IAM user. Nobody creates an IAM user by hand.
 - The stack creates an IAM user with a custom name, so it needs `CAPABILITY_NAMED_IAM`: the person ticks AWS's "I acknowledge that AWS CloudFormation might create IAM resources with custom names" box. The setup page says to expect it and explains what is created.
-- CloudFormation keeps the typed password with the stack, masked. The forced change at the first sign-in means the password in daily use never went through the setup form. The setup page also suggests turning on MFA.
+- CloudFormation keeps the typed password with the stack, masked. The forced change at the first sign-in means the password in daily use never went through the setup form. The setup page also asks the person to turn on MFA, which the `IceDepotAdmin` role needs.
 - IceDepot never sees the password and stores no keys.
 - The bucket name follows a fixed rule, so the notification, the function and the topic policy can refer to it without a circular dependency.
 - Permissions to include: S3 may invoke the function; the function may read `_restores/`, call HeadObject on `data/` and publish to the topic.
