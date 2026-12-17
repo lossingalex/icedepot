@@ -109,3 +109,61 @@ def test_server_settings_are_quiet() -> None:
     server = cli.make_server(ServerSettings(port=1))
     assert server.config.access_log is False
     assert server.config.server_header is False
+
+
+class _FakeRunner:
+    """A page run still going when the server stops."""
+
+    def __init__(self, busy: bool, interrupt_wait: bool = False) -> None:
+        self.busy = busy
+        self.interrupt_wait = interrupt_wait
+        self.stopped = False
+        self.waits = 0
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        if self.interrupt_wait:
+            raise KeyboardInterrupt  # Ctrl+C a second time
+        return self.waits > 1
+
+
+@pytest.fixture
+def ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped_with_ctrl_c(server, sock: socket.socket) -> None:
+        raise KeyboardInterrupt  # Uvicorn raises Ctrl+C again once the server has stopped
+
+    monkeypatch.setattr(cli, "run_server", stopped_with_ctrl_c)
+
+
+def test_ctrl_c_with_no_run(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeRunner(busy=False)
+    monkeypatch.setattr(cli, "make_runner", lambda: fake)
+    result = runner.invoke(cli.app, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert not fake.stopped
+    assert result.output.rstrip().endswith("IceDepot stopped.")
+
+
+def test_ctrl_c_lets_a_page_run_end_cleanly(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeRunner(busy=True)
+    monkeypatch.setattr(cli, "make_runner", lambda: fake)
+    result = runner.invoke(cli.app, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert fake.stopped
+    assert fake.waits == 2
+    assert "It stops after the current file" in result.output
+    assert "Press Ctrl+C again to quit at once" in result.output
+    assert "The archive run stopped." in result.output
+
+
+def test_second_ctrl_c_quits_at_once(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeRunner(busy=True, interrupt_wait=True)
+    monkeypatch.setattr(cli, "make_runner", lambda: fake)
+    result = runner.invoke(cli.app, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert "Quit before the archive run ended" in result.output
+    assert "within 15 minutes" in result.output
+    assert "icedepot unlock" in result.output

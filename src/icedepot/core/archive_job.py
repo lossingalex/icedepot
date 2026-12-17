@@ -422,6 +422,8 @@ class ArchiveJob:
                         stop=self._stop.is_set,
                     )
                 interrupted = result.interrupted
+                for line in archive.recovered_lines(result.recovered):
+                    self._warn(line)
                 self._set(result=result, phase=Phase.FINISHING)
                 self._report(hashes)
                 saved = self._snapshot(s3, bucket, held.marker.generation)

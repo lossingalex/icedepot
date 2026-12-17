@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Runs that end early: specs/archive-upload. moto and temporary folders only."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from icedepot.core import archive, catalog, media, plan, scanner, storage
+from icedepot.core.archive import Outcome
+from tests.media_fixtures import photo
+from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
+
+
+class Killed(BaseException):
+    """Stands for the program being closed in the middle of a run."""
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.client("s3", region_name=REGION)
+        make_bucket(client)
+        yield client
+
+
+@pytest.fixture
+def checksums(s3: Any) -> ChecksumStore:
+    return emulate_checksums(s3)
+
+
+@pytest.fixture
+def cat(tmp_path: Path) -> Iterator[catalog.Catalog]:
+    with catalog.open_catalog(tmp_path / "app") as opened:
+        yield opened
+
+
+def write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+def run(folder: Path, s3: Any, cat: catalog.Catalog, **extra: Any) -> archive.ArchiveResult:
+    archive_plan = plan.build_plan(scanner.hash_files(scanner.scan(folder)), "photos", cat)
+    return archive.carry_out(
+        archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE, **extra
+    )
+
+
+def read_manifest(s3: Any, key: str) -> list[dict[str, Any]]:
+    return storage.read_manifest(s3.get_object(Bucket=BUCKET, Key=key)["Body"].read())
+
+
+def manifests(s3: Any) -> list[str]:
+    listed = s3.list_objects_v2(Bucket=BUCKET, Prefix=storage.MANIFEST_PREFIX)
+    return [item["Key"] for item in listed.get("Contents", [])]
+
+
+def killed_after_first(
+    folder: Path, s3: Any, cat: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Run until the first file is verified, then end as if the program were closed."""
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_close", lambda *args: None)  # the closing step never runs
+
+        def die(_: archive.FileResult) -> None:
+            raise Killed
+
+        with pytest.raises(Killed):
+            run(folder, s3, cat, progress=die)
+    [batch_id] = cat.batch_ids()
+    return batch_id
+
+
+def test_unexpected_error_still_writes_the_manifest(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+
+    def fail(_: archive.FileResult) -> None:
+        raise RuntimeError("something went wrong")
+
+    with pytest.raises(RuntimeError):
+        run(folder, s3, cat, progress=fail)
+
+    [batch_id] = cat.batch_ids()
+    batch = cat.batch(batch_id)
+    assert batch is not None
+    assert batch.finished_at is not None
+    assert json.loads(batch.report or "{}")["interrupted"] is True
+    [key] = manifests(s3)
+    assert [line["rel_path"] for line in read_manifest(s3, key)] == ["a.jpg"]
+
+
+def test_media_error_never_stops_the_file(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+
+    def broken(*args: Any, **kwargs: Any) -> media.Prepared:
+        raise OSError(22, "Invalid argument")
+
+    result = run(folder, s3, cat, prepare=broken)
+
+    assert result.ok
+    [done] = result.results
+    assert done.outcome is Outcome.UPLOADED
+    assert done.thumbnail_problem.startswith("media not read:")
+
+
+def test_a_closed_run_is_finished_by_the_next_one(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo(folder / "a.jpg")
+    write(folder / "copy" / "a.jpg", (folder / "a.jpg").read_bytes())
+    write(folder / "b.jpg", b"two")
+    old = killed_after_first(folder, s3, cat, monkeypatch)
+    batch = cat.batch(old)
+    assert batch is not None
+    assert batch.finished_at is None
+    assert manifests(s3) == []
+    assert [b.id for b in cat.unfinished_batches(BUCKET)] == [old]
+
+    result = run(folder, s3, cat)
+
+    assert result.ok
+    assert result.recovered.batches == (old,)
+    assert result.recovered.manifests == (storage.manifest_key(old),)
+    assert any("1 earlier run" in line for line in archive.recovered_lines(result.recovered))
+    # The old batch is finished, its manifest written from the catalog.
+    batch = cat.batch(old)
+    assert batch is not None
+    assert batch.finished_at is not None
+    assert batch.files == 1
+    report = json.loads(batch.report or "{}")
+    assert report["recovered"] is True
+    assert report["interrupted"] is True
+    [line] = read_manifest(s3, storage.manifest_key(old))
+    assert line["type"] == "object"
+    assert line["rel_path"] == "a.jpg"
+    assert line["batch_id"] == old
+    assert line["uploaded_in_batch"] == old
+    assert line["storage_class"] == "DEEP_ARCHIVE"
+    assert line["crc64nvme"]
+    assert line["media"]["kind"] == "photo"
+    assert line["media"]["width"] == 400
+    assert [thumb["variant"] for thumb in line["thumbs"]]
+    # The new run carries on with the rest.
+    assert {r.rel_path for r in result.results} == {"copy/a.jpg", "b.jpg"}
+    assert cat.unfinished_batches(BUCKET) == []
+
+
+def test_recovered_manifest_holds_aliases(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "copy" / "a.jpg", b"one")
+    first = run(folder, s3, cat)
+    assert first.batch_id is not None
+    lines = archive.manifest_lines(cat, first.batch_id)
+    written = read_manifest(s3, storage.manifest_key(first.batch_id))
+    # The lines rebuilt from the catalog match the ones the run wrote.
+    assert [(x["type"], x["rel_path"], x["key"]) for x in lines] == [
+        (x["type"], x["rel_path"], x["key"]) for x in written
+    ]
+    assert lines[1]["mtime_ns"] == written[1]["mtime_ns"]
+
+
+def test_nothing_left_to_do_still_finishes_a_closed_run(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    old = killed_after_first(folder, s3, cat, monkeypatch)
+    (folder / "b.jpg").unlink()  # test setup only: the folder now holds only archived files
+
+    result = run(folder, s3, cat)
+
+    assert result.batch_id is None
+    assert result.recovered.batches == (old,)
+    assert manifests(s3) == [storage.manifest_key(old)]
+
+
+def test_manifest_already_in_the_bucket(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    old = killed_after_first(folder, s3, cat, monkeypatch)
+    # The run wrote its manifest and was closed before it finished the batch.
+    storage.put_manifest(s3, BUCKET, old, [{"type": "object", "rel_path": "written first"}])
+
+    recovered = archive.finish_unfinished(s3, BUCKET, cat)
+
+    assert recovered.batches == (old,)
+    assert recovered.errors == ()
+    [line] = read_manifest(s3, storage.manifest_key(old))
+    assert line["rel_path"] == "written first"  # never overwritten
+    assert cat.unfinished_batches(BUCKET) == []
+
+
+def test_manifest_refused_leaves_the_batch_for_next_time(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    old = killed_after_first(folder, s3, cat, monkeypatch)
+
+    def refuse(*args: Any, **kwargs: Any) -> str:
+        raise storage.StorageError("Access Denied")
+
+    monkeypatch.setattr(storage, "put_manifest", refuse)
+    recovered = archive.finish_unfinished(s3, BUCKET, cat)
+
+    assert recovered.batches == ()
+    assert len(recovered.errors) == 1
+    assert "Access Denied" in recovered.errors[0]
+    assert [b.id for b in cat.unfinished_batches(BUCKET)] == [old]
+    assert "tried again next time" in archive.recovered_lines(recovered)[0]
+
+
+def test_rebuilt_and_other_bucket_batches_are_left_alone(cat: catalog.Catalog) -> None:
+    cat.record_batch(
+        "20260101T000000Z-aaaaaa",
+        source="rebuilt",
+        collection="photos",
+        started_at="2026-01-01T00:00:00+00:00",
+        bucket=BUCKET,
+        report=json.dumps({"rebuilt_from": "object metadata"}),
+    )
+    cat.start_batch("20260102T000000Z-bbbbbb", "/photos", "photos", "another-bucket")
+    cat.start_batch("20260103T000000Z-cccccc", "/photos", "photos", BUCKET)
+    assert [b.id for b in cat.unfinished_batches(BUCKET)] == ["20260103T000000Z-cccccc"]
+
+
+def test_empty_unfinished_batch_is_finished_without_a_manifest(
+    s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    cat.start_batch("20260103T000000Z-cccccc", "/photos", "photos", BUCKET)
+
+    recovered = archive.finish_unfinished(s3, BUCKET, cat)
+
+    assert recovered.batches == ("20260103T000000Z-cccccc",)
+    assert recovered.manifests == ()
+    assert manifests(s3) == []
+    batch = cat.batch("20260103T000000Z-cccccc")
+    assert batch is not None
+    assert batch.finished_at is not None
