@@ -42,7 +42,12 @@ REFRESH_SECONDS = 2
 
 
 def start_thread(work: Callable[[], None]) -> None:
-    """Run ``work`` in a daemon thread, so stopping the server stops the run."""
+    """Run ``work`` in a daemon thread.
+
+    ``icedepot serve`` asks a run to stop and waits for it before it exits, so the run writes
+    its records and releases the bucket lock; a daemon thread never keeps the program alive
+    after a second Ctrl+C.
+    """
     threading.Thread(target=work, name="icedepot-archive", daemon=True).start()
 
 
@@ -76,6 +81,8 @@ class ArchiveRunner:
         self._new_job = new_job
         self._guard = threading.Lock()
         self._busy = False
+        self._idle = threading.Event()
+        self._idle.set()
         self.job: archive_job.ArchiveJob | None = None
 
     @property
@@ -92,6 +99,7 @@ class ArchiveRunner:
             finally:
                 with self._guard:
                     self._busy = False
+                    self._idle.set()
 
         self._start(guarded)
 
@@ -100,6 +108,7 @@ class ArchiveRunner:
             if self._busy:
                 return False
             self._busy = True
+            self._idle.clear()
             return True
 
     def plan(self, folder: Path, collection: str | None) -> bool:
@@ -124,6 +133,10 @@ class ArchiveRunner:
     def stop(self) -> None:
         if self.job is not None and self.busy:
             self.job.stop()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until no run is under way, at most ``timeout`` seconds. True when none is."""
+        return self._idle.wait(timeout)
 
     def reset(self) -> bool:
         """Drop the current plan or result. False while a run is under way."""

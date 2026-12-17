@@ -16,6 +16,7 @@ so a thumbnail never stops an archive.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import re
@@ -175,15 +176,43 @@ def kind_of(name: str) -> str:
     return OTHER
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_FIRST = datetime(1, 1, 1, tzinfo=UTC)
+_LAST = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+_DATE_ERRORS = (OSError, OverflowError, ValueError)
+
+
 def file_date(mtime_ns: int, zone: tzinfo | None = None) -> str:
     """A modified time as ISO 8601 text in this computer's time zone (or ``zone``).
 
     Such as ``2020-01-02T10:04:05+07:00``: the day matches the one the user sees for the file.
+    Never raises. The time is counted from 1970 in UTC, not with the system's time functions,
+    which refuse times before 1970 on Windows. When the computer cannot give its time zone's
+    offset on that date, the offset it has today is used, and failing that, UTC.
     """
-    seconds = mtime_ns // 1_000_000_000
-    # From UTC, not from a naive local time: on Windows, converting a naive time close to
-    # 1970-01-01 to the local zone fails with "Invalid argument".
-    return datetime.fromtimestamp(seconds, UTC).astimezone(zone).isoformat()
+    try:
+        moment = _EPOCH + timedelta(seconds=mtime_ns // 1_000_000_000)
+    except OverflowError:
+        moment = _FIRST if mtime_ns < 0 else _LAST
+    if zone is not None:
+        with contextlib.suppress(*_DATE_ERRORS):
+            return moment.astimezone(zone).isoformat()
+        return moment.isoformat()
+    with contextlib.suppress(*_DATE_ERRORS):
+        return _in_local_zone(moment).isoformat()
+    with contextlib.suppress(*_DATE_ERRORS):
+        return moment.astimezone(_zone_today()).isoformat()
+    return moment.isoformat()
+
+
+def _in_local_zone(moment: datetime) -> datetime:
+    """``moment`` in this computer's time zone (kept apart so tests can make it fail)."""
+    return moment.astimezone()
+
+
+def _zone_today() -> tzinfo | None:
+    """This computer's time zone offset now, as a fixed offset."""
+    return datetime.now().astimezone().tzinfo
 
 
 def prepare(
