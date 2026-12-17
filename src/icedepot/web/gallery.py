@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import browse, catalog, search
+from icedepot.web import browse as browse_pages
 
 OpenCatalog = Callable[[], catalog.Catalog]
 
@@ -81,12 +82,14 @@ def add_gallery_routes(
     app: FastAPI,
     templates: Jinja2Templates,
     open_catalog: OpenCatalog = catalog.open_read_only,
+    csrf: str = "",
 ) -> None:
     @app.get("/gallery", response_class=HTMLResponse)
     def gallery_page(request: Request) -> HTMLResponse:
         values = form_values(request)
         page = _page_number(request.query_params.get("page"))
         context: dict[str, Any] = {
+            **browse_pages.restore_context(request, csrf),
             "version": version("icedepot"),
             "values": values,
             "sorts": SORT_LABELS,
@@ -106,6 +109,9 @@ def add_gallery_routes(
             files = browse.Page(items, results.total, query.offset, query.limit)
             context["files"] = files
             context["links"] = _links(values, page, files)
+            scope = [("scope", "search")] + [(name, values[name]) for name in FIELDS]
+            context["scope"] = scope + [("type", kind) for kind in values["type"]]
+            context["all_label"] = f"Add all {files.total} found to the restore basket"
         except search.SearchError as error:
             context["error"] = str(error)
             code = 400

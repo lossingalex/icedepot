@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Restore: IceDepot{% endblock %}
+{% block content %}
+    {% set active = "restore" %}{% include "_browse_nav.html" %}
+    <h2>Restore basket</h2>
+    <p>Files in Deep Archive must be restored before you can download them. Add files from the <a href="/gallery">gallery</a>, <a href="/browse">folders</a> or <a href="/timeline">timeline</a>, check the cost, then request the restore. A restore makes a temporary copy: your archived files are never changed.</p>
+    {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket.</p>{% endif %}
+    {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+    {% if bucket is none %}
+      <p>Nothing is archived yet. <a href="/archive">Archive a folder</a></p>
+    {% elif basket %}
+      {% if basket.items %}
+      <p>{{ basket.files|plural("file") }}, {{ basket.bytes|size }}, from {{ bucket }}.</p>
+      <form method="post" action="/restore/remove">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <ul class="basket">
+          {% for item in basket.items[:shown] %}
+          <li><label class="option"><input type="checkbox" name="key" value="{{ item.key }}"> {{ item.collection }}/{{ item.path }}</label> <span class="hint">{{ item.size|size }}</span></li>
+          {% endfor %}
+        </ul>
+        {% if basket.files > shown %}<p class="hint">And {{ (basket.files - shown)|plural("more file") }}.</p>{% endif %}
+        <button type="submit" class="button secondary">Take ticked files out</button>
+      </form>
+      <form method="post" action="/restore/clear">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <button type="submit" class="button secondary">Empty the basket</button>
+      </form>
+      <h3>What it costs</h3>
+      <form method="get" action="/restore" class="inline">
+        <label>Keep the restored copy for <input type="number" name="days" value="{{ days }}" min="{{ min_days }}" max="{{ max_days }}" size="3"> days</label>
+        <button type="submit" class="button secondary">Update</button>
+      </form>
+      {% if estimates %}
+      <ul class="estimates">
+        {% for e in estimates %}{% include "_restore_estimate.html" %}{% endfor %}
+      </ul>
+      <p class="hint">Rates of {{ estimates[0].prices.region }}, checked {{ estimates[0].prices.checked }}. Taxes are not included.</p>
+      {% else %}
+      <p>No cost estimate: IceDepot has no rates for this bucket's region.</p>
+      {% endif %}
+      <h3>Request the restore</h3>
+      <form method="post" action="/restore/request" class="stack">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <input type="hidden" name="days" value="{{ days }}">
+        <fieldset>
+          <legend>Speed</legend>
+          {% for tier in tiers %}
+          <label class="option"><input type="radio" name="tier" value="{{ tier }}"{% if loop.first %} checked{% endif %}> {{ tier }}{% if loop.first %} (cheapest, the default){% endif %}</label>
+          {% endfor %}
+        </fieldset>
+        <label class="option"><input type="checkbox" name="confirm" value="yes" required> I understand that this restore costs money, as estimated above.</label>
+        <button type="submit" class="button">Request the restore</button>
+      </form>
+      {% else %}
+      <p>The basket is empty.</p>
+      {% endif %}
+    {% endif %}
+    {% if requested %}
+    <h3>Requested</h3>
+    <ul class="baskets">
+      {% for b in requested %}
+      <li><a href="/restore/{{ b.id }}">{{ b.id }}</a>: {{ b.state }}, {{ b.files|plural("file") }}, {{ b.bytes|size }}, {{ b.tier }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <p><a href="/">Back to the home page</a></p>
+{% endblock %}

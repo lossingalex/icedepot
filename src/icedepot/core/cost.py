@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What an archive plan costs in AWS requests and storage (SPEC 4.1, 5.1 step 4 and 11).
+"""What an archive plan or a restore costs in AWS requests and storage (SPEC 4.1, 4.4, 5.1, 11).
 
 The rates come from ``prices.json``, bundled with the app: the rates of a few regions, with the
 date they were checked. A region without rates gets no estimate rather than another region's.
@@ -29,7 +29,14 @@ DAYS_PER_MONTH = Decimal(30)
 CENT = Decimal("0.01")
 
 _TEXT_KEYS = ("checked", "source", "currency")
-_COMMON_RATE_KEYS = ("overhead_standard_kb", "overhead_deep_archive_kb", "minimum_days")
+_COMMON_RATE_KEYS = (
+    "overhead_standard_kb",
+    "overhead_deep_archive_kb",
+    "minimum_days",
+    "free_internet_gb_month",
+    "bulk_hours",
+    "standard_hours",
+)
 _REGION_RATE_KEYS = (
     "deep_archive_storage_gb_month",
     "standard_storage_gb_month",
@@ -37,7 +44,21 @@ _REGION_RATE_KEYS = (
     "deep_archive_part_per_1000",
     "deep_archive_other_per_1000",
     "standard_put_per_1000",
+    "bulk_retrieval_gb",
+    "bulk_requests_per_1000",
+    "standard_retrieval_gb",
+    "standard_requests_per_1000",
+    "internet_out_gb",
 )
+# Restore tiers, as S3 names them in a RestoreObject request (SPEC 4.4). Bulk is the default.
+BULK = "Bulk"
+STANDARD_TIER = "Standard"
+TIERS = (BULK, STANDARD_TIER)
+# Hours within which a restore finishes; also in the price file as bulk_hours and standard_hours.
+TIER_HOURS = {BULK: 48, STANDARD_TIER: 12}
+DEFAULT_DAYS = 7
+MIN_DAYS = 1
+MAX_DAYS = 30
 # Thumbnails per kind of file: (S3 Standard uploads, bytes). Above what they usually weigh
 # (about 20 KB for s256 and 30 KB for a poster, SPEC 7), so the estimate errs high.
 THUMBNAILS = {media.PHOTO: (1, 50 * 1024), media.VIDEO: (2, 200 * 1024)}
@@ -68,6 +89,14 @@ class Prices:
     overhead_standard_kb: Decimal
     overhead_deep_archive_kb: Decimal
     minimum_days: Decimal
+    free_internet_gb_month: Decimal
+    bulk_hours: Decimal
+    standard_hours: Decimal
+    bulk_retrieval_gb: Decimal
+    bulk_requests_per_1000: Decimal
+    standard_retrieval_gb: Decimal
+    standard_requests_per_1000: Decimal
+    internet_out_gb: Decimal
 
 
 def _text(raw: dict[str, Any], key: str, where: str) -> str:
@@ -249,6 +278,107 @@ def estimate(
         thumbnail_bytes=thumbnail_bytes,
         previews=preview_count,
         preview_bytes=preview_bytes,
+    )
+
+
+class RestoreEstimateError(ValueError):
+    """The tier or the number of days of a restore is not allowed."""
+
+
+def check_tier(tier: str) -> str:
+    """The tier as S3 spells it, for any case of Bulk or Standard. Raises RestoreEstimateError."""
+    for name in TIERS:
+        if tier.strip().lower() == name.lower():
+            return name
+    raise RestoreEstimateError(f"The tier must be Bulk or Standard, not {tier!r}.")
+
+
+def check_days(days: int) -> int:
+    """The number of days the restored copy is kept, 1 to 30. Raises RestoreEstimateError."""
+    if not MIN_DAYS <= days <= MAX_DAYS:
+        raise RestoreEstimateError(
+            f"The restored copy can be kept {MIN_DAYS} to {MAX_DAYS} days, not {days}."
+        )
+    return days
+
+
+@dataclass(frozen=True)
+class RestoreEstimate:
+    """What restoring and downloading some files costs, and when they should be ready. Unrounded.
+
+    ``free_gb`` is the free internet transfer this month that the estimate assumed was left.
+    """
+
+    prices: Prices
+    tier: str
+    days: int
+    files: int
+    bytes: int
+    retrieval: Decimal
+    requests: Decimal
+    copy: Decimal
+    downloads: Decimal
+    transfer: Decimal
+    free_gb: Decimal
+    hours: int
+
+    @property
+    def total(self) -> Decimal:
+        return self.retrieval + self.requests + self.copy + self.downloads + self.transfer
+
+    @property
+    def charged_gb(self) -> Decimal:
+        """GB of the download charged at the internet rate, beyond the free GB left."""
+        return max(Decimal(0), Decimal(self.bytes) / BYTES_PER_GB - self.free_gb)
+
+
+def restore_estimate(
+    files: int,
+    total_bytes: int,
+    prices: Prices,
+    tier: str = BULK,
+    days: int = DEFAULT_DAYS,
+    free_gb: Decimal | None = None,
+) -> RestoreEstimate:
+    """Estimate a restore of ``files`` files of ``total_bytes`` in all (SPEC 11).
+
+    Retrieval per GB and per request at the tier's rates, the temporary copy at the S3
+    Standard rate for ``days`` (a month is 30 days), one GET per file to download it, and the
+    internet transfer above the free GB left this month (all of the allowance when not given:
+    IceDepot cannot see other downloads from the account). Raises RestoreEstimateError.
+    """
+    tier = check_tier(tier)
+    days = check_days(days)
+    if files < 0 or total_bytes < 0:
+        raise RestoreEstimateError("The number of files and their size cannot be negative.")
+    free = prices.free_internet_gb_month if free_gb is None else max(Decimal(0), free_gb)
+    gigabytes = Decimal(total_bytes) / BYTES_PER_GB
+    thousand = Decimal(1000)
+    if tier == BULK:
+        per_gb, per_1000, hours = (
+            prices.bulk_retrieval_gb,
+            prices.bulk_requests_per_1000,
+            prices.bulk_hours,
+        )
+    else:
+        per_gb, per_1000, hours = (
+            prices.standard_retrieval_gb,
+            prices.standard_requests_per_1000,
+            prices.standard_hours,
+        )
+    return RestoreEstimate(
+        prices=prices,
+        tier=tier,
+        days=days,
+        files=files,
+        bytes=total_bytes,
+        retrieval=gigabytes * per_gb,
+        requests=files * per_1000 / thousand,
+        copy=gigabytes * prices.standard_storage_gb_month * days / DAYS_PER_MONTH,
+        downloads=files * prices.deep_archive_other_per_1000 / thousand,
+        transfer=max(Decimal(0), gigabytes - free) * prices.internet_out_gb,
+        free_gb=free,
+        hours=int(hours),
     )
 
 

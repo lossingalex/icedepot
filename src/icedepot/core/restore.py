@@ -1,0 +1,806 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Restore baskets, restore requests and their status (SPEC 4.4, 5.3 steps 1 to 3).
+
+Baskets live in their own local file, ``restores.sqlite`` in the app data folder, apart from
+the catalog: the catalog is copied between computers and compared by content (SPEC 8.1), and a
+basket must neither make it look changed nor be lost when another computer's copy replaces it.
+Each bucket has one open basket. Requesting it writes the basket file ``_restores/<id>.json``
+(never replacing an object), then asks S3 to restore each file; the setup stack's email function
+reads that file to send one summary when every file is ready. Status comes from S3 itself
+(HeadObject's ``Restore`` header).
+
+Nothing under ``data/`` is written, replaced or deleted: a restore makes a temporary copy and
+leaves the archived object as it is. No local file is touched besides ``restores.sqlite``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import sqlite3
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import dataclass, field
+from dataclasses import replace as _with  # a copy, not a file move
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Any
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+from icedepot.core import browse, config, cost, search
+from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+
+STORE_FILE = "restores.sqlite"
+BASKETS_PREFIX = "_restores/"
+MAX_FILES = 1000
+WORKERS = 8
+LAYOUT = "1"
+
+# Item states (design decision 4).
+IN_BASKET = "basket"
+REQUESTED = "requested"
+READY = "ready"
+EXPIRED = "expired"
+FAILED = "failed"
+STATES = (IN_BASKET, REQUESTED, READY, EXPIRED, FAILED)
+
+# Overall state of a requested basket.
+OPEN = "open"
+WAITING = "waiting"
+PARTLY_READY = "partly ready"
+ALL_READY = "ready"
+ALL_EXPIRED = "expired"
+SOME_FAILED = "some failed"
+
+_MIGRATIONS: tuple[str, ...] = (
+    """
+    CREATE TABLE baskets (
+        id TEXT PRIMARY KEY,
+        bucket TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        requested_at TEXT,
+        tier TEXT,
+        days INTEGER,
+        ready_by TEXT,
+        checked_at TEXT
+    );
+    CREATE UNIQUE INDEX baskets_one_open ON baskets(bucket) WHERE requested_at IS NULL;
+    CREATE TABLE items (
+        basket_id TEXT NOT NULL REFERENCES baskets(id),
+        key TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('basket', 'requested', 'ready', 'expired', 'failed')),
+        added_at TEXT NOT NULL,
+        requested_at TEXT,
+        ready_at TEXT,
+        expires_at TEXT,
+        error TEXT,
+        PRIMARY KEY (basket_id, key)
+    );
+    """,
+)
+
+_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
+_ONGOING = re.compile(r'ongoing-request\s*=\s*"(true|false)"', re.IGNORECASE)
+_EXPIRY = re.compile(r'expiry-date\s*=\s*"([^"]+)"', re.IGNORECASE)
+_NOT_FOUND = frozenset({"404", "NoSuchKey", "NotFound"})
+_IN_PROGRESS = "RestoreAlreadyInProgress"
+_NOT_ARCHIVED = "InvalidObjectState"
+_KEY_TAKEN = frozenset({"PreconditionFailed", "412"})
+
+Clock = Callable[[], datetime]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _text(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="seconds")
+
+
+class RestoreError(Exception):
+    """A basket could not be changed, requested or checked. The message says why."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """A file of a basket and where its restore stands."""
+
+    key: str
+    collection: str
+    path: str
+    size: int
+    sha256: str
+    state: str
+    requested_at: str | None = None
+    ready_at: str | None = None
+    expires_at: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class Basket:
+    """A basket and its files. ``requested_at`` is None for the open basket."""
+
+    id: str
+    bucket: str
+    created_at: str
+    requested_at: str | None
+    tier: str | None
+    days: int | None
+    ready_by: str | None
+    checked_at: str | None
+    items: list[Item]
+
+    @property
+    def files(self) -> int:
+        return len(self.items)
+
+    @property
+    def bytes(self) -> int:
+        return sum(item.size for item in self.items)
+
+    @property
+    def basket_key(self) -> str:
+        return basket_key(self.id)
+
+    def counts(self) -> dict[str, int]:
+        found = dict.fromkeys(STATES, 0)
+        for item in self.items:
+            found[item.state] += 1
+        return found
+
+    @property
+    def state(self) -> str:
+        """The overall state: open, waiting, partly ready, ready, expired or some failed."""
+        if self.requested_at is None:
+            return OPEN
+        counts = self.counts()
+        if counts[FAILED]:
+            return SOME_FAILED
+        if self.items and counts[READY] == len(self.items):
+            return ALL_READY
+        if self.items and counts[EXPIRED] == len(self.items):
+            return ALL_EXPIRED
+        if counts[READY]:
+            return PARTLY_READY
+        return WAITING
+
+    @property
+    def earliest_expiry(self) -> str | None:
+        times = [item.expires_at for item in self.items if item.state == READY and item.expires_at]
+        return min(times) if times else None
+
+
+@dataclass
+class Added:
+    """What adding files did."""
+
+    added: int = 0
+    already: int = 0
+    not_archived: list[str] = field(default_factory=list)
+    left_out: int = 0
+
+    def summary(self) -> str:
+        parts = [f"{_files(self.added)} added to the restore basket."]
+        if self.already:
+            parts.append(f"{_files(self.already)} already in it.")
+        if self.not_archived:
+            parts.append(f"{_files(len(self.not_archived))} not archived in this bucket.")
+        if self.left_out:
+            parts.append(
+                f"{_files(self.left_out)} left out: a basket holds at most {MAX_FILES:,} files."
+            )
+        return " ".join(parts)
+
+
+@dataclass
+class Requested:
+    """What a restore request did."""
+
+    basket: Basket
+    requested: int = 0
+    ready: int = 0
+    failed: int = 0
+    basket_file_written: bool = False
+
+
+def _files(count: int) -> str:
+    return f"{count} file" if count == 1 else f"{count} files"
+
+
+def store_path(folder: Path | None = None) -> Path:
+    return (folder or config.data_dir()) / STORE_FILE
+
+
+def basket_key(basket_id: str) -> str:
+    return f"{BASKETS_PREFIX}{basket_id}.json"
+
+
+def new_basket_id(clock: Clock = _utc_now) -> str:
+    return f"{clock().astimezone(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
+
+
+def valid_basket_id(text: str) -> bool:
+    return bool(_ID.match(text))
+
+
+class Store:
+    """The local restore file. Use ``open_store``; close it when done."""
+
+    def __init__(self, connection: sqlite3.Connection, path: Path | None) -> None:
+        self._db = connection
+        self.path = path
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _rows(self, sql: str, params: Iterable[object] = ()) -> list[tuple[Any, ...]]:
+        try:
+            return list(self._db.execute(sql, tuple(params)).fetchall())
+        except sqlite3.Error as error:
+            raise RestoreError(f"The restore file cannot be read: {error}.") from None
+
+    def _write(self, statements: Iterable[tuple[str, Iterable[object]]]) -> None:
+        try:
+            with self._db:
+                for sql, params in statements:
+                    self._db.execute(sql, tuple(params))
+        except sqlite3.Error as error:
+            raise RestoreError(f"The restore file cannot be written: {error}.") from None
+
+    # Baskets
+
+    def open_id(self, bucket: str) -> str | None:
+        rows = self._rows(
+            "SELECT id FROM baskets WHERE bucket = ? AND requested_at IS NULL", (bucket,)
+        )
+        return str(rows[0][0]) if rows else None
+
+    def open_basket(self, bucket: str, clock: Clock = _utc_now) -> Basket:
+        """The open basket of ``bucket``, made empty when there is none yet."""
+        if self.open_id(bucket) is None:
+            self._write(
+                [
+                    (
+                        "INSERT INTO baskets (id, bucket, created_at) VALUES (?, ?, ?)",
+                        (new_basket_id(clock), bucket, _text(clock())),
+                    )
+                ]
+            )
+        basket_id = self.open_id(bucket)
+        assert basket_id is not None  # noqa: S101 - just inserted
+        found = self.basket(basket_id)
+        assert found is not None  # noqa: S101
+        return found
+
+    def basket(self, basket_id: str) -> Basket | None:
+        rows = self._rows(
+            "SELECT id, bucket, created_at, requested_at, tier, days, ready_by, checked_at "
+            "FROM baskets WHERE id = ?",
+            (basket_id,),
+        )
+        if not rows:
+            return None
+        items = [
+            Item(*row)
+            for row in self._rows(
+                "SELECT key, collection, rel_path, size, sha256, state, requested_at, ready_at, "
+                "expires_at, error FROM items WHERE basket_id = ? "
+                "ORDER BY collection COLLATE NOCASE, rel_path COLLATE NOCASE, key",
+                (basket_id,),
+            )
+        ]
+        row = rows[0]
+        return Basket(
+            id=row[0],
+            bucket=row[1],
+            created_at=row[2],
+            requested_at=row[3],
+            tier=row[4],
+            days=row[5],
+            ready_by=row[6],
+            checked_at=row[7],
+            items=items,
+        )
+
+    def requested(self, bucket: str | None = None) -> list[Basket]:
+        """Requested baskets, newest first; of one bucket when given."""
+        sql = "SELECT id FROM baskets WHERE requested_at IS NOT NULL"
+        params: list[object] = []
+        if bucket is not None:
+            sql += " AND bucket = ?"
+            params.append(bucket)
+        ids = [str(row[0]) for row in self._rows(sql + " ORDER BY requested_at DESC, id", params)]
+        return [basket for basket in (self.basket(i) for i in ids) if basket is not None]
+
+    # Filling the open basket
+
+    def add(
+        self, cat: Catalog, bucket: str, object_ids: Iterable[int], clock: Clock = _utc_now
+    ) -> Added:
+        """Add catalog objects by id. Only verified objects of ``bucket`` are added."""
+        basket = self.open_basket(bucket, clock)
+        inside = {item.key for item in basket.items}
+        result = Added()
+        rows: list[tuple[str, Iterable[object]]] = []
+        now = _text(clock())
+        for object_id in _unique(object_ids):
+            found = cat.object_by_id(object_id)
+            if found is None or found.bucket != bucket or found.status != STATUS_VERIFIED:
+                result.not_archived.append(str(object_id) if found is None else found.key)
+                continue
+            if found.key in inside:
+                result.already += 1
+                continue
+            if len(inside) >= MAX_FILES:
+                result.left_out += 1
+                continue
+            inside.add(found.key)
+            result.added += 1
+            rows.append(
+                (
+                    "INSERT INTO items (basket_id, key, collection, rel_path, size, sha256, "
+                    "state, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        basket.id,
+                        found.key,
+                        found.collection,
+                        found.rel_path,
+                        found.size,
+                        found.sha256,
+                        IN_BASKET,
+                        now,
+                    ),
+                )
+            )
+        self._write(rows)
+        return result
+
+    def add_keys(
+        self, cat: Catalog, bucket: str, keys: Iterable[str], clock: Clock = _utc_now
+    ) -> Added:
+        """Add archived files by key."""
+        ids: list[int] = []
+        missing: list[str] = []
+        for key in keys:
+            found = cat.object_by_key(key, bucket)
+            if found is None or found.status != STATUS_VERIFIED:
+                missing.append(key)
+            else:
+                ids.append(found.id)
+        result = self.add(cat, bucket, ids, clock)
+        result.not_archived = missing + result.not_archived
+        return result
+
+    def remove(self, bucket: str, keys: Iterable[str]) -> int:
+        """Take files out of the open basket; the number taken out."""
+        basket_id = self.open_id(bucket)
+        if basket_id is None:
+            return 0
+        wanted = set(keys)
+        before = self._rows("SELECT key FROM items WHERE basket_id = ?", (basket_id,))
+        taken = [str(row[0]) for row in before if row[0] in wanted]
+        self._write(
+            [
+                ("DELETE FROM items WHERE basket_id = ? AND key = ?", (basket_id, key))
+                for key in taken
+            ]
+        )
+        return len(taken)
+
+    def clear(self, bucket: str) -> int:
+        """Empty the open basket; the number of files taken out."""
+        basket_id = self.open_id(bucket)
+        if basket_id is None:
+            return 0
+        count = int(
+            self._rows("SELECT count(*) FROM items WHERE basket_id = ?", (basket_id,))[0][0]
+        )
+        self._write([("DELETE FROM items WHERE basket_id = ?", (basket_id,))])
+        return count
+
+    # Requests and status
+
+    def _mark_requested(self, basket: Basket, tier: str, days: int, now: datetime) -> None:
+        hours = cost.TIER_HOURS[tier]
+        self._write(
+            [
+                (
+                    "UPDATE baskets SET requested_at = ?, tier = ?, days = ?, ready_by = ? "
+                    "WHERE id = ?",
+                    (_text(now), tier, days, _text(now + timedelta(hours=hours)), basket.id),
+                )
+            ]
+        )
+
+    def _record(self, basket_id: str, results: list[tuple[str, Answer]]) -> None:
+        self._write(
+            [
+                (
+                    "UPDATE items SET state = ?, requested_at = coalesce(?, requested_at), "
+                    "ready_at = coalesce(?, ready_at), expires_at = ?, error = ? "
+                    "WHERE basket_id = ? AND key = ?",
+                    (
+                        answer.state,
+                        answer.requested_at,
+                        answer.ready_at,
+                        answer.expires_at,
+                        answer.error,
+                        basket_id,
+                        key,
+                    ),
+                )
+                for key, answer in results
+            ]
+        )
+
+    def _checked(self, basket_id: str, now: datetime) -> None:
+        self._write([("UPDATE baskets SET checked_at = ? WHERE id = ?", (_text(now), basket_id))])
+
+
+def _unique(values: Iterable[int]) -> Iterator[int]:
+    seen: set[int] = set()
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            yield value
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
+    except (OSError, sqlite3.Error) as error:
+        raise RestoreError(f"The restore file {path} cannot be opened: {error}.") from None
+    return connection
+
+
+def _migrate(connection: sqlite3.Connection, path: Path | None) -> None:
+    try:
+        with closing(connection.execute("PRAGMA user_version")) as cursor:
+            version = int(cursor.fetchone()[0])
+        if version > len(_MIGRATIONS):
+            raise RestoreError(
+                f"The restore file {path} was made by a newer IceDepot (version {version}). "
+                "Update IceDepot to use it."
+            )
+        for number in range(version, len(_MIGRATIONS)):
+            connection.executescript(
+                f"BEGIN; {_MIGRATIONS[number]} PRAGMA user_version = {number + 1}; COMMIT;"
+            )
+        connection.execute("PRAGMA foreign_keys = ON")
+    except sqlite3.Error as error:
+        connection.close()
+        raise RestoreError(f"The restore file {path} cannot be used: {error}.") from None
+
+
+def open_store(folder: Path | None = None) -> Store:
+    """Open (and make, the first time) ``restores.sqlite`` in the app data folder."""
+    path = store_path(folder)
+    connection = _connect(path)
+    _migrate(connection, path)
+    return Store(connection, path)
+
+
+def open_in_memory() -> Store:
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    _migrate(connection, None)
+    return Store(connection, None)
+
+
+# Filling from a folder, a month or a search
+
+
+def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> list[int]:
+    """Ids of the verified files of ``bucket`` under a folder of a collection, subfolders too."""
+    path = path.strip().strip("/")
+    prefix = f"{path}/" if path else ""
+    rows = cat.query(
+        "SELECT id FROM objects WHERE bucket = ? AND status = ? AND collection = ? "
+        "AND substr(rel_path, 1, ?) = ? ORDER BY rel_path COLLATE NOCASE, id",
+        (bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
+    )
+    return [int(row[0]) for row in rows]
+
+
+def all_ids(read: Callable[[int], tuple[list[int], int]], limit: int = MAX_FILES + 1) -> list[int]:
+    """Ids of every page of a paged read, up to ``limit``.
+
+    ``read(offset)`` gives one page's ids and the total. A basket holds at most ``MAX_FILES``, so
+    reading stops just past it, enough to report what was left out.
+    """
+    found: list[int] = []
+    while len(found) < limit:
+        ids, total = read(len(found))
+        if not ids:
+            break
+        found.extend(ids)
+        if len(found) >= total:
+            break
+    return found[:limit]
+
+
+def month_ids(cat: Catalog, bucket: str, year: int, month: int) -> list[int]:
+    """Ids of the verified files of ``bucket`` dated in a month, as the timeline shows them."""
+
+    def read(offset: int) -> tuple[list[int], int]:
+        page = browse.month(cat, bucket, year, month, offset=offset, limit=browse.MAX_PAGE_SIZE)
+        return [item.id for item in page.items], page.total
+
+    return all_ids(read)
+
+
+def search_ids(cat: Catalog, bucket: str, query: search.Query) -> list[int]:
+    """Ids of every file a search finds, whatever page the query asked for."""
+
+    def read(offset: int) -> tuple[list[int], int]:
+        page = _with(query, offset=offset, limit=search.MAX_LIMIT)
+        results = search.search(cat, bucket, page)
+        return [hit.id for hit in results.items], results.total
+
+    return all_ids(read)
+
+
+# Requests
+
+
+@dataclass(frozen=True)
+class Answer:
+    """Where one file's restore stands, as recorded."""
+
+    state: str
+    requested_at: str | None = None
+    ready_at: str | None = None
+    expires_at: str | None = None
+    error: str | None = None
+
+
+def _code(error: ClientError) -> str:
+    return str(error.response.get("Error", {}).get("Code", ""))
+
+
+def _reason(error: ClientError | BotoCoreError) -> str:
+    if isinstance(error, BotoCoreError):
+        return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+    code = _code(error)
+    if code in _NOT_FOUND:
+        return "the file is not in the bucket"
+    if code in ("AccessDenied", "403"):
+        return "S3 refused it: the IceDepot role may not do this (AccessDenied)"
+    # The code only: S3's own message text stays out of what the pages and commands show.
+    return f"S3 refused it ({code or 'no error code'})"
+
+
+def basket_document(basket: Basket, tier: str, days: int, now: datetime) -> bytes:
+    """The basket file: what the email function reads (``basket``, ``keys``) and a record."""
+    document = {
+        "basket": basket.id,
+        "keys": [item.key for item in basket.items],
+        "tier": tier,
+        "days": days,
+        "requested_at": _text(now),
+        "files": basket.files,
+        "bytes": basket.bytes,
+        "layout": LAYOUT,
+    }
+    return (json.dumps(document, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+
+
+def _put_basket_file(
+    s3: Any, bucket: str, basket: Basket, tier: str, days: int, now: datetime
+) -> bool:
+    """Write ``_restores/<id>.json``; False when it is already there (a request run again)."""
+    try:
+        s3.put_object(
+            Bucket=bucket,
+            Key=basket.basket_key,
+            Body=basket_document(basket, tier, days, now),
+            ContentType="application/json",
+            StorageClass="STANDARD",
+            IfNoneMatch="*",
+        )
+    except ClientError as error:
+        if _code(error) in _KEY_TAKEN:
+            return False
+        raise RestoreError(f"The basket file could not be written: {_reason(error)}.") from None
+    except BotoCoreError as error:
+        raise RestoreError(f"The basket file could not be written: {_reason(error)}.") from None
+    return True
+
+
+def _restore_one(s3: Any, bucket: str, key: str, tier: str, days: int, now: str) -> Answer:
+    try:
+        answer = s3.restore_object(
+            Bucket=bucket,
+            Key=key,
+            RestoreRequest={"Days": days, "GlacierJobParameters": {"Tier": tier}},
+        )
+    except ClientError as error:
+        code = _code(error)
+        if code == _IN_PROGRESS:
+            return Answer(REQUESTED, requested_at=now)
+        if code == _NOT_ARCHIVED:
+            # Not in an archive storage class: it can be downloaded as it is.
+            return Answer(READY, requested_at=now, ready_at=now)
+        return Answer(FAILED, error=_reason(error))
+    except BotoCoreError as error:
+        return Answer(FAILED, error=_reason(error))
+    status = int(answer.get("ResponseMetadata", {}).get("HTTPStatusCode", 202))
+    if status == 200:
+        # Already restored: S3 keeps the copy for the new number of days.
+        return Answer(READY, requested_at=now, ready_at=now)
+    return Answer(REQUESTED, requested_at=now)
+
+
+def request(
+    store: Store,
+    s3: Any,
+    bucket: str,
+    basket_id: str | None = None,
+    *,
+    tier: str = cost.BULK,
+    days: int = cost.DEFAULT_DAYS,
+    clock: Clock = _utc_now,
+    workers: int = WORKERS,
+) -> Requested:
+    """Request the open basket of ``bucket``, or run a requested basket's request again.
+
+    Writes the basket file first, then sends one RestoreObject per file not requested yet (or
+    failed before). Raises RestoreError when there is nothing to request or the basket file
+    cannot be written; a file refused by S3 is recorded as failed and the others go on.
+    """
+    tier = cost.check_tier(tier)
+    days = cost.check_days(days)
+    if basket_id is None:
+        open_id = store.open_id(bucket)
+        if open_id is None:
+            raise RestoreError("The restore basket is empty: add files first.")
+        basket = store.basket(open_id)
+    else:
+        basket = store.basket(basket_id)
+    if basket is None or basket.bucket != bucket:
+        raise RestoreError("No such restore basket in this bucket.")
+    if not basket.items:
+        raise RestoreError("The restore basket is empty: add files first.")
+    if basket.requested_at is not None:
+        tier, days = basket.tier or tier, basket.days or days
+    now = clock()
+    written = _put_basket_file(s3, bucket, basket, tier, days, now)
+    if basket.requested_at is None:
+        store._mark_requested(basket, tier, days, now)
+    todo = [item.key for item in basket.items if item.state in (IN_BASKET, FAILED)]
+    stamp = _text(now)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        answers = list(pool.map(lambda key: _restore_one(s3, bucket, key, tier, days, stamp), todo))
+    results = list(zip(todo, answers, strict=True))
+    store._record(basket.id, results)
+    updated = store.basket(basket.id)
+    assert updated is not None  # noqa: S101
+    return Requested(
+        basket=updated,
+        requested=sum(1 for answer in answers if answer.state == REQUESTED),
+        ready=sum(1 for answer in answers if answer.state == READY),
+        failed=sum(1 for answer in answers if answer.state == FAILED),
+        basket_file_written=written,
+    )
+
+
+# Status
+
+
+@dataclass(frozen=True)
+class RestoreHeader:
+    """HeadObject's ``Restore`` header, read."""
+
+    ongoing: bool
+    expires_at: datetime | None
+
+
+def parse_restore_header(value: str | None) -> RestoreHeader | None:
+    """None when there is no header (never restored, or the copy expired)."""
+    if not value:
+        return None
+    ongoing = _ONGOING.search(value)
+    expiry = _EXPIRY.search(value)
+    expires_at = None
+    if expiry:
+        try:
+            expires_at = parsedate_to_datetime(expiry.group(1)).astimezone(UTC)
+        except (TypeError, ValueError):
+            expires_at = None
+    return RestoreHeader(
+        ongoing=bool(ongoing and ongoing.group(1).lower() == "true"), expires_at=expires_at
+    )
+
+
+def _check_one(s3: Any, bucket: str, item: Item, now: datetime) -> Answer:
+    try:
+        head = s3.head_object(Bucket=bucket, Key=item.key)
+    except ClientError as error:
+        return Answer(FAILED, error=_reason(error))
+    except BotoCoreError as error:
+        # Not reached this time: keep what was recorded.
+        return Answer(
+            item.state,
+            expires_at=item.expires_at,
+            error=f"Not checked: {_reason(error)}",
+        )
+    storage_class = str(head.get("StorageClass") or "STANDARD")
+    header = parse_restore_header(head.get("Restore"))
+    stamp = _text(now)
+    if header is None:
+        if storage_class not in ("DEEP_ARCHIVE", "GLACIER"):
+            return Answer(READY, ready_at=stamp)
+        if item.state == READY or (item.expires_at and item.expires_at <= stamp):
+            return Answer(EXPIRED, expires_at=item.expires_at)
+        if item.state == EXPIRED:
+            return Answer(EXPIRED, expires_at=item.expires_at)
+        return Answer(
+            item.state,
+            error="S3 shows no restore of this file yet. Request it again if this stays.",
+        )
+    if header.ongoing:
+        return Answer(REQUESTED)
+    expires = _text(header.expires_at) if header.expires_at else None
+    if header.expires_at is not None and header.expires_at <= now:
+        return Answer(EXPIRED, expires_at=expires)
+    return Answer(READY, ready_at=stamp, expires_at=expires)
+
+
+def check(
+    store: Store,
+    s3: Any,
+    basket_id: str,
+    *,
+    clock: Clock = _utc_now,
+    workers: int = WORKERS,
+) -> Basket:
+    """Ask S3 where each requested file of a basket stands, and record it."""
+    basket = store.basket(basket_id)
+    if basket is None:
+        raise RestoreError(f"No restore basket {basket_id}.")
+    if basket.requested_at is None:
+        raise RestoreError("This basket was not requested yet: there is nothing to check.")
+    now = clock()
+    todo = [item for item in basket.items if item.state != IN_BASKET]
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        answers = list(pool.map(lambda item: _check_one(s3, basket.bucket, item, now), todo))
+    store._record(basket.id, [(item.key, a) for item, a in zip(todo, answers, strict=True)])
+    store._checked(basket.id, now)
+    updated = store.basket(basket.id)
+    assert updated is not None  # noqa: S101
+    return updated
+
+
+def estimate(
+    basket: Basket, region: str | None, tier: str, days: int
+) -> cost.RestoreEstimate | None:
+    """The basket's restore estimate, or None when IceDepot has no rates for the region."""
+    return estimate_items(basket.items, region, tier, days)
+
+
+def estimate_items(
+    items: list[Item], region: str | None, tier: str, days: int
+) -> cost.RestoreEstimate | None:
+    """The restore estimate of some files, or None when IceDepot has no rates for the region."""
+    prices = cost.prices_for(region) if region else None
+    if prices is None:
+        cost.check_tier(tier)
+        cost.check_days(days)
+        return None
+    return cost.restore_estimate(len(items), sum(item.size for item in items), prices, tier, days)
