@@ -16,6 +16,7 @@
 ## 2. Docs and template
 
 - [ ] 2.1 `docs/aws-access.md`: shrink the Identity Center section to one line under "Other sign-ins" (works, not supported, no admin); say the sign-in lasts up to 12 hours by default, and that longer sign-ins (up to 90 days) are planned
+- [ ] 2.1b `docs/aws-access.md`, "How IceDepot connects": when `aws login` asks for a region, give the region where the setup stack was created (where the bucket lives). Find it in the console at the top right, next to the account name, or at the end of the bucket name; give its code, for example Sydney is `ap-southeast-2` and N. Virginia is `us-east-1`
 - [ ] 2.2 CHANGELOG: drop "Identity Center sessions cannot use it for now"; add a Changed entry for the plan
 - [ ] 2.3 Template comment on the admin trust policy: "for example access keys" instead of Identity Center
 
