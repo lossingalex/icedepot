@@ -1,0 +1,429 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Rebuilding the catalog from the bucket: specs/catalog-snapshots. moto and temporary folders."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from icedepot.core import archive, catalog, plan, rebuild, report, scanner, snapshot, storage
+from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED
+from tests.media_fixtures import photo
+from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
+
+MOMENT = datetime(2026, 12, 17, 6, 42, 9, tzinfo=UTC)
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.client("s3", region_name=REGION)
+        make_bucket(client)
+        emulate_checksums(client)
+        yield client
+
+
+def write(path: Path, content: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def archive_folder(
+    folder: Path, s3: Any, cat: catalog.Catalog, collection: str = "photos"
+) -> archive.ArchiveResult:
+    hashes = scanner.hash_files(scanner.scan(folder))
+    archive_plan = plan.build_plan(hashes, collection, cat)
+    result = archive.carry_out(
+        archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
+    )
+    assert result.ok
+    return result
+
+
+def versions(s3: Any) -> list[tuple[str, str]]:
+    answer = s3.list_object_versions(Bucket=BUCKET)
+    found = [(v["Key"], v["VersionId"]) for v in answer.get("Versions", [])]
+    found += [(m["Key"], m["VersionId"]) for m in answer.get("DeleteMarkers", [])]
+    return sorted(found)
+
+
+def rows(cat: catalog.Catalog) -> list[tuple[object, ...]]:
+    return [
+        (obj.key, obj.collection, obj.rel_path, obj.size, obj.sha256, obj.mtime_ns, obj.status)
+        for obj in cat.all_objects()
+    ]
+
+
+def safe_files(folder: Path, cat: catalog.Catalog) -> list[str]:
+    result = report.build(scanner.scan(folder), "photos", cat)
+    return sorted(item.rel_path for item in result.safe)
+
+
+@pytest.fixture
+def archived(tmp_path: Path, s3: Any) -> tuple[Path, catalog.Catalog]:
+    folder = tmp_path / "photos"
+    write(folder / "a.txt", b"0123456789")
+    write(folder / "copy" / "a.txt", b"0123456789")
+    write(folder / "b.txt", b"abc")
+    photo(folder / "c.jpg", taken="2019:07:14 16:12:33", offset="+07:00")
+    cat = catalog.open_catalog(tmp_path / "app")
+    archive_folder(folder, s3, cat)
+    return folder, cat
+
+
+def test_lost_catalog_rebuilt_from_manifests(
+    archived: tuple[Path, catalog.Catalog], s3: Any
+) -> None:
+    folder, cat = archived
+    before = versions(s3)
+    result = rebuild.rebuild(s3, BUCKET)
+    rebuilt = result.catalog
+    assert result.base is None
+    assert result.manifests_read == 1
+    assert result.objects_from_manifests == 3
+    assert result.aliases == 1
+    assert result.recovered == 0
+    assert result.clean
+    assert rows(rebuilt) == rows(cat)
+    assert rebuilt.batch_ids() == cat.batch_ids()
+    batch_id = next(iter(cat.batch_ids()))
+    batch = rebuilt.batch(batch_id)
+    assert batch is not None
+    assert batch.bucket == BUCKET
+    assert batch.files == 3
+    assert batch.source == rebuild.REBUILT_SOURCE
+    assert batch.started_at == f"{batch_id[0:4]}-{batch_id[4:6]}-{batch_id[6:8]}T" + (
+        f"{batch_id[9:11]}:{batch_id[11:13]}:{batch_id[13:15]}+00:00"
+    )
+    assert json.loads(batch.report or "{}") == {"rebuilt_from": f"_manifests/{batch_id}.jsonl.gz"}
+    original = cat.object_by_key("data/photos/c.jpg")
+    copy = rebuilt.object_by_key("data/photos/c.jpg")
+    assert original is not None and copy is not None
+    original_media = cat.media_for(original.id)
+    assert original_media is not None
+    assert rebuilt.media_for(copy.id) == dataclasses.replace(original_media, object_id=copy.id)
+    assert [(t.variant, t.key, t.bytes) for t in rebuilt.thumbs_for(copy.id)] == [
+        (t.variant, t.key, t.bytes) for t in cat.thumbs_for(original.id)
+    ]
+    assert (
+        safe_files(folder, rebuilt)
+        == safe_files(folder, cat)
+        == [
+            "a.txt",
+            "b.txt",
+            "c.jpg",
+            "copy/a.txt",
+        ]
+    )
+    assert versions(s3) == before
+    cat.close()
+
+
+def test_snapshot_is_the_base_and_later_batches_are_added(
+    tmp_path: Path, archived: tuple[Path, catalog.Catalog], s3: Any
+) -> None:
+    folder, cat = archived
+    saved = snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    write(folder / "later.txt", b"later")
+    archive_folder(folder, s3, cat)  # this run stopped before its snapshot
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.base == saved.key
+    assert result.manifests_read == 1  # only the later batch
+    assert result.objects_from_manifests == 1
+    assert rows(result.catalog) == rows(cat)
+    assert result.catalog.batch_ids() == cat.batch_ids()
+    assert result.clean
+    cat.close()
+
+
+def test_from_manifests_ignores_snapshots(archived: tuple[Path, catalog.Catalog], s3: Any) -> None:
+    _, cat = archived
+    snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+    assert result.base is None
+    assert result.manifests_read == 1
+    assert rows(result.catalog) == rows(cat)
+    cat.close()
+
+
+def test_damaged_newest_snapshot_is_skipped(
+    archived: tuple[Path, catalog.Catalog], s3: Any
+) -> None:
+    _, cat = archived
+    good = snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    bad = snapshot.snapshot_key(MOMENT + timedelta(hours=1))
+    s3.put_object(Bucket=BUCKET, Key=bad, Body=b"not gzip")
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.base == good.key
+    assert len(result.unusable_snapshots) == 1
+    assert result.unusable_snapshots[0].startswith(bad)
+    assert not result.clean
+    assert rows(result.catalog) == rows(cat)
+    cat.close()
+
+
+def test_named_snapshot(archived: tuple[Path, catalog.Catalog], s3: Any) -> None:
+    _, cat = archived
+    first = snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    cat.add_alias(1, "photos", "elsewhere/a.txt")
+    snapshot.save(s3, BUCKET, cat, now=MOMENT + timedelta(minutes=1))
+    result = rebuild.rebuild(s3, BUCKET, snapshot_key=first.key)
+    assert result.base == first.key
+    assert not result.catalog.has_alias(1, "photos", "elsewhere/a.txt")
+    with pytest.raises(rebuild.RebuildError, match="cannot be used"):
+        rebuild.rebuild(s3, BUCKET, snapshot_key=snapshot.snapshot_key(MOMENT))
+    cat.close()
+
+
+def test_recovered_from_object_metadata(tmp_path: Path, s3: Any) -> None:
+    """A run that stopped after S3 stored the files and before the manifest."""
+    jpg = photo(tmp_path / "in" / "trip" / "a.jpg", taken="2019:07:14 16:12:33", offset="+07:00")
+    txt = write(tmp_path / "in" / "b.txt", b"hello")
+    for path, key, captured in (
+        (jpg, "data/photos/trip/a.jpg", "2019-07-14T16:12:33+07:00"),
+        (txt, "data/photos/b.txt", None),
+    ):
+        data = path.read_bytes()
+        stat = path.stat()
+        storage.upload(
+            s3,
+            BUCKET,
+            key,
+            path,
+            sha256=hashlib.sha256(data).hexdigest(),
+            size=len(data),
+            mtime_ns=stat.st_mtime_ns,
+            batch_id="20261217T064209Z-abcdef",
+            captured=captured,
+        )
+    jpg_sha = hashlib.sha256(jpg.read_bytes()).hexdigest()
+    storage.put_thumbnail(s3, BUCKET, jpg_sha, "s256", b"thumb")
+    s3.put_object(Bucket=BUCKET, Key="data/photos/plain.txt", Body=b"no metadata")
+    result = rebuild.rebuild(s3, BUCKET)
+    rebuilt = result.catalog
+    assert result.recovered == 2
+    assert result.unrecoverable == ["data/photos/plain.txt"]
+    assert result.thumbnails_matched == 1
+    found = rebuilt.object_by_key("data/photos/trip/a.jpg")
+    assert found is not None
+    assert (found.collection, found.rel_path, found.sha256, found.status) == (
+        "photos",
+        "trip/a.jpg",
+        jpg_sha,
+        STATUS_VERIFIED,
+    )
+    assert found.mtime_ns == jpg.stat().st_mtime_ns
+    assert found.batch_id == "20261217T064209Z-abcdef"
+    media = rebuilt.media_for(found.id)
+    assert media is not None
+    assert (media.kind, media.captured_at, media.captured_from) == (
+        "photo",
+        "2019-07-14T16:12:33+07:00",
+        "exif",
+    )
+    assert [(t.variant, t.bytes) for t in rebuilt.thumbs_for(found.id)] == [("s256", 5)]
+    other = rebuilt.object_by_key("data/photos/b.txt")
+    assert other is not None and rebuilt.media_for(other.id) is None
+    batch = rebuilt.batch("20261217T064209Z-abcdef")
+    assert batch is not None
+    assert json.loads(batch.report or "{}") == {"rebuilt_from": "object metadata"}
+    assert batch.started_at == "2026-12-17T06:42:09+00:00"
+
+
+def test_missing_objects_are_marked(archived: tuple[Path, catalog.Catalog], s3: Any) -> None:
+    folder, cat = archived
+    snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    s3.delete_object(Bucket=BUCKET, Key="data/photos/b.txt")
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.missing == ["data/photos/b.txt"]
+    found = result.catalog.object_by_key("data/photos/b.txt")
+    assert found is not None and found.status == STATUS_MISSING
+    assert "b.txt" not in safe_files(folder, result.catalog)
+    cat.close()
+
+
+def put_manifest(s3: Any, batch_id: str, lines: list[object]) -> None:
+    body = storage.gzip_bytes("".join(json.dumps(line) + "\n" for line in lines).encode("utf-8"))
+    s3.put_object(Bucket=BUCKET, Key=f"_manifests/{batch_id}.jsonl.gz", Body=body)
+
+
+def test_bad_manifests_and_lines_are_listed(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/photos/a.txt", Body=b"x")
+    good = {
+        "type": "object",
+        "key": "data/photos/a.txt",
+        "collection": "photos",
+        "rel_path": "a.txt",
+        "size": 1,
+        "sha256": "a" * 64,
+        "mtime_ns": 5,
+        "crc64nvme": "AAAAAAAAAAA=",
+        "version_id": None,
+        "storage_class": "DEEP_ARCHIVE",
+        "media": {"kind": "spaceship"},
+        "thumbs": [{"variant": "s256", "key": "k", "bytes": "big"}],
+    }
+    put_manifest(
+        s3,
+        "20261217T064209Z-aaaaaa",
+        [
+            good,
+            dict(good, sha256="not hex"),
+            {"type": "unknown"},
+            ["not", "an", "object"],
+            {
+                "type": "alias",
+                "key": "data/photos/gone.txt",
+                "collection": "photos",
+                "rel_path": "b.txt",
+                "mtime_ns": 1,
+            },
+            {
+                "type": "alias",
+                "key": "data/photos/a.txt",
+                "collection": "photos",
+                "rel_path": "c.txt",
+                "mtime_ns": "soon",
+            },
+        ],
+    )
+    put_manifest(s3, "20261217T064210Z-bbbbbb", [good])  # same key again: kept once
+    s3.put_object(Bucket=BUCKET, Key="_manifests/20261217T070000Z-cccccc.jsonl.gz", Body=b"junk")
+    s3.put_object(Bucket=BUCKET, Key="_manifests/readme.txt", Body=b"not a manifest")
+    result = rebuild.rebuild(s3, BUCKET)
+    rebuilt = result.catalog
+    assert result.manifests_read == 2
+    assert result.objects_from_manifests == 1
+    assert rebuilt.object_count() == 1
+    found = rebuilt.object_by_key("data/photos/a.txt")
+    assert found is not None
+    assert rebuilt.media_for(found.id) is None
+    assert rebuilt.thumbs_for(found.id) == []
+    problems = "\n".join(result.problems)
+    assert "aaaaaa.jsonl.gz line 2: missing or wrong field" in problems
+    assert "line 3" in problems and "line 4" in problems and "line 6" in problems
+    assert "cccccc.jsonl.gz: not a valid manifest" in problems
+    assert "its object data/photos/gone.txt is not in" in problems
+    assert not result.clean
+
+
+def test_manifest_with_media_values(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/v/a.mov", Body=b"x")
+    put_manifest(
+        s3,
+        "batch-without-time",
+        [
+            {
+                "type": "object",
+                "key": "data/v/a.mov",
+                "collection": "v",
+                "rel_path": "a.mov",
+                "size": 1,
+                "sha256": "b" * 64,
+                "mtime_ns": 5,
+                "media": {
+                    "kind": "video",
+                    "captured_at": "2020-01-02T03:04:05Z",
+                    "captured_from": "video",
+                    "width": 1920,
+                    "height": True,
+                    "duration_s": 3,
+                    "lat": "north",
+                    "lon": 2.5,
+                },
+                "thumbs": [{"variant": "poster", "key": "_thumbs/bb/x/poster.webp", "bytes": 9}],
+            }
+        ],
+    )
+    result = rebuild.rebuild(s3, BUCKET)
+    rebuilt = result.catalog
+    found = rebuilt.object_by_key("data/v/a.mov")
+    assert found is not None
+    media = rebuilt.media_for(found.id)
+    assert media is not None
+    assert (media.kind, media.width, media.height, media.duration_s, media.lat, media.lon) == (
+        "video",
+        1920,
+        None,
+        3.0,
+        None,
+        2.5,
+    )
+    assert [t.variant for t in rebuilt.thumbs_for(found.id)] == ["poster"]
+    batch = rebuilt.batch("batch-without-time")
+    assert batch is not None and batch.started_at.startswith("20")
+    assert result.clean
+
+
+def test_listing_refused(s3: Any) -> None:
+    def fail(**_: Any) -> None:
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "ListObjectsV2")
+
+    s3.meta.events.register("before-call.s3.ListObjectsV2", fail)
+    with pytest.raises(rebuild.RebuildError):
+        rebuild.rebuild(s3, BUCKET)
+    with pytest.raises(rebuild.RebuildError):
+        rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+
+
+def test_manifest_that_cannot_be_read(s3: Any) -> None:
+    put_manifest(s3, "20261217T064209Z-aaaaaa", [])
+
+    def fail(**_: Any) -> None:
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "GetObject")
+
+    s3.meta.events.register("before-call.s3.GetObject", fail)
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.problems and "cannot be read" in result.problems[0]
+    assert result.manifests_read == 0
+
+
+def test_object_that_cannot_be_checked(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/photos/a.txt", Body=b"x")
+
+    def fail(**_: Any) -> None:
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "HeadObject")
+
+    s3.meta.events.register("before-call.s3.HeadObject", fail)
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.problems and "cannot be checked" in result.problems[0]
+    assert result.catalog.object_count() == 0
+
+
+def test_bad_key_shapes_are_unrecoverable(s3: Any) -> None:
+    meta = {
+        storage.META_SHA256: "c" * 64,
+        storage.META_MTIME: "1",
+        storage.META_BATCH: "B",
+        storage.META_SCHEMA: "1",
+    }
+    s3.put_object(Bucket=BUCKET, Key="data/no-collection.txt", Body=b"x", Metadata=meta)
+    s3.put_object(
+        Bucket=BUCKET,
+        Key="data/photos/bad-time.txt",
+        Body=b"x",
+        Metadata=dict(meta, **{storage.META_MTIME: "yesterday"}),
+    )
+    s3.put_object(Bucket=BUCKET, Key="data/photos/ok.mov", Body=b"x", Metadata=meta)
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.unrecoverable == ["data/no-collection.txt", "data/photos/bad-time.txt"]
+    found = result.catalog.object_by_key("data/photos/ok.mov")
+    assert found is not None
+    media = result.catalog.media_for(found.id)
+    assert media is not None
+    assert (media.kind, media.captured_at, media.captured_from) == (
+        "video",
+        "1970-01-01T00:00:00Z",
+        "file",
+    )

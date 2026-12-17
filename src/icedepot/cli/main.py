@@ -8,6 +8,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -26,8 +27,10 @@ from icedepot.core import (
     cost,
     health,
     plan,
+    rebuild,
     report,
     scanner,
+    snapshot,
     status,
     storage,
 )
@@ -702,6 +705,157 @@ def _report(
     return note is None or _write_note(result, note)
 
 
+def _print_saved(saved: snapshot.Saved) -> None:
+    if saved.unchanged:
+        typer.echo(f"Catalog snapshot: the newest one, {saved.key}, is up to date.")
+    else:
+        typer.echo(f"Catalog snapshot saved: {saved.key}.")
+    if saved.removed:
+        typer.echo(
+            f"Older snapshots removed (the newest {snapshot.KEEP} are kept): {len(saved.removed)}."
+        )
+    if saved.removal_error:
+        typer.echo(f"Older snapshots not all removed: {saved.removal_error}.", err=True)
+
+
+def _save_snapshot(s3: object, bucket: str) -> bool:
+    """Save a catalog snapshot after a run that wrote to the catalog. Never raises."""
+    typer.echo("")
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            saved = snapshot.save(s3, bucket, archive_catalog)
+    except (catalog.CatalogError, snapshot.SnapshotError) as error:
+        typer.echo(
+            f"Catalog snapshot not saved: {error}. Run `icedepot snapshot` to save one.",
+            err=True,
+        )
+        return False
+    _print_saved(saved)
+    return True
+
+
+def _signed_in(overview: OverviewProvider) -> status.Overview | None:
+    """Check the sign-in only (the bucket is read, not archived to). None when not ready."""
+    result = overview()
+    connection = result.connection
+    if connection.state is not auth.SignIn.READY or connection.bucket is None:
+        typer.echo(f"Error: {_SIGN_IN_TEXT.get(connection.state, 'Not ready.')}", err=True)
+        if connection.detail:
+            typer.echo(connection.detail, err=True)
+        if connection.state is auth.SignIn.NOT_SIGNED_IN:
+            typer.echo("", err=True)
+            _print_steps(setup_guide.sign_in_steps())
+        typer.echo("Nothing was changed.", err=True)
+        return None
+    return result
+
+
+def run_snapshot(overview: OverviewProvider = status.overview) -> int:
+    """Save a catalog snapshot now. Returns the exit code."""
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            saved = snapshot.save(ready.connection.client("s3"), bucket, archive_catalog)
+    except (catalog.CatalogError, snapshot.SnapshotError) as error:
+        typer.echo(f"Error: the catalog snapshot was not saved: {error}.", err=True)
+        return 1
+    _print_saved(saved)
+    return 0
+
+
+def _print_rebuild(result: rebuild.RebuildResult, bucket: str) -> None:
+    if result.base:
+        typer.echo(f"Started from the catalog snapshot {result.base}.")
+    else:
+        typer.echo(f"Started from an empty catalog (no snapshot used), bucket {bucket}.")
+    typer.echo(f"Manifests read: {result.manifests_read}.")
+    typer.echo(f"Objects added from manifests: {result.objects_from_manifests}.")
+    typer.echo(f"Other paths (aliases) added: {result.aliases}.")
+    typer.echo(f"Objects recovered from their metadata: {result.recovered}.")
+    typer.echo(f"Thumbnails matched by content: {result.thumbnails_matched}.")
+    typer.echo(f"Objects in the rebuilt catalog: {result.catalog.object_count()}.")
+    _print_list("Snapshots that could not be used", result.unusable_snapshots)
+    _print_list("Could not be read, skipped", result.problems)
+    _print_list(
+        "In data/ without IceDepot metadata, not recorded",
+        result.unrecoverable,
+    )
+    _print_list(
+        "Recorded as archived but no longer in the bucket, marked missing",
+        result.missing,
+    )
+
+
+def _replace_catalog(rebuilt: catalog.Catalog, yes: bool) -> bool:
+    """Write the rebuilt catalog into the local one, keeping a copy of the old content.
+
+    Returns False when the user said no.
+    """
+    with catalog.open_catalog() as local:
+        count = local.object_count()
+        if count or local.batch_count():
+            moment = datetime.now(UTC)
+            name = f"catalog-before-rebuild-{moment:%Y%m%dT%H%M%SZ}.sqlite"
+            keep = catalog.catalog_path().parent / name
+            if not yes:
+                question = (
+                    f"Replace the local catalog ({plural(count, 'object')}) with the rebuilt "
+                    f"one ({plural(rebuilt.object_count(), 'object')})? The current one is "
+                    f"kept as {keep}."
+                )
+                try:
+                    if not typer.confirm(question, default=False):
+                        return False
+                except typer.Abort:
+                    return False
+            local.copy_to(keep)
+            typer.echo(f"The previous catalog is kept as {keep}.")
+        local.load_from(rebuilt)
+        typer.echo(f"Catalog rebuilt: {catalog.catalog_path()}.")
+    return True
+
+
+def run_rebuild(
+    from_manifests: bool,
+    snapshot_key: str | None,
+    yes: bool,
+    overview: OverviewProvider = status.overview,
+) -> int:
+    """Rebuild the local catalog from the bucket. Returns the exit code."""
+    if from_manifests and snapshot_key is not None:
+        typer.echo("Error: use --from-manifests or --snapshot, not both.", err=True)
+        return 1
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    typer.echo(f"Reading the bucket {bucket}. Nothing in it is changed.")
+    try:
+        result = rebuild.rebuild(
+            ready.connection.client("s3"),
+            bucket,
+            use_snapshots=not from_manifests,
+            snapshot_key=snapshot_key,
+        )
+    except rebuild.RebuildError as error:
+        typer.echo(f"Error: {error} The local catalog was not changed.", err=True)
+        return 1
+    with result.catalog:
+        _print_rebuild(result, bucket)
+        typer.echo("")
+        try:
+            if not _replace_catalog(result.catalog, yes):
+                typer.echo("The local catalog was not changed.")
+                return 1
+        except catalog.CatalogError as error:
+            typer.echo(f"Error: {error}", err=True)
+            return 1
+    return 0 if result.clean else 1
+
+
 def run_report(
     folder: Path, collection: str | None, ignore: list[str], note: Path | None = None
 ) -> int:
@@ -775,6 +929,7 @@ def run_archive(
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
             written = _report(folder, name, ignore, note, hashes)
+            _save_snapshot(ready.connection.client("s3"), bucket)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
@@ -787,10 +942,11 @@ def run_archive(
             for entry in archive_plan.entries
             if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
         )
+        s3 = ready.connection.client("s3")
         with catalog.open_catalog() as archive_catalog:
             result = archive.carry_out(
                 archive_plan,
-                ready.connection.client("s3"),
+                s3,
                 bucket,
                 archive_catalog,
                 source=Path(os.path.abspath(folder)),
@@ -799,6 +955,7 @@ def run_archive(
             )
         code = _print_summary(result, archive_plan, hashes)
         written = _report(folder, name, ignore, note, hashes)
+        _save_snapshot(s3, bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return code or (0 if written else 1)
@@ -871,5 +1028,43 @@ def report_command(
     unchanged since (same size and modified time). Uses the catalog only: no AWS call, no
     file content read. Never deletes local files."""
     code = run_report(folder, collection, ignore or [], note)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("snapshot")
+def snapshot_command() -> None:
+    """Save a copy of the local catalog to the bucket now (archive runs do this by themselves).
+    Keeps the newest 30."""
+    code = run_snapshot(status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("rebuild-catalog")
+def rebuild_catalog_command(
+    from_manifests: Annotated[
+        bool,
+        typer.Option(
+            "--from-manifests",
+            help="Ignore the catalog snapshots: rebuild from the manifests and object "
+            "metadata alone.",
+        ),
+    ] = False,
+    snapshot_key: Annotated[
+        str | None,
+        typer.Option(
+            "--snapshot",
+            help="Start from this snapshot, such as _catalog/catalog-20261217T064209Z-3f9a1c"
+            ".sqlite.gz. Default: the newest one that can be used.",
+        ),
+    ] = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Replace the local catalog without asking.")
+    ] = False,
+) -> None:
+    """Rebuild the local catalog from the bucket: the newest snapshot, then the manifests and
+    object metadata. Only reads the bucket. The current catalog is kept as a copy."""
+    code = run_rebuild(from_manifests, snapshot_key, yes, status.overview)
     if code:
         raise typer.Exit(code=code)
