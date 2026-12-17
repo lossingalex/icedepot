@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import browse, catalog
+from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
 
@@ -57,15 +58,32 @@ def month_name(item: browse.Month) -> str:
     return f"{MONTH_NAMES[item.month - 1]} {item.year}"
 
 
+def here(request: Request) -> str:
+    """This page's local address, to come back to after adding files to the restore basket."""
+    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "added"])
+    return f"{request.url.path}?{query}" if query else request.url.path
+
+
+def restore_context(request: Request, csrf: str) -> dict[str, Any]:
+    """What a grid needs to offer the restore basket. Without ``csrf`` it offers nothing."""
+    return {
+        "csrf": csrf,
+        "csrf_field": CSRF_FIELD,
+        "back": here(request),
+        "added": request.query_params.get("added", "") if csrf else "",
+        "scope": None,
+    }
+
+
 def add_browse_routes(
     app: FastAPI,
     templates: Jinja2Templates,
     open_catalog: OpenCatalog = catalog.open_read_only,
+    csrf: str = "",
 ) -> None:
     def render(request: Request, name: str, context: dict[str, Any], code: int = 200) -> Any:
-        return templates.TemplateResponse(
-            request, name, {"version": version("icedepot"), **context}, code
-        )
+        base = {"version": version("icedepot"), **restore_context(request, csrf)}
+        return templates.TemplateResponse(request, name, {**base, **context}, code)
 
     @app.get("/browse", response_class=HTMLResponse)
     def folders_page(
@@ -87,7 +105,12 @@ def add_browse_routes(
         return render(
             request,
             "folders.html",
-            {"view": view, "links": _page_links(view.files, base, "/browse")},
+            {
+                "view": view,
+                "links": _page_links(view.files, base, "/browse"),
+                "scope": [("scope", "folder"), ("collection", collection), ("path", view.path)],
+                "all_label": "Add this whole folder to the restore basket",
+            },
         )
 
     @app.get("/timeline", response_class=HTMLResponse)
@@ -116,5 +139,7 @@ def add_browse_routes(
                 "files": files,
                 "title": title,
                 "links": _page_links(files, {"month": month.strip()}, "/timeline"),
+                "scope": [("scope", "month"), ("month", month.strip())],
+                "all_label": f"Add all of {title} to the restore basket",
             },
         )

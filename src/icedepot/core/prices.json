@@ -1,10 +1,13 @@
 {
   "checked": "2026-12-17",
-  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for each region (S3 Standard PUT: Requests-Tier1), and the S3 pricing page for the per-object overhead",
+  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for each region (S3 Standard PUT: Requests-Tier1; restores: Bulk and Standard retrieval and requests) and AWSDataTransfer (internet: first 10 TB tier), and the S3 pricing page for the per-object overhead",
   "currency": "USD",
   "overhead_standard_kb": "8",
   "overhead_deep_archive_kb": "32",
   "minimum_days": "180",
+  "free_internet_gb_month": "100",
+  "bulk_hours": "48",
+  "standard_hours": "12",
   "regions": {
     "us-east-1": {
       "name": "US East (N. Virginia)",
@@ -13,7 +16,12 @@
       "deep_archive_put_per_1000": "0.05",
       "deep_archive_part_per_1000": "0.005",
       "deep_archive_other_per_1000": "0.0004",
-      "standard_put_per_1000": "0.005"
+      "standard_put_per_1000": "0.005",
+      "bulk_retrieval_gb": "0.0025",
+      "bulk_requests_per_1000": "0.025",
+      "standard_retrieval_gb": "0.02",
+      "standard_requests_per_1000": "0.10",
+      "internet_out_gb": "0.09"
     },
     "us-west-2": {
       "name": "US West (Oregon)",
@@ -22,7 +30,12 @@
       "deep_archive_put_per_1000": "0.05",
       "deep_archive_part_per_1000": "0.005",
       "deep_archive_other_per_1000": "0.0004",
-      "standard_put_per_1000": "0.005"
+      "standard_put_per_1000": "0.005",
+      "bulk_retrieval_gb": "0.0025",
+      "bulk_requests_per_1000": "0.025",
+      "standard_retrieval_gb": "0.02",
+      "standard_requests_per_1000": "0.10",
+      "internet_out_gb": "0.09"
     },
     "eu-west-1": {
       "name": "Europe (Ireland)",
@@ -31,7 +44,12 @@
       "deep_archive_put_per_1000": "0.055",
       "deep_archive_part_per_1000": "0.005",
       "deep_archive_other_per_1000": "0.0004",
-      "standard_put_per_1000": "0.005"
+      "standard_put_per_1000": "0.005",
+      "bulk_retrieval_gb": "0.003",
+      "bulk_requests_per_1000": "0.025",
+      "standard_retrieval_gb": "0.02",
+      "standard_requests_per_1000": "0.11",
+      "internet_out_gb": "0.09"
     },
     "eu-central-1": {
       "name": "Europe (Frankfurt)",
@@ -40,7 +58,12 @@
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.0054",
       "deep_archive_other_per_1000": "0.00043",
-      "standard_put_per_1000": "0.0054"
+      "standard_put_per_1000": "0.0054",
+      "bulk_retrieval_gb": "0.005",
+      "bulk_requests_per_1000": "0.03",
+      "standard_retrieval_gb": "0.024",
+      "standard_requests_per_1000": "0.12",
+      "internet_out_gb": "0.09"
     },
     "ap-southeast-1": {
       "name": "Asia Pacific (Singapore)",
@@ -49,7 +72,12 @@
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.005",
       "deep_archive_other_per_1000": "0.0004",
-      "standard_put_per_1000": "0.005"
+      "standard_put_per_1000": "0.005",
+      "bulk_retrieval_gb": "0.005",
+      "bulk_requests_per_1000": "0.03",
+      "standard_retrieval_gb": "0.024",
+      "standard_requests_per_1000": "0.12",
+      "internet_out_gb": "0.12"
     },
     "ap-southeast-2": {
       "name": "Asia Pacific (Sydney)",
@@ -58,7 +86,12 @@
       "deep_archive_put_per_1000": "0.06",
       "deep_archive_part_per_1000": "0.0055",
       "deep_archive_other_per_1000": "0.00044",
-      "standard_put_per_1000": "0.0055"
+      "standard_put_per_1000": "0.0055",
+      "bulk_retrieval_gb": "0.005",
+      "bulk_requests_per_1000": "0.03",
+      "standard_retrieval_gb": "0.024",
+      "standard_requests_per_1000": "0.12",
+      "internet_out_gb": "0.114"
     }
   }
 }

@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The restore pages and the add buttons of the browse pages: specs/restore-requests and
+specs/archive-browsing. A temporary catalog and moto only."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from html import unescape
+from typing import Any
+
+import boto3
+import pytest
+from fastapi.testclient import TestClient
+from moto import mock_aws
+
+from icedepot.core import auth, catalog, media, restore, status
+from icedepot.web import restore as restore_pages
+from icedepot.web.app import create_app
+from icedepot.web.security import csrf_token
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import browse_fixtures as bf
+from tests import fakes
+from tests.s3_checksums import ACCOUNT, BUCKET, REGION, make_bucket
+from tests.unit.web.conftest import PORT
+
+KEYS = ("data/trip/a.jpg", "data/trip/day 2/b.jpg", "data/trip/day 2/c.mov")
+
+
+@pytest.fixture(autouse=True)
+def archived() -> None:
+    with catalog.open_catalog() as cat:
+        cat.start_batch("b1", "Pictures", "trip", bucket=BUCKET)
+        bf.add(
+            cat,
+            "a.jpg",
+            collection="trip",
+            bucket=BUCKET,
+            size=100,
+            captured_at="2019-07-02T10:00:00",
+            kind=media.PHOTO,
+            variants=(media.GRID,),
+        )
+        bf.add(
+            cat,
+            "day 2/b.jpg",
+            collection="trip",
+            bucket=BUCKET,
+            size=200,
+            captured_at="2019-07-03T10:00:00",
+            kind=media.PHOTO,
+        )
+        bf.add(
+            cat,
+            "day 2/c.mov",
+            collection="trip",
+            bucket=BUCKET,
+            size=300,
+            captured_at="2019-08-01T10:00:00",
+            kind=media.VIDEO,
+        )
+
+
+@pytest.fixture
+def session() -> Iterator[boto3.Session]:
+    with mock_aws():
+        boto_session = boto3.Session(region_name=REGION)
+        s3 = boto_session.client("s3")
+        make_bucket(s3)
+        for key in KEYS:
+            s3.put_object(Bucket=BUCKET, Key=key, Body=b"x", StorageClass="DEEP_ARCHIVE")
+        yield boto_session
+
+
+class Page:
+    def __init__(self, overview: Callable[[], status.Overview] | None = None) -> None:
+        self.settings = ServerSettings(port=PORT)
+        self.client = TestClient(
+            create_app(self.settings, overview=overview or fakes.overview()),
+            base_url=f"http://127.0.0.1:{PORT}",
+            follow_redirects=False,
+        )
+        self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
+        self.csrf = csrf_token(self.settings.token)
+
+    def post(self, url: str, data: dict[str, Any]) -> Any:
+        return self.client.post(url, data={"csrf": self.csrf, **data})
+
+
+def signed_in(session: boto3.Session) -> Callable[[], status.Overview]:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
+    connection = auth.Connection(auth.SignIn.READY, REGION, identity, session=session)
+    overview = status.Overview(connection, fakes.all_ok())
+    return lambda: overview
+
+
+def object_id(key: str) -> int:
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(key, BUCKET)
+    assert found is not None
+    return found.id
+
+
+def basket_keys() -> list[str]:
+    with restore.open_store() as store:
+        return [item.key for item in store.open_basket(BUCKET).items]
+
+
+def test_grid_offers_tick_boxes_and_add_buttons() -> None:
+    page = Page()
+    html = unescape(page.client.get("/gallery").text)
+    assert f'value="{object_id(KEYS[0])}" form="restore-pick"' in html
+    assert 'action="/restore/add" id="restore-pick"' in html
+    assert "Add all 3 found to the restore basket" in html
+    folder = unescape(page.client.get("/browse?collection=trip&path=day 2").text)
+    assert "Add this whole folder to the restore basket" in folder
+    month = unescape(page.client.get("/timeline?month=2019-07").text)
+    assert "Add all of July 2019 to the restore basket" in month
+    assert '<a href="/restore"' in page.client.get("/").text
+
+
+def test_add_ticked_files_and_come_back() -> None:
+    page = Page()
+    response = page.post(
+        "/restore/add",
+        {"id": [str(object_id(KEYS[0])), "x"], "back": "/gallery?q=a&added=9"},
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/gallery?q=a&added=1"
+    assert basket_keys() == [KEYS[0]]
+    html = page.client.get("/gallery?q=a&added=1").text
+    assert "1 file added to the restore basket." in html
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"scope": "folder", "collection": "trip", "path": "day 2"}, list(KEYS[1:])),
+        ({"scope": "month", "month": "2019-07"}, list(KEYS[:2])),
+        ({"scope": "search", "q": "", "type": "video"}, [KEYS[2]]),
+    ],
+)
+def test_add_a_whole_scope(fields: dict[str, str], expected: list[str]) -> None:
+    page = Page()
+    response = page.post("/restore/add", {**fields, "back": "/browse"})
+    assert response.status_code == 303
+    assert basket_keys() == expected
+
+
+def test_add_refuses_a_bad_month_and_a_missing_token() -> None:
+    page = Page()
+    response = page.post("/restore/add", {"scope": "month", "month": "2019-13"})
+    assert response.status_code == 400
+    refused = page.client.post("/restore/add", data={"id": str(object_id(KEYS[0]))})
+    assert refused.status_code == 403
+    assert basket_keys() == []
+
+
+@pytest.mark.parametrize(
+    "back", ["https://example.com/x", "//example.com", "gallery", "/\\example.com", ""]
+)
+def test_back_never_leaves_the_site(back: str) -> None:
+    assert restore_pages.local_url(back) == "/restore"
+
+
+def test_basket_page_estimate_remove_and_clear() -> None:
+    page = Page()
+    page.post("/restore/add", {"scope": "folder", "collection": "trip", "back": "/restore"})
+    html = unescape(page.client.get("/restore?days=3").text)
+    assert "3 files, 600 bytes" in html or "3 files, 600 B" in html
+    assert "<strong>Bulk: under $0.01</strong>" in html
+    assert "<strong>Standard: " in html
+    assert "ready within 48 hours" in html
+    assert "Rates of us-east-1" in html
+    assert re.search(r'name="days" value="3"', html)
+    assert page.client.get("/restore?days=99").status_code == 400
+    page.post("/restore/remove", {"key": KEYS[0]})
+    assert basket_keys() == list(KEYS[1:])
+    page.post("/restore/clear", {})
+    assert basket_keys() == []
+    assert "The basket is empty." in page.client.get("/restore").text
+
+
+def test_request_needs_the_confirm_box_and_a_sign_in() -> None:
+    page = Page(fakes.overview(auth.SignIn.NOT_SIGNED_IN))
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    response = page.post("/restore/request", {"tier": "Bulk", "days": "7"})
+    assert response.status_code == 400
+    response = page.post("/restore/request", {"tier": "Bulk", "days": "7", "confirm": "yes"})
+    assert response.status_code == 409
+    assert "Sign in first" in response.text
+    with restore.open_store() as store:
+        assert store.requested() == []
+
+
+def test_request_then_status(session: boto3.Session) -> None:
+    page = Page(signed_in(session))
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    response = page.post("/restore/request", {"tier": "Standard", "days": "2", "confirm": "yes"})
+    assert response.status_code == 303
+    location = response.headers["location"]
+    basket_id = location.rsplit("/", 1)[-1]
+    assert restore.valid_basket_id(basket_id)
+    html = unescape(page.client.get(location).text)
+    assert "Standard tier" in html
+    assert f"_restores/{basket_id}.json" in html
+    checked = page.post(f"/restore/{basket_id}/check", {})
+    assert checked.headers["location"] == location
+    html = unescape(page.client.get(location).text)
+    assert "<strong>Ready.</strong>" in html
+    assert "ready until" in html
+    listing = page.client.get("/restore").text
+    assert f'href="/restore/{basket_id}"' in listing
+
+
+def test_unknown_basket() -> None:
+    page = Page()
+    assert page.client.get("/restore/nope").status_code == 404
+    assert page.client.get("/restore/20261201T100000Z-abcdef").status_code == 404
+    assert page.post("/restore/nope/check", {}).status_code == 404
