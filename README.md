@@ -46,6 +46,8 @@ You do this once, in your own AWS account. It takes about 15 minutes.
 
 IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer.
 
+Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
+
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.
 
 To work on IceDepot itself, see [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -11,6 +11,7 @@
 - [x] 2.2 README setup: add an MFA step between creating the stack and `aws login`
 - [x] 2.3 `docs/SPEC.md` section 9 (`IceDepotAdmin` row) and section 10.1 (`aws sso login` gets `IceDepotUser` only; admin for Identity Center in v0.4)
 - [x] 2.4 CHANGELOG: the change and how to update an existing stack
+- [x] 2.5 `docs/aws-access.md`: plain-language page on the IceDepot user, the two roles, MFA, root and the console, linked from the README
 
 ## 3. Verify
 
