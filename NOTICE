@@ -12,11 +12,13 @@ IceDepot installs these third-party packages as dependencies (they are not
 bundled in IceDepot's own files):
 
 - Pillow (MIT-CMU license), to read photos and write thumbnails.
-- pillow-heif (BSD-3-Clause), to read HEIC photos. Its wheels include
-  libheif (LGPL-3.0), libde265 (LGPL-3.0) and x265 (GPL-2.0).
-- imageio-ffmpeg (BSD-2-Clause), to read video frames and metadata. Its wheels
-  include an ffmpeg binary (GPL-3.0 build), which IceDepot runs as a separate
-  program.
+
+IceDepot's default install includes no GPL code. On macOS, HEIC and video
+thumbnails are made by the system's own Quick Look. On Windows and Linux,
+video thumbnails use an ffmpeg program only if the user installs one, either
+system-wide or with the optional `video` extra, which installs imageio-ffmpeg
+(BSD-2-Clause) whose wheels include an ffmpeg binary (GPL-3.0 build). That
+extra is opt-in and must not be included in a bundled installer.
 
 When IceDepot starts to bundle or vendor third-party code or assets (for
 example vendored web assets), each one is listed here with its copyright
