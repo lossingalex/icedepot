@@ -8,9 +8,10 @@
   <link rel="stylesheet" href="/static/icedepot.css">
 </head>
 <body>
-  <main>
+  <main{% block main_attrs %}{% endblock %}>
     <h1><a href="/" class="home">IceDepot</a> <span class="version">{{ version }}</span></h1>
     {% block content %}{% endblock %}
   </main>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

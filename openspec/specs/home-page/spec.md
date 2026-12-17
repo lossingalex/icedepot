@@ -34,3 +34,10 @@ The server SHALL answer `GET /healthz` (with the token cookie) with status 200 a
 #### Scenario: Health check
 - **WHEN** an authenticated client requests `/healthz`
 - **THEN** the response is 200 with `{"status": "ok", "version": "<version>"}`
+
+### Requirement: Links to browse the archive
+The home page SHALL link to the folder view and the timeline.
+
+#### Scenario: Browse links
+- **WHEN** the user opens the home page
+- **THEN** it links to `/browse` and `/timeline`
