@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 from typing import Any
 
@@ -131,8 +132,11 @@ def test_damaged_catalog_is_reported() -> None:
 
 
 def test_search_has_its_options() -> None:
-    result = runner.invoke(cli.app, ["search", "--help"])
+    result = runner.invoke(cli.app, ["search", "--help"], env={"NO_COLOR": "1"})
+    assert result.exit_code == 0
+    # CI terminals can still get colour codes, which split option names: remove them.
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for option in ("--type", "--from", "--to", "--min-size", "--max-size", "--camera"):
-        assert option in result.output
+        assert option in text
     for option in ("--collection", "--status", "--sort", "--limit", "--offset", "--json"):
-        assert option in result.output
+        assert option in text
