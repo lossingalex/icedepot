@@ -1,10 +1,10 @@
-# Spec Delta
+# archive-upload Specification
 
 ## Purpose
 
 Defines how IceDepot carries out an archive plan: it uploads each planned file to the archive bucket, checks what S3 stored, records the result in the local catalog and writes the batch manifest, without ever overwriting an archived object or changing a local file.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Originals go to Deep Archive under their planned key
 Each file planned for upload SHALL be stored at its planned key under `data/` with the storage class `DEEP_ARCHIVE`, and with the object metadata `icedepot-sha256` (lowercase hex), `icedepot-mtime` (modified time in nanoseconds since 1970, UTC), `icedepot-batch` (the batch ID) and `icedepot-schema` (`1`).
@@ -93,7 +93,7 @@ An object line SHALL hold the key, collection, relative path, size, SHA-256, mod
 - **THEN** its manifest line holds its key, collection, `a.jpg`, size, SHA-256, modified time, CRC64NVME, version ID, `DEEP_ARCHIVE`, and `B` as both batch ID and the batch from its metadata
 
 ### Requirement: Stopping a run
-When the user stops an archive (Ctrl+C), IceDepot SHALL stop after the current step, keep every object already verified, write the manifest for them, finish the batch with a report that says it was stopped, and report the run as stopped. Running the same archive again SHALL carry on with the files not yet archived.
+When the user stops an archive (Ctrl+C), IceDepot SHALL stop at once, keep every object already verified, write the manifest for them, finish the batch with a report that says it was stopped, and report the run as stopped. Running the same archive again SHALL carry on with the files not yet archived.
 
 #### Scenario: Stopped after the first file
 - **WHEN** the user stops an archive of 3 files after the first is verified
