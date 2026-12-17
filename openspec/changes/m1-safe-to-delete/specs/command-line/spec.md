@@ -22,7 +22,7 @@
 ## ADDED Requirements
 
 ### Requirement: Note option on archive
-`icedepot archive FOLDER --note PATH` SHALL write the "where did my files go" note to `PATH` after the report, as a new file only. When the note cannot be written, the command SHALL say why and exit with a non-zero status. `--note` SHALL NOT be accepted with `--dry-run`.
+`icedepot archive FOLDER --note PATH` SHALL check `PATH` before reading any file, then write the "where did my files go" note there after the report, as a new file only. When the note cannot be written, the command SHALL say why and exit with a non-zero status. `--note` SHALL NOT be accepted with `--dry-run`.
 
 #### Scenario: Archive with a note
 - **WHEN** the user runs `icedepot archive FOLDER --yes --note where.txt` and every file is archived
@@ -32,8 +32,15 @@
 - **WHEN** the user runs `icedepot archive FOLDER --dry-run --note where.txt`
 - **THEN** it exits with a non-zero status, reads no file and writes no note
 
+### Requirement: Report failure after the uploads
+When the safe-to-delete report cannot be made after the uploads (for example the folder is gone), `icedepot archive` SHALL say so, still print the summary and the line about local files, and exit with a non-zero status.
+
+#### Scenario: Folder gone before the report
+- **WHEN** the folder cannot be listed again after the uploads
+- **THEN** the summary is printed, the command says the report could not be made and to run `icedepot report` later, and exits with a non-zero status
+
 ### Requirement: Report command
-`icedepot report FOLDER` SHALL print the safe-to-delete report for the folder from the catalog alone, with `--collection NAME` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files, sign in, make any network call, or create or change the catalog. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the collection name or the catalog cannot be used, or the note cannot be written.
+`icedepot report FOLDER` SHALL print the safe-to-delete report from the catalog alone, with `--collection NAME` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files, sign in, make any network call, or create or change the catalog. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the collection name or the catalog cannot be used, or the note cannot be written.
 
 #### Scenario: Report after an archive
 - **WHEN** the user runs `icedepot report ~/Pictures/2019` after archiving that folder

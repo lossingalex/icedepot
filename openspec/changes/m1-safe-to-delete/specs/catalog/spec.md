@@ -21,8 +21,15 @@ The catalog SHALL record each archive batch with its ID, source folder, collecti
 ## ADDED Requirements
 
 ### Requirement: Catalog version 2
-Catalog version 2 SHALL add the bucket to batches and the modified time to aliases. Upgrading a version 1 catalog SHALL keep every record and leave those two values empty on existing rows.
+Catalog version 2 SHALL add the bucket to batches, the modified time to aliases, and the modified time last confirmed by hash to objects. Upgrading a version 1 catalog SHALL keep every record and leave those values empty on existing rows.
 
 #### Scenario: Upgrade from version 1
 - **WHEN** a version 1 catalog with one batch and one alias is opened for writing
 - **THEN** it is at version 2, the batch and alias are still there, and their bucket and modified time are empty
+
+### Requirement: Confirmed modified times
+The catalog SHALL record a modified time confirmed by hash for a path of a verified object: it SHALL replace the alias's modified time for an alias, and SHALL set the object's last confirmed time for its own path without changing the modified time recorded at upload. Looking up the path SHALL return both times.
+
+#### Scenario: Own path confirmed
+- **WHEN** a new modified time is confirmed for the own path of `data/photos/a.jpg`
+- **THEN** looking up `photos/a.jpg` returns the upload time and the confirmed time, and the object's upload time is unchanged

@@ -106,7 +106,10 @@ def test_report_with_a_note(
     taken = run_report(folder, "--note", str(note))
     assert taken.exit_code == 1
     assert "already exists" in taken.output
-    assert "The whole folder" in taken.output
+    inside = run_report(folder, "--note", str(folder / "where.txt"))
+    assert inside.exit_code == 1
+    assert "inside" in inside.output
+    assert not (folder / "where.txt").exists()
 
 
 def test_report_without_a_catalog(tmp_path: Path) -> None:

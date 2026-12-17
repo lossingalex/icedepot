@@ -20,6 +20,13 @@
 - [x] 4.3 Describe the report, `--note` and `icedepot report` in `README.md`
 - [x] 4.4 Run `uv run poe check` and `openspec validate --all --strict` and verify both pass
 
+## 5. Review round 1
+
+- [x] 5.1 Read each file's details again before listing it as safe; verify with a test where the listing's time differs and one where the file is gone
+- [x] 5.2 Refuse a note path inside the described folder, and a taken path, before reading any file; verify with core and CLI tests (case-insensitive on macOS and Windows, `..`)
+- [x] 5.3 Record modified times confirmed by an archive run (`objects.seen_mtime_ns`, alias `mtime_ns`); verify that `report` finds a touched file and a version 1 alias safe after a run
+- [x] 5.4 Key prefixes from the listed keys, file-only count of files left out, and a report failure after the uploads keeps the summary; verify with tests
+
 ## Workflow follow-up
 
 - Review, then archive the change on the same branch before merge.

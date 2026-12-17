@@ -451,3 +451,23 @@ def test_records_at_path_are_verified_only(tmp_path: Path) -> None:
         assert cat.records_at_path("photos", "a.jpg") == []
         assert cat.records_at_path("photos", "b.jpg") == []
         assert cat.records_at_path("photos", "c.jpg") == []
+
+
+def test_record_seen(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        obj = add(cat, "data/photos/a.jpg", mtime_ns=100)
+        cat.add_alias(obj.id, "photos", "copy/a.jpg", mtime_ns=None)
+        own = cat.records_at_path("photos", "a.jpg")[0]
+        alias = cat.records_at_path("photos", "copy/a.jpg")[0]
+        assert own.alias_id is None
+        assert alias.alias_id is not None
+        cat.record_seen(own, 300)
+        cat.record_seen(alias, 400)
+        own = cat.records_at_path("photos", "a.jpg")[0]
+        assert (own.mtime_ns, own.seen_mtime_ns, own.recorded_times()) == (100, 300, {100, 300})
+        assert cat.records_at_path("photos", "copy/a.jpg")[0].mtime_ns == 400
+        kept = cat.object_by_id(obj.id)
+        assert kept is not None
+        assert kept.mtime_ns == 100
+    with catalog.open_read_only(tmp_path) as cat, pytest.raises(CatalogError, match="read-only"):
+        cat.record_seen(own, 500)

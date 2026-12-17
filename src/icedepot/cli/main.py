@@ -571,11 +571,23 @@ def _print_report(result: report.Report) -> None:
     )
 
 
+def _note_path_ok(note: Path | None, folder: Path) -> bool:
+    """Check the note path before any work, so a long archive does not end in a refusal."""
+    if note is None:
+        return True
+    try:
+        report.check_note_path(note, folder)
+    except report.NoteError as error:
+        typer.echo(f"Error: {error} Nothing was read.", err=True)
+        return False
+    return True
+
+
 def _write_note(result: report.Report, note: Path) -> bool:
     """Write the note, printing the outcome. False when it was not written."""
     typer.echo("")
     try:
-        report.write_note(report.note_text(result, version("icedepot")), note)
+        report.write_note(report.note_text(result, version("icedepot")), note, result.root)
     except report.NoteError as error:
         typer.echo(f"Error: the note was not written. {error}", err=True)
         return False
@@ -592,12 +604,24 @@ def _report(
 ) -> bool:
     """List the folder again, print the safe-to-delete report and write the note if asked.
 
-    Returns False when the note was asked for and not written.
+    Files confirmed by this run's hashes have their modified time recorded, so a later
+    `icedepot report` finds them safe too. Returns False when the report could not be made,
+    or the note was asked for and not written.
     """
     hashed = None if hashes is None else {item.file.rel_path: item for item in hashes.hashed}
-    listing = scanner.scan(folder, extra_ignore=ignore)
-    with catalog.open_read_only() as archive_catalog:
-        result = report.build(listing, name, archive_catalog, hashed=hashed)
+    try:
+        listing = scanner.scan(folder, extra_ignore=ignore)
+        with catalog.open_catalog() as archive_catalog:
+            result = report.build(listing, name, archive_catalog, hashed=hashed)
+            report.record_confirmations(result, archive_catalog)
+    except (catalog.CatalogError, scanner.ScanError) as error:
+        typer.echo("")
+        typer.echo(
+            f"Error: the safe-to-delete report could not be made: {error} "
+            "Run `icedepot report` on the folder later.",
+            err=True,
+        )
+        return False
     _print_report(result)
     return note is None or _write_note(result, note)
 
@@ -606,6 +630,8 @@ def run_report(
     folder: Path, collection: str | None, ignore: list[str], note: Path | None = None
 ) -> int:
     """Print the safe-to-delete report from the catalog alone. Returns the exit code."""
+    if not _note_path_ok(note, folder):
+        return 1
     try:
         name = plan.collection_name(folder, collection)
         listing = scanner.scan(folder, extra_ignore=ignore)
@@ -645,6 +671,8 @@ def run_archive(
             "Nothing was read.",
             err=True,
         )
+        return 1
+    if not _note_path_ok(note, folder):
         return 1
     try:
         name = plan.collection_name(folder, collection)

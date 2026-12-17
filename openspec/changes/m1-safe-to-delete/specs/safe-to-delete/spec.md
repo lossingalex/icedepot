@@ -7,7 +7,7 @@ Tells the user which local files and folders are verified in the archive and unc
 ## ADDED Requirements
 
 ### Requirement: Safe file
-A local file SHALL be listed as safe to delete only when the catalog holds a verified object for its collection and relative path, as the object's own path or as an alias, and the file's current size and modified time equal the values recorded for that path. When several objects are recorded at the path, any one that matches SHALL do.
+A local file SHALL be listed as safe to delete only when the catalog holds a verified object for its collection and relative path, as the object's own path or as an alias, and the file's current size and modified time equal a value recorded for that path (at upload, or last confirmed by hash). When several objects are recorded at the path, any one that matches SHALL do.
 
 #### Scenario: Archived and untouched
 - **WHEN** `a.jpg` was archived and verified, and its size and modified time have not changed
@@ -25,9 +25,20 @@ A local file SHALL be listed as safe to delete only when the catalog holds a ver
 - **WHEN** the only object recorded for `c.jpg` is `uploading` or `missing`
 - **THEN** the report lists `c.jpg` as not safe, not archived
 
+#### Scenario: Folder listing out of date
+- **WHEN** the folder listing gives the recorded size and modified time, but the file itself, read again just before the decision, has another modified time or is gone
+- **THEN** the report lists the file as not safe
+
 #### Scenario: Found through an alias
 - **WHEN** `copy/a.jpg` was recorded as an alias of a verified object with its modified time, and it has not changed
 - **THEN** the report lists `copy/a.jpg` as safe to delete, with the object's key
+
+### Requirement: Fresh details before a file is safe
+Just before listing a file as safe, IceDepot SHALL read the file's size, type and modified time again from the file itself, not from the folder listing, and SHALL list it as not safe when it is no longer a regular file or its size or modified time differ.
+
+#### Scenario: Open file on Windows
+- **WHEN** the folder listing shows an older modified time than the file itself
+- **THEN** the file is not listed as safe
 
 ### Requirement: Alias without a recorded time
 An alias recorded without a modified time (by catalog version 1) SHALL NOT make a file safe in a report built from the catalog alone; the file SHALL be reported as archived but not confirmed, with advice to run `icedepot archive` on the folder again.
@@ -35,6 +46,17 @@ An alias recorded without a modified time (by catalog version 1) SHALL NOT make 
 #### Scenario: Old alias
 - **WHEN** `copy/a.jpg` is an alias from catalog version 1, with no modified time
 - **THEN** `icedepot report` lists it as not safe and says to run the archive again to confirm it
+
+### Requirement: An archive run records what it confirmed
+When an archive run finds a file safe by its hash and the catalog does not hold the file's current modified time for that path, IceDepot SHALL record that time: as the alias's modified time for an alias, or as the time last confirmed for the object's own path, keeping the time recorded at upload. A later report from the catalog alone SHALL then find the file safe while it stays unchanged.
+
+#### Scenario: Confirmed after a touch
+- **WHEN** `a.jpg` was archived, its modified time changed without its content changing, and `icedepot archive` runs again on the folder
+- **THEN** a following `icedepot report` lists `a.jpg` as safe
+
+#### Scenario: Old alias confirmed
+- **WHEN** `icedepot archive` runs on a folder with an alias from catalog version 1 whose file is unchanged
+- **THEN** a following `icedepot report` lists that file as safe
 
 ### Requirement: Check against this run's hashes
 At the end of an archive run, a file hashed in that run SHALL be safe when a verified object with the same SHA-256 and size is recorded at its path, and its size and modified time now equal the values read when it was hashed. Files are listed again from the folder after the uploads, so files added or removed during the run are seen.
@@ -78,18 +100,33 @@ The report SHALL list the topmost safe folders, the safe files that are not insi
 - **THEN** only `trip/` is listed as a safe folder, and its files are counted but not listed one by one
 
 ### Requirement: Where did my files go note
-On request, IceDepot SHALL write a plain UTF-8 text note to a path the user chooses, holding the date and time, the source folder, the collection, the bucket, the key prefix, how to get the files back with and without IceDepot, the Deep Archive restore wait and cost reminder, and one line per safe file from its relative path to its archive key. The note SHALL list only safe files and say how many files were left out because they are not safe.
+On request, IceDepot SHALL write a plain UTF-8 text note to a path the user chooses, holding the date and time, the source folder, the collection, the bucket, the key prefixes of the listed keys, how to get the files back with and without IceDepot, the restore wait and cost reminder, and one line per safe file from its relative path to its key. It SHALL say how many files were left out as not safe.
 
 #### Scenario: Note saved
 - **WHEN** the user asks for the note at `~/Desktop/2019-where.txt` after archiving a folder
 - **THEN** that file holds the bucket, the key prefix `data/2019/`, the restore steps and one line per safe file
 
+#### Scenario: Copy of a file from another collection
+- **WHEN** the only safe file is recorded as an alias of `data/other/a.jpg`
+- **THEN** the note gives `data/other/` as the key prefix
+
 ### Requirement: The note never replaces a file
-IceDepot SHALL create the note only as a new file. When a file or folder already exists at the chosen path, or the note cannot be written, it SHALL write nothing there, say why, and finish with a non-zero status, while still printing the report.
+IceDepot SHALL create the note only as a new file. When a file, folder or link already exists at the chosen path, it SHALL say so and exit with a non-zero status before reading any file. When the path is taken during the run, or the note cannot be written, it SHALL write nothing there, say why, and exit with a non-zero status, while still printing the report.
 
 #### Scenario: Path taken
 - **WHEN** the user asks for the note at a path where a file already exists
+- **THEN** that file is unchanged, no file is read, and the command exits with a non-zero status
+
+#### Scenario: Path taken during the run
+- **WHEN** another program creates a file at the note path while the archive runs
 - **THEN** that file is unchanged, the report is still printed, and the command exits with a non-zero status
+
+### Requirement: The note is kept outside the folder
+IceDepot SHALL refuse a note path inside the folder the note describes, before reading any file, so the note is not deleted with the files it lists. Paths SHALL be compared after resolving links and `..`, and without regard to case on macOS and Windows.
+
+#### Scenario: Note in the archived folder
+- **WHEN** the user runs `icedepot archive trip --note trip/where.txt`
+- **THEN** it exits with a non-zero status, says the note would be deleted with the files, and reads no file
 
 ### Requirement: The report only reads local files
 Building the report SHALL only read file names, sizes and modified times. It SHALL NOT read file contents, delete, move, rename, trash or change any local file. The only local write SHALL be the new note file, when asked for.

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import enum
 import os
+import stat
+import sys
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -29,7 +31,10 @@ CLUTTER = (".DS_Store", "._*", "Thumbs.db", "desktop.ini")
 
 class Reason(enum.Enum):
     NOT_ARCHIVED = "not archived"
-    CHANGED = "changed since it was archived"
+    CHANGED = (
+        "changed since it was archived (if only its modified time changed, run "
+        "`icedepot archive` on the folder again to check its content)"
+    )
     CHANGED_SINCE_HASHED = "changed since it was hashed"
     NOT_CONFIRMED = (
         "archived, but its modified time was not recorded: run `icedepot archive` on the "
@@ -67,6 +72,10 @@ class Report:
     not_safe: list[NotSafe] = field(default_factory=list)
     # Topmost safe folders, relative to the root; "" is the root itself.
     safe_folders: list[str] = field(default_factory=list)
+    # Paths confirmed by this run's hashes whose modified time the catalog does not hold yet:
+    # (record, modified time). ``record_confirmations`` saves them, so a later report
+    # from the catalog alone also finds these files safe.
+    confirmations: list[tuple[PathRecord, int]] = field(default_factory=list)
 
     @property
     def whole_folder(self) -> bool:
@@ -85,6 +94,20 @@ class Report:
     def buckets(self) -> list[str]:
         return sorted({item.bucket for item in self.safe if item.bucket})
 
+    @property
+    def key_prefixes(self) -> list[str]:
+        """``data/<collection>/`` of every listed key (a copy may sit in another collection)."""
+        return sorted({"/".join(item.key.split("/", 2)[:2]) + "/" for item in self.safe})
+
+    @property
+    def files_not_safe(self) -> int:
+        return sum(1 for item in self.not_safe if item.reason in FILE_REASONS)
+
+
+FILE_REASONS = frozenset(
+    {Reason.NOT_ARCHIVED, Reason.CHANGED, Reason.CHANGED_SINCE_HASHED, Reason.NOT_CONFIRMED}
+)
+
 
 class NoteError(Exception):
     """The note could not be written."""
@@ -100,24 +123,44 @@ def _inside_any(rel_path: str, folders: list[str]) -> bool:
     return any(folder == "" or rel_path.startswith(folder + "/") for folder in folders)
 
 
-def _decide(
-    item: ScannedFile, records: list[PathRecord], hashed: HashedFile | None
-) -> SafeFile | NotSafe:
+def _unchanged(item: ScannedFile, size: int, mtime_ns: int) -> bool:
+    """Read the file's details again, straight from the file.
+
+    The scan's values can come from the folder listing, which on Windows can lag behind a
+    file that is open for writing. Any doubt (gone, no longer a regular file) means changed.
+    """
+    try:
+        now = os.stat(item.path, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISREG(now.st_mode) and (now.st_size, now.st_mtime_ns) == (size, mtime_ns)
+
+
+Decision = tuple[SafeFile | NotSafe, tuple[PathRecord, int] | None]
+
+
+def _decide(item: ScannedFile, records: list[PathRecord], hashed: HashedFile | None) -> Decision:
+    """The decision for one file, and a confirmation to record when one is due."""
     if hashed is not None:
         same = [r for r in records if r.sha256 == hashed.sha256 and r.size == hashed.size]
-        if same:
-            if (item.size, item.mtime_ns) == (hashed.size, hashed.mtime_ns):
-                return SafeFile(item.rel_path, same[0].key, item.size, same[0].bucket)
-            return NotSafe(item.rel_path, Reason.CHANGED_SINCE_HASHED)
-        return NotSafe(item.rel_path, Reason.CHANGED if records else Reason.NOT_ARCHIVED)
+        if not same:
+            return NotSafe(item.rel_path, Reason.CHANGED if records else Reason.NOT_ARCHIVED), None
+        if not _unchanged(item, hashed.size, hashed.mtime_ns):
+            return NotSafe(item.rel_path, Reason.CHANGED_SINCE_HASHED), None
+        known = [r for r in same if hashed.mtime_ns in r.recorded_times()]
+        record = (known or same)[0]
+        confirm = None if known else (record, hashed.mtime_ns)
+        return SafeFile(item.rel_path, record.key, hashed.size, record.bucket), confirm
     if not records:
-        return NotSafe(item.rel_path, Reason.NOT_ARCHIVED)
+        return NotSafe(item.rel_path, Reason.NOT_ARCHIVED), None
     for record in records:
-        if record.size == item.size and record.mtime_ns == item.mtime_ns:
-            return SafeFile(item.rel_path, record.key, item.size, record.bucket)
+        if record.size == item.size and item.mtime_ns in record.recorded_times():
+            if not _unchanged(item, item.size, item.mtime_ns):
+                return NotSafe(item.rel_path, Reason.CHANGED), None
+            return SafeFile(item.rel_path, record.key, item.size, record.bucket), None
     if any(r.mtime_ns is None and r.size == item.size for r in records):
-        return NotSafe(item.rel_path, Reason.NOT_CONFIRMED)
-    return NotSafe(item.rel_path, Reason.CHANGED)
+        return NotSafe(item.rel_path, Reason.NOT_CONFIRMED), None
+    return NotSafe(item.rel_path, Reason.CHANGED), None
 
 
 def build(
@@ -143,7 +186,9 @@ def build(
     for item in scan.files:
         folders.update(_parents(item.rel_path))
         records = catalog.records_at_path(collection, item.rel_path)
-        decided = _decide(item, records, (hashed or {}).get(item.rel_path))
+        decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
+        if confirm is not None:
+            report.confirmations.append(confirm)
         if isinstance(decided, SafeFile):
             report.safe.append(decided)
             has_safe.update(_parents(item.rel_path))
@@ -173,6 +218,13 @@ def build(
     return report
 
 
+def record_confirmations(report: Report, catalog: Catalog) -> int:
+    """Save the modified times this run confirmed by hash. Returns how many were saved."""
+    for record, mtime_ns in report.confirmations:
+        catalog.record_seen(record, mtime_ns)
+    return len(report.confirmations)
+
+
 def _printable(text: str) -> str:
     """Show control characters (such as a line break in a file name) as escapes."""
     return "".join(
@@ -192,6 +244,9 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
     else:
         bucket = "the IceDepot bucket of your AWS account (icedepot-<account-id>-<region>)"
     size = report.safe_bytes
+    prefixes = ", ".join(_printable(p) for p in report.key_prefixes) or _printable(
+        f"{DATA_PREFIX}{report.collection}/"
+    )
     lines = [
         "IceDepot: where did my files go",
         "===============================",
@@ -205,9 +260,9 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
         f"Folder on this computer: {_printable(str(report.root))}",
         f"Collection: {_printable(report.collection)}",
         f"Bucket: {bucket}",
-        f"Key prefix: {_printable(DATA_PREFIX + report.collection)}/",
+        f"Key prefix: {prefixes}",
         f"Files listed: {len(report.safe)} ({size:,} bytes)",
-        f"Files left out because they were not safe to delete: {len(report.not_safe)}",
+        f"Files left out because they were not safe to delete: {report.files_not_safe}",
         "",
         "How to get files back",
         "- With IceDepot: restoring from IceDepot is planned for a later version. Until then,",
@@ -225,15 +280,38 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_note(text: str, path: Path) -> None:
-    """Create ``path`` with ``text``. Never replaces or changes an existing file or folder."""
-    taken = f"{path} already exists. IceDepot never replaces a file: choose a new name."
+def _comparable(path: Path) -> str:
+    """The resolved path, compared case-insensitively where file systems usually are."""
+    text = unicodedata.normalize("NFC", str(path.resolve()))
+    return text.casefold() if sys.platform in ("win32", "darwin") else text
+
+
+def check_note_path(path: Path, folder: Path) -> None:
+    """Refuse a note path that is taken or inside the folder it describes.
+
+    A note inside the folder would be deleted with the files it lists, losing the record.
+    """
     if os.path.lexists(path):
-        raise NoteError(taken)
+        raise NoteError(
+            f"{path} already exists. IceDepot never replaces a file: choose a new name."
+        )
+    note, root = _comparable(path), _comparable(folder)
+    if note == root or note.startswith(root.rstrip(os.sep) + os.sep):
+        raise NoteError(
+            f"{path} is inside {folder}, the folder it describes: it would be deleted with "
+            "the files it lists. Save the note somewhere else."
+        )
+
+
+def write_note(text: str, path: Path, folder: Path) -> None:
+    """Create ``path`` with ``text``. Never replaces or changes an existing file or folder."""
+    check_note_path(path, folder)
     try:
         handle = open(path, "x", encoding="utf-8", newline="\n")  # noqa: SIM115
     except FileExistsError:
-        raise NoteError(taken) from None
+        raise NoteError(
+            f"{path} already exists. IceDepot never replaces a file: choose a new name."
+        ) from None
     except OSError as error:
         raise NoteError(f"{path} cannot be created: {error.strerror or error}.") from None
     try:

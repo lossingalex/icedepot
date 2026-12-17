@@ -8,6 +8,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -156,6 +157,63 @@ def test_any_matching_record_will_do(folder: Path, cat: catalog.Catalog) -> None
     assert [item.key for item in result.safe] == ["data/photos/a (2).jpg"]
 
 
+@pytest.mark.parametrize("with_hashes", [False, True])
+def test_stale_listing_is_not_trusted(
+    folder: Path, cat: catalog.Catalog, monkeypatch: pytest.MonkeyPatch, with_hashes: bool
+) -> None:
+    """The scan's values can lag on Windows: the file is read again before it is safe."""
+    write(folder / "a.jpg", b"same")
+    record(cat, folder, "a.jpg")
+    hashes = hashed(folder) if with_hashes else None
+    scan = scanner.scan(folder)
+    real_stat = os.stat
+
+    def newer(path: Path, follow_symlinks: bool = True) -> SimpleNamespace:
+        st = real_stat(path, follow_symlinks=follow_symlinks)
+        return SimpleNamespace(
+            st_mode=st.st_mode, st_size=st.st_size, st_mtime_ns=st.st_mtime_ns + 1
+        )
+
+    monkeypatch.setattr(report.os, "stat", newer)
+    result = report.build(scan, COLLECTION, cat, hashed=hashes)
+    expected = Reason.CHANGED_SINCE_HASHED if with_hashes else Reason.CHANGED
+    assert reasons(result) == {"a.jpg": expected}
+
+
+def test_file_gone_before_the_check(folder: Path, cat: catalog.Catalog) -> None:
+    path = write(folder / "a.jpg")
+    record(cat, folder, "a.jpg")
+    scan = scanner.scan(folder)
+    hashes = hashed(folder)
+    path.unlink()
+    assert reasons(report.build(scan, COLLECTION, cat)) == {"a.jpg": Reason.CHANGED}
+    assert reasons(report.build(scan, COLLECTION, cat, hashed=hashes)) == {
+        "a.jpg": Reason.CHANGED_SINCE_HASHED
+    }
+
+
+def test_key_prefixes_and_file_count(folder: Path, cat: catalog.Catalog) -> None:
+    write(folder / "a.jpg", b"same")
+    obj = cat.add_object(
+        key="data/other/a.jpg",
+        collection="other",
+        rel_path="a.jpg",
+        size=4,
+        sha256="a" * 64,
+        mtime_ns=1,
+        status=STATUS_VERIFIED,
+    )
+    cat.add_alias(obj.id, COLLECTION, "a.jpg", None, (folder / "a.jpg").stat().st_mtime_ns)
+    write(folder / "b.jpg")
+    write(folder / "notes.tmp")
+    result = build(folder, cat)
+    assert result.key_prefixes == ["data/other/"]
+    assert result.files_not_safe == 1
+    text = report.note_text(result, "0.1.0")
+    assert "Key prefix: data/other/" in text
+    assert "Files left out because they were not safe to delete: 1" in text
+
+
 # With this run's hashes
 
 
@@ -165,12 +223,32 @@ def hashed(folder: Path) -> dict[str, scanner.HashedFile]:
 
 def test_touched_but_same_content(folder: Path, cat: catalog.Catalog) -> None:
     path = write(folder / "a.jpg", b"same")
-    record(cat, folder, "a.jpg")
+    obj = record(cat, folder, "a.jpg")
     touch(path)
     assert reasons(build(folder, cat)) == {"a.jpg": Reason.CHANGED}
+    assert "run `icedepot archive`" in Reason.CHANGED.value
     result = build(folder, cat, hashed=hashed(folder))
     assert [item.rel_path for item in result.safe] == ["a.jpg"]
     assert result.whole_folder
+    assert report.record_confirmations(result, cat) == 1
+    # A report from the catalog alone now finds it safe; the upload's time is kept.
+    assert build(folder, cat).whole_folder
+    kept = cat.object_by_id(obj.id)
+    assert kept is not None
+    assert kept.mtime_ns == obj.mtime_ns
+    # Nothing new to record on the next run.
+    assert build(folder, cat, hashed=hashed(folder)).confirmations == []
+
+
+def test_old_alias_is_confirmed_by_a_run(folder: Path, cat: catalog.Catalog) -> None:
+    write(folder / "a.jpg", b"same")
+    write(folder / "copy" / "a.jpg", b"same")
+    obj = record(cat, folder, "a.jpg")
+    cat.add_alias(obj.id, COLLECTION, "copy/a.jpg", "b1")  # no time: catalog version 1
+    result = build(folder, cat, hashed=hashed(folder))
+    assert result.whole_folder
+    report.record_confirmations(result, cat)
+    assert build(folder, cat).whole_folder
 
 
 def test_edited_during_the_run(folder: Path, cat: catalog.Catalog) -> None:
@@ -362,48 +440,81 @@ def test_note_escapes_line_breaks(folder: Path) -> None:
     assert "a\\nb.jpg -> data/photos/a\\nb.jpg\n" in text
 
 
-def test_write_note(tmp_path: Path) -> None:
+def test_write_note(tmp_path: Path, folder: Path) -> None:
     path = tmp_path / "where.txt"
-    report.write_note("héllo\n", path)
+    report.write_note("héllo\n", path, folder)
     assert path.read_bytes() == "héllo\n".encode()
 
 
-def test_note_never_replaces_a_file(tmp_path: Path) -> None:
+def test_note_never_replaces_a_file(tmp_path: Path, folder: Path) -> None:
     path = write(tmp_path / "where.txt", b"keep me")
     with pytest.raises(report.NoteError, match="already exists"):
-        report.write_note("new", path)
+        report.write_note("new", path, folder)
     assert path.read_bytes() == b"keep me"
     with pytest.raises(report.NoteError, match="already exists"):
-        report.write_note("new", tmp_path)
+        report.write_note("new", tmp_path, folder)
 
 
-def test_note_never_follows_a_dangling_link(tmp_path: Path) -> None:
+def test_note_never_follows_a_dangling_link(tmp_path: Path, folder: Path) -> None:
     link = tmp_path / "where.txt"
     try:
         link.symlink_to(tmp_path / "missing.txt")
     except OSError:
         pytest.skip("this system cannot make symbolic links")
     with pytest.raises(report.NoteError, match="already exists"):
-        report.write_note("new", link)
+        report.write_note("new", link, folder)
     assert not (tmp_path / "missing.txt").exists()
 
 
-def test_note_in_a_missing_folder(tmp_path: Path) -> None:
+def test_note_in_a_missing_folder(tmp_path: Path, folder: Path) -> None:
     with pytest.raises(report.NoteError, match="cannot be created"):
-        report.write_note("new", tmp_path / "missing" / "where.txt")
+        report.write_note("new", tmp_path / "missing" / "where.txt", folder)
     assert not (tmp_path / "missing").exists()
 
 
-def test_note_raced_by_another_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("rel", ["where.txt", "trip/where.txt", "trip/../where.txt"])
+def test_note_inside_the_folder_is_refused(folder: Path, rel: str) -> None:
+    (folder / "trip").mkdir()
+    with pytest.raises(report.NoteError, match="inside"):
+        report.write_note("new", folder / rel, folder)
+    assert sorted(p.name for p in folder.rglob("*")) == ["trip"]
+
+
+def test_note_next_to_the_folder_is_fine(tmp_path: Path, folder: Path) -> None:
+    sibling = tmp_path / (folder.name + "-where.txt")
+    report.write_note("new", sibling, folder)
+    assert sibling.read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_note_inside_the_folder_any_case(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(report.sys, "platform", platform)
+    upper = folder.parent / folder.name.upper() / "where.txt"
+    with pytest.raises(report.NoteError, match="inside"):
+        report.check_note_path(upper, folder)
+
+
+def test_note_case_matters_on_linux(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(report.sys, "platform", "linux")
+    report.check_note_path(folder.parent / folder.name.upper() / "where.txt", folder)
+
+
+def test_note_raced_by_another_program(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "where.txt"
     monkeypatch.setattr(os.path, "lexists", lambda _: False)
     write(path, b"keep me")
     with pytest.raises(report.NoteError, match="already exists"):
-        report.write_note("new", path)
+        report.write_note("new", path, folder)
     assert path.read_bytes() == b"keep me"
 
 
-def test_note_write_fails_halfway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_note_write_fails_halfway(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     class Broken:
         def __enter__(self) -> Broken:
             return self
@@ -416,4 +527,4 @@ def test_note_write_fails_halfway(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr("builtins.open", lambda *_, **__: Broken())
     with pytest.raises(report.NoteError, match="may be incomplete"):
-        report.write_note("new", tmp_path / "where.txt")
+        report.write_note("new", tmp_path / "where.txt", folder)

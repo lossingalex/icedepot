@@ -60,9 +60,9 @@ IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` kee
 
 ### Which files can I delete?
 
-At the end of every run, `archive` lists which files and folders are safe to delete: archived, verified, and with the same size and modified time as when they were hashed. A folder is safe only when everything in it is (system files such as `.DS_Store` aside). IceDepot never deletes anything: you remove the files yourself, when you are ready. Add `--note <file>` to also save a "where did my files go" note with the bucket, the key of each file and how to get files back; IceDepot never replaces an existing file with it.
+At the end of every run, `archive` lists which files and folders are safe to delete: archived, verified, and with the same size and modified time as when they were hashed. A folder is safe only when everything in it is (system files such as `.DS_Store` aside). IceDepot never deletes anything: you remove the files yourself, when you are ready. Add `--note <file>` to also save a "where did my files go" note with the bucket, the key of each file and how to get files back; IceDepot never replaces an existing file with it, and refuses a path inside the archived folder, where it would be deleted with the files.
 
-`uv run icedepot report <folder>` prints the same list later from the catalog alone, without signing in or reading file contents. A file whose modified time changed since it was archived is listed as changed; running `archive` on the folder again checks it by its content.
+`uv run icedepot report <folder>` prints the same list later from the catalog alone, without signing in or reading file contents. A file whose modified time changed since it was archived is listed as changed; running `archive` on the folder again checks it by its content and remembers the result.
 
 Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 

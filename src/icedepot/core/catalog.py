@@ -68,12 +68,14 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX aliases_path ON aliases(collection, rel_path);
     """,
-    # Version 2: the bucket of each batch (for the "where did my files go" note) and the
-    # modified time of the file found at each alias path (for the safe-to-delete report).
-    # Both stay empty on rows written by version 1.
+    # Version 2: the bucket of each batch (for the "where did my files go" note), the
+    # modified time of the file found at each alias path, and the modified time last seen
+    # at an object's own path when an archive run confirmed the file by its hash (both for
+    # the safe-to-delete report). All stay empty on rows written by version 1.
     """
     ALTER TABLE batches ADD COLUMN bucket TEXT;
     ALTER TABLE aliases ADD COLUMN mtime_ns INTEGER;
+    ALTER TABLE objects ADD COLUMN seen_mtime_ns INTEGER;
     """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -126,7 +128,9 @@ class PathRecord:
 
     ``mtime_ns`` is the modified time recorded for that path: the object's own for its own
     path, the alias's for an alias (None for aliases written by catalog version 1).
-    ``bucket`` is the bucket of the object's batch, when known.
+    ``seen_mtime_ns`` is the modified time last confirmed by hash at the object's own path
+    (always None for an alias, whose ``mtime_ns`` is updated instead). ``alias_id`` is None
+    for the object's own path. ``bucket`` is the bucket of the object's batch, when known.
     """
 
     object_id: int
@@ -135,6 +139,11 @@ class PathRecord:
     sha256: str
     mtime_ns: int | None
     bucket: str | None
+    alias_id: int | None = None
+    seen_mtime_ns: int | None = None
+
+    def recorded_times(self) -> set[int]:
+        return {t for t in (self.mtime_ns, self.seen_mtime_ns) if t is not None}
 
 
 def catalog_path(folder: Path | None = None) -> Path:
@@ -233,10 +242,10 @@ class Catalog:
     def records_at_path(self, collection: str, rel_path: str) -> list[PathRecord]:
         """Verified objects recorded at this path, with the time recorded for the path."""
         rows = self._rows(
-            "SELECT o.id, o.key, o.size, o.sha256, o.mtime_ns, b.bucket FROM objects o "
-            "LEFT JOIN batches b ON b.id = o.batch_id "
+            "SELECT o.id, o.key, o.size, o.sha256, o.mtime_ns, b.bucket, NULL, o.seen_mtime_ns "
+            "FROM objects o LEFT JOIN batches b ON b.id = o.batch_id "
             "WHERE o.collection = ? AND o.rel_path = ? AND o.status = ? "
-            "UNION ALL SELECT o.id, o.key, o.size, o.sha256, a.mtime_ns, b.bucket "
+            "UNION ALL SELECT o.id, o.key, o.size, o.sha256, a.mtime_ns, b.bucket, a.id, NULL "
             "FROM aliases a JOIN objects o ON o.id = a.object_id "
             "LEFT JOIN batches b ON b.id = o.batch_id "
             "WHERE a.collection = ? AND a.rel_path = ? AND o.status = ? ORDER BY 1",
@@ -409,6 +418,25 @@ class Catalog:
             (_now(), files, size, report, batch_id),
             f"Batch {batch_id}",
         )
+
+    def record_seen(self, record: PathRecord, mtime_ns: int) -> None:
+        """Record the modified time of a file just confirmed by its hash at that path.
+
+        For an alias the alias's time is replaced. For the object's own path only
+        ``seen_mtime_ns`` changes: the time recorded at upload stays as it was.
+        """
+        if record.alias_id is not None:
+            self._update_one(
+                "UPDATE aliases SET mtime_ns = ? WHERE id = ?",
+                (mtime_ns, record.alias_id),
+                f"The alias with id {record.alias_id}",
+            )
+        else:
+            self._update_one(
+                "UPDATE objects SET seen_mtime_ns = ? WHERE id = ? AND status = ?",
+                (mtime_ns, record.object_id, STATUS_VERIFIED),
+                f"The verified object with id {record.object_id}",
+            )
 
     def set_status(self, object_id: int, status: str) -> None:
         if status not in STATUSES:
