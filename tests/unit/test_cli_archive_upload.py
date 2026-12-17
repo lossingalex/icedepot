@@ -11,6 +11,7 @@ from typing import Any
 
 import boto3
 import pytest
+import typer
 from moto import mock_aws
 from typer.testing import CliRunner
 
@@ -256,6 +257,8 @@ def test_renamed_files_are_listed(
     assert "a.jpg -> data/2019/a (2).jpg" in result.output
 
 
-def test_archive_help() -> None:
-    result = runner.invoke(cli.app, ["archive", "--help"])
-    assert "--yes" in result.output
+def test_archive_has_a_yes_option() -> None:
+    # Read the option list, not the rendered help, which CI colours and splits.
+    command = typer.main.get_command(cli.app).commands["archive"]  # type: ignore[attr-defined]
+    options = {opt for param in command.params for opt in param.opts}
+    assert "--yes" in options
