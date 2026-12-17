@@ -369,3 +369,10 @@ def test_budget(template: dict[str, Any]) -> None:
     assert props["Budget"]["BudgetLimit"] == {"Amount": {"Ref": "BudgetAmount"}, "Unit": "USD"}
     subscribers = [s for n in props["NotificationsWithSubscribers"] for s in n["Subscribers"]]
     assert subscribers and all(s["Address"] == {"Ref": "OwnerEmail"} for s in subscribers)
+
+
+def test_role_session_lengths(template: dict[str, Any]) -> None:
+    """IceDepotUser allows 12-hour sessions, for share links; admin stays at 1 hour."""
+    roles = template["Resources"]
+    assert roles["UserRole"]["Properties"]["MaxSessionDuration"] == 12 * 3600
+    assert roles["AdminRole"]["Properties"]["MaxSessionDuration"] == 3600

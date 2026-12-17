@@ -140,7 +140,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | One email per basket when it is ready | Must | The app does not need to stay open during the wait. S3 sends one restore-completed event per object, so the events are grouped before the email goes out (see 5.3). |
 | Download to a chosen folder with SHA-256 verification | Must | |
 | Free-download mode: split large restores across months to stay under 100 GB per month | Should | v0.3. |
-| Share a restored file with family through a temporary link | Should | S3 presigned URL. The link stops working when the sign-in session that created it expires (1 to 12 hours), because the app only uses short-lived credentials. The interface shows the real expiry time. |
+| Share a restored file with family through a temporary link | Should | S3 presigned URL, for a restored file or a preview. Each link is signed with its own short `IceDepotUser` session that can only read that one object, so it lasts 1 to 12 hours (the role allows 12-hour sessions; stacks made before M3 allow 1 hour) and ends sooner when the restored copy expires first. The interface shows the real expiry time. Built in M3 (change `m3-share-links`). |
 | Restore drill: quarterly random small restore to prove the archive works | Could | A few cents per drill. After 1.0. |
 | Delete from the archive | Should | v1.0. Admin role only. Removes the object, its linked thumbnails and previews under `_thumbs/`, and its catalog entry. Always asks the user to confirm first, showing what will be deleted and the 180-day early-deletion charge. |
 

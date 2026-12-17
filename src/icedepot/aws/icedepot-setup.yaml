@@ -517,7 +517,9 @@ Resources:
     Properties:
       RoleName: IceDepotUser
       Description: IceDepot everyday work. Cannot delete or replace archived originals.
-      MaxSessionDuration: 3600
+      # Up to 12 hours, for share links: each link has its own session, limited to one file.
+      # IceDepot asks for 1-hour sessions for everything else.
+      MaxSessionDuration: 43200
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
