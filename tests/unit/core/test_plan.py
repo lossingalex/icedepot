@@ -12,6 +12,7 @@ import pytest
 from icedepot.core import catalog, plan, scanner
 from icedepot.core.catalog import STATUS_UPLOADING, STATUS_VERIFIED
 from icedepot.core.plan import Action, PlanError
+from tests.s3_checksums import BUCKET
 
 COLLECTION = "photos"
 
@@ -51,6 +52,7 @@ def archive(
         sha256=sha(content),
         mtime_ns=1,
         status=status,
+        bucket=BUCKET,
     )
 
 
@@ -63,7 +65,9 @@ def only(result: plan.ArchivePlan, rel_path: str) -> plan.PlanEntry:
 
 
 def test_key_keeps_the_original_path(cat: catalog.Catalog) -> None:
-    result = plan.build_plan(hashed(("Koh Samui/IMG_4821.HEIC", b"x")), "photos-2019", cat)
+    result = plan.build_plan(
+        hashed(("Koh Samui/IMG_4821.HEIC", b"x")), "photos-2019", cat, bucket=BUCKET
+    )
     entry = only(result, "Koh Samui/IMG_4821.HEIC")
     assert entry.action is Action.UPLOAD
     assert entry.key == "data/photos-2019/Koh Samui/IMG_4821.HEIC"
@@ -115,7 +119,9 @@ def test_root_folder_needs_a_collection_name() -> None:
 def test_same_folder_archived_twice(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/a.jpg", b"aaa")
     archive(cat, "data/photos/trip/b.jpg", b"bbb")
-    result = plan.build_plan(hashed(("a.jpg", b"aaa"), ("trip/b.jpg", b"bbb")), COLLECTION, cat)
+    result = plan.build_plan(
+        hashed(("a.jpg", b"aaa"), ("trip/b.jpg", b"bbb")), COLLECTION, cat, bucket=BUCKET
+    )
     assert result.count(Action.UPLOAD) == 0
     assert result.count(Action.ALREADY_ARCHIVED) == 2
 
@@ -123,7 +129,9 @@ def test_same_folder_archived_twice(cat: catalog.Catalog) -> None:
 def test_already_archived_through_an_alias(cat: catalog.Catalog) -> None:
     obj = archive(cat, "data/photos/a.jpg", b"aaa")
     cat.add_alias(obj.id, COLLECTION, "copy.jpg")
-    entry = only(plan.build_plan(hashed(("copy.jpg", b"aaa")), COLLECTION, cat), "copy.jpg")
+    entry = only(
+        plan.build_plan(hashed(("copy.jpg", b"aaa")), COLLECTION, cat, bucket=BUCKET), "copy.jpg"
+    )
     assert entry.action is Action.ALREADY_ARCHIVED
     assert entry.object_id == obj.id
 
@@ -131,14 +139,18 @@ def test_already_archived_through_an_alias(cat: catalog.Catalog) -> None:
 def test_renamed_file_is_already_archived_on_the_next_run(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/a.jpg", b"old")
     archive(cat, "data/photos/a (2).jpg", b"new", rel_path="a.jpg")
-    entry = only(plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat), "a.jpg")
+    entry = only(
+        plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat, bucket=BUCKET), "a.jpg"
+    )
     assert entry.action is Action.ALREADY_ARCHIVED
     assert entry.key == "data/photos/a (2).jpg"
 
 
 def test_copy_of_an_archived_photo(cat: catalog.Catalog) -> None:
     obj = archive(cat, "data/photos/a.jpg", b"aaa")
-    entry = only(plan.build_plan(hashed(("b.jpg", b"aaa")), COLLECTION, cat), "b.jpg")
+    entry = only(
+        plan.build_plan(hashed(("b.jpg", b"aaa")), COLLECTION, cat, bucket=BUCKET), "b.jpg"
+    )
     assert entry.action is Action.DUPLICATE_OF_ARCHIVE
     assert entry.key == "data/photos/a.jpg"
     assert entry.object_id == obj.id
@@ -146,7 +158,9 @@ def test_copy_of_an_archived_photo(cat: catalog.Catalog) -> None:
 
 def test_duplicate_of_another_collection(cat: catalog.Catalog) -> None:
     archive(cat, "data/old/a.jpg", b"aaa")
-    entry = only(plan.build_plan(hashed(("a.jpg", b"aaa")), COLLECTION, cat), "a.jpg")
+    entry = only(
+        plan.build_plan(hashed(("a.jpg", b"aaa")), COLLECTION, cat, bucket=BUCKET), "a.jpg"
+    )
     assert entry.action is Action.DUPLICATE_OF_ARCHIVE
     assert entry.key == "data/old/a.jpg"
 
@@ -154,13 +168,17 @@ def test_duplicate_of_another_collection(cat: catalog.Catalog) -> None:
 @pytest.mark.parametrize("status", [STATUS_UPLOADING, catalog.STATUS_MISSING])
 def test_object_not_verified_is_not_a_duplicate(cat: catalog.Catalog, status: str) -> None:
     archive(cat, "data/photos/a.jpg", b"aaa", status=status)
-    entry = only(plan.build_plan(hashed(("b.jpg", b"aaa")), COLLECTION, cat), "b.jpg")
+    entry = only(
+        plan.build_plan(hashed(("b.jpg", b"aaa")), COLLECTION, cat, bucket=BUCKET), "b.jpg"
+    )
     assert entry.action is Action.UPLOAD
     assert entry.key == "data/photos/b.jpg"
 
 
 def test_two_copies_in_one_folder(cat: catalog.Catalog) -> None:
-    result = plan.build_plan(hashed(("a.jpg", b"same"), ("copy/a.jpg", b"same")), COLLECTION, cat)
+    result = plan.build_plan(
+        hashed(("a.jpg", b"same"), ("copy/a.jpg", b"same")), COLLECTION, cat, bucket=BUCKET
+    )
     assert only(result, "a.jpg").action is Action.UPLOAD
     duplicate = only(result, "copy/a.jpg")
     assert duplicate.action is Action.DUPLICATE_IN_BATCH
@@ -169,20 +187,24 @@ def test_two_copies_in_one_folder(cat: catalog.Catalog) -> None:
 
 def test_duplicate_in_batch_points_to_the_renamed_key(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/a.jpg", b"old")
-    result = plan.build_plan(hashed(("a.jpg", b"new"), ("b.jpg", b"new")), COLLECTION, cat)
+    result = plan.build_plan(
+        hashed(("a.jpg", b"new"), ("b.jpg", b"new")), COLLECTION, cat, bucket=BUCKET
+    )
     assert only(result, "a.jpg").key == "data/photos/a (2).jpg"
     assert only(result, "b.jpg").action is Action.DUPLICATE_IN_BATCH
     assert only(result, "b.jpg").key == "data/photos/a (2).jpg"
 
 
 def test_two_empty_files_are_both_uploaded(cat: catalog.Catalog) -> None:
-    result = plan.build_plan(hashed(("a.txt", b""), ("b.txt", b"")), COLLECTION, cat)
+    result = plan.build_plan(hashed(("a.txt", b""), ("b.txt", b"")), COLLECTION, cat, bucket=BUCKET)
     assert result.count(Action.UPLOAD) == 2
 
 
 def test_empty_file_is_not_a_duplicate_of_the_archive(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/empty.txt", b"")
-    result = plan.build_plan(hashed(("other.txt", b""), ("empty.txt", b"")), COLLECTION, cat)
+    result = plan.build_plan(
+        hashed(("other.txt", b""), ("empty.txt", b"")), COLLECTION, cat, bucket=BUCKET
+    )
     assert only(result, "other.txt").action is Action.UPLOAD
     assert only(result, "empty.txt").action is Action.ALREADY_ARCHIVED
 
@@ -192,7 +214,7 @@ def test_empty_file_is_not_a_duplicate_of_the_archive(cat: catalog.Catalog) -> N
 
 def test_different_photo_at_an_archived_path(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/IMG_1.jpg", b"old")
-    result = plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat)
+    result = plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat, bucket=BUCKET)
     entry = only(result, "IMG_1.jpg")
     assert entry.action is Action.UPLOAD
     assert entry.key == "data/photos/IMG_1 (2).jpg"
@@ -203,14 +225,16 @@ def test_different_photo_at_an_archived_path(cat: catalog.Catalog) -> None:
 def test_next_number_already_taken(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/IMG_1.jpg", b"old")
     archive(cat, "data/photos/IMG_1 (2).jpg", b"older")
-    entry = only(plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat), "IMG_1.jpg")
+    entry = only(
+        plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat, bucket=BUCKET), "IMG_1.jpg"
+    )
     assert entry.key == "data/photos/IMG_1 (3).jpg"
 
 
 def test_suffix_would_clash_with_a_file_of_the_batch(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/IMG_1.jpg", b"old")
     result = plan.build_plan(
-        hashed(("IMG_1.jpg", b"new"), ("IMG_1 (2).jpg", b"other")), COLLECTION, cat
+        hashed(("IMG_1.jpg", b"new"), ("IMG_1 (2).jpg", b"other")), COLLECTION, cat, bucket=BUCKET
     )
     assert only(result, "IMG_1 (2).jpg").key == "data/photos/IMG_1 (2).jpg"
     assert not only(result, "IMG_1 (2).jpg").renamed
@@ -220,14 +244,18 @@ def test_suffix_would_clash_with_a_file_of_the_batch(cat: catalog.Catalog) -> No
 def test_two_renamed_files_get_different_keys(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/a.jpg", b"old-a")
     archive(cat, "data/photos/A.jpg", b"old-A")
-    result = plan.build_plan(hashed(("a.jpg", b"new-a"), ("A.jpg", b"new-A")), COLLECTION, cat)
+    result = plan.build_plan(
+        hashed(("a.jpg", b"new-a"), ("A.jpg", b"new-A")), COLLECTION, cat, bucket=BUCKET
+    )
     keys = [entry.key for entry in result.entries]
     assert keys == ["data/photos/a (2).jpg", "data/photos/A (2).jpg"]
 
 
 def test_unfinished_upload_of_the_same_file(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/IMG_1.jpg", b"same", status=STATUS_UPLOADING)
-    entry = only(plan.build_plan(hashed(("IMG_1.jpg", b"same")), COLLECTION, cat), "IMG_1.jpg")
+    entry = only(
+        plan.build_plan(hashed(("IMG_1.jpg", b"same")), COLLECTION, cat, bucket=BUCKET), "IMG_1.jpg"
+    )
     assert entry.action is Action.UPLOAD
     assert entry.key == "data/photos/IMG_1.jpg"
     assert not entry.renamed
@@ -235,7 +263,9 @@ def test_unfinished_upload_of_the_same_file(cat: catalog.Catalog) -> None:
 
 def test_unfinished_upload_of_other_content_is_not_overwritten(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/IMG_1.jpg", b"other", status=STATUS_UPLOADING)
-    entry = only(plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat), "IMG_1.jpg")
+    entry = only(
+        plan.build_plan(hashed(("IMG_1.jpg", b"new")), COLLECTION, cat, bucket=BUCKET), "IMG_1.jpg"
+    )
     assert entry.key == "data/photos/IMG_1 (2).jpg"
 
 
@@ -257,21 +287,21 @@ def test_numbered_key(key: str, expected: str) -> None:
 
 def test_key_of_exactly_1024_bytes_is_allowed(cat: catalog.Catalog) -> None:
     name = "a" * (1024 - len("data/photos/"))
-    entry = only(plan.build_plan(hashed((name, b"x")), COLLECTION, cat), name)
+    entry = only(plan.build_plan(hashed((name, b"x")), COLLECTION, cat, bucket=BUCKET), name)
     assert entry.action is Action.UPLOAD
     assert len(entry.key.encode()) == 1024
 
 
 def test_very_long_path(cat: catalog.Catalog) -> None:
     name = "é" * 507  # 1,014 bytes, so the key is 1,026 bytes
-    entry = only(plan.build_plan(hashed((name, b"x")), COLLECTION, cat), name)
+    entry = only(plan.build_plan(hashed((name, b"x")), COLLECTION, cat, bucket=BUCKET), name)
     assert entry.action is Action.KEY_TOO_LONG
 
 
 def test_suffix_that_makes_the_key_too_long(cat: catalog.Catalog) -> None:
     name = "a" * (1024 - len("data/photos/") - 4) + ".jpg"
     archive(cat, f"data/photos/{name}", b"old")
-    entry = only(plan.build_plan(hashed((name, b"new")), COLLECTION, cat), name)
+    entry = only(plan.build_plan(hashed((name, b"new")), COLLECTION, cat, bucket=BUCKET), name)
     assert entry.action is Action.KEY_TOO_LONG
 
 
@@ -284,6 +314,7 @@ def test_mixed_folder_totals(cat: catalog.Catalog) -> None:
         hashed(("new.jpg", b"0123456789"), ("old.jpg", b"archived!"), ("dup.jpg", b"archived!")),
         COLLECTION,
         cat,
+        bucket=BUCKET,
     )
     assert result.count(Action.UPLOAD) == 1
     assert result.bytes(Action.UPLOAD) == 10
@@ -311,7 +342,7 @@ def test_planning_changes_nothing(tmp_path: Path) -> None:
     before = snapshot()
     hashes = scanner.hash_files(scanner.scan(folder))
     with catalog.open_read_only(tmp_path / "data") as read_only:
-        result = plan.build_plan(hashes, plan.collection_name(folder), read_only)
+        result = plan.build_plan(hashes, plan.collection_name(folder), read_only, bucket=BUCKET)
     assert result.count(Action.UPLOAD) == 1
     assert result.count(Action.DUPLICATE_IN_BATCH) == 1
     assert snapshot() == before
@@ -324,7 +355,9 @@ def test_planning_changes_nothing(tmp_path: Path) -> None:
 def test_interrupted_renamed_upload_keeps_its_key(cat: catalog.Catalog, status: str) -> None:
     archive(cat, "data/photos/a.jpg", b"old")
     archive(cat, "data/photos/a (2).jpg", b"new", status=status, rel_path="a.jpg")
-    entry = only(plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat), "a.jpg")
+    entry = only(
+        plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat, bucket=BUCKET), "a.jpg"
+    )
     assert entry.action is Action.UPLOAD
     assert entry.key == "data/photos/a (2).jpg"
     assert entry.renamed
@@ -333,7 +366,9 @@ def test_interrupted_renamed_upload_keeps_its_key(cat: catalog.Catalog, status: 
 def test_interrupted_upload_prefers_an_archived_copy(cat: catalog.Catalog) -> None:
     archive(cat, "data/photos/a (2).jpg", b"new", status=STATUS_UPLOADING, rel_path="a.jpg")
     archive(cat, "data/old/copy.jpg", b"new")
-    entry = only(plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat), "a.jpg")
+    entry = only(
+        plan.build_plan(hashed(("a.jpg", b"new")), COLLECTION, cat, bucket=BUCKET), "a.jpg"
+    )
     assert entry.action is Action.DUPLICATE_OF_ARCHIVE
     assert entry.key == "data/old/copy.jpg"
 

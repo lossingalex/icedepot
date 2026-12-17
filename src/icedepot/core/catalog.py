@@ -2,14 +2,16 @@
 """The local catalog: one SQLite file in the app data folder (SPEC section 8).
 
 It records archived objects, the other paths where their content was found (aliases) and
-archive batches, and the media metadata and thumbnails of photos and videos. The schema
-version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the file one
-version up. Tables for jobs, restores and search are added by the pieces that use them, as new
-migrations.
+archive batches, and the media metadata and thumbnails of photos and videos. Every object
+belongs to one bucket: lookups take the bucket, and an object counts as archived only there.
+The schema version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the
+file one version up. Tables for jobs, restores and search are added by the pieces that use
+them, as new migrations.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import closing
@@ -107,6 +109,51 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (object_id, variant)
     );
     """,
+    # Version 4: the bucket and region of each object, and keys unique per bucket, so a file
+    # counts as archived only in the bucket it is in. SQLite cannot change a UNIQUE constraint,
+    # so the table is rebuilt with the same ids (foreign keys are off during the upgrade and
+    # checked before it commits). An object gets the bucket of its batch, recorded at the
+    # start of every upload since version 2; an object whose batch has no bucket (version 1)
+    # keeps none and counts as archived in no bucket. The region is the end of IceDepot's
+    # bucket name, icedepot-<12-digit account>-<region>.
+    """
+    CREATE TABLE objects_v4 (
+        id INTEGER PRIMARY KEY,
+        bucket TEXT,
+        region TEXT,
+        key TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        mtime_ns INTEGER NOT NULL,
+        storage_class TEXT,
+        s3_checksum TEXT,
+        version_id TEXT,
+        mime TEXT,
+        batch_id TEXT REFERENCES batches(id),
+        source_path TEXT,
+        uploaded_at TEXT,
+        status TEXT NOT NULL CHECK (status IN ('uploading', 'verified', 'missing')),
+        seen_mtime_ns INTEGER,
+        UNIQUE (bucket, key)
+    );
+    INSERT INTO objects_v4 (id, bucket, region, key, collection, rel_path, size, sha256,
+        mtime_ns, storage_class, s3_checksum, version_id, mime, batch_id, source_path,
+        uploaded_at, status, seen_mtime_ns)
+    SELECT o.id, b.bucket,
+        CASE WHEN b.bucket GLOB
+            'icedepot-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-?*'
+            THEN substr(b.bucket, 23) END,
+        o.key, o.collection, o.rel_path, o.size, o.sha256, o.mtime_ns, o.storage_class,
+        o.s3_checksum, o.version_id, o.mime, o.batch_id, o.source_path, o.uploaded_at, o.status,
+        o.seen_mtime_ns
+    FROM objects o LEFT JOIN batches b ON b.id = o.batch_id;
+    DROP TABLE objects;
+    ALTER TABLE objects_v4 RENAME TO objects;
+    CREATE INDEX objects_sha256 ON objects(bucket, sha256);
+    CREATE INDEX objects_path ON objects(collection, rel_path);
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -122,8 +169,23 @@ SQLITE_NOTADB = 26
 SQLITE_READONLY_ROLLBACK = 776
 
 
+_ICEDEPOT_BUCKET = re.compile(r"^icedepot-(\d{12})-(.+)$")
+
+
 class CatalogError(Exception):
     """The catalog cannot be opened or used."""
+
+
+def bucket_region(bucket: str) -> str | None:
+    """The region in IceDepot's bucket name, icedepot-<account>-<region>; None for another name."""
+    match = _ICEDEPOT_BUCKET.match(bucket)
+    return match.group(2) if match else None
+
+
+def bucket_account(bucket: str | None) -> str | None:
+    """The 12-digit account in IceDepot's bucket name; None for another name or no bucket."""
+    match = _ICEDEPOT_BUCKET.match(bucket or "")
+    return match.group(1) if match else None
 
 
 @dataclass(frozen=True)
@@ -137,6 +199,12 @@ class ArchivedObject:
     mtime_ns: int
     status: str
     batch_id: str | None = None
+    bucket: str | None = None
+
+
+_OBJECT = (
+    "id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id, bucket FROM objects"
+)
 
 
 @dataclass(frozen=True)
@@ -214,7 +282,7 @@ class PathRecord:
     path, the alias's for an alias (None for aliases written by catalog version 1).
     ``seen_mtime_ns`` is the modified time last confirmed by hash at the object's own path
     (always None for an alias, whose ``mtime_ns`` is updated instead). ``alias_id`` is None
-    for the object's own path. ``bucket`` is the bucket of the object's batch, when known.
+    for the object's own path. ``bucket`` is the object's bucket.
     """
 
     object_id: int
@@ -271,49 +339,51 @@ class Catalog:
     def _objects(self, sql: str, params: Iterable[object]) -> list[ArchivedObject]:
         return [ArchivedObject(*row) for row in self._rows(sql, params)]
 
-    def object_by_key(self, key: str) -> ArchivedObject | None:
+    # Lookups that decide what is archived take the bucket. ``bucket = ?`` never matches None,
+    # so with no bucket known (or for an object whose bucket was not recorded) nothing is found.
+
+    def object_by_key(self, key: str, bucket: str | None) -> ArchivedObject | None:
         found = self._objects(
-            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
-            "FROM objects WHERE key = ?",
-            (key,),
+            f"SELECT {_OBJECT} WHERE bucket = ? AND key = ?",
+            (bucket, key),
         )
         return found[0] if found else None
 
-    def verified_by_sha256(self, sha256: str) -> ArchivedObject | None:
-        """The oldest verified object with this content, or None."""
+    def verified_by_sha256(self, sha256: str, bucket: str | None) -> ArchivedObject | None:
+        """The oldest verified object in ``bucket`` with this content, or None."""
         found = self._objects(
-            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
-            "FROM objects WHERE sha256 = ? AND status = ? "
-            "ORDER BY id LIMIT 1",
-            (sha256, STATUS_VERIFIED),
+            f"SELECT {_OBJECT} WHERE bucket = ? AND sha256 = ? AND status = ? ORDER BY id LIMIT 1",
+            (bucket, sha256, STATUS_VERIFIED),
         )
         return found[0] if found else None
 
-    def objects_at_path(self, collection: str, rel_path: str) -> list[ArchivedObject]:
-        """Every object found at this path, as its own path or as an alias."""
+    def objects_at_path(
+        self, collection: str, rel_path: str, bucket: str | None
+    ) -> list[ArchivedObject]:
+        """Every object in ``bucket`` found at this path, as its own path or as an alias."""
         return self._objects(
             "SELECT o.id, o.key, o.collection, o.rel_path, o.size, o.sha256, o.mtime_ns, "
-            "o.status, o.batch_id FROM objects o WHERE o.collection = ? AND o.rel_path = ? "
+            "o.status, o.batch_id, o.bucket FROM objects o "
+            "WHERE o.bucket = ? AND o.collection = ? AND o.rel_path = ? "
             "UNION SELECT o.id, o.key, o.collection, o.rel_path, o.size, o.sha256, o.mtime_ns, "
-            "o.status, o.batch_id FROM objects o JOIN aliases a ON a.object_id = o.id "
-            "WHERE a.collection = ? AND a.rel_path = ? ORDER BY 1",
-            (collection, rel_path, collection, rel_path),
+            "o.status, o.batch_id, o.bucket FROM objects o JOIN aliases a ON a.object_id = o.id "
+            "WHERE o.bucket = ? AND a.collection = ? AND a.rel_path = ? ORDER BY 1",
+            (bucket, collection, rel_path, bucket, collection, rel_path),
         )
 
-    def keys_with_prefix(self, prefix: str) -> set[str]:
-        """Keys starting with ``prefix``, case-sensitively.
+    def keys_with_prefix(self, prefix: str, bucket: str | None) -> set[str]:
+        """Keys in ``bucket`` starting with ``prefix``, case-sensitively.
 
-        GLOB is case-sensitive and, with a fixed prefix, uses the index on ``key``.
+        GLOB is case-sensitive and, with a fixed prefix, uses the (bucket, key) index.
         """
-        rows = self._rows("SELECT key FROM objects WHERE key GLOB ?", (_escape_glob(prefix) + "*",))
+        rows = self._rows(
+            "SELECT key FROM objects WHERE bucket = ? AND key GLOB ?",
+            (bucket, _escape_glob(prefix) + "*"),
+        )
         return {str(row[0]) for row in rows if str(row[0]).startswith(prefix)}
 
     def object_by_id(self, object_id: int) -> ArchivedObject | None:
-        found = self._objects(
-            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
-            "FROM objects WHERE id = ?",
-            (object_id,),
-        )
+        found = self._objects(f"SELECT {_OBJECT} WHERE id = ?", (object_id,))
         return found[0] if found else None
 
     def has_alias(self, object_id: int, collection: str, rel_path: str) -> bool:
@@ -323,19 +393,58 @@ class Catalog:
         )
         return bool(rows)
 
-    def records_at_path(self, collection: str, rel_path: str) -> list[PathRecord]:
-        """Verified objects recorded at this path, with the time recorded for the path."""
+    def records_at_path(
+        self, collection: str, rel_path: str, bucket: str | None
+    ) -> list[PathRecord]:
+        """Verified objects in ``bucket`` recorded at this path, with the time recorded there."""
         rows = self._rows(
-            "SELECT o.id, o.key, o.size, o.sha256, o.mtime_ns, b.bucket, NULL, o.seen_mtime_ns "
-            "FROM objects o LEFT JOIN batches b ON b.id = o.batch_id "
-            "WHERE o.collection = ? AND o.rel_path = ? AND o.status = ? "
-            "UNION ALL SELECT o.id, o.key, o.size, o.sha256, a.mtime_ns, b.bucket, a.id, NULL "
+            "SELECT o.id, o.key, o.size, o.sha256, o.mtime_ns, o.bucket, NULL, o.seen_mtime_ns "
+            "FROM objects o WHERE o.bucket = ? AND o.collection = ? AND o.rel_path = ? "
+            "AND o.status = ? "
+            "UNION ALL SELECT o.id, o.key, o.size, o.sha256, a.mtime_ns, o.bucket, a.id, NULL "
             "FROM aliases a JOIN objects o ON o.id = a.object_id "
-            "LEFT JOIN batches b ON b.id = o.batch_id "
-            "WHERE a.collection = ? AND a.rel_path = ? AND o.status = ? ORDER BY 1",
-            (collection, rel_path, STATUS_VERIFIED, collection, rel_path, STATUS_VERIFIED),
+            "WHERE o.bucket = ? AND a.collection = ? AND a.rel_path = ? AND o.status = ? "
+            "ORDER BY 1",
+            (bucket, collection, rel_path, STATUS_VERIFIED) * 2,
         )
         return [PathRecord(*row) for row in rows]
+
+    def other_buckets_at_path(
+        self, collection: str, rel_path: str, bucket: str | None
+    ) -> list[str | None]:
+        """Buckets other than ``bucket`` holding a verified object recorded at this path.
+
+        None stands for objects whose bucket was not recorded (catalog version 1 batches).
+        """
+        rows = self._rows(
+            "SELECT o.bucket FROM objects o WHERE o.collection = ? AND o.rel_path = ? "
+            "AND o.status = ? "
+            "UNION SELECT o.bucket FROM aliases a JOIN objects o ON o.id = a.object_id "
+            "WHERE a.collection = ? AND a.rel_path = ? AND o.status = ?",
+            (collection, rel_path, STATUS_VERIFIED, collection, rel_path, STATUS_VERIFIED),
+        )
+        found = {None if row[0] is None else str(row[0]) for row in rows}
+        found.discard(bucket)
+        return sorted(found, key=lambda name: (name is None, name or ""))
+
+    def last_bucket(self) -> str | None:
+        """The bucket of the most recently started batch that recorded one, or None.
+
+        Without such a batch, the bucket of the newest object that has one (an object found
+        by a rebuild with no batch named in its metadata).
+        """
+        rows = self._rows(
+            "SELECT bucket FROM batches WHERE bucket IS NOT NULL "
+            "ORDER BY started_at DESC, rowid DESC LIMIT 1",
+            (),
+        ) or self._rows(
+            "SELECT bucket FROM objects WHERE bucket IS NOT NULL ORDER BY id DESC LIMIT 1", ()
+        )
+        return str(rows[0][0]) if rows else None
+
+    def has_objects(self, bucket: str | None) -> bool:
+        """Whether any object, in any status, is recorded in ``bucket``."""
+        return bool(self._rows("SELECT 1 FROM objects WHERE bucket = ? LIMIT 1", (bucket,)))
 
     def batch(self, batch_id: str) -> Batch | None:
         rows = self._rows(
@@ -404,18 +513,14 @@ class Catalog:
         return int(self._rows("SELECT COUNT(*) FROM batches", ())[0][0])
 
     def all_objects(self) -> list[ArchivedObject]:
-        return self._objects(
-            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
-            "FROM objects ORDER BY id",
-            (),
-        )
+        return self._objects(f"SELECT {_OBJECT} ORDER BY id", ())
 
-    def objects_without_thumbs(self) -> list[ArchivedObject]:
+    def objects_without_thumbs(self, bucket: str | None) -> list[ArchivedObject]:
+        """Objects in ``bucket`` with no thumbnail recorded."""
         return self._objects(
-            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
-            "FROM objects o WHERE NOT EXISTS (SELECT 1 FROM thumbs t WHERE t.object_id = o.id) "
-            "ORDER BY id",
-            (),
+            "SELECT " + _OBJECT + " o WHERE o.bucket = ? "  # noqa: S608 - fixed column list
+            "AND NOT EXISTS (SELECT 1 FROM thumbs t WHERE t.object_id = o.id) ORDER BY id",
+            (bucket,),
         )
 
     def image(self) -> bytes:
@@ -507,6 +612,7 @@ class Catalog:
     def add_object(
         self,
         *,
+        bucket: str,
         key: str,
         collection: str,
         rel_path: str,
@@ -522,13 +628,18 @@ class Catalog:
         mime: str | None = None,
         uploaded_at: str | None = None,
     ) -> ArchivedObject:
+        """Record an object in ``bucket``; the region is read from IceDepot's bucket name."""
         if status not in STATUSES:
             raise CatalogError(f"Unknown object status {status!r}.")
+        if not bucket:
+            raise CatalogError("An object must be recorded in a bucket.")
         self._write(
-            "INSERT INTO objects (key, collection, rel_path, size, sha256, mtime_ns, status, "
-            "batch_id, source_path, storage_class, s3_checksum, version_id, mime, uploaded_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO objects (bucket, region, key, collection, rel_path, size, sha256, "
+            "mtime_ns, status, batch_id, source_path, storage_class, s3_checksum, version_id, "
+            "mime, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
+                bucket,
+                bucket_region(bucket),
                 key,
                 collection,
                 rel_path,
@@ -545,7 +656,7 @@ class Catalog:
                 uploaded_at,
             ),
         )
-        found = self.object_by_key(key)
+        found = self.object_by_key(key, bucket)
         if found is None:  # pragma: no cover - the insert above succeeded
             raise CatalogError(f"Object {key} was not recorded.")
         return found
@@ -733,7 +844,20 @@ def _check_identity(connection: sqlite3.Connection, path: Path | None) -> int:
 
 
 def _migrate(connection: sqlite3.Connection, path: Path | None) -> None:
-    """Bring the catalog to SCHEMA_VERSION in one transaction."""
+    """Bring the catalog to SCHEMA_VERSION in one transaction.
+
+    Foreign keys are off during the upgrade, as SQLite needs to rebuild a table that others
+    refer to (they can only be switched outside a transaction), and every reference is
+    checked before the upgrade commits.
+    """
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        _upgrade(connection, path)
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON")
+
+
+def _upgrade(connection: sqlite3.Connection, path: Path | None) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
         version = _check_identity(connection, path)
@@ -743,6 +867,11 @@ def _migrate(connection: sqlite3.Connection, path: Path | None) -> None:
         for number in range(version, SCHEMA_VERSION):
             for statement in _statements(MIGRATIONS[number]):
                 connection.execute(statement)
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise CatalogError(
+                f"{path or 'The catalog'} has records that point to missing records; it was "
+                "not upgraded and is unchanged. Do not move or delete the catalog."
+            )
         connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         connection.execute("COMMIT")

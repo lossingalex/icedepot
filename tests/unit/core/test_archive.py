@@ -47,7 +47,7 @@ def write(path: Path, content: bytes) -> None:
 
 def make_plan(folder: Path, cat: catalog.Catalog, collection: str = "photos") -> plan.ArchivePlan:
     hashes = scanner.hash_files(scanner.scan(folder))
-    return plan.build_plan(hashes, collection, cat)
+    return plan.build_plan(hashes, collection, cat, bucket=BUCKET)
 
 
 def run(
@@ -103,11 +103,13 @@ def test_first_archive(
     assert head["StorageClass"] == "DEEP_ARCHIVE"
     assert head["Metadata"]["icedepot-batch"] == result.batch_id
     # Catalog: verified objects, the alias and the finished batch.
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_VERIFIED
     assert obj.batch_id == result.batch_id
-    assert [o.key for o in cat.objects_at_path("photos", "copy/a.jpg")] == ["data/photos/a.jpg"]
+    assert [o.key for o in cat.objects_at_path("photos", "copy/a.jpg", bucket=BUCKET)] == [
+        "data/photos/a.jpg"
+    ]
     assert result.batch_id is not None
     batch = cat.batch(result.batch_id)
     assert batch is not None
@@ -116,7 +118,9 @@ def test_first_archive(
     assert batch.bytes == 20 + storage.MIN_PART_SIZE + 10
     assert batch.bucket == BUCKET
     copy_mtime = (folder / "copy" / "a.jpg").stat().st_mtime_ns
-    assert [r.mtime_ns for r in cat.records_at_path("photos", "copy/a.jpg")] == [copy_mtime]
+    assert [r.mtime_ns for r in cat.records_at_path("photos", "copy/a.jpg", bucket=BUCKET)] == [
+        copy_mtime
+    ]
     # Manifest: one line per object and per alias.
     lines = manifest(s3, result)
     assert sorted((line["type"], line["rel_path"]) for line in lines) == [
@@ -159,7 +163,7 @@ def test_duplicate_of_archive_becomes_alias(
     assert [(r.rel_path, r.outcome) for r in result.results] == [("later/b.jpg", Outcome.ALIAS)]
     assert [line["type"] for line in manifest(s3, result)] == ["alias"]
     # A path already recorded is not recorded twice.
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert cat.has_alias(obj.id, "photos", "later/b.jpg")
 
@@ -170,7 +174,7 @@ def test_alias_recorded_once(
     folder = tmp_path / "photos"
     write(folder / "a.jpg", b"same")
     run(folder, s3, cat)
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     cat.add_alias(obj.id, "photos", "b.jpg")
     write(folder / "b.jpg", b"same")
@@ -179,7 +183,7 @@ def test_alias_recorded_once(
     entry = plan.PlanEntry(
         archive_plan.entries[1].file, plan.Action.DUPLICATE_OF_ARCHIVE, obj.key, object_id=obj.id
     )
-    forced = plan.ArchivePlan("photos", [entry])
+    forced = plan.ArchivePlan("photos", [entry], BUCKET)
     result = archive.carry_out(forced, s3, BUCKET, cat, source=folder)
     assert [r.outcome for r in result.results] == [Outcome.ALIAS]
     assert result.manifest_key is None
@@ -205,7 +209,7 @@ def test_changed_file_leaves_no_record(
         "copy-of-a.jpg": Outcome.FAILED,
     }
     assert not result.ok
-    assert cat.object_by_key("data/photos/a.jpg") is None
+    assert cat.object_by_key("data/photos/a.jpg", bucket=BUCKET) is None
     assert storage.head(s3, BUCKET, "data/photos/a.jpg") is None
     # Next time, a.jpg goes to its own key, not a " (2)" key.
     again = make_plan(folder, cat)
@@ -255,7 +259,7 @@ def test_earlier_run_stopped_before_the_catalog(
     assert {line["batch_id"] for line in lines} == {result.batch_id}
     for key, version in versions.items():
         assert s3.head_object(Bucket=BUCKET, Key=key)["VersionId"] == version
-        obj = cat.object_by_key(key)
+        obj = cat.object_by_key(key, bucket=BUCKET)
         assert obj is not None
         assert obj.status == catalog.STATUS_VERIFIED
 
@@ -274,10 +278,11 @@ def test_unfinished_row_is_reused(
         sha256=item.sha256,
         mtime_ns=1,
         status=catalog.STATUS_UPLOADING,
+        bucket=BUCKET,
     )
     _, result = run(folder, s3, cat)
     assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert (obj.id, obj.status, obj.mtime_ns) == (old.id, catalog.STATUS_VERIFIED, item.mtime_ns)
     assert cat.object_count() == 1
@@ -299,7 +304,7 @@ def test_key_taken_by_other_content(
     )
     assert result.renamed == [done]
     assert s3.get_object(Bucket=BUCKET, Key="data/photos/a.jpg")["Body"].read() == b"someone else"
-    obj = cat.object_by_key("data/photos/a (3).jpg")
+    obj = cat.object_by_key("data/photos/a (3).jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.rel_path == "a.jpg"
 
@@ -364,7 +369,7 @@ def test_checksum_mismatch_stays_uploading(
             "same content as data/photos/a.jpg, which was not archived; archive again later",
         ),
     ]
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_UPLOADING
     assert result.manifest_key is None
@@ -437,7 +442,7 @@ def test_upload_error_does_not_stop_the_others(
         ("b.jpg", Outcome.UPLOADED),
     ]
     assert result.archived_bytes == 3
-    assert cat.object_by_key("data/photos/a.jpg") is None
+    assert cat.object_by_key("data/photos/a.jpg", bucket=BUCKET) is None
 
 
 def test_manifest_failure_keeps_objects(
@@ -456,7 +461,7 @@ def test_manifest_failure_keeps_objects(
     _, result = run(folder, s3, cat)
     assert not result.ok
     assert result.manifest_error == "S3 refused the request (AccessDenied)"
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_VERIFIED
     assert result.batch_id is not None
@@ -632,7 +637,7 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     for variant in media.VARIANTS:
         s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), variant))
     # Catalog
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     record = cat.media_for(obj.id)
     assert record is not None
@@ -642,10 +647,10 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
         "exif",
     )
     assert [(t.variant, t.key) for t in cat.thumbs_for(obj.id)] == [("s256", jpg_key)]
-    film = cat.object_by_key("data/photos/clip.mp4")
+    film = cat.object_by_key("data/photos/clip.mp4", bucket=BUCKET)
     assert film is not None
     assert [t.variant for t in cat.thumbs_for(film.id)] == ["poster", "s256"]
-    text = cat.object_by_key("data/photos/notes.txt")
+    text = cat.object_by_key("data/photos/notes.txt", bucket=BUCKET)
     assert text is not None
     assert cat.media_for(text.id) is None
     # Manifest
@@ -683,7 +688,7 @@ def test_failed_upload_leaves_no_thumbnail(
     assert result.thumbnails_made == 0
     listed = s3.list_objects_v2(Bucket=BUCKET, Prefix="_thumbs/")
     assert listed.get("KeyCount", 0) == 0
-    assert cat.object_by_key("data/photos/a.jpg") is None
+    assert cat.object_by_key("data/photos/a.jpg", bucket=BUCKET) is None
 
 
 def test_thumbnail_already_there_is_kept_and_recorded(
@@ -696,7 +701,7 @@ def test_thumbnail_already_there_is_kept_and_recorded(
     assert result.ok
     assert result.thumbnails_made == 1
     assert s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"earlier"
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert [(t.key, t.bytes) for t in cat.thumbs_for(obj.id)] == [(key, 7)]
 
@@ -723,7 +728,7 @@ def test_s3_refuses_a_thumbnail(
     assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
     assert [r.rel_path for r in result.without_thumbnail] == ["a.jpg"]
     assert result.without_thumbnail[0].thumbnail_problem.startswith("thumbnail not stored:")
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_VERIFIED
     assert cat.media_for(obj.id) is not None
@@ -745,7 +750,7 @@ def test_stopped_during_thumbnails_keeps_the_verified_file_in_the_manifest(
     photo(folder / "a.jpg")
     _, result = run(folder, s3, cat)
     assert result.interrupted
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_VERIFIED
     lines = manifest(s3, result)
@@ -763,7 +768,7 @@ def test_damaged_photo_is_archived_without_thumbnail(
     assert result.ok
     assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
     assert result.without_thumbnail[0].thumbnail_problem.startswith("the picture cannot be read")
-    obj = cat.object_by_key("data/photos/broken.jpg")
+    obj = cat.object_by_key("data/photos/broken.jpg", bucket=BUCKET)
     assert obj is not None
     record = cat.media_for(obj.id)
     assert record is not None
@@ -793,6 +798,6 @@ def test_found_object_gets_its_thumbnail(
     _, result = run(folder, s3, cat)
     assert [r.outcome for r in result.results] == [Outcome.FOUND]
     assert result.thumbnails_made == 1
-    obj = cat.object_by_key("data/photos/a.jpg")
+    obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert [t.variant for t in cat.thumbs_for(obj.id)] == ["s256"]

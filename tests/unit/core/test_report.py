@@ -55,6 +55,7 @@ def record(
         mtime_ns=st.st_mtime_ns,
         status=status,
         batch_id="b1",
+        bucket=BUCKET,
     )
 
 
@@ -64,7 +65,7 @@ def touch(path: Path, delta_ns: int = 5_000_000_000) -> None:
 
 
 def build(folder: Path, cat: catalog.Catalog, **extra: object) -> report.Report:
-    return report.build(scanner.scan(folder), COLLECTION, cat, **extra)  # type: ignore[arg-type]
+    return report.build(scanner.scan(folder), COLLECTION, cat, bucket=BUCKET, **extra)  # type: ignore[arg-type]
 
 
 def reasons(result: report.Report) -> dict[str, Reason]:
@@ -152,6 +153,7 @@ def test_any_matching_record_will_do(folder: Path, cat: catalog.Catalog) -> None
         mtime_ns=st.st_mtime_ns,
         status=STATUS_VERIFIED,
         batch_id="b1",
+        bucket=BUCKET,
     )
     result = build(folder, cat)
     assert [item.key for item in result.safe] == ["data/photos/a (2).jpg"]
@@ -175,7 +177,7 @@ def test_stale_listing_is_not_trusted(
         )
 
     monkeypatch.setattr(report.os, "stat", newer)
-    result = report.build(scan, COLLECTION, cat, hashed=hashes)
+    result = report.build(scan, COLLECTION, cat, hashed=hashes, bucket=BUCKET)
     expected = Reason.CHANGED_SINCE_HASHED if with_hashes else Reason.CHANGED
     assert reasons(result) == {"a.jpg": expected}
 
@@ -186,8 +188,8 @@ def test_file_gone_before_the_check(folder: Path, cat: catalog.Catalog) -> None:
     scan = scanner.scan(folder)
     hashes = hashed(folder)
     path.unlink()
-    assert reasons(report.build(scan, COLLECTION, cat)) == {"a.jpg": Reason.CHANGED}
-    assert reasons(report.build(scan, COLLECTION, cat, hashed=hashes)) == {
+    assert reasons(report.build(scan, COLLECTION, cat, bucket=BUCKET)) == {"a.jpg": Reason.CHANGED}
+    assert reasons(report.build(scan, COLLECTION, cat, hashed=hashes, bucket=BUCKET)) == {
         "a.jpg": Reason.CHANGED_SINCE_HASHED
     }
 
@@ -202,6 +204,7 @@ def test_key_prefixes_and_file_count(folder: Path, cat: catalog.Catalog) -> None
         sha256="a" * 64,
         mtime_ns=1,
         status=STATUS_VERIFIED,
+        bucket=BUCKET,
     )
     cat.add_alias(obj.id, COLLECTION, "a.jpg", None, (folder / "a.jpg").stat().st_mtime_ns)
     write(folder / "b.jpg")
@@ -356,7 +359,7 @@ def test_unreadable_folder_blocks(folder: Path, cat: catalog.Catalog) -> None:
     record(cat, folder, "other/b.jpg")
     scan = scanner.scan(folder)
     scan.unreadable.append(scanner.Problem("trip/locked", "Permission denied"))
-    result = report.build(scan, COLLECTION, cat)
+    result = report.build(scan, COLLECTION, cat, bucket=BUCKET)
     assert result.safe_folders == ["other"]
     assert result.not_safe[0].text == "cannot be read: Permission denied"
 
@@ -418,7 +421,7 @@ def test_note_text(folder: Path, cat: catalog.Catalog) -> None:
     assert "new.jpg" not in text
 
 
-def test_note_without_a_known_bucket(folder: Path, cat: catalog.Catalog) -> None:
+def test_note_names_the_bucket_checked(folder: Path, cat: catalog.Catalog) -> None:
     path = write(folder / "a.jpg")
     cat.add_object(
         key="data/photos/a.jpg",
@@ -428,8 +431,16 @@ def test_note_without_a_known_bucket(folder: Path, cat: catalog.Catalog) -> None
         sha256="a" * 64,
         mtime_ns=path.stat().st_mtime_ns,
         status=STATUS_VERIFIED,
+        bucket=BUCKET,
     )
     text = report.note_text(build(folder, cat), "0.1.0")
+    assert f"Bucket: {BUCKET}\n" in text
+
+
+def test_note_without_a_known_bucket(folder: Path) -> None:
+    result = report.Report(root=folder, collection=COLLECTION)
+    result.safe.append(report.SafeFile("a.jpg", "data/photos/a.jpg", 1, None))
+    text = report.note_text(result, "0.1.0")
     assert "Bucket: the IceDepot bucket of your AWS account" in text
 
 

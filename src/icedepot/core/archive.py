@@ -5,7 +5,8 @@ SPEC 5.1 steps 5 to 7. Files are handled one at a time, in scan order. A failed 
 stops the others. Nothing is written to the catalog for a file until S3 has stored it, so a
 file that failed or changed leaves no record behind. A photo's or video's media metadata and
 thumbnails are read just before its upload, and stored only once the original is verified; a
-thumbnail problem never changes the file's outcome. Local files are only read.
+thumbnail problem never changes the file's outcome. Local files are only read. A plan is
+carried out only in the bucket it was made for, and its objects are recorded in that bucket.
 """
 
 from __future__ import annotations
@@ -38,6 +39,19 @@ class Outcome(enum.Enum):
 
 
 FAILURES = frozenset({Outcome.CHANGED, Outcome.FAILED, Outcome.NOT_VERIFIED})
+
+
+class WrongBucket(ValueError):
+    """The plan was made for another bucket (or for none). Nothing was uploaded or recorded."""
+
+    def __init__(self, planned: str | None, bucket: str) -> None:
+        self.planned = planned
+        self.bucket = bucket
+        made_for = f"the bucket {planned}" if planned else "no bucket"
+        super().__init__(
+            f"The plan was made for {made_for}, but this archive uses the bucket {bucket}. "
+            "Plan the folder again. Nothing was uploaded."
+        )
 
 
 @dataclass(frozen=True)
@@ -306,7 +320,7 @@ class _Run:
                     done = self._taken(entry, key, found, None)
                     if done is not None:
                         return done
-                    key = free_key(natural, self.taken, self.catalog)
+                    key = free_key(natural, self.taken, self.catalog, self.bucket)
                     continue
             try:
                 sent = storage.upload(
@@ -328,7 +342,7 @@ class _Run:
                 done = self._taken(entry, key, found, taken.crc64nvme)
                 if done is not None:
                     return done
-                key = free_key(natural, self.taken, self.catalog)
+                key = free_key(natural, self.taken, self.catalog, self.bucket)
                 continue
             except storage.FileChanged as error:
                 return self._result(entry, Outcome.CHANGED, key, str(error))
@@ -373,7 +387,7 @@ class _Run:
     ) -> FileResult:
         """Record the object S3 holds as ``uploading``, check it, then mark it verified."""
         item = entry.file
-        reuse = self.catalog.object_by_key(entry.key)
+        reuse = self.catalog.object_by_key(entry.key, self.bucket)
         if reuse is not None and (reuse.sha256 != item.sha256 or reuse.status == STATUS_VERIFIED):
             reuse = None
         if reuse is not None:
@@ -388,6 +402,7 @@ class _Run:
             object_id = reuse.id
         else:
             object_id = self.catalog.add_object(
+                bucket=self.bucket,
                 key=key,
                 collection=self.plan.collection,
                 rel_path=entry.rel_path,
@@ -513,6 +528,17 @@ class _Run:
         return FileResult(entry.rel_path, outcome, key, entry.file.size, detail, renamed)
 
 
+def plan_fits(plan: ArchivePlan, bucket: str, catalog: Catalog) -> bool:
+    """Whether the plan can be carried out in ``bucket``.
+
+    It can when it was made for that bucket, or made with no bucket known while the catalog
+    holds nothing in that bucket: every lookup in it then finds nothing, as with no bucket.
+    """
+    if plan.bucket == bucket:
+        return True
+    return plan.bucket is None and not catalog.has_objects(bucket)
+
+
 def carry_out(
     plan: ArchivePlan,
     s3: Any,
@@ -528,13 +554,16 @@ def carry_out(
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
-    First, batches an earlier run left unfinished are finished (``finish_unfinished``). A
+    Raises WrongBucket, before writing anything, when the plan was made for another bucket.
+    Then batches an earlier run left unfinished are finished (``finish_unfinished``). A
     plan with nothing to upload or record then starts no batch and writes nothing more.
     Ctrl+C stops the run after the current file's step: what is verified keeps its manifest,
     the batch is finished, and the result says ``interrupted``. Running the same archive
     again carries on. ``stop`` is checked before each file; when it returns True the run ends
     the same way. An unexpected error ends it the same way too, then is raised again.
     """
+    if not plan_fits(plan, bucket, catalog):
+        raise WrongBucket(plan.bucket, bucket)
     recovered = finish_unfinished(s3, bucket, catalog)
     if not needs_work(plan):
         return ArchiveResult(batch_id=None, recovered=recovered)

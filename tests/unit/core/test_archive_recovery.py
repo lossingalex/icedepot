@@ -47,7 +47,7 @@ def write(path: Path, content: bytes) -> None:
 
 
 def run(folder: Path, s3: Any, cat: catalog.Catalog, **extra: Any) -> archive.ArchiveResult:
-    archive_plan = plan.build_plan(scanner.hash_files(scanner.scan(folder)), "photos", cat)
+    archive_plan = plan.build_plan(scanner.hash_files(scanner.scan(folder)), "photos", cat, BUCKET)
     return archive.carry_out(
         archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE, **extra
     )

@@ -473,6 +473,12 @@ def _print_plan(archive_plan: plan.ArchivePlan) -> None:
     upload = plan.Action.UPLOAD
     typer.echo("")
     typer.echo(f"Archive plan for the collection {archive_plan.collection!r}:")
+    if archive_plan.bucket:
+        typer.echo(f"  Bucket: {archive_plan.bucket}.")
+    else:
+        typer.echo(
+            "  Bucket: none known yet on this computer, so every file is planned for upload."
+        )
     typer.echo(
         f"  To upload: {plural(archive_plan.count(upload), 'file')}, "
         f"{format_size(archive_plan.bytes(upload))}."
@@ -505,6 +511,7 @@ def _hash_and_plan(
     ignore: list[str],
     archive_catalog: catalog.Catalog,
     disk_usage: Callable[[Path], int] | None,
+    bucket: str | None,
 ) -> tuple[scanner.HashResult, plan.ArchivePlan] | None:
     """Scan, hash and plan, printing each step. None when hashing could not start."""
     result = scanner.scan(folder, extra_ignore=ignore)
@@ -513,7 +520,7 @@ def _hash_and_plan(
     if hashes is None:
         return None
     _print_hashes(hashes)
-    archive_plan = plan.build_plan(hashes, name, archive_catalog)
+    archive_plan = plan.build_plan(hashes, name, archive_catalog, bucket)
     _print_plan(archive_plan)
     return hashes, archive_plan
 
@@ -760,7 +767,8 @@ def _report(
     name: str,
     ignore: list[str],
     note: Path | None,
-    hashes: scanner.HashResult | None = None,
+    hashes: scanner.HashResult,
+    bucket: str,
 ) -> bool:
     """List the folder again, print the safe-to-delete report and write the note if asked.
 
@@ -768,11 +776,11 @@ def _report(
     `icedepot report` finds them safe too. Returns False when the report could not be made,
     or the note was asked for and not written.
     """
-    hashed = None if hashes is None else {item.file.rel_path: item for item in hashes.hashed}
+    hashed = {item.file.rel_path: item for item in hashes.hashed}
     try:
         listing = scanner.scan(folder, extra_ignore=ignore)
         with catalog.open_catalog() as archive_catalog:
-            result = report.build(listing, name, archive_catalog, hashed=hashed)
+            result = report.build(listing, name, archive_catalog, bucket, hashed=hashed)
             report.record_confirmations(result, archive_catalog)
     except (catalog.CatalogError, scanner.ScanError) as error:
         typer.echo("")
@@ -1101,13 +1109,18 @@ def run_report(
         name = plan.collection_name(folder, collection)
         listing = scanner.scan(folder, extra_ignore=ignore)
         with catalog.open_read_only() as archive_catalog:
-            result = report.build(listing, name, archive_catalog)
+            bucket = archive_catalog.last_bucket()
+            result = report.build(listing, name, archive_catalog, bucket)
     except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
     typer.echo(
         f"Checked {plural(len(listing.files), 'file')} in {listing.root} against the catalog."
     )
+    if bucket:
+        typer.echo(f"Bucket checked: {bucket}, the last bucket archived to on this computer.")
+    else:
+        typer.echo("No bucket known yet on this computer: nothing was archived from it.")
     _print_report(result)
     written = note is None or _write_note(result, note)
     typer.echo("")
@@ -1170,7 +1183,10 @@ def run_archive(
         name = plan.collection_name(folder, collection)
         if dry_run:
             with catalog.open_read_only() as archive_catalog:
-                planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
+                expected = archive_job.local_bucket(archive_catalog.last_bucket())
+                planned = _hash_and_plan(
+                    folder, name, ignore, archive_catalog, disk_usage, expected
+                )
                 if planned is None:
                     return 1
             _print_estimate(planned[1], archive_job.local_region(), part_size)
@@ -1186,7 +1202,7 @@ def run_archive(
         if not _check_marker(s3, bucket):
             return 1
         with catalog.open_read_only() as archive_catalog:
-            planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
+            planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage, bucket)
         if planned is None:
             return 1
         hashes, archive_plan = planned
@@ -1194,7 +1210,7 @@ def run_archive(
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
-            written = _report(folder, name, ignore, note, hashes)
+            written = _report(folder, name, ignore, note, hashes, bucket)
             _snapshot_under_lock(s3, bucket, region)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
@@ -1226,7 +1242,7 @@ def run_archive(
                         progress=_print_progress(todo),
                     )
                 code = _print_summary(result, archive_plan, hashes)
-                written = _report(folder, name, ignore, note, hashes)
+                written = _report(folder, name, ignore, note, hashes, bucket)
                 saved = _save_snapshot(s3, bucket, held.marker.generation)
         finally:
             _release(held, saved)

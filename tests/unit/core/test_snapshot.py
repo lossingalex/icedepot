@@ -45,6 +45,7 @@ def add(cat: catalog.Catalog, name: str, sha: str = "a" * 64) -> None:
         sha256=sha,
         mtime_ns=1,
         status=STATUS_VERIFIED,
+        bucket=BUCKET,
     )
 
 
@@ -187,7 +188,7 @@ def test_read_back(s3: Any, cat: catalog.Catalog) -> None:
     add(cat, "a.jpg")
     saved = snapshot.save(s3, BUCKET, cat, now=MOMENT)
     with snapshot.read(s3, BUCKET, saved.key) as copy:
-        assert copy.object_by_key("data/photos/a.jpg") is not None
+        assert copy.object_by_key("data/photos/a.jpg", bucket=BUCKET) is not None
 
 
 @pytest.mark.parametrize(
