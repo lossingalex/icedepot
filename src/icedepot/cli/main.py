@@ -40,6 +40,7 @@ from icedepot.core import (
     report,
     scanner,
     search,
+    share,
     snapshot,
     status,
     storage,
@@ -1596,6 +1597,69 @@ def preview_command(
     """Fetch the preview of an archived file (video clip, photo preview or thumbnail) without
     a restore, and print where it is saved."""
     code = run_preview(key, output, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def run_share(
+    key: str,
+    hours: int = share.DEFAULT_HOURS,
+    preview: bool = False,
+    overview: OverviewProvider = status.overview,
+) -> int:
+    """Make a share link to the archived file at ``key``. Returns the exit code.
+
+    Reads only (one HeadObject, one AssumeRole); the link is printed once and never stored.
+    """
+    try:
+        share.check_hours(hours)
+    except share.ShareError as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            link = share.make_link(
+                archive_catalog, ready.connection, key, hours=hours, preview=preview
+            )
+    except (catalog.CatalogError, share.ShareError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    what = "the restored file" if link.is_original else f"the {link.what} preview of"
+    typer.echo(f"Share link to {what} {link.name} ({key}):")
+    typer.echo(link.url)
+    typer.echo(share.end_text(link))
+    shortened = share.shortened_text(link)
+    if shortened:
+        typer.echo(shortened)
+    typer.echo(share.COST_TEXT)
+    return 0
+
+
+@app.command("share")
+def share_command(
+    key: Annotated[str, typer.Argument(help="The archived file's key, such as data/trips/a.jpg.")],
+    hours: Annotated[
+        int,
+        typer.Option(
+            "--hours",
+            help=f"How long the link works, {share.MIN_HOURS} to {share.MAX_HOURS} hours.",
+        ),
+    ] = share.DEFAULT_HOURS,
+    preview: Annotated[
+        bool,
+        typer.Option(
+            "--preview",
+            help="Share the file's preview (video clip, photo preview or thumbnail), which "
+            "needs no restore. Default: the file itself, which must be restored first.",
+        ),
+    ] = False,
+) -> None:
+    """Make a time-limited web link to a restored file or to its preview, to send to family.
+    Anyone with the link can download that one file until the link ends."""
+    code = run_share(key, hours, preview, status.overview)
     if code:
         raise typer.Exit(code=code)
 
