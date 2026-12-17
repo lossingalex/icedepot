@@ -17,7 +17,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, snapshot, status
+from icedepot.core import auth, catalog, marker, snapshot, status
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -145,10 +145,16 @@ def test_snapshot_command(
 
 def test_snapshot_command_refused(session: boto3.Session, monkeypatch: pytest.MonkeyPatch) -> None:
     ready(monkeypatch, session)
-    refuse(session, "PutObject")
+
+    def fail(params: dict[str, Any], **_: Any) -> None:
+        if str(params.get("Key", "")).startswith("_catalog/"):
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "PutObject")
+
+    session.events.register("before-parameter-build.s3.PutObject", fail)
     result = runner.invoke(cli.app, ["snapshot"])
-    assert result.exit_code == 1
+    assert result.exit_code == 1, result.output
     assert "Error: the catalog snapshot was not saved" in result.output
+    assert marker.load(session.client("s3"), BUCKET).marker.lock is None
 
 
 def test_commands_need_a_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -85,8 +85,10 @@ def test_snapshot_saved(s3: Any, cat: catalog.Catalog) -> None:
         "icedepot-sha256": hashlib.sha256(image).hexdigest(),
         "icedepot-catalog-version": str(catalog.SCHEMA_VERSION),
         "icedepot-objects": "2",
+        "icedepot-generation": "1",
         "icedepot-schema": storage.LAYOUT_VERSION,
     }
+    assert saved.generation == 1
     with catalog.from_image(image) as copy:
         assert copy.object_count() == 2
 
@@ -216,3 +218,33 @@ def test_read_refuses_other_names_and_missing(s3: Any) -> None:
         snapshot.read(s3, BUCKET, "data/photos/a.jpg")
     with pytest.raises(snapshot.SnapshotError, match="NoSuchKey"):
         snapshot.read(s3, BUCKET, snapshot.snapshot_key(MOMENT))
+
+
+def test_new_snapshots_get_the_next_generation(s3: Any, cat: catalog.Catalog) -> None:
+    add(cat, "a.jpg")
+    first = snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    add(cat, "b.jpg", "b" * 64)
+    second = snapshot.save(s3, BUCKET, cat, now=MOMENT + timedelta(seconds=1))
+    assert (first.generation, second.generation) == (1, 2)
+    head = s3.head_object(Bucket=BUCKET, Key=second.key)
+    assert head["Metadata"]["icedepot-generation"] == "2"
+
+
+def test_generation_follows_the_marker_and_the_newest_snapshot(
+    s3: Any, cat: catalog.Catalog
+) -> None:
+    add(cat, "a.jpg")
+    first = snapshot.save(s3, BUCKET, cat, now=MOMENT, generation_after=4)
+    assert first.generation == 5
+    add(cat, "b.jpg", "b" * 64)
+    # icedepot.json lost (generation 0): the newest snapshot still says 5.
+    second = snapshot.save(s3, BUCKET, cat, now=MOMENT + timedelta(seconds=1))
+    assert second.generation == 6
+
+
+def test_unchanged_catalog_keeps_its_generation(s3: Any, cat: catalog.Catalog) -> None:
+    add(cat, "a.jpg")
+    first = snapshot.save(s3, BUCKET, cat, now=MOMENT, generation_after=2)
+    again = snapshot.save(s3, BUCKET, cat, generation_after=3)
+    assert again.unchanged
+    assert (first.generation, again.generation) == (3, 3)
