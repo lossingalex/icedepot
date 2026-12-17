@@ -105,15 +105,6 @@ def test_invalid_collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert "cannot hold '/'" in result.output
 
 
-def test_archive_without_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write(tmp_path / "a.jpg")
-    no_reads(monkeypatch)
-    result = runner.invoke(cli.app, ["archive", str(tmp_path)])
-    assert result.exit_code == 2
-    assert "uploading is not built yet" in result.output
-    assert "--dry-run" in result.output
-
-
 def test_unusable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path / "src" / "a.jpg")
     with catalog.open_catalog():

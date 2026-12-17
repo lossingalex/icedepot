@@ -190,6 +190,21 @@ class Catalog:
         rows = self._rows("SELECT key FROM objects WHERE key GLOB ?", (_escape_glob(prefix) + "*",))
         return {str(row[0]) for row in rows if str(row[0]).startswith(prefix)}
 
+    def object_by_id(self, object_id: int) -> ArchivedObject | None:
+        found = self._objects(
+            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
+            "FROM objects WHERE id = ?",
+            (object_id,),
+        )
+        return found[0] if found else None
+
+    def has_alias(self, object_id: int, collection: str, rel_path: str) -> bool:
+        rows = self._rows(
+            "SELECT 1 FROM aliases WHERE object_id = ? AND collection = ? AND rel_path = ?",
+            (object_id, collection, rel_path),
+        )
+        return bool(rows)
+
     def batch(self, batch_id: str) -> Batch | None:
         rows = self._rows(
             "SELECT id, source, collection, started_at, finished_at, files, bytes, report "
@@ -203,17 +218,23 @@ class Catalog:
 
     # Writes
 
-    def _write(self, sql: str, params: Iterable[object]) -> int:
+    def _execute(self, sql: str, params: Iterable[object]) -> sqlite3.Cursor:
         if self.read_only:
             raise CatalogError("The catalog was opened read-only; nothing was written.")
         try:
             with self._db:
-                cursor = self._db.execute(sql, tuple(params))
+                return self._db.execute(sql, tuple(params))
         except sqlite3.IntegrityError as error:
             raise CatalogError(f"The catalog refused the record: {error}.") from None
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
-        return int(cursor.lastrowid or 0)
+
+    def _write(self, sql: str, params: Iterable[object]) -> int:
+        return int(self._execute(sql, params).lastrowid or 0)
+
+    def _update_one(self, sql: str, params: Iterable[object], what: str) -> None:
+        if self._execute(sql, params).rowcount != 1:
+            raise CatalogError(f"{what} was not found in the catalog; nothing was changed.")
 
     def start_batch(self, batch_id: str, source: str, collection: str) -> Batch:
         self._write(
@@ -277,6 +298,67 @@ class Catalog:
         self._write(
             "INSERT INTO aliases (object_id, collection, rel_path, batch_id) VALUES (?, ?, ?, ?)",
             (object_id, collection, rel_path, batch_id),
+        )
+
+    def reuse_for_upload(
+        self,
+        object_id: int,
+        *,
+        key: str,
+        mtime_ns: int,
+        batch_id: str,
+        source_path: str | None,
+        version_id: str | None,
+    ) -> None:
+        """Point an unfinished (``uploading`` or ``missing``) object at its new upload.
+
+        A verified object is never changed: its key and record stay as they are.
+        """
+        self._update_one(
+            "UPDATE objects SET key = ?, mtime_ns = ?, batch_id = ?, source_path = ?, "
+            "version_id = ?, status = ? WHERE id = ? AND status != ?",
+            (
+                key,
+                mtime_ns,
+                batch_id,
+                source_path,
+                version_id,
+                STATUS_UPLOADING,
+                object_id,
+                STATUS_VERIFIED,
+            ),
+            f"An unfinished object with id {object_id}",
+        )
+
+    def mark_verified(
+        self,
+        object_id: int,
+        *,
+        storage_class: str,
+        s3_checksum: str,
+        version_id: str | None,
+        uploaded_at: str | None = None,
+    ) -> None:
+        """Record that S3 holds the object with the expected size and checksums."""
+        self._update_one(
+            "UPDATE objects SET status = ?, storage_class = ?, s3_checksum = ?, version_id = ?, "
+            "uploaded_at = ? WHERE id = ?",
+            (
+                STATUS_VERIFIED,
+                storage_class,
+                s3_checksum,
+                version_id,
+                uploaded_at or _now(),
+                object_id,
+            ),
+            f"The object with id {object_id}",
+        )
+
+    def finish_batch(self, batch_id: str, *, files: int, size: int, report: str) -> None:
+        self._update_one(
+            "UPDATE batches SET finished_at = ?, files = ?, bytes = ?, report = ? WHERE id = ?",
+            (_now(), files, size, report, batch_id),
+            f"Batch {batch_id}",
         )
 
     def set_status(self, object_id: int, status: str) -> None:

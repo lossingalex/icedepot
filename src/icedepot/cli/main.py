@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `icedepot` command."""
 
+import os
 import socket
 import sys
 import threading
@@ -15,7 +16,7 @@ import typer
 import uvicorn
 
 from icedepot import setup_guide
-from icedepot.core import auth, catalog, config, health, plan, scanner, status
+from icedepot.core import archive, auth, catalog, config, health, plan, scanner, status, storage
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
@@ -401,37 +402,186 @@ def _print_plan(archive_plan: plan.ArchivePlan) -> None:
     )
 
 
+def _hash_and_plan(
+    folder: Path,
+    name: str,
+    ignore: list[str],
+    archive_catalog: catalog.Catalog,
+    disk_usage: Callable[[Path], int] | None,
+) -> tuple[scanner.HashResult, plan.ArchivePlan] | None:
+    """Scan, hash and plan, printing each step. None when hashing could not start."""
+    result = scanner.scan(folder, extra_ignore=ignore)
+    _print_scan(result)
+    hashes = _hash_or_report(result, disk_usage)
+    if hashes is None:
+        return None
+    _print_hashes(hashes)
+    archive_plan = plan.build_plan(hashes, name, archive_catalog)
+    _print_plan(archive_plan)
+    return hashes, archive_plan
+
+
+def _ready_to_upload(overview: OverviewProvider) -> status.Overview | None:
+    """Check the sign-in and the bucket. Prints why and returns None when not ready."""
+    result = overview()
+    connection = result.connection
+    if connection.state is not auth.SignIn.READY or connection.bucket is None:
+        typer.echo(f"Error: {_SIGN_IN_TEXT.get(connection.state, 'Not ready.')}", err=True)
+        if connection.detail:
+            typer.echo(connection.detail, err=True)
+        if connection.state is auth.SignIn.NOT_SIGNED_IN:
+            typer.echo("", err=True)
+            _print_steps(setup_guide.sign_in_steps())
+        typer.echo("Nothing was read or uploaded.", err=True)
+        return None
+    if health.has_problem(result.results):
+        typer.echo(
+            f"Error: the bucket {connection.bucket} has a problem. Fix it before archiving "
+            "(see `icedepot status`). Nothing was read or uploaded.",
+            err=True,
+        )
+        for check in result.results:
+            if check.status is health.Status.PROBLEM:
+                typer.echo(f"  {check.title}: {check.advice}", err=True)
+        return None
+    return result
+
+
+def _confirm(archive_plan: plan.ArchivePlan, bucket: str) -> bool:
+    upload = plan.Action.UPLOAD
+    typer.echo("")
+    question = (
+        f"Upload {plural(archive_plan.count(upload), 'file')} "
+        f"({format_size(archive_plan.bytes(upload))}) to Deep Archive in the bucket {bucket}? "
+        "Deep Archive bills each file for at least 180 days, even if it is deleted sooner."
+    )
+    if not archive_plan.count(upload):
+        question = "Record the duplicates listed above as other paths of archived files?"
+    try:
+        return bool(typer.confirm(question, default=False))
+    except typer.Abort:
+        return False
+
+
+def _print_progress(total: int) -> Callable[[archive.FileResult], None]:
+    done = 0
+
+    def show(result: archive.FileResult) -> None:
+        nonlocal done
+        done += 1
+        line = f"[{done}/{total}] {result.rel_path}: {result.outcome.value}"
+        if result.renamed:
+            line += f" (stored as {result.key})"
+        if result.detail:
+            line += f": {result.detail}"
+        typer.echo(line)
+
+    return show
+
+
+def _left_out(hashes: scanner.HashResult, archive_plan: plan.ArchivePlan) -> list[str]:
+    """Files the plan could not include: not hashed, or with a key too long."""
+    return (
+        [f"{item.rel_path}: changed while hashing" for item in hashes.changed]
+        + [f"{item.rel_path}: {item.reason}" for item in hashes.unreadable]
+        + [
+            f"{entry.rel_path}: key longer than 1,024 bytes"
+            for entry in archive_plan.with_action(plan.Action.KEY_TOO_LONG)
+        ]
+    )
+
+
+def _print_summary(
+    result: archive.ArchiveResult, archive_plan: plan.ArchivePlan, hashes: scanner.HashResult
+) -> int:
+    typer.echo("")
+    typer.echo(
+        f"Archived and verified: {plural(len(result.archived), 'file')}, "
+        f"{format_size(result.archived_bytes)}."
+    )
+    aliases = result.with_outcome(archive.Outcome.ALIAS)
+    typer.echo(f"Recorded as other paths of archived files: {plural(len(aliases), 'file')}.")
+    typer.echo(
+        f"Already archived: {plural(archive_plan.count(plan.Action.ALREADY_ARCHIVED), 'file')}."
+    )
+    _print_list(
+        "Renamed so nothing archived is overwritten",
+        [f"{item.rel_path} -> {item.key}" for item in result.renamed],
+    )
+    not_archived = [
+        f"{item.rel_path}: {item.outcome.value}, {item.detail}" for item in result.failures
+    ] + _left_out(hashes, archive_plan)
+    _print_list("Not archived, left in place: archive again later", not_archived)
+    if result.manifest_key:
+        typer.echo("")
+        typer.echo(f"Manifest written: {result.manifest_key}.")
+    if result.manifest_error:
+        typer.echo("")
+        typer.echo(f"The batch manifest was not written: {result.manifest_error}.")
+    typer.echo("")
+    typer.echo("Your local files were not changed: IceDepot only read them.")
+    return 0 if result.manifest_error is None and not not_archived else 1
+
+
 def run_archive(
     folder: Path,
     dry_run: bool,
     collection: str | None,
     ignore: list[str],
     disk_usage: Callable[[Path], int] | None = None,
+    yes: bool = False,
+    overview: OverviewProvider = status.overview,
+    part_size: int = storage.PART_SIZE,
 ) -> int:
-    """Plan an archive of the folder. Returns the exit code. Kept separate for tests."""
-    if not dry_run:
-        typer.echo(
-            "Error: uploading is not built yet. Run with --dry-run to see what would be "
-            "archived. Nothing was read.",
-            err=True,
-        )
-        return 2
+    """Plan an archive of the folder, and carry it out unless ``dry_run``.
+
+    Returns the exit code. Kept separate for tests.
+    """
     try:
         name = plan.collection_name(folder, collection)
+        if dry_run:
+            with catalog.open_read_only() as archive_catalog:
+                if _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage) is None:
+                    return 1
+            typer.echo("")
+            typer.echo("Dry run: nothing was uploaded and nothing was changed.")
+            return 0
+        ready = _ready_to_upload(overview)
+        if ready is None:
+            return 1
+        bucket = str(ready.connection.bucket)
         with catalog.open_read_only() as archive_catalog:
-            result = scanner.scan(folder, extra_ignore=ignore)
-            _print_scan(result)
-            hashes = _hash_or_report(result, disk_usage)
-            if hashes is None:
-                return 1
-            _print_hashes(hashes)
-            _print_plan(plan.build_plan(hashes, name, archive_catalog))
+            planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
+        if planned is None:
+            return 1
+        hashes, archive_plan = planned
+        if not archive.needs_work(archive_plan):
+            typer.echo("")
+            typer.echo("Nothing to upload: every file is already archived or listed above.")
+            return 1 if _left_out(hashes, archive_plan) else 0
+        if not yes and not _confirm(archive_plan, bucket):
+            typer.echo("Nothing was uploaded and nothing was changed.")
+            return 1
+        typer.echo("")
+        todo = sum(
+            1
+            for entry in archive_plan.entries
+            if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
+        )
+        with catalog.open_catalog() as archive_catalog:
+            result = archive.carry_out(
+                archive_plan,
+                ready.connection.client("s3"),
+                bucket,
+                archive_catalog,
+                source=Path(os.path.abspath(folder)),
+                part_size=part_size,
+                progress=_print_progress(todo),
+            )
+        return _print_summary(result, archive_plan, hashes)
     except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
-    typer.echo("")
-    typer.echo("Dry run: nothing was uploaded and nothing was changed.")
-    return 0
 
 
 @app.command("archive")
@@ -453,8 +603,11 @@ def archive_command(
         list[str] | None,
         typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
     ] = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Upload without asking for confirmation.")
+    ] = False,
 ) -> None:
-    """Archive a folder to Deep Archive. For now only --dry-run. Never deletes local files."""
-    code = run_archive(folder, dry_run, collection, ignore or [])
+    """Archive a folder to Deep Archive, verifying every file. Never deletes local files."""
+    code = run_archive(folder, dry_run, collection, ignore or [], yes=yes, overview=status.overview)
     if code:
         raise typer.Exit(code=code)

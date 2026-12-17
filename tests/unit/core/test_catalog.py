@@ -305,3 +305,68 @@ def test_keys_with_prefix_treats_glob_characters_literally(tmp_path: Path) -> No
         for key in ("data/p/[1]*? (2).jpg", "data/p/1x? (2).jpg", "data/p/[1]*?x (2).jpg"):
             add(cat, key)
         assert cat.keys_with_prefix("data/p/[1]*? (") == {"data/p/[1]*? (2).jpg"}
+
+
+def test_upload_records(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        cat.start_batch("b1", "/src", "photos")
+        obj = add(cat, "data/photos/a.jpg", status=catalog.STATUS_UPLOADING)
+        assert cat.object_by_id(obj.id) == obj
+        assert cat.object_by_id(obj.id + 99) is None
+        cat.reuse_for_upload(
+            obj.id,
+            key="data/photos/a (2).jpg",
+            mtime_ns=5,
+            batch_id="b1",
+            source_path="/src/a.jpg",
+            version_id="v1",
+        )
+        moved = cat.object_by_id(obj.id)
+        assert moved is not None
+        assert (moved.key, moved.mtime_ns, moved.batch_id, moved.status) == (
+            "data/photos/a (2).jpg",
+            5,
+            "b1",
+            catalog.STATUS_UPLOADING,
+        )
+        cat.mark_verified(obj.id, storage_class="DEEP_ARCHIVE", s3_checksum="c=", version_id="v1")
+        verified = cat.object_by_id(obj.id)
+        assert verified is not None
+        assert verified.status == STATUS_VERIFIED
+        # A verified object is never pointed elsewhere.
+        with pytest.raises(CatalogError, match="nothing was changed"):
+            cat.reuse_for_upload(
+                obj.id, key="data/x", mtime_ns=1, batch_id="b1", source_path=None, version_id=None
+            )
+        assert cat.object_by_key("data/photos/a (2).jpg") == verified
+        with pytest.raises(CatalogError):
+            cat.mark_verified(999, storage_class="S", s3_checksum="c", version_id=None)
+
+
+def test_has_alias_and_finish_batch(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        cat.start_batch("b1", "/src", "photos")
+        obj = add(cat, "data/photos/a.jpg")
+        assert not cat.has_alias(obj.id, "photos", "b.jpg")
+        cat.add_alias(obj.id, "photos", "b.jpg", "b1")
+        assert cat.has_alias(obj.id, "photos", "b.jpg")
+        cat.finish_batch("b1", files=3, size=30, report="{}")
+        batch = cat.batch("b1")
+        assert batch is not None
+        assert (batch.files, batch.bytes, batch.report) == (3, 30, "{}")
+        assert batch.finished_at is not None
+        with pytest.raises(CatalogError):
+            cat.finish_batch("nope", files=0, size=0, report="")
+
+
+def test_read_only_refuses_upload_records(tmp_path: Path) -> None:
+    with catalog.open_read_only(tmp_path) as cat:
+        for call in (
+            lambda: cat.mark_verified(1, storage_class="S", s3_checksum="c", version_id=None),
+            lambda: cat.finish_batch("b", files=0, size=0, report=""),
+            lambda: cat.reuse_for_upload(
+                1, key="k", mtime_ns=1, batch_id="b", source_path=None, version_id=None
+            ),
+        ):
+            with pytest.raises(CatalogError, match="read-only"):
+                call()
