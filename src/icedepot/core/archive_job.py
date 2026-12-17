@@ -83,6 +83,16 @@ def local_region() -> str:
         return settings.region or config.DEFAULT_REGION
 
 
+def local_bucket(last_bucket: str | None) -> str | None:
+    """The bucket the next archive would use, as far as can be known without signing in.
+
+    The account comes from the last bucket archived to on this computer, and the region from
+    ``local_region``. None when no bucket was archived to yet: then nothing counts as archived.
+    """
+    account = catalog.bucket_account(last_bucket)
+    return auth.bucket_name(account, local_region()) if account else None
+
+
 def catalog_info(held: marker.Held, saved: snapshot.Saved | None) -> marker.CatalogInfo | None:
     """The catalog block for icedepot.json after a snapshot, or None to keep the current one."""
     if saved is None:
@@ -296,9 +306,12 @@ class ArchiveJob:
             raise Stopped
         with self._awake():
             hashes = scanner.hash_files(listing, progress=hashed_one, disk_usage=self._disk_usage)
-        with catalog.open_read_only() as archive_catalog:
-            archive_plan = plan.build_plan(hashes, name, archive_catalog)
         region, bucket, ready = self._where(overview)
+        with catalog.open_read_only() as archive_catalog:
+            planned_for = (
+                bucket if bucket is not None else local_bucket(archive_catalog.last_bucket())
+            )
+            archive_plan = plan.build_plan(hashes, name, archive_catalog, planned_for)
         work = _work_entries(archive_plan)
         self._set(
             hashes=hashes,
@@ -391,6 +404,11 @@ class ArchiveJob:
         if checked is None:
             return
         s3, bucket, region = checked
+        with catalog.open_read_only() as archive_catalog:
+            fits = archive.plan_fits(archive_plan, bucket, archive_catalog)
+        if not fits:
+            self._fail(str(archive.WrongBucket(archive_plan.bucket, bucket)))
+            return
         try:
             held = marker.acquire(s3, bucket)
         except marker.MarkerError as error:
@@ -423,7 +441,7 @@ class ArchiveJob:
                     )
                 interrupted = result.interrupted
                 self._set(result=result, phase=Phase.FINISHING)
-                self._report(hashes)
+                self._report(hashes, bucket)
                 saved = self._snapshot(s3, bucket, held.marker.generation)
         finally:
             self._release(held, saved)
@@ -435,13 +453,15 @@ class ArchiveJob:
         except readme.ReadmeError as error:
             self._warn(f"Bucket README not written: {error}. It is tried again next time.")
 
-    def _report(self, hashes: scanner.HashResult) -> None:
+    def _report(self, hashes: scanner.HashResult, bucket: str) -> None:
         state = self._state
         hashed = {item.file.rel_path: item for item in hashes.hashed}
         try:
             listing = scanner.scan(state.folder, extra_ignore=self._ignore)
             with catalog.open_catalog() as archive_catalog:
-                result = report.build(listing, state.collection, archive_catalog, hashed=hashed)
+                result = report.build(
+                    listing, state.collection, archive_catalog, bucket, hashed=hashed
+                )
                 report.record_confirmations(result, archive_catalog)
         except (catalog.CatalogError, scanner.ScanError) as error:
             self._warn(

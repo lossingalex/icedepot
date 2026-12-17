@@ -2,10 +2,11 @@
 """Which local files and folders are safe to delete, and the "where did my files go" note.
 
 SPEC 4.1 and 5.1 step 9. A file is safe only when the catalog holds a verified object for its
-path and the file has not changed since. Any doubt keeps a file or folder off the list. This
-module only reads names, sizes and modified times. The only local write is a new note file,
-created where the user asks and never over an existing file. IceDepot never deletes local
-files: the user does, outside the app.
+path in the current bucket and the file has not changed since; a copy in another bucket, or
+in a bucket the catalog did not record, does not count. Any doubt keeps a file or folder off
+the list. This module only reads names, sizes and modified times. The only local write is a
+new note file, created where the user asks and never over an existing file. IceDepot never
+deletes local files: the user does, outside the app.
 """
 
 from __future__ import annotations
@@ -40,6 +41,10 @@ class Reason(enum.Enum):
         "archived, but its modified time was not recorded: run `icedepot archive` on the "
         "folder again to confirm it"
     )
+    OTHER_BUCKET = (
+        "archived only in another bucket, not in the current one (run `icedepot archive` on "
+        "the folder to archive it in the current bucket)"
+    )
     IGNORED = "ignored by a pattern, not archived"
     SKIPPED = "skipped"
     UNREADABLE = "cannot be read"
@@ -68,6 +73,8 @@ class NotSafe:
 class Report:
     root: Path
     collection: str
+    # The bucket checked; None when no bucket is known, and then no file is safe.
+    bucket: str | None = None
     safe: list[SafeFile] = field(default_factory=list)
     not_safe: list[NotSafe] = field(default_factory=list)
     # Topmost safe folders, relative to the root; "" is the root itself.
@@ -105,8 +112,16 @@ class Report:
 
 
 FILE_REASONS = frozenset(
-    {Reason.NOT_ARCHIVED, Reason.CHANGED, Reason.CHANGED_SINCE_HASHED, Reason.NOT_CONFIRMED}
+    {
+        Reason.NOT_ARCHIVED,
+        Reason.OTHER_BUCKET,
+        Reason.CHANGED,
+        Reason.CHANGED_SINCE_HASHED,
+        Reason.NOT_CONFIRMED,
+    }
 )
+
+NOT_RECORDED = "a bucket the catalog did not record"
 
 
 class NoteError(Exception):
@@ -140,19 +155,17 @@ Decision = tuple[SafeFile | NotSafe, tuple[PathRecord, int] | None]
 
 
 def _decide(item: ScannedFile, records: list[PathRecord], hashed: HashedFile | None) -> Decision:
-    """The decision for one file, and a confirmation to record when one is due."""
+    """The decision for a file with at least one record, and a confirmation when one is due."""
     if hashed is not None:
         same = [r for r in records if r.sha256 == hashed.sha256 and r.size == hashed.size]
         if not same:
-            return NotSafe(item.rel_path, Reason.CHANGED if records else Reason.NOT_ARCHIVED), None
+            return NotSafe(item.rel_path, Reason.CHANGED), None
         if not _unchanged(item, hashed.size, hashed.mtime_ns):
             return NotSafe(item.rel_path, Reason.CHANGED_SINCE_HASHED), None
         known = [r for r in same if hashed.mtime_ns in r.recorded_times()]
         record = (known or same)[0]
         confirm = None if known else (record, hashed.mtime_ns)
         return SafeFile(item.rel_path, record.key, hashed.size, record.bucket), confirm
-    if not records:
-        return NotSafe(item.rel_path, Reason.NOT_ARCHIVED), None
     for record in records:
         if record.size == item.size and item.mtime_ns in record.recorded_times():
             if not _unchanged(item, item.size, item.mtime_ns):
@@ -163,19 +176,30 @@ def _decide(item: ScannedFile, records: list[PathRecord], hashed: HashedFile | N
     return NotSafe(item.rel_path, Reason.CHANGED), None
 
 
+def _elsewhere(catalog: Catalog, collection: str, rel_path: str, bucket: str | None) -> NotSafe:
+    """Not archived in ``bucket``: say so, naming the other buckets that hold it, if any."""
+    others = catalog.other_buckets_at_path(collection, rel_path, bucket)
+    if not others:
+        return NotSafe(rel_path, Reason.NOT_ARCHIVED)
+    names = ", ".join(NOT_RECORDED if name is None else name for name in others)
+    return NotSafe(rel_path, Reason.OTHER_BUCKET, f"in {names}")
+
+
 def build(
     scan: ScanResult,
     collection: str,
     catalog: Catalog,
+    bucket: str | None,
     hashed: Mapping[str, HashedFile] | None = None,
 ) -> Report:
-    """The report for a scanned folder.
+    """The report for a scanned folder, against ``bucket`` (None: no bucket known, none safe).
 
-    Without ``hashed``, each file is matched to the catalog by size and modified time. With
-    ``hashed`` (an archive run's hashes by relative path), a file hashed in that run is matched
-    by SHA-256 and size, and must still have the size and modified time read when it was hashed.
+    Only objects in ``bucket`` count. Without ``hashed``, each file is matched to the catalog
+    by size and modified time. With ``hashed`` (an archive run's hashes by relative path), a
+    file hashed in that run is matched by SHA-256 and size, and must still have the size and
+    modified time read when it was hashed.
     """
-    report = Report(root=scan.root, collection=collection)
+    report = Report(root=scan.root, collection=collection, bucket=bucket)
     folders: set[str] = set()
     blocked: set[str] = set()
     has_safe: set[str] = set()
@@ -185,8 +209,11 @@ def build(
 
     for item in scan.files:
         folders.update(_parents(item.rel_path))
-        records = catalog.records_at_path(collection, item.rel_path)
-        decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
+        records = catalog.records_at_path(collection, item.rel_path, bucket)
+        if records:
+            decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
+        else:
+            decided, confirm = _elsewhere(catalog, collection, item.rel_path, bucket), None
         if confirm is not None:
             report.confirmations.append(confirm)
         if isinstance(decided, SafeFile):
@@ -238,7 +265,7 @@ def _printable(text: str) -> str:
 def note_text(report: Report, version: str, now: datetime | None = None) -> str:
     """The plain-text "where did my files go" note, listing only safe files."""
     moment = (now or datetime.now().astimezone()).astimezone()
-    buckets = report.buckets
+    buckets = [report.bucket] if report.bucket else report.buckets
     if buckets:
         bucket = ", ".join(buckets)
     else:

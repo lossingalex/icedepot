@@ -247,3 +247,46 @@ def test_format_size() -> None:
     assert archive_job.format_size(999) == "999 bytes"
     assert archive_job.format_size(1500) == "1.5 KB"
     assert archive_job.format_size(2_000_000_000_000) == "2.0 TB"
+
+
+def connected(session: boto3.Session, region: str) -> archive_job.OverviewProvider:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
+    connection = auth.Connection(auth.SignIn.READY, region, identity, session=session)
+    overview = core_status.Overview(connection, fakes.all_ok())
+    return lambda: overview
+
+
+def test_upload_refuses_a_plan_made_for_another_bucket(
+    folder: Path, session: boto3.Session
+) -> None:
+    first = ArchiveJob(folder, keep_awake=AwakeCounter())
+    first.prepare(ready(session))
+    first.upload(ready(session))
+    assert first.view().phase is Phase.DONE
+    other = f"icedepot-{ACCOUNT}-eu-west-1"
+    make_bucket(session.client("s3"), other)
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    assert job.view().to_do == 0
+    job.upload(connected(session, "eu-west-1"))
+    state = job.view()
+    assert state.phase is Phase.FAILED
+    assert f"made for the bucket {BUCKET}" in state.error
+    listed = session.client("s3").list_objects_v2(Bucket=other, Prefix="data/")
+    assert "Contents" not in listed
+
+
+def test_prepare_without_sign_in_uses_the_last_account(
+    folder: Path, session: boto3.Session
+) -> None:
+    first = ArchiveJob(folder, keep_awake=AwakeCounter())
+    first.prepare(ready(session))
+    first.upload(ready(session))
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(fakes.overview())
+    state = job.view()
+    assert state.phase is Phase.PLANNED
+    assert state.to_do == 0  # already archived in the bucket of this account and region
+    assert archive_job.local_bucket(BUCKET) == BUCKET
+    assert archive_job.local_bucket(None) is None
+    assert archive_job.local_bucket("my-own-bucket") is None

@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.core import auth, catalog, config, plan, scanner
+from tests.s3_checksums import BUCKET
 
 runner = CliRunner()
 
@@ -67,6 +68,7 @@ def test_dry_run_against_the_catalog(tmp_path: Path) -> None:
                 sha256=hashlib.sha256(content).hexdigest(),
                 mtime_ns=1,
                 status=catalog.STATUS_VERIFIED,
+                bucket=BUCKET,
             )
     before = (data_dir(tmp_path) / "catalog.sqlite").read_bytes()
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
@@ -213,6 +215,7 @@ def test_dry_run_with_nothing_to_upload_has_no_estimate(tmp_path: Path) -> None:
             sha256=hashlib.sha256(b"archived").hexdigest(),
             mtime_ns=1,
             status=catalog.STATUS_VERIFIED,
+            bucket=BUCKET,
         )
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
     assert result.exit_code == 0, result.output

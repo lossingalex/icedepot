@@ -73,7 +73,7 @@ The plan page SHALL offer one button that starts the upload, naming the number a
 - **THEN** the plan is dropped, nothing is uploaded and the folder form is shown again
 
 ### Requirement: Checks before uploading from the page
-Before uploading, the page run SHALL check, as `icedepot archive` does, that the user is signed in through the IceDepot role, that the bucket health check finds no problem, and that no other computer holds the archive lock. When a check fails it SHALL say why and upload nothing.
+Before uploading, the page run SHALL check, as `icedepot archive` does, that the user is signed in through the IceDepot role, that the bucket health check finds no problem, and that no other computer holds the archive lock. It SHALL also check that the plan was made for the bucket of that sign-in. When a check fails it SHALL say why and upload nothing.
 
 #### Scenario: Not signed in
 - **WHEN** the user confirms a plan without an AWS sign-in
@@ -82,6 +82,10 @@ Before uploading, the page run SHALL check, as `icedepot archive` does, that the
 #### Scenario: Bucket locked by another computer
 - **WHEN** another computer holds the archive lock
 - **THEN** the page names that computer, says how to remove a stale lock, and nothing is uploaded
+
+#### Scenario: Plan made for another bucket
+- **WHEN** the plan was made for one bucket and the sign-in at upload uses another
+- **THEN** the page names both buckets, says to plan the folder again, and nothing is uploaded
 
 ### Requirement: Upload with progress
 A confirmed upload SHALL take the archive lock, keep it renewed, write the bucket README when needed, upload and verify the planned files with the same core function as the command line, and release the lock. The page SHALL show progress (files done out of the total, bytes uploaded, the last file) and refresh itself while the run lasts, with no JavaScript. Hashing and uploading SHALL each run inside keep-awake.
