@@ -5,14 +5,15 @@ import sys
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from icedepot import setup_guide
-from icedepot.core import archive_job, auth, cost, health, status
+from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.web import archive
 from icedepot.web.security import SecurityMiddleware
 from icedepot.web.settings import ServerSettings
@@ -34,6 +35,44 @@ OverviewProvider = Callable[[], status.Overview]
 
 def app_version() -> str:
     return version("icedepot")
+
+
+def _number(params: Any, name: str) -> int | None:
+    text = params.get(name)
+    if text is None or text == "":
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        raise search.SearchError(f"{name} must be a whole number, not {text!r}.") from None
+
+
+def find(request: Request) -> tuple[dict[str, object], int]:
+    """The search results for the page's query parameters, and the HTTP status."""
+    params = request.query_params
+    try:
+        query = search.make_query(
+            words=params.get("q", ""),
+            kinds=params.getlist("type"),
+            date_from=params.get("from"),
+            date_to=params.get("to"),
+            min_size=params.get("min_size"),
+            max_size=params.get("max_size"),
+            camera=params.get("camera"),
+            collection=params.get("collection"),
+            statuses=params.getlist("status"),
+            sort=params.get("sort"),
+            limit=_number(params, "limit"),
+            offset=_number(params, "offset"),
+        )
+        with catalog.open_read_only() as archive_catalog:
+            bucket = params.get("bucket") or archive_catalog.last_bucket()
+            results = search.search(archive_catalog, bucket, query)
+    except search.SearchError as error:
+        return {"error": str(error)}, 400
+    except catalog.CatalogError as error:
+        return {"error": str(error)}, 500
+    return results.as_dict(), 200
 
 
 def create_app(
@@ -93,6 +132,11 @@ def create_app(
         system=system,
         pick_folder=pick_folder,
     )
+
+    @app.get("/api/search")
+    def search_api(request: Request) -> JSONResponse:
+        """Search the local catalog (specs/catalog-search). Only reads; no AWS call."""
+        return JSONResponse(*find(request))
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

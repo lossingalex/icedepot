@@ -5,8 +5,8 @@ It records archived objects, the other paths where their content was found (alia
 archive batches, and the media metadata and thumbnails of photos and videos. Every object
 belongs to one bucket: lookups take the bucket, and an object counts as archived only there.
 The schema version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the
-file one version up. Tables for jobs, restores and search are added by the pieces that use
-them, as new migrations.
+file one version up. Version 5 adds the full-text search index used by ``core.search``. Tables
+for jobs and restores are added by the pieces that use them, as new migrations.
 """
 
 from __future__ import annotations
@@ -31,6 +31,32 @@ STATUS_UPLOADING = "uploading"
 STATUS_VERIFIED = "verified"
 STATUS_MISSING = "missing"
 STATUSES = (STATUS_UPLOADING, STATUS_VERIFIED, STATUS_MISSING)
+
+# The text indexed for an object ``o`` with its media record ``m`` (version 5): its own path and
+# its alias paths, the day of its capture date, its type, place, camera and lens.
+_SEARCH_ROW = """
+    o.id,
+    o.collection || '/' || o.rel_path || coalesce(' ' || (
+        SELECT group_concat(a.collection || '/' || a.rel_path, ' ')
+        FROM aliases a WHERE a.object_id = o.id), ''),
+    substr(m.captured_at, 1, 10),
+    m.kind,
+    m.place,
+    trim(coalesce(m.camera, '') || ' ' || coalesce(m.lens, ''))
+"""
+
+
+def _index_trigger(name: str, event: str, *object_ids: str) -> str:
+    """A trigger that indexes the objects ``object_ids`` again after ``event``."""
+    body = "".join(
+        f"DELETE FROM search WHERE rowid = {object_id}; "  # noqa: S608 - fixed SQL, no input
+        f"INSERT INTO search (rowid, paths, taken, kind, place, camera) "
+        f"SELECT {_SEARCH_ROW} FROM objects o LEFT JOIN media m ON m.object_id = o.id "
+        f"WHERE o.id = {object_id}; "
+        for object_id in object_ids
+    )
+    return f"CREATE TRIGGER {name} {event} BEGIN {body}END;"
+
 
 MIGRATIONS: tuple[str, ...] = (
     # Version 1: objects, aliases, batches.
@@ -154,6 +180,41 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX objects_sha256 ON objects(bucket, sha256);
     CREATE INDEX objects_path ON objects(collection, rel_path);
     """,
+    # Version 5: the full-text search index (SQLite FTS5), one row per object with the object's
+    # id as row id. Triggers keep it in step with every write to objects, aliases and media, so
+    # no writer has to remember it. A later version that rebuilds ``objects`` (as version 4
+    # did) drops the object triggers with the table and must create them again.
+    f"""
+    CREATE VIRTUAL TABLE search USING fts5(
+        paths, taken, kind, place, camera,
+        tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+    );
+    {_index_trigger("objects_search_insert", "AFTER INSERT ON objects", "NEW.id")}
+    {
+        _index_trigger(
+            "objects_search_paths", "AFTER UPDATE OF collection, rel_path ON objects", "NEW.id"
+        )
+    }
+    CREATE TRIGGER objects_search_delete AFTER DELETE ON objects BEGIN
+        DELETE FROM search WHERE rowid = OLD.id;
+    END;
+    {_index_trigger("aliases_search_insert", "AFTER INSERT ON aliases", "NEW.object_id")}
+    {
+        _index_trigger(
+            "aliases_search_update", "AFTER UPDATE ON aliases", "NEW.object_id", "OLD.object_id"
+        )
+    }
+    {_index_trigger("aliases_search_delete", "AFTER DELETE ON aliases", "OLD.object_id")}
+    {_index_trigger("media_search_insert", "AFTER INSERT ON media", "NEW.object_id")}
+    {
+        _index_trigger(
+            "media_search_update", "AFTER UPDATE ON media", "NEW.object_id", "OLD.object_id"
+        )
+    }
+    {_index_trigger("media_search_delete", "AFTER DELETE ON media", "OLD.object_id")}
+    INSERT INTO search (rowid, paths, taken, kind, place, camera)
+    SELECT {_SEARCH_ROW} FROM objects o LEFT JOIN media m ON m.object_id = o.id;
+    """,  # noqa: S608 - fixed SQL, no input
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -309,6 +370,10 @@ class Catalog:
             return list(self._db.execute(sql, tuple(params)).fetchall())
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
+
+    def query(self, sql: str, params: Iterable[object] = ()) -> list[tuple[Any, ...]]:
+        """Rows of a read query, for modules that read the catalog in their own way (search)."""
+        return self._rows(sql, params)
 
     def _objects(self, sql: str, params: Iterable[object]) -> list[ArchivedObject]:
         return [ArchivedObject(*row) for row in self._rows(sql, params)]
@@ -824,10 +889,20 @@ def _upgrade(connection: sqlite3.Connection, path: Path | None) -> None:
 
 
 def _statements(script: str) -> Iterator[str]:
-    """Split a migration script on semicolons (none appear inside the statements)."""
+    """Split a migration script into complete statements.
+
+    A trigger body holds semicolons of its own, so parts are joined until SQLite says the
+    statement is complete.
+    """
+    pending = ""
     for part in script.split(";"):
-        if part.strip():
-            yield part
+        pending += part + ";"
+        if sqlite3.complete_statement(pending):
+            if pending.strip(" \t\r\n;"):
+                yield pending
+            pending = ""
+    if pending.strip(" \t\r\n;"):
+        yield pending
 
 
 def open_catalog(folder: Path | None = None) -> Catalog:

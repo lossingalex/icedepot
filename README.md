@@ -74,6 +74,10 @@ At the end of every run, `archive` lists which files and folders are safe to del
 
 `uv run icedepot report <folder>` prints the same list later from the catalog alone, without signing in or reading file contents. A file whose modified time changed since it was archived is listed as changed; running `archive` on the folder again checks it by its content and remembers the result.
 
+### Find a file
+
+`uv run icedepot search <words>` finds archived files by the start of words in their names and paths, in any order and ignoring accents: `icedepot search samui 2019 mp4`. Filters narrow it down: `--type photo` (or `video`, `other`), `--from 2019-01-01 --to 2019-12-31` (capture date, or the modified date when there is none), `--min-size 100MB`, `--max-size 1GB`, `--camera iphone`, `--collection photos`. `--sort` takes `newest` (the default), `oldest`, `path`, `largest`, `smallest` or `best`, and `--json` prints the results as JSON. It reads the local catalog only, without signing in, and searches the last bucket archived to on this computer (`--bucket` picks another).
+
 ### If you lose your catalog
 
 At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 30 copies are kept. `uv run icedepot snapshot` saves one at any time.

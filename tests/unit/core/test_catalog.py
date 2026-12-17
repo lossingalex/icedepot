@@ -601,11 +601,23 @@ def test_damaged_bytes_are_refused(tmp_path: Path) -> None:
         catalog.from_image(bytes(image), "damaged")
 
 
+# Version 5 triggers on aliases: the upgrade from version 3 to 4 rebuilds objects (dropping its
+# triggers) but not aliases, so a fake older catalog must drop these itself.
+ALIAS_TRIGGERS = ("aliases_search_insert", "aliases_search_update", "aliases_search_delete")
+
+
 def test_older_bytes_are_upgraded_in_memory(tmp_path: Path) -> None:
     path = tmp_path / "app" / "catalog.sqlite"
     with catalog.open_catalog(tmp_path / "app") as cat:
         add(cat, "data/photos/a.jpg")
-    raw(path, "DROP TABLE thumbs", "DROP TABLE media", "PRAGMA user_version = 2")
+    raw(
+        path,
+        "DROP TABLE thumbs",
+        "DROP TABLE media",
+        "DROP TABLE search",
+        *(f"DROP TRIGGER {name}" for name in ALIAS_TRIGGERS),
+        "PRAGMA user_version = 2",
+    )
     with catalog.from_image(path.read_bytes(), "old") as opened:
         assert opened.object_count() == 1
         assert opened.thumbs_for(1) == []
