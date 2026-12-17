@@ -389,17 +389,22 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: IceDepotAdmin
-      Description: IceDepot setup and archive delete. Used only after a confirmation in the app.
+      Description: IceDepot setup and archive delete. Needs a sign-in with MFA.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
+          # Only a session signed in with MFA (an IAM user through `aws login`). Bool, not
+          # BoolIfExists: a session without the key (Identity Center, access keys) is refused.
           - Effect: Allow
             Principal:
               AWS:
                 - !GetAtt EverydayUser.Arn
                 - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
             Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
       Policies:
         - PolicyName: icedepot-admin
           PolicyDocument:

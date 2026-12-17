@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `IceDepotAdmin` role (delete and bucket settings) now needs a sign-in with MFA: an IAM user signed in through `aws login` with MFA. Identity Center sessions cannot use it for now. Everyday work through `IceDepotUser` does not need MFA. To update a stack you already created: in CloudFormation, select the stack, choose Update, "Replace existing template", upload the new template, keep every parameter ("Use existing value" for the password), tick the IAM acknowledgment, and Submit. Only the `IceDepotAdmin` role changes.
+
 ### Added
 
 - Engineering setup: uv project, one command for all checks (`uv run poe check`), test isolation from real AWS accounts, pre-commit hooks with secret scanning, CI on Linux, macOS and Windows, OpenSpec for spec-driven development, and `CLAUDE.md` with the safety rules (S9).

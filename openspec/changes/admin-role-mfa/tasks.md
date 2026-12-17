@@ -2,19 +2,19 @@
 
 ## 1. Template
 
-- [ ] 1.1 Add `aws:MultiFactorAuthPresent` `true` (`Bool`) to the `IceDepotAdmin` trust policy
-- [ ] 1.2 Template tests: the admin trust policy has the condition, `IceDepotUser` has none; `cfn-lint` clean
+- [x] 1.1 Add `aws:MultiFactorAuthPresent` `true` (`Bool`) to the `IceDepotAdmin` trust policy
+- [x] 1.2 Template tests: the admin trust policy has the condition, `IceDepotUser` has none; `cfn-lint` clean
 
 ## 2. Setup steps and docs
 
-- [ ] 2.1 Setup page: MFA is needed for admin features; run `aws login` again after turning it on
-- [ ] 2.2 README setup: add an MFA step between creating the stack and `aws login`
-- [ ] 2.3 `docs/SPEC.md` section 9 (`IceDepotAdmin` row) and section 10.1 (`aws sso login` gets `IceDepotUser` only; admin for Identity Center in v0.4)
-- [ ] 2.4 CHANGELOG: the change and how to update an existing stack
+- [x] 2.1 Setup page: MFA is needed for admin features; run `aws login` again after turning it on
+- [x] 2.2 README setup: add an MFA step between creating the stack and `aws login`
+- [x] 2.3 `docs/SPEC.md` section 9 (`IceDepotAdmin` row) and section 10.1 (`aws sso login` gets `IceDepotUser` only; admin for Identity Center in v0.4)
+- [x] 2.4 CHANGELOG: the change and how to update an existing stack
 
 ## 3. Verify
 
-- [ ] 3.1 `uv run poe check` and `openspec validate --all --strict` pass
+- [x] 3.1 `uv run poe check` and `openspec validate --all --strict` pass
 
 ## Workflow follow-up
 
