@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -497,8 +496,9 @@ def test_note_inside_the_folder_any_case(
         report.check_note_path(upper, folder)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows resolves a path to the case on disk")
 def test_note_case_matters_on_linux(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if (folder.parent / folder.name.upper()).exists():
+        pytest.skip("this file system ignores case, so the other case is the same folder")
     monkeypatch.setattr(report.sys, "platform", "linux")
     report.check_note_path(folder.parent / folder.name.upper() / "where.txt", folder)
 
