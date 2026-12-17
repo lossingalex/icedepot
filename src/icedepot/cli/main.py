@@ -7,7 +7,8 @@ import sys
 import threading
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -22,6 +23,7 @@ from icedepot import setup_guide
 from icedepot.core import (
     archive,
     auth,
+    awake,
     bucket_files,
     catalog,
     config,
@@ -354,12 +356,39 @@ def run_scan(
     return 0
 
 
+_SLEEP_HINT = "If it goes to sleep before this finishes, run the same command again."
+
+
+@contextmanager
+def _staying_awake(announce: bool = True) -> Iterator[None]:
+    """Keep the computer awake for the block. Never stops the work.
+
+    ``announce`` prints the "kept awake" or "not available" line; a failure is always printed.
+    """
+    with awake.keep_awake() as result:
+        if result.state is awake.State.FAILED:
+            typer.echo(f"Note: IceDepot could not keep this computer awake: {result.detail}.")
+            typer.echo(f"  {_SLEEP_HINT}")
+        elif announce and result.state is awake.State.ON:
+            typer.echo(
+                "Keeping this computer awake until this finishes. The screen can still turn "
+                "off, and closing a laptop's lid can still put it to sleep."
+            )
+        elif announce:
+            typer.echo(
+                f"Note: IceDepot cannot keep this computer awake on this system. {_SLEEP_HINT}"
+            )
+        yield
+
+
 def _hash_or_report(
     result: scanner.ScanResult, disk_usage: Callable[[Path], int] | None
 ) -> scanner.HashResult | None:
-    """Hash the files, or print why there is not enough space and return None."""
+    """Hash the files, keeping the computer awake, or print why there is not enough space
+    and return None."""
     try:
-        return scanner.hash_files(result, disk_usage=disk_usage)
+        with _staying_awake():
+            return scanner.hash_files(result, disk_usage=disk_usage)
     except scanner.NotEnoughSpace as error:
         typer.echo("", err=True)
         typer.echo(
@@ -1012,12 +1041,13 @@ def run_rebuild(
     bucket = str(ready.connection.bucket)
     typer.echo(f"Reading the bucket {bucket}. Nothing in it is changed.")
     try:
-        result = rebuild.rebuild(
-            ready.connection.client("s3"),
-            bucket,
-            use_snapshots=not from_manifests,
-            snapshot_key=snapshot_key,
-        )
+        with _staying_awake():
+            result = rebuild.rebuild(
+                ready.connection.client("s3"),
+                bucket,
+                use_snapshots=not from_manifests,
+                snapshot_key=snapshot_key,
+            )
     except rebuild.RebuildError as error:
         typer.echo(f"Error: {error} The local catalog was not changed.", err=True)
         return 1
@@ -1144,7 +1174,7 @@ def run_archive(
         )
         saved: snapshot.Saved | None = None
         try:
-            with held.keep_alive():
+            with _staying_awake(announce=False), held.keep_alive():
                 _ensure_readme(s3, bucket, region)
                 with catalog.open_catalog() as archive_catalog:
                     result = archive.carry_out(

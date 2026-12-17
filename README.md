@@ -60,6 +60,8 @@ If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack i
 
 `uv run icedepot archive <folder>` does the same, then, once you confirm the files and the estimated cost (`--yes` skips the question), uploads the files to Deep Archive one by one and checks each one: S3 verifies a checksum of the whole file on arrival, and IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. IceDepot reads each file only once while uploading, so if a file changes after it was hashed, nothing is stored and it is listed to archive again later. It never overwrites anything in the archive. Copies are recorded as other paths of the archived file, and a list of everything archived in the run is saved in the bucket under `_manifests/`. After each file is verified, IceDepot makes a small thumbnail for photos (JPEG, PNG, HEIC and other common formats) and a poster frame for videos (see [Limitations](#limitations) for Windows and Linux), stores them in S3 Standard under `_thumbs/` so the archive can be browsed without restoring anything, and records the capture date (from the photo's EXIF or the video's metadata, or the file date when there is none), the size, the camera and the place in the catalog. A file whose thumbnail cannot be made is still archived, and is listed. Files that could not be archived are listed and left where they are. Your local files are only read, never changed or deleted. Before reading anything, `archive` checks that you are signed in and that the bucket is healthy.
 
+While it hashes and uploads, `archive` keeps the computer from going to sleep on its own (with the system's `caffeinate` on macOS, and by telling Windows that IceDepot is busy), and lets it sleep again when it finishes or stops. It does not do this while it waits for your answer to its question. The screen can still turn off, and closing a laptop's lid can still put it to sleep. `scan --hash`, `archive --dry-run` and `rebuild-catalog` do the same while they work. If the computer sleeps anyway, run the same command again: `archive` skips the files it already archived. On Linux, see [Limitations](#limitations).
+
 ### Which files can I delete?
 
 At the end of every run, `archive` lists which files and folders are safe to delete: archived, verified, and with the same size and modified time as when they were hashed. A folder is safe only when everything in it is (system files such as `.DS_Store` aside). IceDepot never deletes anything: you remove the files yourself, when you are ready. Add `--note <file>` to also save a "where did my files go" note with the bucket, the key of each file and how to get files back; IceDepot never replaces an existing file with it, and refuses a path inside the archived folder, where it would be deleted with the files.
@@ -101,6 +103,8 @@ IceDepot does not include ffmpeg because the common ffmpeg builds, and the HEIC 
 - **System-wide:** install ffmpeg so that the `ffmpeg` command works in a terminal, for example `winget install ffmpeg` on Windows, or `sudo apt install ffmpeg` on Debian and Ubuntu (or your distribution's package manager). IceDepot uses the `ffmpeg` it finds on the PATH first.
 
 IceDepot runs ffmpeg as a separate program, only to read a frame from your local video files.
+
+On Linux and other systems, IceDepot cannot keep the computer awake during long runs yet, and says so when a run starts. Keep the computer awake yourself, or run the same command again if it went to sleep.
 
 ## Privacy
 

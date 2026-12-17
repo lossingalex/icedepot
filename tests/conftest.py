@@ -79,3 +79,16 @@ def linux_media_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
     tools = media.Tools(system="linux", ffmpeg=imageio_ffmpeg.get_ffmpeg_exe())
     monkeypatch.setattr(media, "default_tools", lambda: tools)
+
+
+@pytest.fixture(autouse=True)
+def no_keep_awake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Act like a system without keep-awake, so no test keeps the real computer awake.
+
+    Tests of keep-awake itself import ``keep_awake`` directly or pass their own fake.
+    """
+    from functools import partial
+
+    from icedepot.core import awake
+
+    monkeypatch.setattr(awake, "keep_awake", partial(awake.keep_awake, "test-system"))
