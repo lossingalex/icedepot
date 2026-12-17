@@ -148,7 +148,27 @@ def test_everyday_role_can_run_the_health_check(template: dict[str, Any]) -> Non
         "s3:GetBucketVersioning",
         "s3:GetLifecycleConfiguration",
         "s3:GetBucketNotification",
+        "s3:GetBucketPolicy",
     } <= actions
+
+
+@pytest.mark.parametrize("role", ["UserRole", "AdminRole"])
+def test_roles_read_but_never_change_the_bucket_policy(template: dict[str, Any], role: str) -> None:
+    rules = user_role_rules(template, role)
+    [reader] = [s for s in rules if "s3:GetBucketPolicy" in as_list(s["Action"])]
+    assert reader["Effect"] == "Allow"
+    assert resource_text(reader["Resource"]).endswith('${AWS::Region}"}')  # the bucket itself
+    actions = {a for s in rules if s["Effect"] == "Allow" for a in as_list(s["Action"])}
+    assert not actions & {"s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:*", "*"}
+
+
+def test_bucket_policy_only_denies(template: dict[str, Any]) -> None:
+    [policy] = resources(template, "AWS::S3::BucketPolicy").values()
+    assert policy["Properties"]["Bucket"] == {"Ref": "ArchiveBucket"}
+    document = policy["Properties"]["PolicyDocument"]
+    assert document["Statement"]
+    # Nothing is granted, so Block Public Access never sees a public policy.
+    assert all(s["Effect"] == "Deny" for s in document["Statement"])
 
 
 def test_admin_role_cannot_open_public_access(template: dict[str, Any]) -> None:

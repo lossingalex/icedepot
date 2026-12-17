@@ -6,6 +6,7 @@ Every call here only reads configuration (Get, Head, List). Nothing is ever chan
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -28,6 +29,12 @@ LIFECYCLE_RULE_IDS = frozenset(
 )
 RESTORE_EVENTS = frozenset({"s3:ObjectRestore:Completed", "s3:ObjectRestore:*"})
 _DENIED = frozenset({"AccessDenied", "AccessDeniedException", "403"})
+OVERWRITE_TITLE = "Archived originals cannot be replaced"
+UPDATE_STACK = (
+    "Update the icedepot stack in CloudFormation with the latest template (Update, "
+    '"Replace existing template", keep every parameter), so S3 itself refuses to replace '
+    "an archived file. IceDepot never replaces one either way."
+)
 
 
 class Status(Enum):
@@ -199,6 +206,59 @@ def _restore_notification(s3: Any, bucket: str) -> Result:
     )
 
 
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def _refuses_unconditional_writes(statement: Any, bucket: str) -> bool:
+    """A Deny on s3:PutObject under data/ for requests without If-None-Match (setup stack)."""
+    if not isinstance(statement, dict) or statement.get("Effect") != "Deny":
+        return False
+    actions = {str(a).lower() for a in _as_list(statement.get("Action", []))}
+    if not actions & {"s3:putobject", "s3:*", "*"}:
+        return False
+    covers = (f":::{bucket}/data/*", f":::{bucket}/*")
+    if not any(str(r).endswith(covers) for r in _as_list(statement.get("Resource", []))):
+        return False
+    condition = statement.get("Condition", {})
+    if not isinstance(condition, dict):
+        return False
+    null = {str(k).lower(): v for k, v in condition.get("Null", {}).items()}
+    return str(null.get("s3:if-none-match", "")).lower() == "true"
+
+
+def _overwrite_protection(s3: Any, bucket: str) -> Result:
+    try:
+        text = s3.get_bucket_policy(Bucket=bucket)["Policy"]
+    except ClientError as error:
+        code = _code(error)
+        if code == "NoSuchBucketPolicy":
+            reason = "The bucket has no policy that refuses replacing archived files."
+        elif code in _DENIED:
+            reason = (
+                "IceDepot is not allowed to read the bucket policy, "
+                "so your setup may be older than this check."
+            )
+        else:
+            raise
+        return Result(
+            "overwrite-protection", OVERWRITE_TITLE, Status.WARNING, f"{reason} {UPDATE_STACK}"
+        )
+    try:
+        policy = json.loads(text)
+    except ValueError:
+        policy = {}
+    statements = _as_list(policy.get("Statement", [])) if isinstance(policy, dict) else []
+    if any(_refuses_unconditional_writes(s, bucket) for s in statements):
+        return Result("overwrite-protection", OVERWRITE_TITLE, Status.OK)
+    return Result(
+        "overwrite-protection",
+        OVERWRITE_TITLE,
+        Status.WARNING,
+        f"The bucket policy does not refuse replacing archived files. {UPDATE_STACK}",
+    )
+
+
 class _OwnedBucket:
     """Adds ExpectedBucketOwner to every S3 call, so a bucket of that name in another
     account (for example one created to catch IceDepot's traffic) is refused by S3."""
@@ -230,5 +290,6 @@ def check_bucket(s3: Any, bucket: str, region: str, owner: str) -> list[Result]:
         ("versioning", "Versioning is on", lambda: _versioning(s3, bucket)),
         ("lifecycle", "Lifecycle rules are in place", lambda: _lifecycle(s3, bucket)),
         ("restore-email", "Restore emails are set up", lambda: _restore_notification(s3, bucket)),
+        ("overwrite-protection", OVERWRITE_TITLE, lambda: _overwrite_protection(s3, bucket)),
     ]
     return [first, *(_guard(i, t, run) for i, t, run in checks)]
