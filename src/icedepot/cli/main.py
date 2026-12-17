@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `icedepot` command."""
 
+import json
 import os
 import shutil
 import socket
@@ -38,6 +39,7 @@ from icedepot.core import (
     rebuild,
     report,
     scanner,
+    search,
     snapshot,
     status,
     storage,
@@ -1411,6 +1413,118 @@ def report_command(
     unchanged since (same size and modified time). Uses the catalog only: no AWS call, no
     file content read. Never deletes local files."""
     code = run_report(folder, collection, ignore or [], note)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _print_results(results: search.Results) -> None:
+    shown = len(results.items)
+    if shown == results.total:
+        typer.echo(f"{plural(results.total, 'file')} found in the bucket {results.bucket}.")
+    else:
+        first = results.offset + 1 if shown else results.offset
+        typer.echo(
+            f"{plural(results.total, 'file')} found in the bucket {results.bucket}; "
+            f"showing {first} to {results.offset + shown}."
+        )
+    for hit in results.items:
+        typer.echo(
+            f"  {hit.date or '----------'}  {hit.kind:<5}  {format_size(hit.size):>11}  "
+            f"{hit.collection}/{hit.path}"
+        )
+    if shown < results.total and results.offset + shown < results.total:
+        typer.echo("Use --offset to see more, or add words and filters to narrow the search.")
+
+
+def run_search(query: search.Query, bucket: str | None, as_json: bool) -> int:
+    """Search the local catalog and print the files found. No AWS call. Returns the exit code."""
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            chosen = bucket or archive_catalog.last_bucket()
+            results = search.search(archive_catalog, chosen, query)
+    except (catalog.CatalogError, search.SearchError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    if as_json:
+        typer.echo(json.dumps(results.as_dict(), ensure_ascii=False, indent=2))
+    elif chosen is None:
+        typer.echo("Nothing was archived from this computer yet: no bucket to search.")
+    else:
+        _print_results(results)
+    return 0
+
+
+@app.command("search")
+def search_command(
+    words: Annotated[
+        list[str] | None,
+        typer.Argument(help="Words to find in names and paths, such as: samui 2019 mp4."),
+    ] = None,
+    kind: Annotated[
+        list[str] | None,
+        typer.Option("--type", help="Only this type: photo, video or other. Can be repeated."),
+    ] = None,
+    date_from: Annotated[
+        str | None, typer.Option("--from", help="First day, as YYYY-MM-DD.")
+    ] = None,
+    date_to: Annotated[str | None, typer.Option("--to", help="Last day, as YYYY-MM-DD.")] = None,
+    min_size: Annotated[
+        str | None, typer.Option("--min-size", help="Smallest size, such as 500KB or 10MB.")
+    ] = None,
+    max_size: Annotated[
+        str | None, typer.Option("--max-size", help="Largest size, such as 1.5GB.")
+    ] = None,
+    camera: Annotated[
+        str | None, typer.Option("--camera", help="Part of the camera name, such as iphone.")
+    ] = None,
+    collection: Annotated[
+        str | None, typer.Option("--collection", help="Only this collection.")
+    ] = None,
+    status_option: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--status",
+            help="Only files with this status: verified (the default), uploading or missing. "
+            "Can be repeated.",
+        ),
+    ] = None,
+    sort: Annotated[
+        str,
+        typer.Option(
+            "--sort", help="newest (the default), oldest, path, largest, smallest or best."
+        ),
+    ] = "newest",
+    limit: Annotated[
+        int, typer.Option("--limit", help=f"Files to show, 1 to {search.MAX_LIMIT}.")
+    ] = search.DEFAULT_LIMIT,
+    offset: Annotated[int, typer.Option("--offset", help="Files to skip first.")] = 0,
+    bucket: Annotated[
+        str | None,
+        typer.Option("--bucket", help="Bucket to search. Default: the last one archived to."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the results as JSON.")] = False,
+) -> None:
+    """Find archived files by words in their names and paths, and by type, date, size, camera
+    and collection. Reads the local catalog only: no AWS call, no sign-in."""
+    try:
+        query = search.make_query(
+            words=" ".join(words or []),
+            kinds=kind or [],
+            date_from=date_from,
+            date_to=date_to,
+            min_size=min_size,
+            max_size=max_size,
+            camera=camera,
+            collection=collection,
+            statuses=status_option or [],
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+    except search.SearchError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    code = run_search(query, bucket, as_json)
     if code:
         raise typer.Exit(code=code)
 

@@ -95,6 +95,11 @@ def test_second_computer_sees_the_archive(
     assert report.exit_code == 0, report.output
     assert "Safe to delete (archived, verified and unchanged): 2 files" in report.output
 
+    # The downloaded catalog can be searched on the laptop.
+    found = runner.invoke(cli.app, ["search", "b"])
+    assert found.exit_code == 0, found.output
+    assert "b.txt" in found.output
+
 
 def test_archive_on_the_second_computer_syncs_first(
     tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
