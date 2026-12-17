@@ -5,9 +5,12 @@ One pure ASGI middleware, outermost, so it also covers static files and error re
 1. Host check against DNS rebinding.
 2. Launch token: swapped once for an HttpOnly, SameSite=Strict cookie; required afterwards.
 3. Origin check on state-changing requests. No CORS headers are ever sent.
+   (Forms also carry a CSRF token, checked by each POST route: see ``csrf_ok``.)
 4. Security headers on every response.
 """
 
+import hashlib
+import hmac
 import secrets
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
@@ -38,6 +41,20 @@ FORBIDDEN_TEXT = (
     "This IceDepot session is not open in this browser tab.\n"
     "Open the link printed by `icedepot` in the terminal.\n"
 )
+
+
+CSRF_FIELD = "csrf"
+_CSRF_LABEL = b"icedepot-csrf-v1"
+
+
+def csrf_token(token: str) -> str:
+    """The CSRF token for forms, derived from this run's launch token (HMAC-SHA256)."""
+    return hmac.new(token.encode(), _CSRF_LABEL, hashlib.sha256).hexdigest()
+
+
+def csrf_ok(token: str, given: str) -> bool:
+    """True when ``given`` is this run's CSRF token."""
+    return bool(given) and secrets.compare_digest(given.encode(), csrf_token(token).encode())
 
 
 class SecurityMiddleware:

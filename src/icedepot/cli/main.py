@@ -14,14 +14,13 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
-import boto3
 import typer
 import uvicorn
-from botocore.exceptions import BotoCoreError
 
 from icedepot import setup_guide
 from icedepot.core import (
     archive,
+    archive_job,
     auth,
     awake,
     bucket_files,
@@ -471,22 +470,6 @@ def _hash_and_plan(
     return hashes, archive_plan
 
 
-def _local_region() -> str:
-    """The bucket's region as the archive finds it, without signing in or any network call.
-
-    Same order as the sign-in: the local settings, then the AWS CLI's saved region, then the
-    default. Settings that cannot be read are passed over here; the archive reports them.
-    """
-    try:
-        settings = config.load()
-    except config.ConfigError:
-        settings = config.Settings()
-    try:
-        return auth.resolve_region(settings, boto3.Session())
-    except BotoCoreError:
-        return settings.region or config.DEFAULT_REGION
-
-
 def _print_estimate(
     archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
 ) -> cost.Estimate | None:
@@ -835,24 +818,12 @@ def _ensure_readme(s3: object, bucket: str, region: str) -> None:
         )
 
 
-def _catalog_info(held: marker.Held, saved: snapshot.Saved | None) -> marker.CatalogInfo | None:
-    """The catalog block for icedepot.json after a snapshot, or None to keep the current one."""
-    if saved is None:
-        return None
-    current = held.marker.catalog
-    if saved.unchanged and current is not None and current.snapshot == saved.key:
-        return None
-    generation = saved.generation if saved.generation is not None else held.marker.generation
-    saved_at = datetime.fromisoformat(snapshot.Snapshot(saved.key, 0).saved_at)
-    return marker.CatalogInfo(generation, saved.key, held.lock.device, marker.format_time(saved_at))
-
-
 def _release(held: marker.Held, saved: snapshot.Saved | None) -> None:
     """Give the archive lock back, with the new catalog generation. Never raises."""
     if held.renew_error:
         typer.echo(f"The archive lock could not always be renewed: {held.renew_error}.", err=True)
     try:
-        released = held.release(_catalog_info(held, saved))
+        released = held.release(archive_job.catalog_info(held, saved))
     except marker.MarkerError as error:
         typer.echo(
             f"Archive lock not released: {error}. It clears by itself within "
@@ -1134,7 +1105,7 @@ def run_archive(
                 planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
                 if planned is None:
                     return 1
-            _print_estimate(planned[1], _local_region(), part_size)
+            _print_estimate(planned[1], archive_job.local_region(), part_size)
             typer.echo("")
             typer.echo("Dry run: nothing was uploaded and nothing was changed.")
             return 0

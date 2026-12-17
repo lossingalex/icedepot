@@ -1,0 +1,512 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The archive pages: specs/archive-page and the CSRF check of specs/local-web-server.
+
+Runs use a runner that does the work at once (no thread), fake keep-awake, moto and temporary
+folders. One test uses the real worker thread.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import boto3
+import pytest
+from fastapi.testclient import TestClient
+from moto import mock_aws
+
+from icedepot.core import archive_job, auth, awake, catalog, health, marker
+from icedepot.core import status as core_status
+from icedepot.web import archive as web_archive
+from icedepot.web.app import create_app
+from icedepot.web.security import csrf_ok, csrf_token
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import fakes
+from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
+from tests.unit.web.conftest import PORT
+
+Overview = archive_job.OverviewProvider
+
+
+def write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+@contextmanager
+def no_sleep_change() -> Iterator[awake.Awake]:
+    yield awake.Awake(awake.State.NOT_AVAILABLE)
+
+
+def new_job(folder: Path, collection: str | None) -> archive_job.ArchiveJob:
+    return archive_job.ArchiveJob(folder, collection, keep_awake=no_sleep_change)
+
+
+def at_once(work: Any) -> None:
+    work()
+
+
+class Page:
+    """A signed-in browser tab on a test server."""
+
+    def __init__(
+        self,
+        overview: Overview,
+        *,
+        start: web_archive.Start = at_once,
+        system: str = "linux",
+        pick_folder: web_archive.FolderPicker = lambda: None,
+    ) -> None:
+        self.settings = ServerSettings(port=PORT)
+        self.runner = web_archive.ArchiveRunner(overview, start=start, new_job=new_job)
+        app = create_app(
+            self.settings,
+            overview=overview,
+            runner=self.runner,
+            system=system,
+            pick_folder=pick_folder,
+        )
+        self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
+        self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
+        self.csrf = csrf_token(self.settings.token)
+
+    def get(self, url: str) -> Any:
+        return self.client.get(url)
+
+    def post(self, url: str, **fields: str) -> Any:
+        return self.client.post(url, data={"csrf": self.csrf, **fields})
+
+    def text(self, url: str) -> str:
+        response = self.get(url)
+        assert response.status_code == 200, response.text
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
+
+
+@pytest.fixture
+def session() -> Iterator[boto3.Session]:
+    with mock_aws():
+        boto_session = boto3.Session(region_name=REGION)
+        make_bucket(boto_session.client("s3"))
+        emulate_checksums(boto_session)
+        yield boto_session
+
+
+def ready(session: boto3.Session, results: list[health.Result] | None = None) -> Overview:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
+    connection = auth.Connection(auth.SignIn.READY, REGION, identity, session=session)
+    overview = core_status.Overview(connection, fakes.all_ok() if results is None else results)
+    return lambda: overview
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    root = tmp_path / "2019"
+    write(root / "a.jpg", b"0123456789")
+    write(root / "trip" / "b.jpg", b"0123456789")
+    write(root / "c.txt", b"abc")
+    return root
+
+
+def data_keys(session: boto3.Session) -> list[str]:
+    listed = session.client("s3").list_objects_v2(Bucket=BUCKET, Prefix="data/")
+    return sorted(item["Key"] for item in listed.get("Contents", []))
+
+
+# --- The form ---------------------------------------------------------------------
+
+
+def test_archive_form() -> None:
+    page = Page(fakes.overview())
+    response = page.get("/archive")
+    assert response.status_code == 200
+    html = response.text
+    assert 'action="/archive/plan"' in html
+    assert f'name="csrf" value="{page.csrf}"' in html
+    assert "never deletes, moves or trashes your local files" in html
+    assert 'href="/archive/browse"' in html
+    assert "Choose in Finder" not in html
+    assert "<script" not in html.lower()
+
+
+def test_form_keeps_a_chosen_folder() -> None:
+    page = Page(fakes.overview())
+    assert 'value="/photos/2019"' in page.get("/archive?folder=/photos/2019").text
+
+
+def test_home_page_links_to_the_archive_page() -> None:
+    html = Page(fakes.overview()).get("/").text
+    assert 'href="/archive"' in html
+    assert "Pre-alpha: not ready for real data yet." in html
+
+
+# --- CSRF -------------------------------------------------------------------------
+
+
+def test_csrf_token() -> None:
+    token = csrf_token("launch")
+    assert csrf_ok("launch", token)
+    assert not csrf_ok("launch", "")
+    assert not csrf_ok("launch", csrf_token("another"))
+    assert token != "launch"
+
+
+@pytest.mark.parametrize(
+    "url", ["/archive/plan", "/archive/upload", "/archive/stop", "/archive/reset"]
+)
+def test_post_without_csrf_is_refused(url: str, folder: Path) -> None:
+    page = Page(fakes.overview())
+    for data in ({}, {"csrf": "wrong", "folder": str(folder)}):
+        response = page.client.post(url, data=data)
+        assert response.status_code == 403
+    assert page.runner.job is None
+
+
+def test_pick_without_csrf_is_refused() -> None:
+    page = Page(fakes.overview(), system="darwin", pick_folder=lambda: pytest.fail("opened"))
+    assert page.client.post("/archive/pick", data={}).status_code == 403
+
+
+# --- Folder picking ---------------------------------------------------------------
+
+
+def test_folder_browser_lists_folders_only(tmp_path: Path) -> None:
+    (tmp_path / "Photos").mkdir()
+    (tmp_path / "apple").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    write(tmp_path / "file.jpg", b"x")
+    page = Page(fakes.overview())
+    response = page.get(f"/archive/browse?path={tmp_path}")
+    assert response.status_code == 200
+    html = response.text
+    assert re.findall(r">([^<>]+)/</a>", html) == ["apple", "Photos"]
+    assert "file.jpg" not in html
+    assert ".hidden" not in html
+    assert f'href="/archive?folder={quote(str(tmp_path))}"' in html
+    assert f'href="/archive/browse?path={quote(str(tmp_path.parent))}"' in html
+
+
+def test_folder_browser_starts_at_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "Pictures").mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert "Pictures/" in Page(fakes.overview()).get("/archive/browse").text
+
+
+def test_folder_browser_missing_folder(tmp_path: Path) -> None:
+    text = Page(fakes.overview()).text(f"/archive/browse?path={tmp_path / 'missing'}")
+    assert "This folder cannot be opened" in text
+
+
+def test_finder_dialog_on_macos() -> None:
+    page = Page(fakes.overview(), system="darwin", pick_folder=lambda: "/Users/me/Pictures/2019")
+    assert "Choose in Finder" in page.get("/archive").text
+    response = page.post("/archive/pick")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/archive?folder=%2FUsers%2Fme%2FPictures%2F2019"
+
+
+def test_finder_dialog_cancelled() -> None:
+    page = Page(fakes.overview(), system="darwin", pick_folder=lambda: None)
+    response = page.post("/archive/pick")
+    assert response.headers["location"] == "/archive"
+
+
+def test_finder_dialog_not_on_other_systems() -> None:
+    page = Page(fakes.overview(), pick_folder=lambda: pytest.fail("opened"))
+    assert page.post("/archive/pick").status_code == 404
+
+
+def test_pick_with_finder_runs_osascript(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    class Done:
+        def __init__(self, code: int, out: str) -> None:
+            self.returncode, self.stdout = code, out
+
+    def run(command: list[str], **kwargs: Any) -> Done:
+        calls.append(command)
+        assert "shell" not in kwargs
+        return Done(0, "/Users/me/Pictures/\n")
+
+    monkeypatch.setattr(web_archive.subprocess, "run", run)
+    assert web_archive.pick_with_finder() == "/Users/me/Pictures/"
+    assert calls == [["/usr/bin/osascript", "-e", web_archive.PICK_SCRIPT]]
+    monkeypatch.setattr(web_archive.subprocess, "run", lambda *a, **k: Done(1, ""))
+    assert web_archive.pick_with_finder() is None
+
+    def missing(*_: object, **__: object) -> None:
+        raise FileNotFoundError("osascript")
+
+    monkeypatch.setattr(web_archive.subprocess, "run", missing)
+    assert web_archive.pick_with_finder() is None
+
+
+# --- Plan ---------------------------------------------------------------------------
+
+
+def test_plan_shows_counts_and_cost_and_uploads_nothing(
+    folder: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    response = page.post("/archive/plan", folder=str(folder))
+    assert response.status_code == 303
+    assert response.headers["location"] == "/archive/run"
+    text = page.text("/archive/run")
+    assert "To upload: 13 bytes in 2 files." in text
+    assert "Duplicates inside this folder: 1 file" in text
+    assert "Cost estimate" in text
+    assert "Upload, once: under $0.01" in text
+    assert f"Upload 2 files (13 bytes) to Deep Archive in the bucket {BUCKET} ?" in text
+    assert "at least 180 days" in text
+    assert "Nothing has been uploaded yet." in text
+    assert 'http-equiv="refresh"' not in page.get("/archive/run").text
+    assert data_keys(session) == []
+    with catalog.open_read_only() as cat:
+        assert cat.object_count() == 0
+
+
+def test_plan_with_a_collection_name(folder: Path) -> None:
+    page = Page(fakes.overview())
+    page.post("/archive/plan", folder=str(folder), collection="Trips")
+    assert "Collection: Trips" in page.text("/archive/run")
+
+
+def test_plan_of_a_missing_folder(tmp_path: Path) -> None:
+    page = Page(fakes.overview())
+    response = page.post("/archive/plan", folder=str(tmp_path / "missing"))
+    assert response.status_code == 400
+    assert "is not a folder on this computer" in response.text
+    assert page.runner.job is None
+
+
+def test_plan_needs_a_folder() -> None:
+    response = Page(fakes.overview()).post("/archive/plan", folder="  ")
+    assert response.status_code == 400
+    assert "Choose a folder to archive." in response.text
+
+
+def test_run_page_without_a_run_goes_to_the_form() -> None:
+    response = Page(fakes.overview()).get("/archive/run")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/archive"
+
+
+def test_start_over_drops_the_plan(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    response = page.post("/archive/reset")
+    assert response.headers["location"] == "/archive"
+    assert page.runner.job is None
+    assert page.post("/archive/upload").status_code == 409
+    assert data_keys(session) == []
+
+
+# --- Upload -------------------------------------------------------------------------
+
+
+def test_upload_shows_result_report_and_note(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    response = page.post("/archive/upload")
+    assert response.status_code == 303
+    text = page.text("/archive/run")
+    assert "Archived and verified: 2 files, 13 bytes." in text
+    assert "Recorded as other paths of archived files: 1 file." in text
+    assert "Manifest written: _manifests/" in text
+    assert "Catalog snapshot saved" in text
+    assert "Archived, verified and unchanged: 3 files, 23 bytes." in text
+    assert f"The whole folder {folder} is safe to delete." in text
+    assert "IceDepot did not delete anything and never will." in text
+    assert data_keys(session) == ["data/2019/a.jpg", "data/2019/c.txt"]
+    assert marker.load(session.client("s3"), BUCKET).marker.lock is None
+    assert sorted(p.name for p in folder.rglob("*")) == ["a.jpg", "b.jpg", "c.txt", "trip"]
+
+    note = page.get("/archive/note")
+    assert note.status_code == 200
+    assert note.headers["content-type"].startswith("text/plain")
+    assert note.headers["content-disposition"] == 'attachment; filename="where-did-my-files-go.txt"'
+    assert "a.jpg" in note.text
+    assert not list(folder.parent.rglob(web_archive.NOTE_NAME))  # IceDepot wrote no file
+
+    # The plan was carried out: a second press uploads nothing.
+    assert page.post("/archive/upload").status_code == 409
+
+
+def test_note_before_any_report() -> None:
+    assert Page(fakes.overview()).get("/archive/note").status_code == 404
+
+
+def test_upload_not_signed_in(folder: Path, session: boto3.Session) -> None:
+    page = Page(fakes.overview())
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    text = page.text("/archive/run")
+    assert "Sign in like this" in text
+    assert "aws login" in text
+    assert "Try the upload again" in text
+    assert data_keys(session) == []
+
+
+def test_upload_with_a_bucket_problem(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session, fakes.one_problem()))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    text = page.text("/archive/run")
+    assert "has a problem" in text
+    assert "Turn on all four Block Public Access settings." in text
+    assert data_keys(session) == []
+
+
+def test_upload_while_another_computer_holds_the_lock(folder: Path, session: boto3.Session) -> None:
+    marker.acquire(session.client("s3"), BUCKET, device="other-mac")
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    text = page.text("/archive/run")
+    assert "If IceDepot is not running on other-mac, run icedepot unlock" in text
+    assert data_keys(session) == []
+
+
+def test_some_files_fail(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    write(folder / "c.txt", b"changed after the plan")
+    page.post("/archive/upload")
+    text = page.text("/archive/run")
+    assert "Not archived, left in place: 1 file." in text
+    assert "c.txt: changed since it was hashed" in text
+    assert "Not safe to delete: keep these" in text
+
+
+def test_nothing_to_upload_makes_the_report(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    page.post("/archive/reset")
+    page.post("/archive/plan", folder=str(folder))
+    text = page.text("/archive/run")
+    assert "Nothing to upload: every file is already archived" in text
+    assert "Make the report" in text
+    page.post("/archive/upload")
+    assert f"The whole folder {folder} is safe to delete." in page.text("/archive/run")
+
+
+# --- Runs in the background ------------------------------------------------------------
+
+
+class Held:
+    """A start function that keeps the work until the test lets it run."""
+
+    def __init__(self) -> None:
+        self.work: list[Any] = []
+
+    def __call__(self, work: Any) -> None:
+        self.work.append(work)
+
+    def run(self) -> None:
+        self.work.pop(0)()
+
+
+def test_run_page_refreshes_and_redirects_while_running(folder: Path) -> None:
+    held = Held()
+    page = Page(fakes.overview(), start=held)
+    page.post("/archive/plan", folder=str(folder))
+    assert 'http-equiv="refresh" content="2"' in page.get("/archive/run").text
+    assert "Reading the folder." in page.text("/archive/run")
+    response = page.get("/archive")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/archive/run"
+    # One run at a time.
+    assert page.post("/archive/plan", folder=str(folder)).status_code == 409
+    assert page.post("/archive/reset").status_code == 409
+    held.run()
+    assert page.get("/archive").status_code == 200
+
+
+def test_stop_a_plan(folder: Path) -> None:
+    held = Held()
+    page = Page(fakes.overview(), start=held)
+    page.post("/archive/plan", folder=str(folder))
+    assert page.post("/archive/stop").headers["location"] == "/archive/run"
+    assert "Stopping." in page.text("/archive/run")
+    held.run()
+    assert "Stopped. Nothing was uploaded" in page.text("/archive/run")
+
+
+def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    seen: list[str] = []
+    job = page.runner.job
+    assert job is not None
+
+    original = archive_job.archive.carry_out
+
+    def watch(*args: Any, **kwargs: Any) -> Any:
+        progress = kwargs["progress"]
+
+        def first_then_stop(done: Any) -> None:
+            progress(done)
+            seen.append(page.text("/archive/run"))
+            page.post("/archive/stop")
+
+        kwargs["progress"] = first_then_stop
+        return original(*args, **kwargs)
+
+    held = Held()
+    page.runner._start = held  # the upload waits for the test
+    page.post("/archive/upload")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(archive_job.archive, "carry_out", watch)
+        held.run()
+    assert "Uploading and verifying: 1 of 3 files, 10 bytes of 13 bytes." in seen[0]
+    assert "Last file: a.jpg" in seen[0]
+    text = page.text("/archive/run")
+    assert "Stopped before the end. Archive the same folder again to carry on" in text
+    assert data_keys(session) == ["data/2019/a.jpg"]
+
+
+def test_unexpected_error_ends_the_run(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = Page(fakes.overview())
+
+    def broken(*_: object, **__: object) -> None:
+        raise ValueError("broken")
+
+    monkeypatch.setattr(archive_job.ArchiveJob, "prepare", broken)
+    page.post("/archive/plan", folder=str(folder))
+    assert "IceDepot stopped on an unexpected error: broken" in page.text("/archive/run")
+    assert not page.runner.busy
+
+
+def test_real_thread_keeps_awake_in_the_worker(folder: Path) -> None:
+    threads: list[str] = []
+
+    @contextmanager
+    def record() -> Iterator[awake.Awake]:
+        threads.append(threading.current_thread().name)
+        yield awake.Awake(awake.State.ON)
+
+    settings = ServerSettings(port=PORT)
+    runner = web_archive.ArchiveRunner(
+        fakes.overview(),
+        new_job=lambda f, c: archive_job.ArchiveJob(f, c, keep_awake=record),
+    )
+    client = TestClient(
+        create_app(settings, overview=fakes.overview(), runner=runner),
+        base_url=f"http://127.0.0.1:{PORT}",
+        follow_redirects=False,
+    )
+    client.cookies.set(TOKEN_COOKIE, settings.token)
+    client.post("/archive/plan", data={"csrf": csrf_token(settings.token), "folder": str(folder)})
+    for _ in range(500):
+        if not runner.busy:
+            break
+        threading.Event().wait(0.01)
+    assert not runner.busy
+    assert runner.job is not None
+    assert runner.job.view().phase is archive_job.Phase.PLANNED
+    assert threads == ["icedepot-archive"]
