@@ -60,13 +60,19 @@ The page IceDepot opens has **Archive a folder**. Type the folder's path, pick i
 
 ### See what an archive would do
 
-`uv run icedepot archive <folder> --dry-run` scans and hashes the folder, then shows what archiving it would do: how many files and bytes would be uploaded, which are already in the archive, which are copies of archived files (recorded as other paths, not uploaded again), and which would get a ` (2)` added to their name because a different file already holds that name in the archive. Files go to `data/<collection>/<path in the folder>`; the collection is the folder's name unless you choose one with `--collection`. It also estimates the cost: the one-time upload requests, the storage per month, and the least the files will cost since Deep Archive bills each file for 180 days. The prices are bundled with IceDepot, with the date they were checked, for the bucket's region (US East, US West (Oregon), Ireland, Frankfurt, Singapore and Sydney); for another region IceDepot shows no amounts and says so. The estimate includes the thumbnails of photos and videos, kept in S3 Standard. Nothing is uploaded and nothing is changed, and it makes no AWS call. IceDepot remembers what it archived in a catalog file, `catalog.sqlite`, in its app data folder.
+`uv run icedepot archive <folder> --dry-run` scans and hashes the folder, then shows what archiving it would do: how many files and bytes would be uploaded, which are already in the archive, which are copies of archived files (recorded as other paths, not uploaded again), and which would get a ` (2)` added to their name because a different file already holds that name in the archive. Files go to `data/<collection>/<path in the folder>`; the collection is the folder's name unless you choose one with `--collection`. It also estimates the cost: the one-time upload requests, the storage per month, and the least the files will cost since Deep Archive bills each file for 180 days. The prices are bundled with IceDepot, with the date they were checked, for the bucket's region (US East, US West (Oregon), Ireland, Frankfurt, Singapore and Sydney); for another region IceDepot shows no amounts and says so. The estimate includes the thumbnails and previews of photos and videos, kept in S3 Standard. Nothing is uploaded and nothing is changed, and it makes no AWS call. IceDepot remembers what it archived in a catalog file, `catalog.sqlite`, in its app data folder.
 
 ### Archive a folder
 
 `uv run icedepot archive <folder>` does the same, then, once you confirm the files and the estimated cost (`--yes` skips the question), uploads the files to Deep Archive one by one and checks each one: S3 verifies a checksum of the whole file on arrival, and IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. IceDepot reads each file only once while uploading, so if a file changes after it was hashed, nothing is stored and it is listed to archive again later. It never overwrites anything in the archive, and the bucket policy from the setup makes S3 refuse any upload that could replace an archived file. Copies are recorded as other paths of the archived file, and a list of everything archived in the run is saved in the bucket under `_manifests/`. After each file is verified, IceDepot makes a small thumbnail for photos (JPEG, PNG, HEIC and other common formats) and a poster frame for videos (see [Limitations](#limitations) for Windows and Linux), stores them in S3 Standard under `_thumbs/` so the archive can be browsed without restoring anything, and records the capture date (from the photo's EXIF or the video's metadata, or the file date when there is none), the size, the camera and the place in the catalog. A file whose thumbnail cannot be made is still archived, and is listed. Files that could not be archived are listed and left where they are. Your local files are only read, never changed or deleted. Before reading anything, `archive` checks that you are signed in and that the bucket is healthy.
 
 While it hashes and uploads, `archive` keeps the computer from going to sleep on its own (with the system's `caffeinate` on macOS, and by telling Windows that IceDepot is busy), and lets it sleep again when it finishes or stops. It does not do this while it waits for your answer to its question. The screen can still turn off, and closing a laptop's lid can still put it to sleep. `scan --hash`, `archive --dry-run` and `rebuild-catalog` do the same while they work. If the computer sleeps anyway, run the same command again: `archive` skips the files it already archived. On Linux, see [Limitations](#limitations).
+
+### Previews without a restore
+
+Besides the small thumbnail, `archive` makes a 1600 px preview of each photo (WebP) and a 10-second preview clip of each video (MP4, H.264, at most 480 pixels on its shorter side, with sound). They are stored next to the thumbnails under `_thumbs/`, in S3 Standard, so a photo can be seen large and a video played without restoring anything from Deep Archive. The clips carry no metadata from the video: no date, place or device. `--no-previews` leaves out the photo previews and `--no-clips` the video clips; the archive page has the same choices. Previews are made the same way as thumbnails, never stop a file from being archived, and the archive summary lists any file archived without one.
+
+`uv run icedepot preview <key>`, such as `uv run icedepot preview data/2019/clip.mp4`, fetches the largest preview of an archived file and prints where it is saved: a copy is kept in the `previews` folder of IceDepot's app data folder, so the next time it is shown without signing in. `--output <file>` also copies it to a new file (never replacing one). The local web page serves the same previews at `/previews/<sha256>/<variant>` for the gallery to come.
 
 ### Which files can I delete?
 
@@ -98,19 +104,20 @@ To work on IceDepot itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitations
 
-On macOS, IceDepot makes thumbnails of HEIC photos and videos with the system's own Quick Look, so there is no limitation.
+On macOS, IceDepot makes thumbnails and previews of HEIC photos and videos with the system's own Quick Look, and preview clips with the system's `avconvert`, so there is no limitation.
 
 On Windows and Linux:
 
 - HEIC photos get no thumbnail for now. They are still archived and verified, with their capture date, size and camera.
-- Videos get a poster and thumbnail only if ffmpeg is installed. Without it, videos are still archived and verified, with their capture date, and the archive summary lists them.
+- Videos get a poster, a thumbnail and a preview clip only if ffmpeg is installed. Without it, videos are still archived and verified, with their capture date, and the archive summary lists them.
+- Preview clips also need an H.264 encoder in that ffmpeg (libx264, OpenH264, or the one built into Windows). The ffmpeg of the `video` extra and most system packages have one; IceDepot tries each in turn and lists the videos it could not make a clip of.
 
 IceDepot does not include ffmpeg because the common ffmpeg builds, and the HEIC and H.265 (HEVC) codecs they contain, are licensed under the GPL, while IceDepot is Apache-2.0. You can decide to install ffmpeg yourself, in one of two ways:
 
 - **With uv:** in your IceDepot folder, run `uv sync --extra video`. This adds the optional `imageio-ffmpeg` package, which brings its own ffmpeg.
 - **System-wide:** install ffmpeg so that the `ffmpeg` command works in a terminal, for example `winget install ffmpeg` on Windows, or `sudo apt install ffmpeg` on Debian and Ubuntu (or your distribution's package manager). IceDepot uses the `ffmpeg` it finds on the PATH first.
 
-IceDepot runs ffmpeg as a separate program, only to read a frame from your local video files.
+IceDepot runs ffmpeg as a separate program, only to read a frame from your local video files and write a short preview clip into a temporary folder of its own.
 
 On Linux and other systems, IceDepot cannot keep the computer awake during long runs yet, and says so when a run starts. Keep the computer awake yourself, or run the same command again if it went to sleep.
 

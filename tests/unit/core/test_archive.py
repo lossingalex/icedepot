@@ -626,6 +626,8 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     assert result.ok
     assert result.thumbnails_made == 3
     assert result.without_thumbnail == []
+    assert result.previews_made == 2
+    assert result.without_preview == []
     head = s3.head_object(Bucket=BUCKET, Key="data/photos/a.jpg")
     assert head["Metadata"]["icedepot-captured"] == "2019-07-14T16:12:33+07:00"
     notes = s3.head_object(Bucket=BUCKET, Key="data/photos/notes.txt")
@@ -634,7 +636,7 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     thumb = s3.head_object(Bucket=BUCKET, Key=jpg_key)
     assert thumb.get("StorageClass", "STANDARD") == "STANDARD"
     assert thumb["ContentType"] == "image/webp"
-    for variant in media.VARIANTS:
+    for variant in (media.GRID, media.POSTER, media.CLIP):
         s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), variant))
     # Catalog
     obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
@@ -646,10 +648,14 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
         "2019-07-14T16:12:33+07:00",
         "exif",
     )
-    assert [(t.variant, t.key) for t in cat.thumbs_for(obj.id)] == [("s256", jpg_key)]
+    preview_key = storage.thumbnail_key(sha_of(jpg), media.PREVIEW)
+    assert [(t.variant, t.key) for t in cat.thumbs_for(obj.id)] == [
+        ("p1600", preview_key),
+        ("s256", jpg_key),
+    ]
     film = cat.object_by_key("data/photos/clip.mp4", bucket=BUCKET)
     assert film is not None
-    assert [t.variant for t in cat.thumbs_for(film.id)] == ["poster", "s256"]
+    assert [t.variant for t in cat.thumbs_for(film.id)] == ["clip480", "poster", "s256"]
     text = cat.object_by_key("data/photos/notes.txt", bucket=BUCKET)
     assert text is not None
     assert cat.media_for(text.id) is None
@@ -657,9 +663,15 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     lines = {line["rel_path"]: line for line in manifest(s3, result)}
     assert lines["a.jpg"]["media"]["captured_at"] == "2019-07-14T16:12:33+07:00"
     assert lines["a.jpg"]["media"]["width"] == 400
-    assert lines["a.jpg"]["thumbs"] == [
-        {"variant": "s256", "key": jpg_key, "bytes": thumb["ContentLength"]}
+    preview = s3.head_object(Bucket=BUCKET, Key=preview_key)
+    assert preview["ContentType"] == "image/webp"
+    assert sorted(lines["a.jpg"]["thumbs"], key=lambda t: t["variant"]) == [
+        {"variant": "p1600", "key": preview_key, "bytes": preview["ContentLength"]},
+        {"variant": "s256", "key": jpg_key, "bytes": thumb["ContentLength"]},
     ]
+    clip = s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP))
+    assert clip["ContentType"] == "video/mp4"
+    assert clip["ContentLength"] > 0
     assert lines["clip.mp4"]["media"]["duration_s"] == pytest.approx(3.0)
     assert "media" not in lines["notes.txt"]
     assert "thumbs" not in lines["copy/a.jpg"]
@@ -697,7 +709,7 @@ def test_thumbnail_already_there_is_kept_and_recorded(
     folder = tmp_path / "photos"
     jpg = photo(folder / "a.jpg")
     key, _ = storage.put_thumbnail(s3, BUCKET, sha_of(jpg), media.GRID, b"earlier")
-    _, result = run(folder, s3, cat)
+    _, result = run(folder, s3, cat, previews=media.NO_PREVIEWS)
     assert result.ok
     assert result.thumbnails_made == 1
     assert s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"earlier"
@@ -795,9 +807,77 @@ def test_found_object_gets_its_thumbnail(
         mtime_ns=facts.st_mtime_ns,
         batch_id="earlier",
     )
-    _, result = run(folder, s3, cat)
+    _, result = run(folder, s3, cat, previews=media.NO_PREVIEWS)
     assert [r.outcome for r in result.results] == [Outcome.FOUND]
     assert result.thumbnails_made == 1
     obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert [t.variant for t in cat.thumbs_for(obj.id)] == ["s256"]
+
+
+# --- Previews -----------------------------------------------------------------
+
+
+def test_previews_can_be_turned_off(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    mp4 = video(folder / "clip.mp4", (320, 240), 1)
+    _, result = run(folder, s3, cat, previews=media.Previews(photos=True, clips=False))
+    assert result.previews_made == 1
+    assert result.without_preview == []
+    s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(jpg), media.PREVIEW))
+    with pytest.raises(ClientError):
+        s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP))
+    batch = cat.batch(result.batch_id or "")
+    assert batch is not None
+    assert batch.report is not None
+    assert '"previews": 1' in batch.report
+
+
+def test_s3_refuses_a_preview_but_keeps_the_thumbnail(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_put = s3.put_object
+
+    def refuse_clips(**kwargs: Any) -> Any:
+        if kwargs["Key"].endswith(".mp4") and kwargs["Key"].startswith("_thumbs/"):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+        return real_put(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", refuse_clips)
+    folder = tmp_path / "photos"
+    video(folder / "clip.mp4", (320, 240), 1)
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert result.without_thumbnail == []
+    assert result.previews_made == 0
+    assert [r.rel_path for r in result.without_preview] == ["clip.mp4"]
+    assert result.without_preview[0].preview_problem.startswith("preview not stored:")
+    film = cat.object_by_key("data/photos/clip.mp4", bucket=BUCKET)
+    assert film is not None
+    assert film.status == catalog.STATUS_VERIFIED
+    assert [t.variant for t in cat.thumbs_for(film.id)] == ["poster", "s256"]
+
+
+def test_video_without_ffmpeg_is_archived_without_preview(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(media, "default_tools", lambda: media.Tools(system="linux"))
+    folder = tmp_path / "photos"
+    video(folder / "clip.mp4", (320, 240), 1)
+    _, result = run(folder, s3, cat)
+    assert [r.outcome for r in result.results] == [Outcome.UPLOADED]
+    assert result.previews_made == 0
+    # No poster and no clip: each list says why.
+    assert [r.rel_path for r in result.without_thumbnail] == ["clip.mp4"]
+    assert result.without_preview[0].preview_problem == media.NO_FFMPEG_CLIP

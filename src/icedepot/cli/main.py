@@ -2,6 +2,7 @@
 """The `icedepot` command."""
 
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -12,7 +13,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import uvicorn
@@ -31,6 +32,7 @@ from icedepot.core import (
     marker,
     media,
     plan,
+    previews,
     readme,
     rebuild,
     report,
@@ -527,7 +529,10 @@ def _hash_and_plan(
 
 
 def _print_estimate(
-    archive_plan: plan.ArchivePlan, region: str, part_size: int = storage.PART_SIZE
+    archive_plan: plan.ArchivePlan,
+    region: str,
+    part_size: int = storage.PART_SIZE,
+    previews: media.Previews = media.ALL_PREVIEWS,
 ) -> cost.Estimate | None:
     """Print the cost estimate of the plan's uploads in the bucket's region.
 
@@ -547,7 +552,7 @@ def _print_estimate(
             "bill than in US East (N. Virginia), one of the cheapest regions."
         )
         return None
-    estimate = cost.estimate(archive_plan, prices, part_size)
+    estimate = cost.estimate(archive_plan, prices, part_size, previews)
     checks = plural(estimate.check_requests, "check")
     typer.echo(
         f"Cost estimate ({prices.region_name}, {prices.region}; prices checked {prices.checked}):"
@@ -565,6 +570,11 @@ def _print_estimate(
         typer.echo(
             f"  Includes {plural(estimate.thumbnails, 'thumbnail')} of photos and videos, "
             "kept in S3 Standard."
+        )
+    if estimate.previews:
+        typer.echo(
+            f"  Includes {plural(estimate.previews, 'preview')} (1600 px photos, 10-second "
+            "video clips), kept in S3 Standard. Turn them off with --no-previews or --no-clips."
         )
     return estimate
 
@@ -683,6 +693,11 @@ def _print_summary(
     )
     if any(item.thumbnail_problem in media.LIMITATIONS for item in result.without_thumbnail):
         typer.echo(LIMITATIONS_HINT)
+    typer.echo(f"Previews made: {result.previews_made}.")
+    _print_list(
+        "Archived without a preview",
+        [f"{item.rel_path}: {item.preview_problem}" for item in result.without_preview],
+    )
     _print_list(
         "Renamed so nothing archived is overwritten",
         [f"{item.rel_path} -> {item.key}" for item in result.renamed],
@@ -1217,6 +1232,7 @@ def run_archive(
     overview: OverviewProvider = status.overview,
     part_size: int = storage.PART_SIZE,
     note: Path | None = None,
+    previews: media.Previews = media.ALL_PREVIEWS,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
 
@@ -1241,7 +1257,7 @@ def run_archive(
                 )
                 if planned is None:
                     return 1
-            _print_estimate(planned[1], archive_job.local_region(), part_size)
+            _print_estimate(planned[1], archive_job.local_region(), part_size, previews)
             typer.echo("")
             typer.echo("Dry run: nothing was uploaded and nothing was changed.")
             return 0
@@ -1259,7 +1275,7 @@ def run_archive(
         if planned is None:
             return 1
         hashes, archive_plan = planned
-        estimate = _print_estimate(archive_plan, region, part_size)
+        estimate = _print_estimate(archive_plan, region, part_size, previews)
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
@@ -1293,6 +1309,7 @@ def run_archive(
                         source=Path(os.path.abspath(folder)),
                         part_size=part_size,
                         progress=_print_progress(todo),
+                        previews=previews,
                     )
                 code = _print_summary(result, archive_plan, hashes)
                 written = _report(folder, name, ignore, note, hashes, bucket)
@@ -1337,11 +1354,33 @@ def archive_command(
             "files safe to delete and how to get them back. Never replaces a file.",
         ),
     ] = None,
+    photo_previews: Annotated[
+        bool,
+        typer.Option(
+            "--previews/--no-previews",
+            help="Make a 1600 px preview of each photo, kept in S3 Standard.",
+        ),
+    ] = True,
+    clips: Annotated[
+        bool,
+        typer.Option(
+            "--clips/--no-clips",
+            help="Make a 10-second preview clip of each video, kept in S3 Standard "
+            "(needs macOS, or ffmpeg on Windows and Linux).",
+        ),
+    ] = True,
 ) -> None:
     """Archive a folder to Deep Archive, verifying every file, then say which files are safe
     to delete. Never deletes local files."""
     code = run_archive(
-        folder, dry_run, collection, ignore or [], yes=yes, overview=status.overview, note=note
+        folder,
+        dry_run,
+        collection,
+        ignore or [],
+        yes=yes,
+        overview=status.overview,
+        note=note,
+        previews=media.Previews(photos=photo_previews, clips=clips),
     )
     if code:
         raise typer.Exit(code=code)
@@ -1371,6 +1410,77 @@ def report_command(
     unchanged since (same size and modified time). Uses the catalog only: no AWS call, no
     file content read. Never deletes local files."""
     code = run_report(folder, collection, ignore or [], note)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def run_preview(
+    key: str,
+    output: Path | None = None,
+    overview: OverviewProvider = status.overview,
+    cache: Path | None = None,
+) -> int:
+    """Fetch the largest preview of the archived file at ``key``. Returns the exit code.
+
+    Signs in only when the local cache does not hold the preview yet. Never requests a restore.
+    """
+    if output is not None and os.path.lexists(output):
+        typer.echo(f"Error: {output} already exists. IceDepot never replaces a file.", err=True)
+        return 1
+
+    def s3_for(bucket: str) -> Any:
+        ready = _signed_in(overview)
+        if ready is None:
+            raise previews.PreviewError("Not signed in, and the preview is not saved locally.")
+        if ready.connection.bucket != bucket:
+            raise previews.OtherBucket(bucket, ready.connection.bucket)
+        return ready.connection.client("s3")
+
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            found = [
+                item
+                for item in archive_catalog.all_objects()
+                if item.key == key and item.status == "verified"
+            ]
+            if not found:
+                typer.echo(f"Error: {key} is not in the catalog as an archived file.", err=True)
+                return 1
+            item = found[-1]
+            variant = previews.best_variant(archive_catalog, item.id)
+            if variant is None:
+                typer.echo(f"Error: {key} has no thumbnail or preview.", err=True)
+                return 1
+            local = previews.fetch(archive_catalog, item.sha256, variant, s3_for=s3_for, root=cache)
+    except (catalog.CatalogError, previews.PreviewError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    typer.echo(f"Preview ({variant}) of {key}: {local}")
+    if output is not None:
+        try:
+            with local.open("rb") as source, output.open("xb") as copy:
+                shutil.copyfileobj(source, copy)
+        except FileExistsError:
+            typer.echo(f"Error: {output} already exists. IceDepot never replaces a file.", err=True)
+            return 1
+        except OSError as error:
+            typer.echo(f"Error: {output} cannot be written: {error.strerror or error}.", err=True)
+            return 1
+        typer.echo(f"Copied to {output}.")
+    return 0
+
+
+@app.command("preview")
+def preview_command(
+    key: Annotated[str, typer.Argument(help="The archived file's key, such as data/trips/a.jpg.")],
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Also copy the preview to this new file. Never replaces."),
+    ] = None,
+) -> None:
+    """Fetch the preview of an archived file (video clip, photo preview or thumbnail) without
+    a restore, and print where it is saved."""
+    code = run_preview(key, output, status.overview)
     if code:
         raise typer.Exit(code=code)
 

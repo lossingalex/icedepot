@@ -128,11 +128,17 @@ class ArchiveRunner:
         self._start(guarded)
         return True
 
-    def plan(self, folder: Path, collection: str | None) -> bool:
+    def plan(
+        self,
+        folder: Path,
+        collection: str | None,
+        previews: media.Previews = media.ALL_PREVIEWS,
+    ) -> bool:
         """Start a plan of ``folder``. False when a run is under way."""
         if not self._claim():
             return False
         job = self._new_job(folder, collection)
+        job.previews = previews
         self.job = job
         self._run(job, lambda: job.prepare(self._overview))
         return True
@@ -224,6 +230,9 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     if result is not None:
         out["result_counts"]["aliases"] = len(result.with_outcome(archive.Outcome.ALIAS))
         out["result_lists"] = {
+            "without_preview": [
+                f"{item.rel_path}: {item.preview_problem}" for item in result.without_preview
+            ],
             "without_thumbnail": [
                 f"{item.rel_path}: {item.thumbnail_problem}"
                 + (
@@ -285,7 +294,12 @@ def add_archive_routes(
         return RedirectResponse(url, status_code=303)
 
     def form_page(
-        request: Request, folder: str = "", collection: str = "", error: str = "", code: int = 200
+        request: Request,
+        folder: str = "",
+        collection: str = "",
+        error: str = "",
+        code: int = 200,
+        previews: media.Previews = media.ALL_PREVIEWS,
     ) -> HTMLResponse:
         return render(
             request,
@@ -293,6 +307,7 @@ def add_archive_routes(
             {
                 "folder": folder,
                 "collection": collection,
+                "previews": previews,
                 "error": error,
                 "is_mac": is_mac,
                 "last_run": runner.job is not None,
@@ -341,14 +356,17 @@ def add_archive_routes(
             return REFUSED
         folder = fields.get("folder", "").strip()
         collection = fields.get("collection", "").strip()
+        # A box left unticked is not sent at all.
+        chosen = media.Previews(photos="previews" in fields, clips="clips" in fields)
         if not folder:
-            return form_page(request, folder, collection, "Choose a folder to archive.", 400)
+            return form_page(
+                request, folder, collection, "Choose a folder to archive.", 400, chosen
+            )
         path = Path(os.path.abspath(os.path.expanduser(folder)))
         if not path.is_dir():
-            return form_page(
-                request, folder, collection, f"{path} is not a folder on this computer.", 400
-            )
-        if not runner.plan(path, collection or None):
+            error = f"{path} is not a folder on this computer."
+            return form_page(request, folder, collection, error, 400, chosen)
+        if not runner.plan(path, collection or None, chosen):
             return render(request, "busy.html", {}, 409)
         return to("/archive/run")
 

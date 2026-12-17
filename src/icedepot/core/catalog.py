@@ -473,6 +473,23 @@ class Catalog:
         )
         return [Thumb(*row) for row in rows]
 
+    def stored_thumb(self, sha256: str, variant: str) -> tuple[str | None, Thumb] | None:
+        """A thumbnail or preview of a file's content, with the bucket of its object.
+
+        Only verified objects count; the most recently added one when several hold it.
+        """
+        rows = self._rows(
+            "SELECT o.bucket, t.object_id, t.variant, t.key, t.bytes FROM thumbs t "
+            "JOIN objects o ON o.id = t.object_id "
+            "WHERE o.sha256 = ? AND t.variant = ? AND o.status = 'verified' "
+            "ORDER BY o.id DESC LIMIT 1",
+            (sha256, variant),
+        )
+        if not rows:
+            return None
+        bucket, *thumb = rows[0]
+        return bucket, Thumb(*thumb)
+
     def unfinished_batches(self, bucket: str) -> list[Batch]:
         """Batches of ``bucket`` that an archive run started and never finished.
 

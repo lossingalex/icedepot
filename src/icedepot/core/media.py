@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Thumbnails and media metadata of photos and videos (SPEC 4.2, 5.1 step 5, 6 and 8).
+"""Thumbnails, previews and media metadata of photos and videos (SPEC 4.2, 5.1 step 5, 6, 8).
 
-``prepare`` reads one local file and returns its media metadata and its thumbnails as WebP
-bytes in memory. It only reads the file and makes no network call (safety rules 2 and 5).
+``prepare`` reads one local file and returns its media metadata, its thumbnails and previews as
+WebP bytes, and a video's preview clip as MP4 bytes, in memory. It only reads the file and
+makes no network call (safety rules 2 and 5).
 
 IceDepot needs no GPL-licensed code for this. Pillow makes the thumbnails of common pictures.
 Video and HEIC metadata are read from the file's boxes (``bmff``). Frames that Pillow cannot
@@ -10,8 +11,9 @@ decode come from tools already on the computer: on macOS, Quick Look (``qlmanage
 photos and videos; on Windows and Linux, an ffmpeg the user installed (on the PATH, or from
 the optional ``video`` extra), for videos only. Those tools run as separate processes; Quick
 Look writes its picture into a private temporary folder of IceDepot's own, never next to the
-user's files. Any problem with a file becomes a short reason in the result; it never raises,
-so a thumbnail never stops an archive.
+user's files. Preview clips come from Apple's ``avconvert`` on macOS and from the user's
+ffmpeg elsewhere, written into such a private temporary folder too. Any problem with a file
+becomes a short reason in the result; it never raises, so a thumbnail never stops an archive.
 """
 
 from __future__ import annotations
@@ -49,11 +51,28 @@ HEIF_EXTENSIONS = frozenset({".heic", ".heif"})
 # Variants and their longer side in pixels (SPEC 7).
 GRID = "s256"
 POSTER = "poster"
+PREVIEW = "p1600"
+CLIP = "clip480"
 GRID_SIZE = 256
 POSTER_SIZE = 640
+PREVIEW_SIZE = 1600
 GRID_QUALITY = 80
 POSTER_QUALITY = 75
-VARIANTS = (GRID, POSTER)
+PREVIEW_QUALITY = 80
+THUMBNAIL_VARIANTS = (GRID, POSTER)
+PREVIEW_VARIANTS = (PREVIEW, CLIP)
+VARIANTS = THUMBNAIL_VARIANTS + PREVIEW_VARIANTS
+
+# Preview clips: the first seconds of a video, at most this many pixels on the shorter side.
+CLIP_SECONDS = 10
+CLIP_SHORT_SIDE = 480
+CLIP_MAX_BYTES = 20 * 1024 * 1024
+CLIP_AUDIO_BITRATE = "96k"
+CLIP_FILE = "clip.mp4"
+AVCONVERT = "/usr/bin/avconvert"
+AVCONVERT_PRESET = "Preset640x480"
+# H.264 encoders tried in order: a user's own ffmpeg may be built without x264.
+H264_ENCODERS = ("libx264", "libopenh264", "h264_mf", "h264_videotoolbox")
 
 FROM_EXIF = "exif"
 FROM_VIDEO = "video"
@@ -70,7 +89,9 @@ SIXTEEN_BIT_TOP = 65535.0
 TOO_LARGE = "the picture is too large to make a thumbnail safely"
 NO_FFMPEG = "no ffmpeg on this computer to make video thumbnails"
 HEIC_ON_MAC_ONLY = "HEIC thumbnails are made on macOS only"
-LIMITATIONS = (NO_FFMPEG, HEIC_ON_MAC_ONLY)
+NO_FFMPEG_CLIP = "no ffmpeg on this computer to make video preview clips"
+NO_H264 = "ffmpeg could not make an H.264 clip (no H.264 encoder IceDepot can use)"
+LIMITATIONS = (NO_FFMPEG, HEIC_ON_MAC_ONLY, NO_FFMPEG_CLIP)
 
 
 def _run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
@@ -117,6 +138,18 @@ def default_tools() -> Tools:
 
 
 @dataclass(frozen=True)
+class Previews:
+    """The previews an archive makes besides thumbnails (SPEC 4.2). Both on by default."""
+
+    photos: bool = True
+    clips: bool = True
+
+
+ALL_PREVIEWS = Previews()
+NO_PREVIEWS = Previews(photos=False, clips=False)
+
+
+@dataclass(frozen=True)
 class Media:
     """What IceDepot records about a photo or video (the catalog's ``media`` table)."""
 
@@ -158,12 +191,15 @@ class Prepared:
     """A file's media metadata and thumbnails, ready to upload once the original is verified.
 
     ``media`` is None for files that are not photos or videos, and when the file changed
-    while it was read. ``problem`` says why a thumbnail could not be made.
+    while it was read. ``thumbnails`` holds every variant made, previews included.
+    ``problem`` says why a thumbnail could not be made, ``preview_problem`` why a preview
+    could not.
     """
 
     media: Media | None
     thumbnails: dict[str, bytes] = field(default_factory=dict)
     problem: str = ""
+    preview_problem: str = ""
 
 
 def kind_of(name: str) -> str:
@@ -221,12 +257,14 @@ def prepare(
     size: int,
     mtime_ns: int,
     tools: Tools | None = None,
+    previews: Previews = ALL_PREVIEWS,
 ) -> Prepared:
-    """Read the media metadata of one file and make its thumbnails.
+    """Read the media metadata of one file and make its thumbnails and previews.
 
     ``size`` and ``mtime_ns`` are the values read when the file was hashed; a file that no
     longer has them gets nothing (its upload then reports it as changed). ``tools`` are the
-    programs to use; by default, those of this computer.
+    programs to use; by default, those of this computer. ``previews`` says which previews to
+    make besides the thumbnails.
     """
     kind = kind_of(path.name)
     if kind == OTHER:
@@ -234,16 +272,25 @@ def prepare(
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed since it was hashed")
     tools = tools or default_tools()
+    preview_problem = ""
     if kind == PHOTO and path.suffix.lower() in HEIF_EXTENSIONS:
-        media, thumbnails, problem = _heif(path, tools)
+        media, thumbnails, problem = _heif(path, tools, previews.photos)
     elif kind == PHOTO:
-        media, thumbnails, problem = _photo(path)
+        media, thumbnails, problem = _photo(path, previews.photos)
     else:
         media, thumbnails, problem = _video(path, tools)
+        if previews.clips:
+            clip, preview_problem = make_clip(path, tools)
+            if clip is not None:
+                thumbnails = {**thumbnails, CLIP: clip}
+    if kind == PHOTO and previews.photos and PREVIEW not in thumbnails:
+        preview_problem = problem
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed while its thumbnail was made")
     media = _with_file_date(media or Media(kind=kind), mtime_ns)
-    return Prepared(media=media, thumbnails=thumbnails, problem=problem)
+    return Prepared(
+        media=media, thumbnails=thumbnails, problem=problem, preview_problem=preview_problem
+    )
 
 
 def _unchanged(path: Path, size: int, mtime_ns: int) -> bool:
@@ -304,7 +351,7 @@ def _too_large(image: Image.Image) -> bool:
     return image.format != "JPEG" and limit is not None and width * height > limit
 
 
-def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
+def _photo(path: Path, preview: bool = True) -> tuple[Media, dict[str, bytes], str]:
     media = Media(kind=PHOTO)
     try:
         with warnings.catch_warnings():
@@ -321,11 +368,15 @@ def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
                 return media, {}, TOO_LARGE
             if image.format == "JPEG":
                 # Decode at a reduced size: much faster for large JPEGs.
-                image.draft("RGB", (GRID_SIZE * 2, GRID_SIZE * 2))
+                largest = PREVIEW_SIZE if preview else GRID_SIZE * 2
+                image.draft("RGB", (largest, largest))
             upright = ImageOps.exif_transpose(image)
             width, height = _shown_size(full_size, exif.get(ExifTags.Base.Orientation))
             media = Media(**{**media.__dict__, "width": width, "height": height})
-            return media, {GRID: _webp(upright, GRID_SIZE, GRID_QUALITY)}, ""
+            made = {GRID: _webp(upright, GRID_SIZE, GRID_QUALITY)}
+            if preview:
+                made[PREVIEW] = _webp(upright, PREVIEW_SIZE, PREVIEW_QUALITY)
+            return media, made, ""
     except Image.DecompressionBombError:
         return media, {}, TOO_LARGE
     except Exception as error:  # any decoder error: never stop the archive
@@ -439,7 +490,7 @@ def _degrees(value: object, ref: object, limit: int) -> float | None:
 # HEIC photos and Quick Look
 
 
-def _heif(path: Path, tools: Tools) -> tuple[Media, dict[str, bytes], str]:
+def _heif(path: Path, tools: Tools, preview: bool = True) -> tuple[Media, dict[str, bytes], str]:
     """A HEIC photo: metadata read from its boxes; a thumbnail on macOS only."""
     media = Media(kind=PHOTO)
     try:
@@ -460,13 +511,19 @@ def _heif(path: Path, tools: Tools) -> tuple[Media, dict[str, bytes], str]:
     media = Media(**{**media.__dict__, "width": width, "height": height})
     if tools.system != MACOS:
         return media, {}, HEIC_ON_MAC_ONLY
-    picture, problem = _quick_look(path, GRID_SIZE * 2, tools)
+    size = PREVIEW_SIZE if preview else GRID_SIZE * 2
+    picture, problem = _quick_look(path, size, tools, PREVIEW)
     if picture is None:
         return media, {}, problem
-    return media, {GRID: picture[GRID]}, ""
+    made = {GRID: picture[GRID]}
+    if preview:
+        made[PREVIEW] = picture[PREVIEW]
+    return media, made, ""
 
 
-def _quick_look(path: Path, size: int, tools: Tools) -> tuple[dict[str, bytes] | None, str]:
+def _quick_look(
+    path: Path, size: int, tools: Tools, still: str = POSTER
+) -> tuple[dict[str, bytes] | None, str]:
     """macOS Quick Look's thumbnail (upright, as the Finder shows it), as WebP variants.
 
     ``qlmanage`` writes a PNG into a private temporary folder, removed right after; nothing
@@ -486,12 +543,18 @@ def _quick_look(path: Path, size: int, tools: Tools) -> tuple[dict[str, bytes] |
         try:
             with Image.open(made[0]) as image:
                 image.load()
-                return _variants(image), ""
+                return _variants(image, still), ""
         except Exception as error:
             return None, f"the thumbnail from macOS cannot be read ({_short(error)})"
 
 
-def _variants(image: Image.Image) -> dict[str, bytes]:
+def _variants(image: Image.Image, still: str) -> dict[str, bytes]:
+    """The grid thumbnail and ``still``: a video's poster or a photo's preview."""
+    if still == PREVIEW:
+        return {
+            GRID: _webp(image, GRID_SIZE, GRID_QUALITY),
+            PREVIEW: _webp(image, PREVIEW_SIZE, PREVIEW_QUALITY),
+        }
     return {
         GRID: _webp(image, GRID_SIZE, GRID_QUALITY),
         POSTER: _webp(image, POSTER_SIZE, POSTER_QUALITY),
@@ -552,9 +615,152 @@ def _video(path: Path, tools: Tools) -> tuple[Media, dict[str, bytes], str]:
     try:
         with Image.open(io.BytesIO(frame)) as image:
             image.load()
-            return media, _variants(image), ""
+            return media, _variants(image, POSTER), ""
     except Exception as error:
         return media, {}, f"the video frame cannot be read ({_short(error)})"
+
+
+# Preview clips
+
+
+def make_clip(path: Path, tools: Tools) -> tuple[bytes | None, str]:
+    """A short MP4 preview of a video, or None and the reason (SPEC 4.2, ``clip480``).
+
+    The clip is written by the tool into a private temporary folder of IceDepot's own, read,
+    and the folder removed: an MP4 that starts playing at once needs a file it can seek in.
+    """
+    with tempfile.TemporaryDirectory(prefix="icedepot-clip-") as folder:
+        if tools.system == MACOS:
+            target = Path(folder) / CLIP_FILE
+            problem = _avconvert_clip(path, target, tools)
+        elif tools.ffmpeg is None:
+            return None, NO_FFMPEG_CLIP
+        else:
+            target, problem = _ffmpeg_clip(tools.ffmpeg, path, Path(folder), tools)
+        if problem:
+            return None, problem
+        return _checked_clip(target)
+
+
+def _checked_clip(target: Path) -> tuple[bytes | None, str]:
+    try:
+        size = target.stat().st_size
+    except OSError:
+        return None, "no preview clip was made"
+    if size == 0:
+        return None, "the preview clip is empty"
+    if size > CLIP_MAX_BYTES:
+        return None, f"the preview clip is larger than {CLIP_MAX_BYTES // (1024 * 1024)} MB"
+    data = target.read_bytes()
+    if data[4:8] != b"ftyp":
+        return None, "the preview clip is not an MP4 file"
+    return data, ""
+
+
+def _avconvert_clip(path: Path, target: Path, tools: Tools) -> str:
+    """Apple's converter, part of macOS. Its sharing filter leaves location data out."""
+    command = [
+        AVCONVERT,
+        "--preset",
+        AVCONVERT_PRESET,
+        "--source",
+        str(path.resolve()),
+        "--output",
+        str(target),
+        "--start",
+        "0",
+        "--duration",
+        str(CLIP_SECONDS),
+    ]
+    try:
+        done = tools.run(command, TOOL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return f"avconvert took longer than {TOOL_TIMEOUT_S} seconds"
+    except OSError as error:
+        return f"avconvert could not be started ({_short(error)})"
+    if done.returncode != 0 or not target.exists():
+        return "macOS could not make a preview clip of this video"
+    return ""
+
+
+# Scale so the shorter side is at most CLIP_SHORT_SIDE pixels, keeping even sizes (H.264).
+_CLIP_SCALE = (
+    f"scale=w='if(gte(iw,ih),-2,min({CLIP_SHORT_SIDE},iw))'"
+    f":h='if(gte(iw,ih),min({CLIP_SHORT_SIDE},ih),-2)',setsar=1"
+)
+
+
+def _ffmpeg_clip_command(program: str, path: Path, target: Path, encoder: str) -> list[str]:
+    command = [
+        program,
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        # Local files and pipes only: never a network address (safety rule 5).
+        "-protocol_whitelist",
+        "file,pipe",
+        "-t",
+        str(CLIP_SECONDS),
+        "-i",
+        f"file:{path.resolve()}",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        # No metadata: no creation date, place or device in the clip.
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-vf",
+        _CLIP_SCALE,
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        encoder,
+    ]
+    if encoder == "libx264":
+        command += ["-preset", "veryfast", "-crf", "28", "-profile:v", "main"]
+    else:
+        command += ["-b:v", "1200k"]
+    command += [
+        "-c:a",
+        "aac",
+        "-b:a",
+        CLIP_AUDIO_BITRATE,
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+        f"file:{target}",
+    ]
+    return command
+
+
+def _ffmpeg_clip(program: str, path: Path, folder: Path, tools: Tools) -> tuple[Path, str]:
+    """The clip from the user's ffmpeg, trying each H.264 encoder IceDepot knows.
+
+    Each try writes its own file in IceDepot's private temporary ``folder``.
+    """
+    target = folder / CLIP_FILE
+    for encoder in H264_ENCODERS:
+        target = folder / f"clip-{encoder}.mp4"
+        command = _ffmpeg_clip_command(program, path, target, encoder)
+        try:
+            done = tools.run(command, FFMPEG_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return target, (
+                f"ffmpeg took longer than {FFMPEG_TIMEOUT_S} seconds to make the preview clip"
+            )
+        except OSError as error:
+            return target, f"ffmpeg could not be started ({_short(error)})"
+        if done.returncode == 0 and target.exists() and target.stat().st_size > 0:
+            return target, ""
+    return target, NO_H264
 
 
 _ISO6709 = re.compile(r"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)")

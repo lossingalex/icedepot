@@ -98,6 +98,7 @@
         <li><strong>Storage:</strong> {{ e.per_month|money }} a month.</li>
         <li><strong>Least storage charge:</strong> {{ e.minimum|money }}, as Deep Archive bills each file for {{ e.prices.minimum_days }} days.</li>
         {% if e.thumbnails %}<li>Includes {{ e.thumbnails|plural("thumbnail") }} of photos and videos, kept in S3 Standard.</li>{% endif %}
+        {% if e.previews %}<li>Includes {{ e.previews|plural("preview") }} (1600 px photos, 10-second video clips), kept in S3 Standard.</li>{% endif %}
       </ul>
       {% elif s.estimate.unavailable %}
       <p class="banner">Cost estimate not available: {{ s.estimate.unavailable }}</p>
@@ -145,8 +146,10 @@
         <li><strong>Recorded as other paths of archived files:</strong> {{ result_counts.aliases|plural("file") }}.</li>
         <li><strong>Already archived:</strong> {{ plan_counts.already|plural("file") }}.</li>
         <li><strong>Thumbnails made:</strong> {{ r.thumbnails_made }}.</li>
+        <li><strong>Previews made:</strong> {{ r.previews_made }}.</li>
       </ul>
       {{ listing("Archived without a thumbnail (the file is archived safely, only its preview is missing)", result_lists.without_thumbnail) }}
+      {{ listing("Archived without a preview (the file is archived safely)", result_lists.without_preview) }}
       {{ listing("Renamed so nothing archived is overwritten", result_lists.renamed) }}
       {% if result_lists.not_archived %}
         <p class="banner">Not archived, left in place: {{ result_lists.not_archived|length|plural("file") }}. Archive the folder again later.</p>
