@@ -503,6 +503,25 @@ def test_note_case_matters_on_linux(folder: Path, monkeypatch: pytest.MonkeyPatc
     report.check_note_path(folder.parent / folder.name.upper() / "where.txt", folder)
 
 
+def test_note_inside_the_folder_on_a_case_insensitive_drive(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FAT or exFAT drive on Linux: another case names the same folder."""
+    monkeypatch.setattr(report.sys, "platform", "linux")
+    other_case = folder.parent / folder.name.upper()
+    real_samefile = os.path.samefile
+
+    def samefile(a: Path, b: Path) -> bool:
+        if Path(a) == other_case:
+            return real_samefile(folder, b)
+        return real_samefile(a, b)
+
+    monkeypatch.setattr(report.os.path, "samefile", samefile)
+    monkeypatch.setattr(Path, "exists", lambda self: self == other_case or os.path.lexists(self))
+    with pytest.raises(report.NoteError, match="inside"):
+        report.check_note_path(other_case / "where.txt", folder)
+
+
 def test_note_raced_by_another_program(
     tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -530,3 +549,13 @@ def test_note_write_fails_halfway(
     monkeypatch.setattr("builtins.open", lambda *_, **__: Broken())
     with pytest.raises(report.NoteError, match="may be incomplete"):
         report.write_note("new", tmp_path / "where.txt", folder)
+
+
+def test_note_check_survives_unreadable_parents(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(report.os.path, "samefile", refuse)
+    report.check_note_path(tmp_path / "where.txt", folder)

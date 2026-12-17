@@ -286,6 +286,21 @@ def _comparable(path: Path) -> str:
     return text.casefold() if sys.platform in ("win32", "darwin") else text
 
 
+def _under(path: Path, folder: Path) -> bool:
+    """True when an existing folder above ``path`` is ``folder`` itself.
+
+    Catches what a text comparison misses, such as a case-insensitive drive (FAT, exFAT,
+    NTFS) used from Linux.
+    """
+    for parent in Path(os.path.abspath(path)).parents:
+        try:
+            if parent.exists() and os.path.samefile(parent, folder):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def check_note_path(path: Path, folder: Path) -> None:
     """Refuse a note path that is taken or inside the folder it describes.
 
@@ -296,7 +311,7 @@ def check_note_path(path: Path, folder: Path) -> None:
             f"{path} already exists. IceDepot never replaces a file: choose a new name."
         )
     note, root = _comparable(path), _comparable(folder)
-    if note == root or note.startswith(root.rstrip(os.sep) + os.sep):
+    if note == root or note.startswith(root.rstrip(os.sep) + os.sep) or _under(path, folder):
         raise NoteError(
             f"{path} is inside {folder}, the folder it describes: it would be deleted with "
             "the files it lists. Save the note somewhere else."

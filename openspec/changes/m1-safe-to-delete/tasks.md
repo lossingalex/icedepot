@@ -27,6 +27,10 @@
 - [x] 5.3 Record modified times confirmed by an archive run (`objects.seen_mtime_ns`, alias `mtime_ns`); verify that `report` finds a touched file and a version 1 alias safe after a run
 - [x] 5.4 Key prefixes from the listed keys, file-only count of files left out, and a report failure after the uploads keeps the summary; verify with tests
 
+## 6. Review round 2
+
+- [x] 6.1 Skip the case-sensitive note path test on Windows, and compare existing parent folders with `os.path.samefile`; verify with a simulated case-insensitive drive test and a green Windows CI run
+
 ## Workflow follow-up
 
 - Review, then archive the change on the same branch before merge.
