@@ -510,3 +510,31 @@ def test_real_thread_keeps_awake_in_the_worker(folder: Path) -> None:
     assert runner.job is not None
     assert runner.job.view().phase is archive_job.Phase.PLANNED
     assert threads == ["icedepot-archive"]
+
+
+class _SlowJob:
+    """A plan that runs until it is asked to stop."""
+
+    def __init__(self) -> None:
+        self.stopped = threading.Event()
+
+    def prepare(self, overview: object) -> None:
+        self.stopped.wait(5)
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+
+def test_runner_wait_until_a_stopped_run_ends(tmp_path: Path) -> None:
+    job = _SlowJob()
+    runner = web_archive.ArchiveRunner(
+        lambda: None,  # type: ignore[arg-type, return-value]
+        new_job=lambda folder, collection: job,  # type: ignore[arg-type, return-value]
+    )
+    assert runner.wait(0)  # no run yet
+    assert runner.plan(tmp_path, None)
+    assert runner.busy
+    assert not runner.wait(0.05)
+    runner.stop()
+    assert runner.wait(5)
+    assert not runner.busy

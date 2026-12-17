@@ -643,3 +643,36 @@ def test_file_date_uses_the_computers_time_zone() -> None:
         else:
             os.environ["TZ"] = before
         time.tzset()
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        datetime(1970, 1, 1, tzinfo=UTC),
+        datetime(1969, 12, 31, 23, 0, tzinfo=UTC),
+        datetime(1904, 1, 1, tzinfo=UTC),  # the date old Macs and cameras give an unset clock
+    ],
+)
+def test_file_date_before_or_at_1970(when: datetime) -> None:
+    # Windows refuses such times in its own time functions; the file date never fails.
+    moment = int(when.timestamp()) * 1_000_000_000
+    found = datetime.fromisoformat(media.file_date(moment))
+    assert found == when
+    assert media.file_date(moment, UTC) == when.isoformat()
+
+
+def test_file_date_when_the_local_zone_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(moment: datetime) -> datetime:
+        raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(media, "_in_local_zone", refuse)
+    east = timezone(timedelta(hours=7))
+    monkeypatch.setattr(media, "_zone_today", lambda: east)
+    assert media.file_date(0) == "1970-01-01T07:00:00+07:00"
+    monkeypatch.setattr(media, "_zone_today", lambda: refuse(datetime.now()))
+    assert media.file_date(0) == "1970-01-01T00:00:00+00:00"
+
+
+def test_file_date_out_of_range() -> None:
+    assert media.file_date(-(10**30)).startswith("0001-01-01")
+    assert media.file_date(10**30).startswith("9999-12-31")

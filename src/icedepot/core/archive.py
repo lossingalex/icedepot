@@ -11,6 +11,7 @@ carried out only in the bucket it was made for, and its objects are recorded in 
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import json
 import mimetypes
@@ -69,6 +70,15 @@ class FileResult:
         return self.outcome in FAILURES
 
 
+@dataclass(frozen=True)
+class Recovered:
+    """Batches an earlier run left unfinished: those finished now, and why others are not."""
+
+    batches: tuple[str, ...] = ()
+    manifests: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+
 @dataclass
 class ArchiveResult:
     batch_id: str | None
@@ -76,6 +86,8 @@ class ArchiveResult:
     manifest_key: str | None = None
     manifest_error: str | None = None
     interrupted: bool = False
+    # Batches an earlier run left unfinished, finished at the start of this one.
+    recovered: Recovered = field(default_factory=Recovered)
 
     def with_outcome(self, *outcomes: Outcome) -> list[FileResult]:
         return [result for result in self.results if result.outcome in outcomes]
@@ -126,6 +138,124 @@ class ArchiveResult:
         )
 
 
+def finish_unfinished(s3: Any, bucket: str, catalog: Catalog) -> Recovered:
+    """Finish the batches of ``bucket`` that an earlier run started and never finished.
+
+    Such a run was ended without its last step (the program was closed or crashed): its
+    verified files are in the catalog, but its manifest may be missing. The manifest is
+    written from the catalog, unless the bucket already holds it, then the batch is finished
+    and marked as stopped. A batch whose manifest cannot be written stays unfinished and is
+    tried again next time. Call it while holding the archive lock. Never raises for S3.
+    """
+    batches: list[str] = []
+    manifests: list[str] = []
+    errors: list[str] = []
+    for batch in catalog.unfinished_batches(bucket):
+        lines = manifest_lines(catalog, batch.id)
+        manifest: str | None = None
+        if lines:
+            try:
+                manifest = storage.put_manifest(s3, bucket, batch.id, lines)
+            except storage.KeyTaken:
+                manifest = storage.manifest_key(batch.id)  # written before the run ended
+            except storage.StorageError as error:
+                errors.append(f"batch {batch.id}: manifest not written: {error}")
+                continue
+            manifests.append(manifest)
+        objects = catalog.verified_in_batch(batch.id)
+        catalog.finish_batch(
+            batch.id,
+            files=len(objects),
+            size=sum(item.size for item in objects),
+            report=json.dumps(
+                {
+                    "interrupted": True,
+                    "manifest": manifest,
+                    "recovered": True,
+                    "objects": len(objects),
+                },
+                sort_keys=True,
+            ),
+        )
+        batches.append(batch.id)
+    return Recovered(tuple(batches), tuple(manifests), tuple(errors))
+
+
+def recovered_lines(recovered: Recovered) -> list[str]:
+    """What to tell the user about the unfinished runs found, one sentence each."""
+    lines: list[str] = []
+    count = len(recovered.batches)
+    if count:
+        runs = "1 earlier run" if count == 1 else f"{count} earlier runs"
+        lines.append(
+            f"Finished the records of {runs} that stopped before the end "
+            f"(the program was closed or stopped): {', '.join(recovered.batches)}."
+        )
+    lines += [
+        f"An earlier unfinished run is tried again next time: {error}."
+        for error in recovered.errors
+    ]
+    return lines
+
+
+def manifest_lines(catalog: Catalog, batch_id: str) -> list[dict[str, object]]:
+    """The manifest lines of a batch, as the catalog records it.
+
+    The same lines a run writes, except ``uploaded_in_batch``, which the catalog does not
+    keep: it is the batch itself.
+    """
+    lines: list[dict[str, object]] = []
+    for item in catalog.verified_in_batch(batch_id):
+        line: dict[str, object] = {
+            "type": "object",
+            "key": item.key,
+            "collection": item.collection,
+            "rel_path": item.rel_path,
+            "size": item.size,
+            "sha256": item.sha256,
+            "mtime_ns": item.mtime_ns,
+            "crc64nvme": item.s3_checksum,
+            "version_id": item.version_id,
+            "storage_class": item.storage_class,
+            "batch_id": batch_id,
+            "uploaded_in_batch": batch_id,
+        }
+        found = catalog.media_for(item.id)
+        if found is not None:
+            values = {
+                "kind": found.kind,
+                "captured_at": found.captured_at,
+                "captured_from": found.captured_from,
+                "width": found.width,
+                "height": found.height,
+                "duration_s": found.duration_s,
+                "camera": found.camera,
+                "lens": found.lens,
+                "lat": found.lat,
+                "lon": found.lon,
+            }
+            line["media"] = {name: value for name, value in values.items() if value is not None}
+        thumbs = [
+            {"variant": thumb.variant, "key": thumb.key, "bytes": thumb.bytes}
+            for thumb in catalog.thumbs_for(item.id)
+        ]
+        if thumbs:
+            line["thumbs"] = thumbs
+        lines.append(line)
+    for alias in catalog.aliases_in_batch(batch_id):
+        lines.append(
+            {
+                "type": "alias",
+                "key": alias.key,
+                "collection": alias.collection,
+                "rel_path": alias.rel_path,
+                "mtime_ns": alias.mtime_ns,
+                "batch_id": batch_id,
+            }
+        )
+    return lines
+
+
 def new_batch_id(now: datetime | None = None) -> str:
     """UTC time plus 6 random hex characters, such as ``20261217T064209Z-3f9a1c``."""
     moment = (now or datetime.now(UTC)).astimezone(UTC)
@@ -173,7 +303,10 @@ class _Run:
         item = entry.file
         natural = key_for(self.plan.collection, entry.rel_path)
         key = entry.key
-        self.prepared = self.prepare(item.file.path, size=item.size, mtime_ns=item.mtime_ns)
+        try:
+            self.prepared = self.prepare(item.file.path, size=item.size, mtime_ns=item.mtime_ns)
+        except Exception as error:  # a thumbnail never stops an archive
+            self.prepared = media.Prepared(media=None, problem=f"media not read: {error}")
         captured = self.prepared.media.own_capture_date if self.prepared.media else None
         for _ in range(MAX_RENAMES + 1):
             if too_long(key):
@@ -421,20 +554,23 @@ def carry_out(
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
-    A plan with nothing to upload or record starts no batch and writes nothing. Ctrl+C stops
-    the run after the current file's step: what is verified keeps its manifest, the batch is
-    finished, and the result says ``interrupted``. Running the same archive again carries on.
-    ``stop`` is checked before each file; when it returns True the run ends the same way.
     Raises WrongBucket, before writing anything, when the plan was made for another bucket.
+    Then batches an earlier run left unfinished are finished (``finish_unfinished``). A
+    plan with nothing to upload or record then starts no batch and writes nothing more.
+    Ctrl+C stops the run after the current file's step: what is verified keeps its manifest,
+    the batch is finished, and the result says ``interrupted``. Running the same archive
+    again carries on. ``stop`` is checked before each file; when it returns True the run ends
+    the same way. An unexpected error ends it the same way too, then is raised again.
     """
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
+    recovered = finish_unfinished(s3, bucket, catalog)
     if not needs_work(plan):
-        return ArchiveResult(batch_id=None)
+        return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()
     catalog.start_batch(batch_id, str(source), plan.collection, bucket)
     run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare)
-    result = ArchiveResult(batch_id=batch_id)
+    result = ArchiveResult(batch_id=batch_id, recovered=recovered)
     try:
         for entry in plan.entries:
             if stop is not None and stop():
@@ -454,6 +590,13 @@ def carry_out(
         # The next run carries on, as the catalog and the bucket already show what is done.
         # The caller sees ``interrupted`` and reports that the run stopped.
         result.interrupted = True
+    except BaseException:
+        # An unexpected error: still write the manifest of what is verified and finish the
+        # batch when possible, so nothing verified is left without its record in the bucket.
+        result.interrupted = True
+        with contextlib.suppress(Exception):
+            _close(result, run, s3, bucket, catalog, batch_id)
+        raise
     _close(result, run, s3, bucket, catalog, batch_id)
     return result
 

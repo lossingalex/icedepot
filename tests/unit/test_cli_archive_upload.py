@@ -494,3 +494,30 @@ def test_missing_previews_point_to_the_limitations(
     assert result.exit_code == 0, result.output
     assert f"clip.mp4: {media.NO_FFMPEG}" in result.output
     assert result.output.count(cli.LIMITATIONS_HINT) == 1
+
+
+def test_nothing_to_do_still_finishes_a_closed_run(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    assert archive(folder, "--yes").exit_code == 0
+    # Make the run look as if the program had been closed before its last step.
+    with catalog.open_read_only() as cat:
+        [batch_id] = cat.batch_ids()
+    s3 = session.client("s3")
+    s3.delete_object(Bucket=BUCKET, Key=storage.manifest_key(batch_id))  # test setup only
+    with sqlite3.connect(catalog.catalog_path()) as db:
+        db.execute("UPDATE batches SET finished_at = NULL, report = NULL")
+
+    result = archive(folder)
+
+    assert result.exit_code == 0, result.output
+    assert "Nothing to upload" in result.output
+    assert "Finished the records of 1 earlier run that stopped before the end" in result.output
+    s3.head_object(Bucket=BUCKET, Key=storage.manifest_key(batch_id))
+    with catalog.open_read_only() as cat:
+        assert cat.unfinished_batches(BUCKET) == []
