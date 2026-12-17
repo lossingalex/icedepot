@@ -37,3 +37,17 @@ code { font-size: 0.9em; }
 .healthy { color: #2f855a; font-weight: 600; }
 .steps li { margin-bottom: 0.75rem; }
 .button { display: inline-block; padding: 0.5rem 1rem; border: 2px solid var(--accent); border-radius: 6px; text-decoration: none; font-weight: 600; }
+.stack { display: grid; gap: 0.4rem; margin: 1rem 0; }
+.stack input[type="text"] { padding: 0.45rem 0.6rem; font: inherit; border: 1px solid rgba(127, 127, 127, 0.5); border-radius: 6px; background: transparent; color: inherit; }
+.stack button { justify-self: start; margin-top: 0.5rem; }
+button.button { background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.button.secondary { border-color: rgba(127, 127, 127, 0.5); color: inherit; font-weight: normal; }
+form.inline { display: inline-block; margin: 0.5rem 0.5rem 0.5rem 0; }
+.choices a { margin-right: 1rem; }
+progress { width: 100%; height: 1rem; }
+.folders { list-style: none; padding: 0; }
+.folders li { padding: 0.2rem 0; }
+.summary li { margin-bottom: 0.3rem; }
+.paths { font-size: 0.9em; overflow-wrap: anywhere; }
+details { margin: 0.5rem 0; }
+.warnings { border-left: 4px solid #b7791f; padding-left: 1.5rem; }
