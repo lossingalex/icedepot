@@ -10,6 +10,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
+    "awscrt>=0.30.0",
     "boto3[crt]>=1.45.1",
     "fastapi>=0.168.1",
     "jinja2>=3.1.6",
@@ -80,9 +81,9 @@ warn_unused_configs = true
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-# boto3 and botocore ship no type information. Typed stubs would be one more dependency
+# boto3, botocore and awscrt ship no type information. Typed stubs would be one more dependency
 # to keep in step with botocore's weekly releases, so their values are treated as Any here.
-module = ["boto3", "botocore", "botocore.*"]
+module = ["awscrt", "awscrt.*", "boto3", "botocore", "botocore.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

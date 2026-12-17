@@ -109,7 +109,7 @@ def key_for(collection: str, rel_path: str) -> str:
     return unicodedata.normalize("NFC", f"{DATA_PREFIX}{collection}/{rel_path}")
 
 
-def _too_long(key: str) -> bool:
+def too_long(key: str) -> bool:
     return len(key.encode("utf-8")) > MAX_KEY_BYTES
 
 
@@ -125,7 +125,8 @@ def numbered_key(key: str, number: int) -> str:
     return f"{stem} ({number}){suffix}"
 
 
-def _free_key(key: str, taken: set[str], catalog: Catalog) -> str:
+def free_key(key: str, taken: set[str], catalog: Catalog) -> str:
+    """The first numbered key (`` (2)``, `` (3)``...) not in ``taken`` and not in the catalog."""
     in_catalog = catalog.keys_with_prefix(f"{_split(key)[0]} (")
     number = 2
     while True:
@@ -160,7 +161,7 @@ def build_plan(hashes: HashResult, collection: str, catalog: Catalog) -> Archive
 def _plan_one(
     item: HashedFile, key: str, collection: str, catalog: Catalog, taken: set[str]
 ) -> PlanEntry:
-    if _too_long(key):
+    if too_long(key):
         return PlanEntry(item, Action.KEY_TOO_LONG, key)
     at_path = catalog.objects_at_path(collection, item.file.rel_path)
     for found in at_path:
@@ -178,7 +179,7 @@ def _plan_one(
     existing = catalog.object_by_key(key)
     if existing is None or (existing.sha256 == item.sha256 and existing.status != STATUS_VERIFIED):
         return PlanEntry(item, Action.UPLOAD, key)
-    new_key = _free_key(key, taken, catalog)
-    if _too_long(new_key):
+    new_key = free_key(key, taken, catalog)
+    if too_long(new_key):
         return PlanEntry(item, Action.KEY_TOO_LONG, new_key)
     return PlanEntry(item, Action.UPLOAD, new_key, renamed=True)

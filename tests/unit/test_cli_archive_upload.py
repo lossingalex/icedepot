@@ -1,0 +1,293 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`icedepot archive FOLDER` (uploading): specs/command-line. moto and temporary folders only."""
+
+from __future__ import annotations
+
+import builtins
+import pathlib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+import typer
+from moto import mock_aws
+from typer.testing import CliRunner
+
+from icedepot.cli import main as cli
+from icedepot.core import auth, catalog, health, scanner, status, storage
+from tests import fakes
+from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
+
+runner = CliRunner()
+
+
+def write(path: Path, content: bytes = b"x") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+@pytest.fixture
+def session() -> Iterator[boto3.Session]:
+    with mock_aws():
+        boto_session = boto3.Session(region_name=REGION)
+        make_bucket(boto_session.client("s3"))
+        emulate_checksums(boto_session)
+        yield boto_session
+
+
+def ready(
+    monkeypatch: pytest.MonkeyPatch,
+    session: boto3.Session,
+    results: list[health.Result] | None = None,
+) -> None:
+    identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
+    connection = auth.Connection(auth.SignIn.READY, REGION, identity, session=session)
+    overview = status.Overview(connection, fakes.all_ok() if results is None else results)
+    monkeypatch.setattr(status, "overview", lambda: overview)
+
+
+def archive(folder: Path, *args: str, answer: str | None = None) -> Any:
+    return runner.invoke(cli.app, ["archive", str(folder), *args], input=answer)
+
+
+def no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: object, **__: object) -> None:
+        pytest.fail("a file was read")
+
+    monkeypatch.setattr(builtins, "open", fail)
+    monkeypatch.setattr(pathlib.Path, "open", fail)
+    monkeypatch.setattr(scanner, "scan", fail)
+
+
+def test_first_archive(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "trip" / "b.jpg", b"0123456789")
+    write(folder / "c.jpg", b"abc")
+    result = archive(folder, answer="y\n")
+    assert result.exit_code == 0, result.output
+    assert f"Upload 2 files (13 bytes) to Deep Archive in the bucket {BUCKET}?" in result.output
+    assert "at least 180 days" in result.output
+    assert "[1/3] a.jpg: uploaded and verified" in result.output
+    assert "[2/3] c.jpg: uploaded and verified" in result.output
+    assert "[3/3] trip/b.jpg: recorded as another path of an archived file" in result.output
+    assert "Archived and verified: 2 files, 13 bytes." in result.output
+    assert "Recorded as other paths of archived files: 1 file." in result.output
+    assert "Manifest written: _manifests/" in result.output
+    assert result.output.rstrip().endswith("IceDepot only read them.")
+    s3 = session.client("s3")
+    head = s3.head_object(Bucket=BUCKET, Key="data/2019/a.jpg")
+    assert head["StorageClass"] == "DEEP_ARCHIVE"
+    with catalog.open_read_only() as cat:
+        assert cat.object_count() == 2
+
+
+def test_nothing_to_do(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    assert archive(folder, "--yes").exit_code == 0
+    result = archive(folder)
+    assert result.exit_code == 0, result.output
+    assert "Nothing to upload" in result.output
+    assert "?" not in result.output.split("Nothing to upload")[0].splitlines()[-1]
+
+
+def test_yes_skips_the_question(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    result = archive(folder, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "Upload 1 file" not in result.output
+    assert "Archived and verified: 1 file, 3 bytes." in result.output
+
+
+@pytest.mark.parametrize("answer", ["n\n", ""])
+def test_user_says_no(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    result = archive(folder, answer=answer)
+    assert result.exit_code == 1
+    assert "Nothing was uploaded and nothing was changed." in result.output
+    assert storage.head(session.client("s3"), BUCKET, "data/2019/a.jpg") is None
+    assert not catalog.catalog_path().exists()
+
+
+def test_only_duplicates_asks_to_record(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    assert archive(folder, "--yes").exit_code == 0
+    write(folder / "copy.jpg", b"one")
+    result = archive(folder, answer="y\n")
+    assert result.exit_code == 0, result.output
+    assert "Record the duplicates listed above" in result.output
+    assert "Recorded as other paths of archived files: 1 file." in result.output
+
+
+def test_not_signed_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview(auth.SignIn.NOT_SIGNED_IN))
+    write(tmp_path / "a.jpg")
+    no_reads(monkeypatch)
+    result = archive(tmp_path)
+    assert result.exit_code == 1
+    assert "Not signed in to AWS." in result.output
+    assert "aws login" in result.output
+    assert "Nothing was read or uploaded." in result.output
+
+
+def test_setup_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        status, "overview", fakes.overview(auth.SignIn.SETUP_MISSING, detail="AccessDenied")
+    )
+    write(tmp_path / "a.jpg")
+    no_reads(monkeypatch)
+    result = archive(tmp_path)
+    assert result.exit_code == 1
+    assert "setup is not done" in result.output
+    assert "AccessDenied" in result.output
+
+
+def test_bucket_problem(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session, fakes.one_problem())
+    write(tmp_path / "a.jpg")
+    no_reads(monkeypatch)
+    result = archive(tmp_path)
+    assert result.exit_code == 1
+    assert "has a problem" in result.output
+    assert "Public access is blocked: Turn on all four Block Public Access settings." in (
+        result.output
+    )
+    assert "Lifecycle" not in result.output
+
+
+def test_a_changed_file(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"before")
+    write(folder / "b.jpg", b"stable")
+    real_hash = scanner.hash_files
+
+    def hash_then_edit(*args: Any, **kwargs: Any) -> scanner.HashResult:
+        hashes = real_hash(*args, **kwargs)
+        write(folder / "a.jpg", b"edited after hashing")
+        return hashes
+
+    monkeypatch.setattr(scanner, "hash_files", hash_then_edit)
+    result = archive(folder, "--yes")
+    assert result.exit_code == 1
+    assert "Archived and verified: 1 file, 6 bytes." in result.output
+    assert "Not archived, left in place: archive again later (1):" in result.output
+    assert "a.jpg: changed since it was hashed, not archived" in result.output
+    assert (folder / "a.jpg").read_bytes() == b"edited after hashing"
+
+
+def test_files_not_hashed_make_the_run_fail(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    real_one = scanner._hash_one
+
+    def unreadable_b(item: scanner.ScannedFile, hashes: scanner.HashResult) -> None:
+        if item.rel_path == "b.jpg":
+            hashes.unreadable.append(scanner.Problem("b.jpg", "Permission denied"))
+            return
+        real_one(item, hashes)
+
+    monkeypatch.setattr(scanner, "_hash_one", unreadable_b)
+    result = archive(folder, "--yes")
+    assert result.exit_code == 1
+    assert "b.jpg: Permission denied" in result.output
+    # Run again: a.jpg is archived, b.jpg still cannot be read.
+    result = archive(folder, "--yes")
+    assert result.exit_code == 1
+    assert "Nothing to upload" in result.output
+
+
+def test_manifest_failure(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+
+    def refuse(*_: Any, **__: Any) -> str:
+        raise storage.StorageError("S3 refused the request (AccessDenied)")
+
+    monkeypatch.setattr(storage, "put_manifest", refuse)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    result = archive(folder, "--yes")
+    assert result.exit_code == 1
+    assert "The batch manifest was not written: S3 refused the request (AccessDenied)." in (
+        result.output
+    )
+
+
+def test_renamed_files_are_listed(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    session.client("s3").put_object(Bucket=BUCKET, Key="data/2019/a.jpg", Body=b"other")
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"mine")
+    result = archive(folder, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "a.jpg: uploaded and verified (stored as data/2019/a (2).jpg)" in result.output
+    assert "a.jpg -> data/2019/a (2).jpg" in result.output
+
+
+def test_archive_has_a_yes_option() -> None:
+    # Read the option list, not the rendered help, which CI colours and splits.
+    command = typer.main.get_command(cli.app).commands["archive"]  # type: ignore[attr-defined]
+    options = {opt for param in command.params for opt in param.opts}
+    assert "--yes" in options
+
+
+def test_ctrl_c_stops_cleanly(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    real_progress = cli._print_progress
+
+    def stop_after_first(total: int) -> Any:
+        show = real_progress(total)
+
+        def progress(result: Any) -> None:
+            show(result)
+            raise KeyboardInterrupt
+
+        return progress
+
+    monkeypatch.setattr(cli, "_print_progress", stop_after_first)
+    result = archive(folder, "--yes")
+    assert result.exit_code == 130
+    assert "Archived and verified: 1 file, 3 bytes." in result.output
+    assert "Stopped before the end. Run the same command again" in result.output
+    monkeypatch.setattr(cli, "_print_progress", real_progress)
+    again = archive(folder, "--yes")
+    assert again.exit_code == 0, again.output
+    assert "[1/1] b.jpg: uploaded and verified" in again.output

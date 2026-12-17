@@ -805,6 +805,7 @@ name = "icedepot"
 version = "0.1.0a1"
 source = { editable = "." }
 dependencies = [
+    { name = "awscrt" },
     { name = "boto3", extra = ["crt"] },
     { name = "fastapi" },
     { name = "jinja2" },
@@ -828,6 +829,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "awscrt", specifier = ">=0.30.0" },
     { name = "boto3", extras = ["crt"], specifier = ">=1.45.1" },
     { name = "fastapi", specifier = ">=0.168.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
