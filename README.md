@@ -40,10 +40,13 @@ You do this once, in your own AWS account. It takes about 15 minutes.
 
 1. Start IceDepot and open **How to set up and sign in** on its home page, or run `uv run icedepot setup aws`, which saves the setup template as `icedepot-setup.yaml` and prints the same steps.
 2. Sign in to the AWS console with your account email (the root user) this one time, and create the stack from the template in CloudFormation. It makes the archive bucket and an everyday IceDepot user. You choose that user's password on AWS's page; IceDepot never asks for it.
-3. Install the [AWS CLI](https://aws.amazon.com/cli/) (version 2.32 or newer) and run `aws login`, signing in as your IceDepot user.
-4. Reload the IceDepot page, or run `uv run icedepot status`. It shows who is signed in and checks that your bucket is set up safely.
+3. Sign in to the console as your IceDepot user and turn on MFA (your user name at the top right, **Security credentials**, **Assign MFA device**). Copying, browsing and restoring work without it; deleting from the archive and changing bucket settings need it.
+4. Install the [AWS CLI](https://aws.amazon.com/cli/) (version 2.32 or newer) and run `aws login`, signing in as your IceDepot user. If you turn on MFA later, run `aws login` again.
+5. Reload the IceDepot page, or run `uv run icedepot status`. It shows who is signed in and checks that your bucket is set up safely.
 
 IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer.
+
+Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.
 
