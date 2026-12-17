@@ -1,4 +1,5 @@
 <nav class="browse-nav" aria-label="Browse the archive">
+  <a href="/gallery"{% if active == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
   <a href="/browse"{% if active == "folders" %} aria-current="page"{% endif %}>Folders</a>
   <a href="/timeline"{% if active == "timeline" %} aria-current="page"{% endif %}>Timeline</a>
 </nav>

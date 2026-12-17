@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{% if values.q %}{{ values.q }}: {% endif %}Gallery: IceDepot{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{% block content %}
+    {% set active = "gallery" %}{% include "_browse_nav.html" %}
+    <h2>Gallery</h2>
+    <form class="search" method="get" action="/gallery" role="search">
+      <p class="search-box">
+        <label for="q">Search names and folders</label>
+        <input type="search" id="q" name="q" value="{{ values.q }}" placeholder="samui 2019">
+        <button type="submit" class="button">Search</button>
+      </p>
+      <details{% if values.type or values.from or values.to or values.min_size or values.max_size or values.camera or values.collection %} open{% endif %}>
+        <summary>Filters</summary>
+        <div class="filters">
+          <fieldset>
+            <legend>Type</legend>
+            {% for kind, label in kinds.items() %}
+            <label class="option"><input type="checkbox" name="type" value="{{ kind }}"{% if kind in values.type %} checked{% endif %}> {{ label }}</label>
+            {% endfor %}
+          </fieldset>
+          <label>Taken from <input type="date" name="from" value="{{ values.from }}"></label>
+          <label>to <input type="date" name="to" value="{{ values.to }}"></label>
+          <label>Smallest size <input type="text" name="min_size" value="{{ values.min_size }}" placeholder="500KB" size="8"></label>
+          <label>Largest size <input type="text" name="max_size" value="{{ values.max_size }}" placeholder="1GB" size="8"></label>
+          <label>Camera <input type="text" name="camera" value="{{ values.camera }}" placeholder="iPhone" size="12"></label>
+          <label>Collection
+            <select name="collection">
+              <option value="">All</option>
+              {% for name in collections %}
+              <option value="{{ name }}"{% if name == values.collection %} selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+      </details>
+      <p>
+        <label>Order
+          <select name="sort">
+            <option value="">{{ "Best match" if values.q else "Newest first" }} (default)</option>
+            {% for sort, label in sorts.items() %}
+            <option value="{{ sort }}"{% if sort == values.sort %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <a href="/gallery">Clear</a>
+      </p>
+    </form>
+    {% if error %}
+      <p class="banner">{{ error }}</p>
+    {% elif files is not none %}
+      {% if files.total %}
+        <p class="hint" aria-live="polite">{{ files.total|plural("file") }} found.</p>
+        {% include "_grid.html" %}
+      {% elif collections %}
+        <p aria-live="polite">No archived file matches.</p>
+      {% else %}
+        <p>Nothing is archived yet. <a href="/archive">Archive a folder</a></p>
+      {% endif %}
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/lightbox.js" defer></script>{% endblock %}
