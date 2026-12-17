@@ -48,9 +48,24 @@ def test_role_credentials_come_from_assume_role(moto: None) -> None:
     assert credentials.access_key != "testing"  # not the sign-in session's own key
 
 
+def test_sign_in_session_is_kept_for_reads_about_itself(moto: None) -> None:
+    connection = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert connection.sign_in_session is not None
+    credentials = connection.sign_in_session.get_credentials()
+    assert credentials.method != "icedepot-assume-role"  # the person's own sign-in
+    iam = connection.sign_in_client("iam")
+    assert iam.meta.service_model.service_name == "iam"
+
+
+def test_sign_in_client_needs_a_session() -> None:
+    with pytest.raises(RuntimeError):
+        auth.Connection(SignIn.READY, "eu-west-3").sign_in_client("iam")
+
+
 def test_no_secret_in_repr(moto: None) -> None:
     connection = auth.connect(settings=config.Settings())
     assert connection.session is not None
+    assert connection.sign_in_session is not None
     secret = connection.session.get_credentials().get_frozen_credentials().secret_key
     for text in (repr(connection), str(connection), repr(connection.identity)):
         assert secret not in text

@@ -11,12 +11,13 @@ Metadata:
       - Label: { default: "You" }
         Parameters: [OwnerEmail, BudgetAmount]
       - Label: { default: "Your everyday sign-in for IceDepot" }
-        Parameters: [UserName, ConsolePassword]
+        Parameters: [UserName, ConsolePassword, SignInDays]
     ParameterLabels:
       OwnerEmail: { default: "Your email address (restore emails and cost alerts)" }
       BudgetAmount: { default: "Monthly cost alert, in US dollars" }
       UserName: { default: "User name to sign in with" }
       ConsolePassword: { default: "First password (AWS asks you to change it when you first sign in)" }
+      SignInDays: { default: "Days `aws login` keeps you signed in (0 = AWS's default of 12 hours)" }
 
 Parameters:
   OwnerEmail:
@@ -38,6 +39,17 @@ Parameters:
     MinLength: 14
     MaxLength: 128
     ConstraintDescription: At least 14 characters.
+  SignInDays:
+    Type: String
+    Default: "90"
+    AllowedPattern: "^([0-9]|[1-8][0-9]|90)$"
+    ConstraintDescription: A whole number of days from 0 to 90.
+    Description: >-
+      How long an `aws login` sign-in of your IceDepot user lasts, in days (1 to 90). Console
+      sign-ins are not affected. 0 leaves it to AWS (12 hours). On a shared computer, choose fewer days.
+
+Conditions:
+  SetSignInDuration: !Not [!Equals [!Ref SignInDays, "0"]]
 
 Resources:
   # --- Archive bucket -------------------------------------------------------------
@@ -327,6 +339,150 @@ Resources:
                 Action: iam:ListVirtualMFADevices
                 Resource: "*"
 
+  # --- How long an `aws login` sign-in lasts ----------------------------------------
+  # CloudFormation has no property for an IAM user's sign-in duration (MaxSigninSessionDuration
+  # on the login profile), so a small function sets it with iam:UpdateLoginProfile.
+
+  SignInDurationFunctionRole:
+    Type: AWS::IAM::Role
+    Condition: SetSignInDuration
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: icedepot-sign-in-duration
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SignInDurationOfTheIceDepotUser
+                Effect: Allow
+                Action: iam:UpdateLoginProfile
+                Resource: !GetAtt EverydayUser.Arn
+
+  SignInDurationFunction:
+    Type: AWS::Lambda::Function
+    Condition: SetSignInDuration
+    Properties:
+      Description: IceDepot sign-in duration of the everyday user, for aws login
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 120
+      MemorySize: 128
+      Role: !GetAtt SignInDurationFunctionRole.Arn
+      Code:
+        ZipFile: |
+          # SPDX-License-Identifier: Apache-2.0
+          # IceDepot sign-in duration: how long `aws login` sign-ins of the everyday user last
+          # (MaxSigninSessionDuration on its login profile). Never changes the password.
+          import json
+          import time
+          import urllib.request
+
+          import boto3
+          from botocore.exceptions import ClientError
+
+          DAY = 86400
+          RETRY_CODES = {"NoSuchEntity", "EntityTemporarilyUnmodifiable", "AccessDenied", "Throttling"}
+          TRIES = 6
+          WAIT_SECONDS = 10
+
+
+          def error_code(error):
+              if isinstance(error, ClientError):
+                  return str(error.response.get("Error", {}).get("Code", "")) or "ClientError"
+              return type(error).__name__
+
+
+          def update_login_profile(user, extra):
+              """UpdateLoginProfile with `extra` added after boto3 checks the parameters.
+
+              The runtime's boto3 may not know MaxSigninSessionDuration yet; botocore still
+              picks the endpoint and signs the request. No password: it stays as it is.
+              """
+              iam = boto3.client("iam")
+
+              def add(params, **_):
+                  params["body"].update(extra)
+
+              iam.meta.events.register("before-call.iam.UpdateLoginProfile", add)
+              iam.update_login_profile(UserName=user)
+
+
+          def apply(user, extra, tries=TRIES):
+              for attempt in range(tries):
+                  try:
+                      update_login_profile(user, extra)
+                      return
+                  except ClientError as error:
+                      if error_code(error) not in RETRY_CODES or attempt == tries - 1:
+                          raise
+                      time.sleep(WAIT_SECONDS)
+
+
+          def respond(event, physical_id, result):
+              body = json.dumps(
+                  {
+                      "Status": "SUCCESS",
+                      "Reason": result,
+                      "PhysicalResourceId": physical_id,
+                      "StackId": event["StackId"],
+                      "RequestId": event["RequestId"],
+                      "LogicalResourceId": event["LogicalResourceId"],
+                      "Data": {"Result": result},
+                  }
+              ).encode()
+              request = urllib.request.Request(
+                  event["ResponseURL"],
+                  data=body,
+                  method="PUT",
+                  headers={"Content-Type": "", "Content-Length": str(len(body))},
+              )
+              with urllib.request.urlopen(request, timeout=30) as answer:
+                  answer.read()
+
+
+          def handler(event, context=None):
+              properties = event.get("ResourceProperties", {})
+              user = str(properties.get("UserName", ""))
+              physical_id = f"icedepot-sign-in-duration-{user}"
+              try:
+                  if event["RequestType"] == "Delete":
+                      physical_id = event.get("PhysicalResourceId", physical_id)
+                      try:
+                          apply(user, {"ResetMaxSigninSessionDuration": "true"}, tries=1)
+                          result = "Cleared"
+                      except ClientError as error:  # for example the user is already gone
+                          result = f"Not cleared ({error_code(error)})"
+                  else:
+                      days = int(properties["Days"])
+                      if not 1 <= days <= 90:
+                          raise ValueError("Days must be 1 to 90")
+                      apply(user, {"MaxSigninSessionDuration": str(days * DAY)})
+                      result = f"{days} days"
+              except Exception as error:  # never block the archive setup for this setting
+                  result = (
+                      f"Not set ({error_code(error)}). Set it in the IAM console: "
+                      "Users, your IceDepot user, Sign-in duration."
+                  )
+              print(json.dumps({"RequestType": event.get("RequestType"), "Result": result}))
+              respond(event, physical_id, result)
+              return result
+
+  SignInDuration:
+    Type: Custom::IceDepotSignInDuration
+    Condition: SetSignInDuration
+    Properties:
+      ServiceToken: !GetAtt SignInDurationFunction.Arn
+      ServiceTimeout: 300
+      UserName: !Ref EverydayUser
+      Days: !Ref SignInDays
+
   # --- Least-privilege roles ---------------------------------------------------------
 
   UserRole:
@@ -514,3 +670,7 @@ Outputs:
   AdminRoleArn:
     Description: Role IceDepot uses for setup and delete
     Value: !GetAtt AdminRole.Arn
+  SignInDuration:
+    Condition: SetSignInDuration
+    Description: How long an `aws login` sign-in of your IceDepot user lasts
+    Value: !GetAtt SignInDuration.Result

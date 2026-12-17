@@ -36,28 +36,31 @@ def _index(word: str) -> int:
     return index
 
 
-def test_sign_in_duration_step_comes_before_leaving_root() -> None:
-    duration = _index("90 days")
-    assert _index("Allow the sign-in user") < duration < _index("Sign out of root")
-    assert duration < _index("Sign in for IceDepot")
+def _form_step() -> setup_guide.Step:
+    [step] = [s for s in setup_guide.steps() if s.title == "Fill in the form"]
+    return step
 
 
-def test_sign_in_duration_step_names_the_console_controls() -> None:
-    [step] = [s for s in setup_guide.steps() if "90 days" in s.title]
-    for name in ('"Users"', '"Summary"', '"Edit"', '"Sign-in duration"', '"Save changes"'):
-        assert name in step.detail
-    assert "Still as root" in step.detail
-    assert "90 days" in step.detail
-    assert '"Custom duration"' in step.detail
+def test_form_step_names_the_sign_in_days_field() -> None:
+    step = _form_step()
+    assert "SignInDays at 90" in step.detail
+    assert "up to 90 days" in step.detail
+    assert "0 keeps AWS's default of 12 hours" in step.detail
 
 
-def test_sign_in_duration_step_explains_the_choice() -> None:
-    [step] = [s for s in setup_guide.steps() if "90 days" in s.title]
-    assert "Console sign-ins are not affected" in step.detail
-    assert "only for sign-ins made after the change" in step.detail
-    assert "a copy on another computer may give the same access" in step.detail
-    assert "shared computer choose a shorter duration" in step.detail
-    assert "You can skip this step; sign-ins then last 12 hours" in step.detail
+def test_no_root_console_step_for_the_sign_in_duration() -> None:
+    # The stack sets it now: no step opens IAM Users as root to change it.
+    for step in setup_guide.steps():
+        assert "Sign-in duration" not in step.detail, step.title
+        assert "Still as root" not in step.detail, step.title
+
+
+def test_form_step_explains_the_choice() -> None:
+    detail = _form_step().detail
+    assert "Console sign-ins are not affected" in detail
+    assert "only for sign-ins made after it is set" in detail
+    assert "a copy on another computer may give the same access" in detail
+    assert "shared computer choose fewer days" in detail
 
 
 def test_template_download_is_the_packaged_file(authed: TestClient) -> None:

@@ -9,6 +9,11 @@
       {% set c = overview.connection %}
       {% if c.state == SignIn.READY %}
         <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>. Region: <strong>{{ c.region }}</strong>. Bucket: <code>{{ c.bucket }}</code>.</p>
+        {% set d = overview.sign_in_duration %}
+        {% if d %}
+        <p class="sign-in-duration">{{ d.sentence }}</p>
+        {% if d.advice %}<p class="sign-in-advice">{{ d.advice }}</p>{% endif %}
+        {% endif %}
         <h3>Bucket health</h3>
         <ul class="checks">
           {% for r in overview.results %}

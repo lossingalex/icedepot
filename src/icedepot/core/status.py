@@ -6,13 +6,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from icedepot.core import auth, health
+from icedepot.core import auth, health, sign_in
 
 
 @dataclass(frozen=True)
 class Overview:
     connection: auth.Connection
     results: list[health.Result] = field(default_factory=list)
+    sign_in_duration: sign_in.Duration | None = None
 
     @property
     def healthy(self) -> bool:
@@ -37,4 +38,13 @@ def overview(connect: Callable[[], auth.Connection] = auth.connect) -> Overview:
         connection.region,
         connection.identity.account_id,
     )
-    return Overview(connection, results)
+    return Overview(connection, results, sign_in_duration(connection))
+
+
+def sign_in_duration(connection: auth.Connection) -> sign_in.Duration | None:
+    """The signed-in IAM user's sign-in duration, or None. Never fails the overview."""
+    if connection.identity is None or connection.sign_in_session is None:
+        return None
+    if sign_in.iam_user_name(connection.identity.arn) is None:
+        return None  # not an IAM user: no call
+    return sign_in.read_duration(connection.sign_in_client("iam"), connection.identity.arn)
