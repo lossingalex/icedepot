@@ -425,6 +425,6 @@ def test_bad_key_shapes_are_unrecoverable(s3: Any) -> None:
     assert (media.kind, media.captured_at, media.captured_from) == (
         "video",
         # The file date, in this computer's time zone (as when archiving).
-        datetime.fromtimestamp(0).astimezone().isoformat(),
+        datetime.fromtimestamp(0, UTC).astimezone().isoformat(),
         "file",
     )
