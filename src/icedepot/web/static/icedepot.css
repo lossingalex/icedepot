@@ -34,6 +34,7 @@ code { font-size: 0.9em; }
 .check.warning .label { color: #b7791f; }
 .check.problem .label { color: #c53030; }
 .advice { margin: 0.25rem 0 0 5.5rem; opacity: 0.85; }
+.sign-in-advice { margin-top: -0.5rem; opacity: 0.85; }
 .healthy { color: #2f855a; font-weight: 600; }
 .steps li { margin-bottom: 0.75rem; }
 .button { display: inline-block; padding: 0.5rem 1rem; border: 2px solid var(--accent); border-radius: 6px; text-decoration: none; font-weight: 600; }

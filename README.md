@@ -39,14 +39,14 @@ IceDepot starts a small web server on your own computer (127.0.0.1 only) and ope
 You do this once, in your own AWS account. It takes about 15 minutes.
 
 1. Start IceDepot and open **How to set up and sign in** on its home page, or run `uv run icedepot setup aws`, which saves the setup template as `icedepot-setup.yaml` and prints the same steps.
-2. Sign in to the AWS console with your account email (the root user) this one time, and create the stack from the template in CloudFormation. It makes the archive bucket and an everyday IceDepot user. You choose that user's password on AWS's page; IceDepot never asks for it. Still as root, you can let that user's `aws login` sign-in last up to 90 days (IAM, **Users**, your IceDepot user, **Edit**, **Sign-in duration**), so you sign in a few times a year instead of every 12 hours.
+2. Sign in to the AWS console with your account email (the root user) this one time, and create the stack from the template in CloudFormation. It makes the archive bucket and an everyday IceDepot user. You choose that user's password on AWS's page; IceDepot never asks for it. The stack also lets that user's `aws login` sign-in last up to 90 days (the **SignInDays** field, 90 by default, 0 for AWS's default of 12 hours), so you sign in a few times a year instead of every 12 hours.
 3. Sign in to the console as your IceDepot user and turn on MFA (your user name at the top right, **Security credentials**, **Assign MFA device**). Copying, browsing and restoring work without it; deleting from the archive and changing bucket settings need it, with a sign-in with MFA in the last 12 hours.
 4. Install the [AWS CLI](https://aws.amazon.com/cli/) (version 2.32 or newer) and run `aws login`, signing in as your IceDepot user. If you turn on MFA later, run `aws login` again.
 5. Reload the IceDepot page, or run `uv run icedepot status`. It shows who is signed in and checks that your bucket is set up safely.
 
 IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer. A long sign-in is a file on that computer: a copy on another computer may give the same access until it ends, so on a shared computer keep the sign-in duration short ([docs/aws-access.md](docs/aws-access.md#how-long-a-sign-in-lasts)).
 
-If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack in CloudFormation with the new template (it adds the 12-hour MFA rule for admin), set the sign-in duration as above, and run `aws login` again.
+If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack in CloudFormation with the new template and keep **SignInDays** at 90 (it sets the sign-in duration and adds the 12-hour MFA rule for admin), then run `aws login` again. `icedepot status` and the home page show how long your sign-in lasts.
 
 ### See what a folder holds
 

@@ -7,6 +7,7 @@ from importlib.metadata import version
 import pytest
 from fastapi.testclient import TestClient
 
+from icedepot.core import sign_in
 from icedepot.core.auth import SignIn
 from icedepot.web.app import create_app
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -103,3 +104,21 @@ def test_not_signed_in_shows_the_sign_in_steps() -> None:
     text = page(fakes.overview(SignIn.NOT_SIGNED_IN))
     assert "aws login" in text
     assert "Sign in for IceDepot" in text
+
+
+def test_home_page_shows_a_90_day_sign_in() -> None:
+    text = page(fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(7_776_000)))
+    assert "sign-in lasts up to 90 days." in text
+    assert "SignInDays" not in text
+
+
+def test_home_page_advises_on_a_short_sign_in() -> None:
+    text = page(fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(None)))
+    assert "sign-in lasts up to 12 hours (AWS&#39;s default)." in text
+    assert "SignInDays 90" in text
+    assert "Your bucket is healthy." in text
+
+
+def test_home_page_without_a_readable_duration() -> None:
+    text = page(fakes.overview(SignIn.READY, fakes.all_ok()))
+    assert "sign-in lasts" not in text

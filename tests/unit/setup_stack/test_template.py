@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
@@ -205,11 +206,68 @@ def test_admin_mfa_age_matches_the_setup_steps(template: dict[str, Any]) -> None
     assert limit == setup_guide.ADMIN_MFA_MAX_AGE_HOURS * 3600
 
 
-def test_template_does_not_set_the_sign_in_duration(template: dict[str, Any]) -> None:
-    # CloudFormation has no property for it: the person sets it in the console (setup steps).
+def test_login_profile_has_no_duration_property(template: dict[str, Any]) -> None:
+    # CloudFormation has no property for it: the SignInDuration custom resource sets it.
     [user] = resources(template, "AWS::IAM::User").values()
     assert set(user["Properties"]["LoginProfile"]) == {"Password", "PasswordResetRequired"}
-    assert "UpdateLoginProfile" not in TEMPLATE.read_text(encoding="utf-8")
+
+
+def test_sign_in_days_parameter(template: dict[str, Any]) -> None:
+    days = template["Parameters"]["SignInDays"]
+    assert days["Type"] == "String"
+    assert days["Default"] == str(setup_guide.SIGN_IN_DAYS) == "90"
+    pattern = re.compile(days["AllowedPattern"])
+    allowed = [str(n) for n in range(91)]
+    assert all(pattern.fullmatch(value) for value in allowed)
+    for refused in ["91", "100", "-1", "1.5", "00", "090", "", "ninety", " 90"]:
+        assert not pattern.fullmatch(refused), refused
+    assert template["Conditions"]["SetSignInDuration"] == {
+        "Fn::Not": [{"Fn::Equals": [{"Ref": "SignInDays"}, "0"]}]
+    }
+
+
+def test_sign_in_duration_resources_exist_only_when_set(template: dict[str, Any]) -> None:
+    for name in ["SignInDurationFunctionRole", "SignInDurationFunction", "SignInDuration"]:
+        assert template["Resources"][name]["Condition"] == "SetSignInDuration"
+    assert template["Outputs"]["SignInDuration"]["Condition"] == "SetSignInDuration"
+    assert template["Outputs"]["SignInDuration"]["Value"] == {
+        "Fn::GetAtt": ["SignInDuration", "Result"]
+    }
+
+
+def test_sign_in_duration_custom_resource(template: dict[str, Any]) -> None:
+    props = template["Resources"]["SignInDuration"]["Properties"]
+    assert props["ServiceToken"] == {"Fn::GetAtt": ["SignInDurationFunction", "Arn"]}
+    assert props["UserName"] == {"Ref": "EverydayUser"}
+    assert props["Days"] == {"Ref": "SignInDays"}
+    assert 0 < props["ServiceTimeout"] <= 300  # a function that never answers fails fast
+    function = template["Resources"]["SignInDurationFunction"]["Properties"]
+    assert function["Role"] == {"Fn::GetAtt": ["SignInDurationFunctionRole", "Arn"]}
+    assert function["Timeout"] < props["ServiceTimeout"]
+
+
+def test_sign_in_duration_function_rights(template: dict[str, Any]) -> None:
+    role = template["Resources"]["SignInDurationFunctionRole"]["Properties"]
+    [trust] = role["AssumeRolePolicyDocument"]["Statement"]
+    assert trust["Principal"] == {"Service": "lambda.amazonaws.com"}
+    [statement] = statements(template["Resources"]["SignInDurationFunctionRole"])
+    assert statement["Effect"] == "Allow"
+    assert statement["Action"] == "iam:UpdateLoginProfile"
+    assert statement["Resource"] == {"Fn::GetAtt": ["EverydayUser", "Arn"]}
+    assert resource_text(role["ManagedPolicyArns"]).endswith(
+        'service-role/AWSLambdaBasicExecutionRole"}]'
+    )
+
+
+def test_everyday_user_cannot_change_its_own_sign_in_duration(template: dict[str, Any]) -> None:
+    [user] = resources(template, "AWS::IAM::User").values()
+    actions = {a for s in statements(user) for a in as_list(s["Action"])}
+    assert "iam:UpdateLoginProfile" not in actions
+    for role in ["UserRole", "AdminRole"]:
+        role_actions = {
+            a for s in statements(template["Resources"][role]) for a in as_list(s["Action"])
+        }
+        assert not any(a.startswith("iam:") for a in role_actions)
 
 
 def test_everyday_role_does_not_need_mfa(template: dict[str, Any]) -> None:
