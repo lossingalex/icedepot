@@ -86,10 +86,11 @@ A monthly budget (default 5 US dollars) that emails you when the month's cost pa
 
 ### The two roles
 
-Both roles work only on this bucket, in your own account. A role session lasts at most 1 hour and IceDepot renews it by itself.
+Both roles work only on this bucket, in your own account; the one exception is seeing the names of the account's buckets, which AWS cannot limit to one bucket. A role session lasts at most 1 hour and IceDepot renews it by itself.
 
 | | IceDepotUser (everyday) | IceDepotAdmin (needs MFA) |
 |---|---|---|
+| See the names of the buckets in your account (for the S3 console's bucket list) | Yes | Yes |
 | See the bucket, its contents and its safety settings | Yes | Yes, and all old versions |
 | Upload files and restore them from Deep Archive | Yes | Yes |
 | Overwrite a file (the old version is kept for 180 days) | Yes | Yes |
@@ -98,7 +99,7 @@ Both roles work only on this bucket, in your own account. A role session lasts a
 | Permanently delete old versions | No | Yes |
 | Change lifecycle, versioning, encryption or the restore event | No | Yes |
 | Make the bucket public, change its access rules or delete the bucket | No | **No** |
-| Anything outside this bucket | No | No |
+| Anything else outside this bucket | No | No |
 
 ### What only root can do
 
@@ -111,7 +112,7 @@ Root (your account email) is not limited by any of this. Deleting the bucket, ma
 1. Sign in to the console as your IceDepot user. The sign-in address is in the setup stack's **Outputs** tab (`SignInPage`).
 2. On its own, this user cannot see the bucket. Choose your user name at the top right, then **Switch role**.
 3. Enter your 12-digit account ID (shown in the menu under your user name, and in the bucket name) and the exact role name: `IceDepotUser` to look, or `IceDepotAdmin` to delete (needs MFA, see above).
-4. Open your bucket with its direct address: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>/`, for example `icedepot-123456789012-us-east-1`. The exact name is in the setup stack's **Outputs** tab (`BucketName`). The roles are not allowed to list every bucket in the account, so the S3 start page shows "Access denied"; that is expected.
+4. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. The roles can see the names of the buckets in your account, but only this bucket's contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`).
 5. To go back, choose your user name, then **Switch back**.
 
 With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can overwrite archived files and delete IceDepot's own records under `_catalog/` and `_restores/`, and IceDepot would not know.
