@@ -113,6 +113,9 @@ def test_first_archive(
     assert batch.finished_at is not None
     assert batch.files == 3
     assert batch.bytes == 20 + storage.MIN_PART_SIZE + 10
+    assert batch.bucket == BUCKET
+    copy_mtime = (folder / "copy" / "a.jpg").stat().st_mtime_ns
+    assert [r.mtime_ns for r in cat.records_at_path("photos", "copy/a.jpg")] == [copy_mtime]
     # Manifest: one line per object and per alias.
     lines = manifest(s3, result)
     assert sorted((line["type"], line["rel_path"]) for line in lines) == [
@@ -123,6 +126,7 @@ def test_first_archive(
     ]
     alias = next(line for line in lines if line["type"] == "alias")
     assert alias["key"] == "data/photos/a.jpg"
+    assert alias["mtime_ns"] == copy_mtime
     first = next(line for line in lines if line["rel_path"] == "a.jpg")
     assert first["sha256"] == hashlib.sha256(b"0123456789").hexdigest()
     assert first["storage_class"] == "DEEP_ARCHIVE"

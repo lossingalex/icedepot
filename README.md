@@ -58,6 +58,12 @@ IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` kee
 
 `uv run icedepot archive <folder>` does the same, then, once you confirm (`--yes` skips the question), uploads the files to Deep Archive one by one and checks each one: S3 verifies a checksum of the whole file on arrival, and IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. IceDepot reads each file only once while uploading, so if a file changes after it was hashed, nothing is stored and it is listed to archive again later. It never overwrites anything in the archive. Copies are recorded as other paths of the archived file, and a list of everything archived in the run is saved in the bucket under `_manifests/`. Files that could not be archived are listed and left where they are. Your local files are only read, never changed or deleted. Before reading anything, `archive` checks that you are signed in and that the bucket is healthy.
 
+### Which files can I delete?
+
+At the end of every run, `archive` lists which files and folders are safe to delete: archived, verified, and with the same size and modified time as when they were hashed. A folder is safe only when everything in it is (system files such as `.DS_Store` aside). IceDepot never deletes anything: you remove the files yourself, when you are ready. Add `--note <file>` to also save a "where did my files go" note with the bucket, the key of each file and how to get files back; IceDepot never replaces an existing file with it.
+
+`uv run icedepot report <folder>` prints the same list later from the catalog alone, without signing in or reading file contents. A file whose modified time changed since it was archived is listed as changed; running `archive` on the folder again checks it by its content.
+
 Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.

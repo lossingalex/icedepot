@@ -370,3 +370,84 @@ def test_read_only_refuses_upload_records(tmp_path: Path) -> None:
         ):
             with pytest.raises(CatalogError, match="read-only"):
                 call()
+
+
+V1_SCHEMA = catalog.MIGRATIONS[0]
+
+
+def make_version_1(path: Path) -> None:
+    """A catalog as IceDepot with schema version 1 wrote it: one batch, object and alias."""
+    statements = [part for part in V1_SCHEMA.split(";") if part.strip()]
+    raw(
+        path,
+        *statements,
+        "INSERT INTO batches (id, source, collection, started_at) "
+        "VALUES ('b1', '/src', 'photos', '2026-12-17T00:00:00+00:00')",
+        "INSERT INTO objects (key, collection, rel_path, size, sha256, mtime_ns, status, "
+        "batch_id) VALUES ('data/photos/a.jpg', 'photos', 'a.jpg', 10, 'aaaa', 5, "
+        "'verified', 'b1')",
+        "INSERT INTO aliases (object_id, collection, rel_path, batch_id) "
+        "VALUES (1, 'photos', 'b.jpg', 'b1')",
+        f"PRAGMA application_id = {catalog.APPLICATION_ID}",
+        "PRAGMA user_version = 1",
+    )
+
+
+def test_upgrade_from_version_1_keeps_rows_with_empty_values(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite"
+    make_version_1(path)
+    with catalog.open_catalog(tmp_path) as cat:
+        batch = cat.batch("b1")
+        assert batch is not None
+        assert batch.bucket is None
+        assert batch.source == "/src"
+        records = cat.records_at_path("photos", "b.jpg")
+        assert [(r.key, r.mtime_ns, r.bucket) for r in records] == [
+            ("data/photos/a.jpg", None, None)
+        ]
+        assert cat.records_at_path("photos", "a.jpg")[0].mtime_ns == 5
+    assert user_version(path) == 2
+
+
+def test_read_only_open_of_version_1(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite"
+    make_version_1(path)
+    before = path.read_bytes()
+    with catalog.open_read_only(tmp_path) as cat:
+        assert cat.records_at_path("photos", "b.jpg")[0].mtime_ns is None
+    assert path.read_bytes() == before
+    assert user_version(path) == 1
+
+
+def test_batch_records_its_bucket(tmp_path: Path) -> None:
+    bucket = "icedepot-123456789012-us-east-1"
+    with catalog.open_catalog(tmp_path) as cat:
+        batch = cat.start_batch("b1", "/Users/me/Pictures/x", "photos", bucket)
+        assert batch.bucket == bucket
+        assert cat.batch("b1") == batch
+
+
+def test_records_at_path_use_the_alias_time(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        cat.start_batch("b1", "/src", "photos", "bucket-1")
+        obj = add(cat, "data/photos/a.jpg", batch_id="b1", mtime_ns=100)
+        cat.add_alias(obj.id, "photos", "copy/a.jpg", "b1", mtime_ns=200)
+        own = cat.records_at_path("photos", "a.jpg")
+        alias = cat.records_at_path("photos", "copy/a.jpg")
+        assert [(r.key, r.mtime_ns, r.bucket, r.size) for r in own] == [
+            ("data/photos/a.jpg", 100, "bucket-1", 10)
+        ]
+        assert [(r.key, r.mtime_ns, r.bucket) for r in alias] == [
+            ("data/photos/a.jpg", 200, "bucket-1")
+        ]
+        assert cat.records_at_path("photos", "nothing.jpg") == []
+
+
+def test_records_at_path_are_verified_only(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path) as cat:
+        obj = add(cat, "data/photos/a.jpg", status=catalog.STATUS_UPLOADING)
+        cat.add_alias(obj.id, "photos", "b.jpg", mtime_ns=1)
+        add(cat, "data/photos/c.jpg", status=catalog.STATUS_MISSING)
+        assert cat.records_at_path("photos", "a.jpg") == []
+        assert cat.records_at_path("photos", "b.jpg") == []
+        assert cat.records_at_path("photos", "c.jpg") == []

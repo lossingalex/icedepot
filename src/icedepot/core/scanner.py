@@ -185,7 +185,7 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _matches(name: str, patterns: Iterable[str]) -> bool:
+def name_matches(name: str, patterns: Iterable[str]) -> bool:
     """Case-insensitive match on the NFC form of the name and of each pattern."""
     lowered = _nfc(name).lower()
     return any(fnmatch.fnmatchcase(lowered, _nfc(pattern).lower()) for pattern in patterns)
@@ -282,7 +282,7 @@ def _scan_folder(
                 subfolders.append((Path(entry.path), rel))
         elif not is_file:
             result.skipped.append(Skipped(rel, SkipReason.NOT_A_FILE))
-        elif _matches(entry.name, patterns):
+        elif name_matches(entry.name, patterns):
             result.ignored.append(rel)
         elif Path(entry.name).suffix.lower() in GOOGLE_POINTER_SUFFIXES:
             result.skipped.append(Skipped(rel, SkipReason.GOOGLE_POINTER))
