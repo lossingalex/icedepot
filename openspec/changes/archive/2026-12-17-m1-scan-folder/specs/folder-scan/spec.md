@@ -1,0 +1,122 @@
+## ADDED Requirements
+
+### Requirement: Read-only scan of a chosen folder
+IceDepot SHALL list every file under a chosen folder with its path relative to that folder, its size and its modified time, without changing, moving or deleting anything. Relative paths SHALL use `/` as separator and be normalized to Unicode NFC. The list SHALL be in the same order on every run.
+
+#### Scenario: Nested folders
+- **WHEN** the user scans a folder that holds `a.jpg` and `trip/b.jpg`
+- **THEN** the result lists `a.jpg` and `trip/b.jpg` with their sizes and modified times, and both files are unchanged
+
+#### Scenario: Name in NFD form
+- **WHEN** a file name is stored in decomposed Unicode (NFD), as macOS can do
+- **THEN** its relative path in the result is in NFC form
+
+#### Scenario: Name clash after normalization
+- **WHEN** a folder holds two files whose names differ only in Unicode form (NFC and NFD)
+- **THEN** the first is listed, and the second is listed as unreadable because another file has the same name in a different Unicode form
+
+#### Scenario: Name that is not valid Unicode
+- **WHEN** a file name is not valid Unicode
+- **THEN** it is listed as unreadable with that reason, and the scan goes on
+
+#### Scenario: Very deep folders
+- **WHEN** folders are nested deeper than Python's recursion limit allows
+- **THEN** the scan still lists every file
+
+#### Scenario: Folder does not exist
+- **WHEN** the chosen path does not exist or is not a folder
+- **THEN** the scan fails with a message that names the path
+
+### Requirement: Links are not followed
+The scan SHALL NOT follow symbolic links or Windows junctions. Each one SHALL be listed as skipped.
+
+#### Scenario: Link to another folder
+- **WHEN** the folder holds a symbolic link to a folder outside it
+- **THEN** no file from the other folder is listed, and the link is listed as skipped
+
+### Requirement: Ignore rules
+The scan SHALL skip files whose names match the ignore rules, case-insensitively, comparing the NFC form of names and patterns. The default rules are `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`, `.~lock.*#` and `*.tmp`. The caller MAY add patterns. Ignored files SHALL be counted and listed.
+
+#### Scenario: System files
+- **WHEN** the folder holds `.DS_Store`, `._IMG_1.jpg` and `IMG_1.jpg`
+- **THEN** only `IMG_1.jpg` is listed as a file to archive, and the other two are listed as ignored
+
+#### Scenario: Extra pattern
+- **WHEN** the caller adds the pattern `*.lrcat-wal`
+- **THEN** files matching it are ignored too
+
+### Requirement: Cloud-only files are flagged
+The scan SHALL flag cloud-only files (placeholders of iCloud Drive, Google Drive for desktop, OneDrive and similar) without reading their content: on macOS by the dataless flag, on Windows by the recall-on-data-access, recall-on-open or offline attributes. The result SHALL give the number and total size of cloud-only files, which is how much reading them will download.
+
+#### Scenario: Old iCloud placeholder
+- **WHEN** the folder holds a hidden iCloud stub such as `.IMG_1.jpg.icloud` (macOS 13 and earlier)
+- **THEN** it is skipped and listed with a note to download it in Finder first, because its real size is not known
+
+#### Scenario: Placeholder file
+- **WHEN** a file carries the macOS dataless flag or one of the Windows recall or offline attributes
+- **THEN** it is listed as cloud-only and its size counts toward the size to download
+
+### Requirement: Google pointer files are skipped
+The scan SHALL skip Google pointer files (`.gdoc`, `.gsheet`, `.gslides`, `.gdraw`, `.gform`, `.gmap`, `.gsite`, `.gtable`, `.gjam`, `.gscript`, `.glink`) and list them, because they are links to online documents, not the documents. The listing SHALL say that Google documents must be exported first (Download in the Google editor, or Google Takeout).
+
+#### Scenario: Google Doc link
+- **WHEN** the folder holds `Budget.gsheet`
+- **THEN** it is not listed as a file to archive, and it is listed as a skipped Google pointer file
+
+### Requirement: Library bundles are not entered
+The scan SHALL NOT enter library packages (`.photoslibrary`, `.photolibrary`, `.aplibrary`, `.migratedphotolibrary`, `.migratedaplibrary`). Each one SHALL be listed as skipped, with a note that photo libraries go through the Apple Photos import.
+
+#### Scenario: Photos library inside the folder
+- **WHEN** the folder holds `Photos Library.photoslibrary`
+- **THEN** no file inside it is listed, and the library is listed as skipped
+
+#### Scenario: Library chosen as the folder
+- **WHEN** the chosen folder is a library bundle, or is inside one
+- **THEN** the scan fails with a message that photo libraries go through the Apple Photos import
+
+### Requirement: Unreadable entries do not stop the scan
+A file or folder that cannot be read SHALL be listed with the reason, and the scan SHALL go on with the rest.
+
+#### Scenario: Folder without permission
+- **WHEN** a subfolder cannot be opened
+- **THEN** it is listed as unreadable with the reason, and the files elsewhere are still listed
+
+### Requirement: SHA-256 of each file
+When asked to hash, IceDepot SHALL compute the SHA-256 of every listed file by reading it, opened for reading only. The size and modified time kept with each hash SHALL be the ones read when it was hashed, not the ones from the listing. If a file's size or modified time changes while it is read, it SHALL be reported as changed while reading and get no hash.
+
+#### Scenario: Hash
+- **WHEN** a file holds the bytes `abc`
+- **THEN** its SHA-256 is `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`
+
+#### Scenario: File edited between scan and hash
+- **WHEN** a file is edited after the listing and before it is hashed
+- **THEN** its hash comes with the new size and modified time
+
+#### Scenario: File changes during hashing
+- **WHEN** a file's size or modified time differs after it was read
+- **THEN** it is reported as changed while reading and has no hash
+
+### Requirement: Files that cannot be hashed
+A file that cannot be read, or is no longer a regular file (for example replaced by a link after the listing), SHALL be reported with the reason and SHALL NOT be read. Hashing SHALL go on with the other files.
+
+#### Scenario: File replaced by a link
+- **WHEN** a listed file is replaced by a link before it is hashed
+- **THEN** it is reported as no longer a regular file, and nothing is read through the link
+
+### Requirement: Free space check before reading cloud-only files
+Before hashing, if any listed file is cloud-only, IceDepot SHALL check that the free space on the folder's disk is at least the total size of the cloud-only files plus 1 GB. If not, hashing SHALL stop before reading any file, with a message that gives the space needed and the space free.
+
+#### Scenario: Not enough space
+- **WHEN** the cloud-only files total 50 GB and the disk has 20 GB free
+- **THEN** no file is read, and the message gives both sizes
+
+### Requirement: Duplicates inside the folder
+After hashing, non-empty files with the same SHA-256 SHALL be grouped and reported as duplicates inside the folder. Empty files SHALL NOT be reported as duplicates.
+
+#### Scenario: Same photo twice
+- **WHEN** `a.jpg` and `copy/a.jpg` have the same content
+- **THEN** they are reported together as one group of duplicates
+
+#### Scenario: Empty files
+- **WHEN** the folder holds several empty files
+- **THEN** they are not reported as duplicates
