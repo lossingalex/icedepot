@@ -163,14 +163,14 @@ def test_empty_plan_costs_nothing(prices: cost.Prices) -> None:
 
 
 def test_small_files(prices: cost.Prices) -> None:
-    result = cost.estimate(a_plan(*(entry(f"{n}.jpg", 5 * MB) for n in range(1000))), prices)
+    result = cost.estimate(a_plan(*(entry(f"{n}.bin", 5 * MB) for n in range(1000))), prices)
     assert (result.put_requests, result.part_requests, result.check_requests) == (1000, 0, 1000)
     assert result.upload == Decimal("0.05") + Decimal("0.0004")
     assert result.upload_requests == 1000
 
 
 def test_large_file(prices: cost.Prices) -> None:
-    result = cost.estimate(a_plan(entry("film.mov", 200 * MIB)), prices)
+    result = cost.estimate(a_plan(entry("film.bin", 200 * MIB)), prices)
     # One start and 4 parts at the part rate, one finish at the PUT rate, a check before and after.
     assert (result.put_requests, result.part_requests, result.check_requests) == (1, 5, 2)
     assert result.upload == (Decimal("0.05") + 5 * Decimal("0.005") + 2 * Decimal("0.0004")) / 1000
@@ -244,3 +244,32 @@ def test_estimate_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     assert prices is not None
     result = cost.estimate(a_plan(entry("a.jpg", 5 * MB)), prices)
     assert result.files == 1
+
+
+# --- Thumbnails ---------------------------------------------------------------
+
+
+def test_standard_put_rates() -> None:
+    table = cost.load_prices()
+    assert table["us-east-1"].standard_put_per_1000 == Decimal("0.005")
+    assert table["eu-central-1"].standard_put_per_1000 == Decimal("0.0054")
+    assert table["ap-southeast-2"].standard_put_per_1000 == Decimal("0.0055")
+
+
+def test_thumbnails_of_photos_and_a_video(prices: cost.Prices) -> None:
+    result = cost.estimate(
+        a_plan(entry("a.jpg", 5), entry("B.HEIC", 5), entry("clip.mp4", 5), entry("doc.pdf", 5)),
+        prices,
+    )
+    assert result.thumbnails == 4
+    assert result.thumbnail_bytes == 300 * 1024
+    uploads = 4 * Decimal("0.05") + 4 * Decimal("0.0004") + 4 * Decimal("0.005")
+    assert result.upload == uploads / 1000
+
+
+def test_thumbnails_are_kept_out_of_the_minimum(prices: cost.Prices) -> None:
+    photo = cost.estimate(a_plan(entry("a.jpg", 10**9)), prices)
+    other = cost.estimate(a_plan(entry("a.bin", 10**9)), prices)
+    thumbnail = Decimal(50 * 1024) / Decimal(10**9) * prices.standard_storage_gb_month
+    assert photo.per_month == other.per_month + thumbnail
+    assert photo.minimum == other.minimum

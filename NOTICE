@@ -8,7 +8,16 @@ Third-party components
 
 No third-party components are bundled or vendored yet.
 
+IceDepot installs these third-party packages as dependencies (they are not
+bundled in IceDepot's own files):
+
+- Pillow (MIT-CMU license), to read photos and write thumbnails.
+- pillow-heif (BSD-3-Clause), to read HEIC photos. Its wheels include
+  libheif (LGPL-3.0), libde265 (LGPL-3.0) and x265 (GPL-2.0).
+- imageio-ffmpeg (BSD-2-Clause), to read video frames and metadata. Its wheels
+  include an ffmpeg binary (GPL-3.0 build), which IceDepot runs as a separate
+  program.
+
 When IceDepot starts to bundle or vendor third-party code or assets (for
-example ffmpeg through imageio-ffmpeg, or vendored web assets), each one is
-listed here with its copyright holder and license, in the same change that
-adds it.
+example vendored web assets), each one is listed here with its copyright
+holder and license, in the same change that adds it.

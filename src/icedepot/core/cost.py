@@ -16,6 +16,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from importlib.resources import files
 from typing import Any
 
+from icedepot.core import media
 from icedepot.core.plan import Action, ArchivePlan
 from icedepot.core.storage import PART_SIZE, needs_parts, part_size_for
 
@@ -35,7 +36,11 @@ _REGION_RATE_KEYS = (
     "deep_archive_put_per_1000",
     "deep_archive_part_per_1000",
     "deep_archive_other_per_1000",
+    "standard_put_per_1000",
 )
+# Thumbnails per kind of file: (S3 Standard uploads, bytes). Above what they usually weigh
+# (about 20 KB for s256 and 30 KB for a poster, SPEC 7), so the estimate errs high.
+THUMBNAILS = {media.PHOTO: (1, 50 * 1024), media.VIDEO: (2, 200 * 1024)}
 
 
 class PriceError(Exception):
@@ -56,6 +61,7 @@ class Prices:
     deep_archive_put_per_1000: Decimal
     deep_archive_part_per_1000: Decimal
     deep_archive_other_per_1000: Decimal
+    standard_put_per_1000: Decimal
     overhead_standard_kb: Decimal
     overhead_deep_archive_kb: Decimal
     minimum_days: Decimal
@@ -133,6 +139,8 @@ class Estimate:
     upload: Decimal
     per_month: Decimal
     minimum: Decimal
+    thumbnails: int = 0
+    thumbnail_bytes: int = 0
 
     @property
     def upload_requests(self) -> int:
@@ -162,8 +170,20 @@ def checks_for(size: int, part_size: int = PART_SIZE) -> int:
 
 
 def estimate(archive_plan: ArchivePlan, prices: Prices, part_size: int = PART_SIZE) -> Estimate:
-    """Estimate what uploading and storing the plan's files to upload costs."""
-    sizes = [entry.file.size for entry in archive_plan.with_action(Action.UPLOAD)]
+    """Estimate what uploading and storing the plan's files to upload costs.
+
+    Thumbnails are counted by each file's extension, as the archive decides which files get
+    them. They sit in S3 Standard, which has no minimum days, so the 180-day minimum is the
+    Deep Archive part only.
+    """
+    uploads = archive_plan.with_action(Action.UPLOAD)
+    sizes = [entry.file.size for entry in uploads]
+    thumbnails = 0
+    thumbnail_bytes = 0
+    for entry in uploads:
+        count, size = THUMBNAILS.get(media.kind_of(entry.rel_path), (0, 0))
+        thumbnails += count
+        thumbnail_bytes += size
     put_requests = 0
     part_requests = 0
     check_requests = 0
@@ -177,6 +197,7 @@ def estimate(archive_plan: ArchivePlan, prices: Prices, part_size: int = PART_SI
         put_requests * prices.deep_archive_put_per_1000
         + part_requests * prices.deep_archive_part_per_1000
         + check_requests * prices.deep_archive_other_per_1000
+        + thumbnails * prices.standard_put_per_1000
     ) / thousand
     total_bytes = sum(sizes)
     overhead_per_object = (
@@ -186,11 +207,15 @@ def estimate(archive_plan: ArchivePlan, prices: Prices, part_size: int = PART_SI
         / BYTES_PER_GB
         * prices.deep_archive_storage_gb_month
     )
-    per_month = (
+    archive_per_month = (
         Decimal(total_bytes) / BYTES_PER_GB * prices.deep_archive_storage_gb_month
         + len(sizes) * overhead_per_object
     )
-    minimum = per_month * prices.minimum_days / DAYS_PER_MONTH
+    thumbnails_per_month = (
+        Decimal(thumbnail_bytes) / BYTES_PER_GB * prices.standard_storage_gb_month
+    )
+    per_month = archive_per_month + thumbnails_per_month
+    minimum = archive_per_month * prices.minimum_days / DAYS_PER_MONTH
     return Estimate(
         prices=prices,
         files=len(sizes),
@@ -201,6 +226,8 @@ def estimate(archive_plan: ArchivePlan, prices: Prices, part_size: int = PART_SI
         upload=upload,
         per_month=per_month,
         minimum=minimum,
+        thumbnails=thumbnails,
+        thumbnail_bytes=thumbnail_bytes,
     )
 
 

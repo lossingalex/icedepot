@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Carry out an archive plan: upload, verify, record in the catalog, write the manifest.
 
-SPEC 5.1 steps 6 and 7. Files are handled one at a time, in scan order. A failed file never
+SPEC 5.1 steps 5 to 7. Files are handled one at a time, in scan order. A failed file never
 stops the others. Nothing is written to the catalog for a file until S3 has stored it, so a
-file that failed or changed leaves no record behind. Local files are only read.
+file that failed or changed leaves no record behind. A photo's or video's media metadata and
+thumbnails are read just before its upload, and stored only once the original is verified; a
+thumbnail problem never changes the file's outcome. Local files are only read.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import storage
+from icedepot.core import media, storage
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.plan import Action, ArchivePlan, PlanEntry, free_key, key_for, too_long
 
@@ -45,6 +47,8 @@ class FileResult:
     size: int
     detail: str = ""
     renamed: bool = False
+    thumbnails: tuple[str, ...] = ()
+    thumbnail_problem: str = ""
 
     @property
     def failed(self) -> bool:
@@ -79,6 +83,15 @@ class ArchiveResult:
         return [result for result in self.archived if result.renamed]
 
     @property
+    def thumbnails_made(self) -> int:
+        return sum(len(result.thumbnails) for result in self.results)
+
+    @property
+    def without_thumbnail(self) -> list[FileResult]:
+        """Archived files whose thumbnail was not made or not stored, with the reason."""
+        return [result for result in self.archived if result.thumbnail_problem]
+
+    @property
     def ok(self) -> bool:
         return not self.failures and self.manifest_error is None and not self.interrupted
 
@@ -92,6 +105,8 @@ class ArchiveResult:
                 "manifest": self.manifest_key,
                 "manifest_error": self.manifest_error,
                 "interrupted": self.interrupted,
+                "thumbnails": self.thumbnails_made,
+                "without_thumbnail": len(self.without_thumbnail),
             },
             sort_keys=True,
         )
@@ -119,6 +134,7 @@ class _Run:
         catalog: Catalog,
         batch_id: str,
         part_size: int,
+        prepare: Callable[..., media.Prepared] = media.prepare,
     ) -> None:
         self.plan = plan
         self.s3 = s3
@@ -126,6 +142,9 @@ class _Run:
         self.catalog = catalog
         self.batch_id = batch_id
         self.part_size = part_size
+        self.prepare = prepare
+        # Media and thumbnails of the file being uploaded, made before its upload.
+        self.prepared: media.Prepared = media.Prepared(media=None)
         # Keys a renamed file must avoid: every key of this batch, natural or planned.
         self.taken: set[str] = {entry.key for entry in plan.entries} | {
             key_for(plan.collection, entry.rel_path) for entry in plan.entries
@@ -140,6 +159,8 @@ class _Run:
         item = entry.file
         natural = key_for(self.plan.collection, entry.rel_path)
         key = entry.key
+        self.prepared = self.prepare(item.file.path, size=item.size, mtime_ns=item.mtime_ns)
+        captured = self.prepared.media.own_capture_date if self.prepared.media else None
         for _ in range(MAX_RENAMES + 1):
             if too_long(key):
                 return self._result(entry, Outcome.FAILED, key, "key longer than 1,024 bytes")
@@ -165,6 +186,7 @@ class _Run:
                     mtime_ns=item.mtime_ns,
                     batch_id=self.batch_id,
                     part_size=self.part_size,
+                    captured=captured,
                 )
             except storage.KeyTaken as taken:
                 found = self._head(entry, key)
@@ -265,26 +287,54 @@ class _Run:
         )
         if item.size:
             self.verified.setdefault(item.sha256, (object_id, key))
-        self.lines.append(
-            {
-                "type": "object",
-                "key": key,
-                "collection": self.plan.collection,
-                "rel_path": entry.rel_path,
-                "size": item.size,
-                "sha256": item.sha256,
-                "mtime_ns": item.mtime_ns,
-                "crc64nvme": crc,
-                "version_id": stored.version_id,
-                "storage_class": stored.storage_class,
-                "batch_id": self.batch_id,
-                # The batch named in the object's own metadata: an earlier one when a run
-                # stopped after S3 stored the file and before the catalog recorded it.
-                "uploaded_in_batch": stored.batch_id,
-            }
-        )
+        line: dict[str, object] = {
+            "type": "object",
+            "key": key,
+            "collection": self.plan.collection,
+            "rel_path": entry.rel_path,
+            "size": item.size,
+            "sha256": item.sha256,
+            "mtime_ns": item.mtime_ns,
+            "crc64nvme": crc,
+            "version_id": stored.version_id,
+            "storage_class": stored.storage_class,
+            "batch_id": self.batch_id,
+            # The batch named in the object's own metadata: an earlier one when a run
+            # stopped after S3 stored the file and before the catalog recorded it.
+            "uploaded_in_batch": stored.batch_id,
+        }
+        made, problem = self._thumbnails(object_id, item.sha256, line)
+        self.lines.append(line)
         outcome = Outcome.FOUND if found else Outcome.UPLOADED
-        return self._result(entry, outcome, key, "", renamed)
+        return FileResult(entry.rel_path, outcome, key, item.size, "", renamed, made, problem)
+
+    def _thumbnails(
+        self, object_id: int, sha256: str, line: dict[str, object]
+    ) -> tuple[tuple[str, ...], str]:
+        """Store the verified file's thumbnails and record its media. Never raises for S3."""
+        prepared = self.prepared
+        if prepared.media is None:
+            return (), prepared.problem
+        self.catalog.set_media(object_id, prepared.media)
+        line["media"] = prepared.media.as_dict()
+        made: list[str] = []
+        thumbs: list[dict[str, object]] = []
+        problem = prepared.problem
+        for variant in media.VARIANTS:
+            data = prepared.thumbnails.get(variant)
+            if data is None:
+                continue
+            try:
+                key, size = storage.put_thumbnail(self.s3, self.bucket, sha256, variant, data)
+            except storage.StorageError as error:
+                problem = f"thumbnail not stored: {error}"
+                continue
+            self.catalog.add_thumb(object_id, variant, key, size)
+            made.append(variant)
+            thumbs.append({"variant": variant, "key": key, "bytes": size})
+        if thumbs:
+            line["thumbs"] = thumbs
+        return tuple(made), problem
 
     # Aliases
 
@@ -339,6 +389,7 @@ def carry_out(
     batch_id: str | None = None,
     part_size: int = storage.PART_SIZE,
     progress: Callable[[FileResult], None] | None = None,
+    prepare: Callable[..., media.Prepared] = media.prepare,
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
@@ -350,7 +401,7 @@ def carry_out(
         return ArchiveResult(batch_id=None)
     batch_id = batch_id or new_batch_id()
     catalog.start_batch(batch_id, str(source), plan.collection, bucket)
-    run = _Run(plan, s3, bucket, catalog, batch_id, part_size)
+    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare)
     result = ArchiveResult(batch_id=batch_id)
     try:
         for entry in plan.entries:

@@ -383,3 +383,89 @@ def test_head_reads_the_batch(s3: Any) -> None:
     found = storage.head(s3, BUCKET, "data/x")
     assert found is not None
     assert found.batch_id == "b7"
+
+
+# --- Capture date and thumbnails ------------------------------------------------
+
+
+def test_capture_date_in_the_metadata(tmp_path: Path, s3: Any, checksums: ChecksumStore) -> None:
+    path = write(tmp_path / "a.jpg", b"photo bytes")
+    upload(s3, path, captured="2019-07-14T16:12:33+07:00")
+    head = s3.head_object(Bucket=BUCKET, Key="data/photos/a.jpg")
+    assert head["Metadata"]["icedepot-captured"] == "2019-07-14T16:12:33+07:00"
+
+
+def test_capture_date_in_a_multipart_upload(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore
+) -> None:
+    path = write(tmp_path / "v.mov", os.urandom(SMALL_PART + 1))
+    upload(s3, path, key="data/photos/v.mov", captured="2019-07-14T09:12:33Z")
+    head = s3.head_object(Bucket=BUCKET, Key="data/photos/v.mov")
+    assert head["Metadata"]["icedepot-captured"] == "2019-07-14T09:12:33Z"
+
+
+def test_no_capture_date_and_non_ascii_dates_are_left_out() -> None:
+    assert storage.META_CAPTURED not in storage.metadata("a" * 64, 1, "b1")
+    assert storage.META_CAPTURED not in storage.metadata("a" * 64, 1, "b1", "2019-07-14T\u0661")
+
+
+SHA = "3f9a" + "0" * 60
+
+
+def test_thumbnail_key() -> None:
+    assert storage.thumbnail_key(SHA, "s256") == f"_thumbs/3f/{SHA}/s256.webp"
+
+
+def test_put_thumbnail(s3: Any, checksums: ChecksumStore) -> None:
+    key, size = storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"webp bytes")
+    assert (key, size) == (f"_thumbs/3f/{SHA}/s256.webp", 10)
+    head = s3.head_object(Bucket=BUCKET, Key=key, ChecksumMode="ENABLED")
+    assert head.get("StorageClass", "STANDARD") == "STANDARD"
+    assert head["ContentType"] == "image/webp"
+    assert head["Metadata"] == {"icedepot-sha256": SHA, "icedepot-schema": "1"}
+    assert head["ChecksumCRC64NVME"] == crc_b64(b"webp bytes")
+
+
+def test_thumbnail_already_there_is_kept(s3: Any, checksums: ChecksumStore) -> None:
+    storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"first")
+    key, size = storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"second, longer")
+    assert size == 5
+    assert s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"first"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject"), "may not write"),
+        (ClientError({"Error": {"Code": "SlowDown"}}, "PutObject"), "SlowDown"),
+    ],
+)
+def test_thumbnail_refused(
+    s3: Any, monkeypatch: pytest.MonkeyPatch, error: Exception, message: str
+) -> None:
+    def refuse(**_: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(s3, "put_object", refuse)
+    with pytest.raises(storage.StorageError, match=message):
+        storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"x")
+
+
+def test_thumbnail_network_error(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from botocore.exceptions import EndpointConnectionError
+
+    def offline(**_: Any) -> Any:
+        raise EndpointConnectionError(endpoint_url="https://s3.amazonaws.com")
+
+    monkeypatch.setattr(s3, "put_object", offline)
+    with pytest.raises(storage.StorageError, match="could not be reached"):
+        storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"x")
+
+
+def test_thumbnail_taken_but_not_shown(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def taken(**_: Any) -> Any:
+        raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+
+    monkeypatch.setattr(s3, "put_object", taken)
+    with pytest.raises(storage.StorageError, match="does not show it"):
+        storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"x")

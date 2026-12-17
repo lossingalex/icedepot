@@ -185,10 +185,20 @@ def test_dry_run_prints_the_cost_estimate(tmp_path: Path) -> None:
         "Least storage charge, as Deep Archive bills each file for 180 days: under $0.01."
         in result.output
     )
-    assert "Thumbnails are not made yet, so they are not included." in result.output
+    assert "Includes 2 thumbnails of photos and videos, kept in S3 Standard." in result.output
     assert result.output.index("Cost estimate") > result.output.index("To upload:")
     assert result.output.rstrip().endswith("Dry run: nothing was uploaded and nothing was changed.")
     assert not data_dir(tmp_path).exists()
+
+
+def test_dry_run_counts_thumbnails_of_a_photo_and_a_video(tmp_path: Path) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "clip.MP4", b"abc")
+    write(folder / "notes.txt", b"x")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Includes 3 thumbnails of photos and videos" in result.output
 
 
 def test_dry_run_with_nothing_to_upload_has_no_estimate(tmp_path: Path) -> None:

@@ -13,7 +13,10 @@ dependencies = [
     "awscrt>=0.30.0",
     "boto3[crt]>=1.45.1",
     "fastapi>=0.168.1",
+    "imageio-ffmpeg>=0.8.2",
     "jinja2>=3.1.6",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
     "platformdirs>=4.15.1",
     "typer>=0.29.3",
     "uvicorn>=0.58.0",
@@ -84,6 +87,11 @@ warn_redundant_casts = true
 # boto3, botocore and awscrt ship no type information. Typed stubs would be one more dependency
 # to keep in step with botocore's weekly releases, so their values are treated as Any here.
 module = ["awscrt", "awscrt.*", "boto3", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# imageio-ffmpeg ships no type information; only get_ffmpeg_exe() is used.
+module = ["imageio_ffmpeg"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

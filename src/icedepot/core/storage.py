@@ -32,11 +32,14 @@ STANDARD = "STANDARD"
 FULL_OBJECT = "FULL_OBJECT"
 LAYOUT_VERSION = "1"
 MANIFEST_PREFIX = "_manifests/"
+THUMBS_PREFIX = "_thumbs/"
+WEBP = "image/webp"
 
 META_SHA256 = "icedepot-sha256"
 META_MTIME = "icedepot-mtime"
 META_BATCH = "icedepot-batch"
 META_SCHEMA = "icedepot-schema"
+META_CAPTURED = "icedepot-captured"
 
 _KEY_TAKEN_CODES = frozenset({"PreconditionFailed", "412"})
 _NOT_FOUND_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
@@ -104,13 +107,18 @@ def part_size_for(size: int, minimum: int = PART_SIZE) -> int:
     return max(minimum, needed_mib)
 
 
-def metadata(sha256: str, mtime_ns: int, batch_id: str) -> dict[str, str]:
-    return {
+def metadata(
+    sha256: str, mtime_ns: int, batch_id: str, captured: str | None = None
+) -> dict[str, str]:
+    values = {
         META_SHA256: sha256,
         META_MTIME: str(mtime_ns),
         META_BATCH: batch_id,
         META_SCHEMA: LAYOUT_VERSION,
     }
+    if captured and captured.isascii():
+        values[META_CAPTURED] = captured
+    return values
 
 
 def _code(error: ClientError) -> str:
@@ -149,20 +157,23 @@ def upload(
     batch_id: str,
     part_size: int = PART_SIZE,
     storage_class: str = DEEP_ARCHIVE,
+    captured: str | None = None,
 ) -> Uploaded:
     """Upload one file, never overwriting. Raises FileChanged, KeyTaken or StorageError.
 
     ``sha256``, ``size`` and ``mtime_ns`` are the values from hashing: the upload is finished
     only if the bytes sent have that SHA-256 and the file still has that size and time.
+    ``captured`` is the file's own capture date, kept in ``icedepot-captured``.
     """
     part = part_size_for(size, part_size)
+    meta = metadata(sha256, mtime_ns, batch_id, captured)
     try:
         with path.open("rb") as handle:
             if not _same_file(handle, path, size, mtime_ns):
                 raise FileChanged(f"{path.name} changed since it was hashed; nothing was stored.")
             if size <= part:
                 return _put(
-                    s3, bucket, key, handle, path, sha256, size, mtime_ns, batch_id, storage_class
+                    s3, bucket, key, handle, path, sha256, size, mtime_ns, meta, storage_class
                 )
             return _multipart(
                 s3,
@@ -173,7 +184,7 @@ def upload(
                 sha256,
                 size,
                 mtime_ns,
-                batch_id,
+                meta,
                 storage_class,
                 part,
             )
@@ -194,7 +205,7 @@ def _put(
     sha256: str,
     size: int,
     mtime_ns: int,
-    batch_id: str,
+    meta: dict[str, str],
     storage_class: str,
 ) -> Uploaded:
     data = handle.read(size + 1)
@@ -211,7 +222,7 @@ def _put(
             Key=key,
             Body=data,
             StorageClass=storage_class,
-            Metadata=metadata(sha256, mtime_ns, batch_id),
+            Metadata=meta,
             ChecksumCRC64NVME=crc,
             IfNoneMatch="*",
         )
@@ -233,7 +244,7 @@ def _multipart(
     sha256: str,
     size: int,
     mtime_ns: int,
-    batch_id: str,
+    meta: dict[str, str],
     storage_class: str,
     part_size: int,
 ) -> Uploaded:
@@ -247,7 +258,7 @@ def _multipart(
             Bucket=bucket,
             Key=key,
             StorageClass=storage_class,
-            Metadata=metadata(sha256, mtime_ns, batch_id),
+            Metadata=meta,
             ChecksumAlgorithm="CRC64NVME",
             ChecksumType=FULL_OBJECT,
         )["UploadId"]
@@ -421,3 +432,39 @@ def put_manifest(s3: Any, bucket: str, batch_id: str, lines: Iterable[Mapping[st
     except BotoCoreError as error:
         raise StorageError(_explain(error)) from None
     return key
+
+
+def thumbnail_key(sha256: str, variant: str) -> str:
+    """``_thumbs/<sha[0:2]>/<sha>/<variant>.webp``: shared by every file with that content."""
+    return f"{THUMBS_PREFIX}{sha256[:2]}/{sha256}/{variant}.webp"
+
+
+def put_thumbnail(s3: Any, bucket: str, sha256: str, variant: str, data: bytes) -> tuple[str, int]:
+    """Store one thumbnail in STANDARD, never overwriting. Returns its key and size.
+
+    When the key is taken, the object there is kept and its size returned: the key is the
+    original's SHA-256, so it shows the same picture. Raises StorageError otherwise.
+    """
+    key = thumbnail_key(sha256, variant)
+    crc = crc64nvme_b64(crc64nvme(data))
+    try:
+        s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=data,
+            StorageClass=STANDARD,
+            ContentType=WEBP,
+            Metadata={META_SHA256: sha256, META_SCHEMA: LAYOUT_VERSION},
+            ChecksumCRC64NVME=crc,
+            IfNoneMatch="*",
+        )
+    except ClientError as error:
+        if _code(error) not in _KEY_TAKEN_CODES:
+            raise StorageError(_explain(error).replace("the upload", "the thumbnail")) from None
+        found = head(s3, bucket, key)
+        if found is None:
+            raise StorageError(f"S3 reported {key} as taken but does not show it") from None
+        return key, found.size
+    except BotoCoreError as error:
+        raise StorageError(_explain(error)) from None
+    return key, len(data)
