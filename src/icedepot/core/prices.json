@@ -1,0 +1,15 @@
+{
+  "region": "us-east-1",
+  "region_name": "US East (N. Virginia)",
+  "checked": "2026-12-17",
+  "source": "AWS Price List API, offers AmazonS3 and AmazonS3GlacierDeepArchive for us-east-1, and the S3 pricing page for the per-object overhead",
+  "currency": "USD",
+  "deep_archive_storage_gb_month": "0.00099",
+  "standard_storage_gb_month": "0.023",
+  "deep_archive_put_per_1000": "0.05",
+  "deep_archive_part_per_1000": "0.005",
+  "deep_archive_other_per_1000": "0.0004",
+  "overhead_standard_kb": "8",
+  "overhead_deep_archive_kb": "32",
+  "minimum_days": "180"
+}

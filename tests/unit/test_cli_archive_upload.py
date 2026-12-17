@@ -73,7 +73,9 @@ def test_first_archive(
     result = archive(folder, answer="y\n")
     assert result.exit_code == 0, result.output
     assert f"Upload 2 files (13 bytes) to Deep Archive in the bucket {BUCKET}?" in result.output
-    assert "at least 180 days" in result.output
+    assert "Cost estimate (US East (N. Virginia) prices" in result.output
+    assert "Estimated cost: under $0.01 once, then under $0.01 a month." in result.output
+    assert result.output.index("Estimated cost") < result.output.index("at least 180 days")
     assert "[1/3] a.jpg: uploaded and verified" in result.output
     assert "[2/3] c.jpg: uploaded and verified" in result.output
     assert "[3/3] trip/b.jpg: recorded as another path of an archived file" in result.output
