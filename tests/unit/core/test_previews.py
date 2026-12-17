@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Seeing previews without a restore: specs/preview-viewing. moto and temporary folders only."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from icedepot.core import archive, catalog, media, plan, previews, scanner, storage
+from tests.media_fixtures import photo, video
+from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.client("s3", region_name=REGION)
+        make_bucket(client)
+        yield client
+
+
+@pytest.fixture
+def checksums(s3: Any) -> ChecksumStore:
+    return emulate_checksums(s3)
+
+
+@pytest.fixture
+def cat(tmp_path: Path) -> Iterator[catalog.Catalog]:
+    with catalog.open_catalog(tmp_path / "app") as opened:
+        yield opened
+
+
+def archive_folder(folder: Path, s3: Any, cat: catalog.Catalog) -> None:
+    hashes = scanner.hash_files(scanner.scan(folder))
+    archive_plan = plan.build_plan(hashes, "photos", cat, bucket=BUCKET)
+    result = archive.carry_out(
+        archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
+    )
+    assert result.ok
+
+
+def sha_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Counting:
+    """``s3_for``: hands out the moto client and counts the calls."""
+
+    def __init__(self, s3: Any) -> None:
+        self.s3 = s3
+        self.buckets: list[str] = []
+
+    def __call__(self, bucket: str) -> Any:
+        self.buckets.append(bucket)
+        return self.s3
+
+
+def test_preview_is_downloaded_once_then_cached(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg", (2000, 1500))
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    root = tmp_path / "cache"
+    s3_for = Counting(s3)
+    path = previews.fetch(cat, sha, media.PREVIEW, s3_for=s3_for, root=root)
+    key = storage.thumbnail_key(sha, media.PREVIEW)
+    assert path == root / sha[:2] / sha / "p1600.webp"
+    assert path.read_bytes() == s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+    assert s3_for.buckets == [BUCKET]
+    # Second time: from the cache, without signing in or calling S3.
+    s3_for.s3 = None
+    assert previews.fetch(cat, sha, media.PREVIEW, s3_for=s3_for, root=root) == path
+    assert s3_for.buckets == [BUCKET]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["p1600.webp"]  # no leftovers
+
+
+def test_best_variant_is_the_largest(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg")
+    video(folder / "clip.mp4", (320, 240), 1)
+    write_text = folder / "notes.txt"
+    write_text.write_bytes(b"text")
+    archive_folder(folder, s3, cat)
+    best = {
+        obj.key.rsplit("/", 1)[-1]: previews.best_variant(cat, obj.id) for obj in cat.all_objects()
+    }
+    assert best == {"a.jpg": media.PREVIEW, "clip.mp4": media.CLIP, "notes.txt": None}
+    assert previews.content_type(media.CLIP) == "video/mp4"
+    assert previews.content_type(media.PREVIEW) == "image/webp"
+
+
+def test_clip_download(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    mp4 = video(folder / "clip.mp4", (320, 240), 1)
+    archive_folder(folder, s3, cat)
+    path = previews.fetch(cat, sha_of(mp4), media.CLIP, s3_for=Counting(s3), root=tmp_path / "c")
+    assert path.suffix == ".mp4"
+    assert path.read_bytes()[4:8] == b"ftyp"
+
+
+@pytest.mark.parametrize(
+    ("sha", "variant"),
+    [("0" * 64, "s256"), ("../etc", "s256"), ("A" * 64, "s256"), ("0" * 64, "original")],
+)
+def test_unknown_or_invalid_is_not_found(
+    tmp_path: Path, cat: catalog.Catalog, sha: str, variant: str
+) -> None:
+    def never(bucket: str) -> Any:
+        raise AssertionError("S3 must not be called")
+
+    with pytest.raises(previews.NotFound):
+        previews.fetch(cat, sha, variant, s3_for=never, root=tmp_path / "c")
+
+
+def test_other_bucket_is_reported(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+
+    def other(bucket: str) -> Any:
+        raise previews.OtherBucket(bucket, "icedepot-other-123456789012")
+
+    with pytest.raises(previews.OtherBucket, match=BUCKET):
+        previews.fetch(cat, sha_of(jpg), media.GRID, s3_for=other, root=tmp_path / "c")
+
+
+def test_object_missing_from_the_bucket(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    s3.delete_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, media.GRID))
+    root = tmp_path / "c"
+    with pytest.raises(previews.NotFound):
+        previews.fetch(cat, sha, media.GRID, s3_for=Counting(s3), root=root)
+    assert not previews.cache_path(root, sha, media.GRID).exists()
+
+
+def test_only_thumbs_keys_are_downloaded(tmp_path: Path, s3: Any) -> None:
+    with pytest.raises(previews.PreviewError, match="not a thumbnail"):
+        previews.download(s3, BUCKET, "data/photos/a.jpg", tmp_path / "a.webp")
+    assert not (tmp_path / "a.webp").exists()
+
+
+def test_too_large_object_is_refused(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "MAX_BYTES", 4)
+    key = storage.thumbnail_key("0" * 64, media.GRID)
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"too large")
+    target = tmp_path / "c" / "s256.webp"
+    with pytest.raises(previews.PreviewError, match="larger"):
+        previews.download(s3, BUCKET, key, target)
+    assert not target.exists()
+
+
+def test_cache_root_is_in_the_app_folder(tmp_path: Path) -> None:
+    assert previews.cache_root(tmp_path) == tmp_path / "previews"
+
+
+def test_catalog_stored_thumb_needs_a_verified_object(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+    found = cat.stored_thumb(sha_of(jpg), media.GRID)
+    assert found is not None
+    bucket, thumb = found
+    assert bucket == BUCKET
+    assert thumb.key == storage.thumbnail_key(sha_of(jpg), media.GRID)
+    assert cat.stored_thumb(sha_of(jpg), media.CLIP) is None
+    assert cat.stored_thumb("0" * 64, media.GRID) is None

@@ -34,6 +34,9 @@ LAYOUT_VERSION = "1"
 MANIFEST_PREFIX = "_manifests/"
 THUMBS_PREFIX = "_thumbs/"
 WEBP = "image/webp"
+MP4 = "video/mp4"
+# The variant stored as an MP4 clip (``media.CLIP``); every other variant is a WebP picture.
+CLIP_VARIANT = "clip480"
 
 META_SHA256 = "icedepot-sha256"
 META_MTIME = "icedepot-mtime"
@@ -442,9 +445,19 @@ def put_manifest(s3: Any, bucket: str, batch_id: str, lines: Iterable[Mapping[st
     return key
 
 
+def thumbnail_extension(variant: str) -> str:
+    """``mp4`` for the preview clip, ``webp`` for every picture variant."""
+    return "mp4" if variant == CLIP_VARIANT else "webp"
+
+
+def thumbnail_type(variant: str) -> str:
+    """The content type a variant is stored and served with."""
+    return MP4 if variant == CLIP_VARIANT else WEBP
+
+
 def thumbnail_key(sha256: str, variant: str) -> str:
-    """``_thumbs/<sha[0:2]>/<sha>/<variant>.webp``: shared by every file with that content."""
-    return f"{THUMBS_PREFIX}{sha256[:2]}/{sha256}/{variant}.webp"
+    """``_thumbs/<sha[0:2]>/<sha>/<variant>.<ext>``: shared by every file with that content."""
+    return f"{THUMBS_PREFIX}{sha256[:2]}/{sha256}/{variant}.{thumbnail_extension(variant)}"
 
 
 def put_thumbnail(s3: Any, bucket: str, sha256: str, variant: str, data: bytes) -> tuple[str, int]:
@@ -461,7 +474,7 @@ def put_thumbnail(s3: Any, bucket: str, sha256: str, variant: str, data: bytes) 
             Key=key,
             Body=data,
             StorageClass=STANDARD,
-            ContentType=WEBP,
+            ContentType=thumbnail_type(variant),
             Metadata={META_SHA256: sha256, META_SCHEMA: LAYOUT_VERSION},
             ChecksumCRC64NVME=crc,
             IfNoneMatch="*",
