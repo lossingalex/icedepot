@@ -250,16 +250,15 @@ class FakeS3:
         self.heads = heads
         self.restores = restores or {}
         self.puts: list[str] = []
-        self.refuse_markers = False
+        self.refuse_markers: Exception | None = None
 
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         self.puts.append(kwargs["Key"])
+        assert kwargs["IfNoneMatch"] == "*"
         if "/ready/" in kwargs["Key"]:
-            if self.refuse_markers:
-                raise error("AccessDenied")
             assert kwargs["Body"] == b""
-        else:
-            assert kwargs["IfNoneMatch"] == "*"
+            if self.refuse_markers:
+                raise self.refuse_markers
         return {}
 
     def restore_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -314,10 +313,22 @@ def test_a_refused_marker_does_not_stop_the_request(
     cat: catalog.Catalog, store: restore.Store, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = FakeS3({}, {"data/trip/a.jpg": 200, "data/trip/day 2/b.jpg": 200})
-    fake.refuse_markers = True
+    fake.refuse_markers = error("AccessDenied")
     result = requested(cat, store, fake)
     assert (result.ready, result.requested, result.unmarked, result.failed) == (2, 1, 2, 0)
     assert "Ready marker of data/trip/a.jpg" in caplog.text
+
+
+def test_a_marker_already_there_counts(cat: catalog.Catalog, store: restore.Store) -> None:
+    fake = FakeS3({}, {"data/trip/a.jpg": 200})
+    fake.refuse_markers = error("PreconditionFailed")
+    assert requested(cat, store, fake).unmarked == 0
+
+
+def test_a_marker_not_reached_is_counted(cat: catalog.Catalog, store: restore.Store) -> None:
+    fake = FakeS3({}, {"data/trip/a.jpg": 200})
+    fake.refuse_markers = EndpointConnectionError(endpoint_url="https://s3.example")
+    assert requested(cat, store, fake).unmarked == 1
 
 
 def test_ready_marker_key_matches_the_email_function() -> None:
@@ -334,6 +345,8 @@ def test_already_restored_files_are_marked_in_the_bucket(
     s3.restore_object(Bucket=BUCKET, Key="data/trip/a.jpg", RestoreRequest=request)
     store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"), clock)
     result = restore.request(store, s3, BUCKET, clock=clock)
+    again = restore.request(store, s3, BUCKET, result.basket.id, clock=clock)
+    assert again.unmarked == 0  # ready files are not asked again
     listed = s3.list_objects_v2(Bucket=BUCKET, Prefix=f"_restores/{result.basket.id}/ready/")
     # moto answers 200 for the file restored before, 202 for the other one.
     assert [item["Key"] for item in listed["Contents"]] == [

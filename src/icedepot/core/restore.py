@@ -644,8 +644,14 @@ def _mark_ready(s3: Any, bucket: str, basket_id: str, key: str) -> bool:
             Key=ready_marker_key(basket_id, key),
             Body=b"",
             StorageClass="STANDARD",
+            IfNoneMatch="*",
         )
-    except (ClientError, BotoCoreError) as error:
+    except ClientError as error:
+        if _code(error) in _KEY_TAKEN:
+            return True  # marked already, by a request run before or by the email function
+        log.warning("Ready marker of %s in basket %s not written: %s", key, basket_id, error)
+        return False
+    except BotoCoreError as error:
         log.warning("Ready marker of %s in basket %s not written: %s", key, basket_id, error)
         return False
     return True
