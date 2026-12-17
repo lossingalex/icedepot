@@ -7,6 +7,9 @@ and a status check reach S3 with the signed-in IceDepot user. Every form carries
 
 from __future__ import annotations
 
+import os
+import string
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -156,6 +159,28 @@ class DownloadRunner:
 
         (self._start or start_thread)(guarded)
         return True
+
+
+OUTSIDE_ROOTS = (
+    "Choose a folder in your home folder or on another drive. To download somewhere"
+    " else, use `icedepot restore download --to FOLDER` in a terminal."
+)
+
+
+def download_roots() -> tuple[str, ...]:
+    """Where the web page may write downloads: the home folder and other drives
+    (external disks on macOS and Linux, drives other than the system drive on
+    Windows). Each root ends with the path separator."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    roots = [home.rstrip(os.sep) + os.sep]
+    if sys.platform == "darwin":
+        roots.append("/Volumes/")
+    elif os.name == "nt":
+        system = os.environ.get("SYSTEMDRIVE", "C:").upper()
+        roots += [f"{letter}:\\" for letter in string.ascii_uppercase if f"{letter}:" != system]
+    else:
+        roots += ["/media/", "/mnt/", "/run/media/"]
+    return tuple(roots)
 
 
 def add_restore_routes(
@@ -319,8 +344,8 @@ def add_restore_routes(
         if isinstance(result, str):
             return basket_page(request, result, 409)
         if result.moved:
-            return to(f"/restore/{result.basket.id}?{urlencode({'moved': result.moved})}")
-        return to(f"/restore/{result.basket.id}")
+            return to("/restore/" + result.basket.id + "?" + urlencode({"moved": result.moved}))
+        return to("/restore/" + result.basket.id)
 
     @app.get("/restore/{basket_id}", response_class=HTMLResponse)
     def basket_status(request: Request, basket_id: str) -> Any:
@@ -374,7 +399,7 @@ def add_restore_routes(
         except restore.RestoreError as error:
             problem = str(error)
         suffix = f"?{urlencode({'problem': problem})}" if problem else ""
-        return to(f"/restore/{basket_id}{suffix}")
+        return to("/restore/" + basket_id + suffix)
 
     @app.post("/restore/{basket_id}/download")
     async def start_download(request: Request, basket_id: str) -> Response:
@@ -385,11 +410,16 @@ def add_restore_routes(
             return PlainTextResponse("No such basket.\n", 404)
         folder = _one(fields, "folder")
         if not folder:
-            return to(f"/restore/{basket_id}?{urlencode({'problem': 'Give a folder.'})}")
-        target = Path(folder).expanduser()
-        if not target.is_absolute():
+            return to("/restore/" + basket_id + "?" + urlencode({"problem": "Give a folder."}))
+        if not os.path.isabs(os.path.expanduser(folder)):
             problem = "Give the full path of the folder, such as /Users/me/Downloads/restore."
-            return to(f"/restore/{basket_id}?{urlencode({'problem': problem})}")
+            return to("/restore/" + basket_id + "?" + urlencode({"problem": problem}))
+        # The page writes only inside the home folder or on another drive: a
+        # folder anywhere else needs the terminal (restore download --to).
+        checked = os.path.realpath(os.path.expanduser(folder)) + os.sep
+        if not checked.startswith(download_roots()):
+            return to("/restore/" + basket_id + "?" + urlencode({"problem": OUTSIDE_ROOTS}))
+        target = Path(checked)
         free_only = _one(fields, "free_only") == "yes"
 
         def work(job: DownloadJob) -> download.Result | str:
@@ -412,5 +442,5 @@ def add_restore_routes(
 
         if not downloads.run(basket_id, work):
             problem = "A download is already running. Wait for it to finish."
-            return to(f"/restore/{basket_id}?{urlencode({'problem': problem})}")
-        return to(f"/restore/{basket_id}")
+            return to("/restore/" + basket_id + "?" + urlencode({"problem": problem}))
+        return to("/restore/" + basket_id)

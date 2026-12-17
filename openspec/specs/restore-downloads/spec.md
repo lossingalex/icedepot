@@ -120,6 +120,13 @@ The page of a requested basket SHALL have a download form with the folder and a 
 - **WHEN** the download form is sent without the CSRF token
 - **THEN** it is refused and nothing is downloaded
 
+### Requirement: Download folder on the page
+The download form SHALL accept only a full path inside the user's home folder or on another drive (an external disk on macOS and Linux, a drive other than the system drive on Windows), checked after resolving links and `..`. Any other folder SHALL be refused with a message that points to `icedepot restore download --to`.
+
+#### Scenario: Folder outside the home folder
+- **WHEN** the user sends the download form with a folder outside the home folder and outside any other drive
+- **THEN** the page refuses it, points to `icedepot restore download --to`, and nothing is downloaded
+
 ### Requirement: Download states on the pages
 The basket page SHALL show each file's download state and local path. The request form of the Restore page SHALL have the free-download mode box, and the Restore page SHALL show the allowance left.
 

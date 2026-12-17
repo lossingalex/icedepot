@@ -5,6 +5,7 @@ specs/restore-downloads. A temporary catalog, temporary folders and moto only.""
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable, Iterator
 from html import unescape
 from pathlib import Path
@@ -18,6 +19,7 @@ from icedepot.web import restore as restore_pages
 from tests.s3_checksums import BUCKET, REGION, make_bucket
 from tests.unit.web.test_restore_page import Page, signed_in
 
+REAL_ROOTS = restore_pages.download_roots
 FILES = {"a.jpg": b"first photo", "day 2/b.jpg": b"second photo, longer"}
 
 
@@ -51,6 +53,14 @@ def session() -> Iterator[boto3.Session]:
 def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run downloads in the request, so tests see their result."""
     monkeypatch.setattr(restore_pages, "start_thread", lambda work: work())
+
+
+@pytest.fixture(autouse=True)
+def roots(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
+    """Let the page write into the test's temporary folder only."""
+    root = os.path.realpath(tmp_path) + os.sep
+    monkeypatch.setattr(restore_pages, "download_roots", lambda: (root,))
+    return root
 
 
 def requested(page: Page, free_only: bool = False) -> Any:
@@ -191,3 +201,24 @@ def test_free_download_mode_on_the_restore_page(
     answer = requested(page, free_only=True)
     assert answer.status_code == 400
     assert "Nothing fits" in unescape(answer.text)
+
+
+def test_download_folder_must_be_in_home_or_another_drive(
+    session: boto3.Session, tmp_path: Path
+) -> None:
+    page = Page(signed_in(session))
+    requested(page)
+    one = basket_id()
+    for folder in (tmp_path.parent / "elsewhere", f"{tmp_path}{os.sep}..{os.sep}escaped"):
+        answer = page.post(f"/restore/{one}/download", {"folder": str(folder)})
+        assert "another+drive" in answer.headers["location"]
+    assert not (tmp_path.parent / "elsewhere").exists()
+    assert not (tmp_path.parent / "escaped").exists()
+    with restore.open_store() as store:
+        assert not store.downloads(one)
+
+
+def test_home_folder_is_a_download_root() -> None:
+    home = os.path.realpath(os.path.expanduser("~")).rstrip(os.sep) + os.sep
+    assert home in REAL_ROOTS()
+    assert all(root.endswith(os.sep) for root in REAL_ROOTS())
