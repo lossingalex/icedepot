@@ -86,10 +86,11 @@ A monthly budget (default 5 US dollars) that emails you when the month's cost pa
 
 ### The two roles
 
-Both roles work only on this bucket, in your own account. A role session lasts at most 1 hour and IceDepot renews it by itself.
+Both roles work only on this bucket, in your own account; the one exception is seeing the names of the account's buckets, which AWS cannot limit to one bucket. A role session lasts at most 1 hour and IceDepot renews it by itself.
 
 | | IceDepotUser (everyday) | IceDepotAdmin (needs MFA) |
 |---|---|---|
+| See the names of the buckets in your account (for the S3 console's bucket list) | Yes | Yes |
 | See the bucket, its contents and its safety settings | Yes | Yes, and all old versions |
 | Upload files and restore them from Deep Archive | Yes | Yes |
 | Overwrite a file (the old version is kept for 180 days) | Yes | Yes |
@@ -98,7 +99,7 @@ Both roles work only on this bucket, in your own account. A role session lasts a
 | Permanently delete old versions | No | Yes |
 | Change lifecycle, versioning, encryption or the restore event | No | Yes |
 | Make the bucket public, change its access rules or delete the bucket | No | **No** |
-| Anything outside this bucket | No | No |
+| Anything else outside this bucket | No | No |
 
 ### What only root can do
 
