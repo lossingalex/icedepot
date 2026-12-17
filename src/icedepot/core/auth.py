@@ -69,13 +69,18 @@ class Identity:
 
 @dataclass(frozen=True)
 class Connection:
-    """The result of signing in. `session` uses IceDepotUser credentials and is never shown."""
+    """The result of signing in. `session` uses IceDepotUser credentials and is never shown.
+
+    `sign_in_session` is the person's own sign-in (from the boto3 chain), kept only for reads
+    about that sign-in itself, such as its duration. It is never shown either.
+    """
 
     state: SignIn
     region: str
     identity: Identity | None = None
     detail: str = ""
     session: boto3.Session | None = field(default=None, repr=False, compare=False)
+    sign_in_session: boto3.Session | None = field(default=None, repr=False, compare=False)
 
     @property
     def bucket(self) -> str | None:
@@ -89,6 +94,12 @@ class Connection:
         if service == "s3" and self.identity is not None:
             expect_bucket_owner(client, self.identity.account_id)
         return client
+
+    def sign_in_client(self, service: str) -> Any:
+        """A client with the person's own sign-in, for reads about that sign-in only."""
+        if self.sign_in_session is None:
+            raise RuntimeError("No sign-in session.")
+        return self.sign_in_session.client(service, region_name=self.region, config=CLIENT_CONFIG)
 
 
 def expect_bucket_owner(s3: Any, account_id: str) -> None:
@@ -191,4 +202,4 @@ def connect(
         if _error_code(error) in _NO_ROLE_CODES:
             return Connection(SignIn.SETUP_MISSING, region, identity)
         return Connection(SignIn.SETUP_MISSING, region, identity, detail=_error_code(error))
-    return Connection(SignIn.READY, region, identity, session=session)
+    return Connection(SignIn.READY, region, identity, session=session, sign_in_session=base)

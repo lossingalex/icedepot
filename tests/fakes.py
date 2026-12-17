@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TypeAlias
 
-from icedepot.core import auth, health, status
+from icedepot.core import auth, health, sign_in, status
 
 ACCOUNT = "123456789012"
 REGION = "eu-west-3"
@@ -19,6 +19,7 @@ def overview(
     results: list[health.Result] | None = None,
     arn: str = f"arn:aws:iam::{ACCOUNT}:user/icedepot",
     detail: str = "",
+    duration: sign_in.Duration | None = None,
 ) -> OverviewFactory:
     identity = (
         None
@@ -26,7 +27,7 @@ def overview(
         else auth.Identity(ACCOUNT, arn)
     )
     connection = auth.Connection(state, REGION, identity, detail=detail)
-    return lambda: status.Overview(connection, results or [])
+    return lambda: status.Overview(connection, results or [], duration)
 
 
 def all_ok() -> list[health.Result]:

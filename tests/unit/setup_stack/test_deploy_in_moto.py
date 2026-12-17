@@ -2,8 +2,10 @@
 """Deploy the template in moto's CloudFormation (never in a real account).
 
 moto does not model everything: it skips AWS::SNS::Subscription and AWS::Budgets::Budget,
-and does not apply every bucket property or the user's login profile. test_template.py covers
-those parts, and the maintainer's manual check on a real account is the final proof.
+and does not apply every bucket property or the user's login profile. It runs a custom
+resource's function only with Docker, so the stack is deployed with SignInDays 0 (no sign-in
+duration function); test_sign_in_function.py runs that function on its own. test_template.py
+covers those parts, and the maintainer's manual check on a real account is the final proof.
 """
 
 from importlib.resources import files
@@ -27,6 +29,7 @@ def test_stack_deploys_with_expected_outputs() -> None:
             Parameters=[
                 {"ParameterKey": "OwnerEmail", "ParameterValue": "owner@example.com"},
                 {"ParameterKey": "ConsolePassword", "ParameterValue": "a-long-test-password-1"},
+                {"ParameterKey": "SignInDays", "ParameterValue": "0"},
             ],
         )
         [stack] = cloudformation.describe_stacks(StackName="icedepot")["Stacks"]
@@ -43,6 +46,18 @@ def test_stack_deploys_with_expected_outputs() -> None:
         assert "a-long-test-password-1" not in str(stack["Outputs"])
 
         iam = boto3.client("iam", region_name="eu-west-3")
+        # SignInDays 0: no sign-in duration function, role or output.
+        names = {
+            r["LogicalResourceId"]
+            for r in cloudformation.list_stack_resources(StackName="icedepot")[
+                "StackResourceSummaries"
+            ]
+        }
+        assert not names & {
+            "SignInDuration",
+            "SignInDurationFunction",
+            "SignInDurationFunctionRole",
+        }
         # moto does not create the login profile; test_template.py checks PasswordResetRequired.
         assert iam.get_user(UserName="icedepot")["User"]["UserName"] == "icedepot"
         assert iam.list_access_keys(UserName="icedepot")["AccessKeyMetadata"] == []

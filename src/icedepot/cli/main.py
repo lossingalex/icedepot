@@ -246,6 +246,11 @@ def run_status(overview: OverviewProvider = status.overview) -> int:
             f"Signed in to AWS account {connection.identity.account_id} as "
             f"{connection.identity.name}. Region {connection.region}, bucket {connection.bucket}."
         )
+        duration = result.sign_in_duration
+        if duration is not None:
+            typer.echo(duration.sentence)
+            if duration.advice:
+                typer.echo(f"    {duration.advice}")
     else:
         typer.echo(_SIGN_IN_TEXT[connection.state])
         if connection.detail:

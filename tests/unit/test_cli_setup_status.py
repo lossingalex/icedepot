@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from icedepot import setup_guide
 from icedepot.cli import main as cli
-from icedepot.core import config, status
+from icedepot.core import config, sign_in, status
 from icedepot.core.auth import SignIn
 from tests import fakes
 
@@ -112,6 +112,37 @@ def test_status_ready_prints_account_and_bucket(monkeypatch: pytest.MonkeyPatch)
     result = runner.invoke(cli.app, ["status"])
     assert fakes.ACCOUNT in result.output
     assert f"icedepot-{fakes.ACCOUNT}-{fakes.REGION}" in result.output
+
+
+def test_status_shows_a_90_day_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(7_776_000))
+    monkeypatch.setattr(status, "overview", provider)
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 0, result.output
+    assert 'Your "aws login" sign-in lasts up to 90 days.' in result.output
+    assert "SignInDays" not in result.output  # no advice
+
+
+def test_status_advises_on_a_short_sign_in_without_failing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(None))
+    monkeypatch.setattr(status, "overview", provider)
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 0, result.output  # a short sign-in is not a health problem
+    assert "12 hours (AWS's default)" in result.output
+    assert "SignInDays 90" in result.output
+    assert "IAM console" in result.output
+    assert "Your bucket is healthy." in result.output
+
+
+def test_status_without_a_readable_duration_says_nothing_about_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview(SignIn.READY, fakes.all_ok()))
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 0
+    assert "sign-in lasts" not in result.output
 
 
 def write_broken_config() -> None:
