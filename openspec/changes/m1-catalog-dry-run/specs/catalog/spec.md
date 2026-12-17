@@ -57,5 +57,5 @@ The catalog SHALL record other paths where the content of an archived object was
 The catalog SHALL record each archive batch with its ID, source folder, collection, start and finish times, file count, total bytes and report.
 
 #### Scenario: Batch recorded
-- **WHEN** a batch is started for the folder `/tmp/x` and the collection `photos`
+- **WHEN** a batch is started for the folder `/Users/me/Pictures/x` and the collection `photos`
 - **THEN** the catalog returns that batch by its ID with its source, collection and start time
