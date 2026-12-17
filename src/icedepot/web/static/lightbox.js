@@ -47,6 +47,10 @@
       }
       body.appendChild(element);
       caption.textContent = link.dataset.detail || link.dataset.name || "";
+      var share = dialog.querySelector("[data-share-link]");
+      if (share && link.dataset.share) {
+        share.href = link.dataset.share;
+      }
       dialog.querySelector('[data-action="previous"]').disabled = index === 0;
       dialog.querySelector('[data-action="next"]').disabled = index === links.length - 1;
       if (!dialog.open) {
