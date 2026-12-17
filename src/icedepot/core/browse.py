@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Folder view and timeline over the catalog (SPEC 4.3, specs/archive-browsing).
+
+Everything here only reads the catalog: the verified objects of one bucket, by their own
+collection and path (alias paths are found by search), and the variants recorded for them.
+Subfolders are grouped in SQL so a large folder is listed without loading every path.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from icedepot.core import media
+from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+
+PAGE_SIZE = 200
+MAX_PAGE_SIZE = 1000
+
+# When a file was taken: its capture date, or its modified time (local time) with no media
+# record. The same rule as search.
+WHEN_SQL = (
+    "coalesce(m.captured_at, "
+    "strftime('%Y-%m-%dT%H:%M:%S', o.mtime_ns / 1000000000, 'unixepoch', 'localtime'))"
+)
+_MONTH = re.compile(r"^(\d{4})-(\d{2})$")
+_VERIFIED = f"o.bucket = ? AND o.status = '{STATUS_VERIFIED}'"
+
+
+class BrowseError(ValueError):
+    """A wrong value or a folder with no archived file; the message names it."""
+
+
+class NotFound(BrowseError):
+    """No archived file in that collection or folder."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One archived file, with the preview variants recorded for it."""
+
+    id: int
+    sha256: str
+    collection: str
+    path: str
+    size: int
+    kind: str
+    taken: str
+    variants: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return self.path.rsplit("/", 1)[-1]
+
+    @property
+    def day(self) -> str:
+        return self.taken[:10]
+
+    @property
+    def thumb(self) -> str | None:
+        """The grid thumbnail variant, when recorded."""
+        return media.GRID if media.GRID in self.variants else None
+
+    @property
+    def still(self) -> str | None:
+        """The largest stored still: photo preview, else poster, else grid thumbnail."""
+        for variant in (media.PREVIEW, media.POSTER, media.GRID):
+            if variant in self.variants:
+                return variant
+        return None
+
+    @property
+    def clip(self) -> str | None:
+        return media.CLIP if media.CLIP in self.variants else None
+
+
+@dataclass(frozen=True)
+class Folder:
+    """A collection or a folder, with the number and size of all files below it."""
+
+    name: str
+    path: str
+    files: int
+    size: int
+
+
+@dataclass(frozen=True)
+class Page:
+    """A page of a grid: some items, and how many there are in all."""
+
+    items: list[Item]
+    total: int
+    offset: int
+    limit: int
+
+    @property
+    def has_previous(self) -> bool:
+        return self.offset > 0
+
+    @property
+    def has_next(self) -> bool:
+        return self.offset + len(self.items) < self.total
+
+
+@dataclass(frozen=True)
+class FolderView:
+    collection: str
+    path: str
+    folders: list[Folder]
+    files: Page
+    parents: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Month:
+    year: int
+    month: int
+    files: int
+
+    @property
+    def key(self) -> str:
+        return f"{self.year:04d}-{self.month:02d}"
+
+
+def _check_page(offset: int, limit: int) -> None:
+    if offset < 0:
+        raise BrowseError("The offset cannot be negative.")
+    if not 1 <= limit <= MAX_PAGE_SIZE:
+        raise BrowseError(f"The number of files must be between 1 and {MAX_PAGE_SIZE}.")
+
+
+def clean_path(path: str) -> str:
+    """A folder path with no empty, ``.`` or leading and trailing parts."""
+    return "/".join(part for part in path.replace("\\", "/").split("/") if part not in ("", "."))
+
+
+def parse_month(text: str) -> tuple[int, int]:
+    """Year and month from ``YYYY-MM``."""
+    found = _MONTH.match(text.strip())
+    if not found or not 1 <= int(found.group(2)) <= 12:
+        raise BrowseError(f"{text!r} is not a month: write it as YYYY-MM, for example 2019-07.")
+    return int(found.group(1)), int(found.group(2))
+
+
+def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
+    """The collections of ``bucket``, sorted by name ignoring case. None with no bucket."""
+    rows = cat.query(
+        f"SELECT o.collection, count(*), coalesce(sum(o.size), 0) FROM objects o "  # noqa: S608
+        f"WHERE {_VERIFIED} GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
+        (bucket,),
+    )
+    return [Folder(row[0], "", int(row[1]), int(row[2])) for row in rows]
+
+
+def _items(cat: Catalog, ids: list[int]) -> list[Item]:
+    """The items of ``ids``, in that order."""
+    if not ids:
+        return []
+    marks = ", ".join("?" for _ in ids)
+    rows = cat.query(
+        f"SELECT o.id, o.sha256, o.collection, o.rel_path, o.size, m.kind, {WHEN_SQL} "  # noqa: S608
+        f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks})",
+        ids,
+    )
+    variants: dict[int, list[str]] = {}
+    for object_id, variant in cat.query(
+        f"SELECT object_id, variant FROM thumbs WHERE object_id IN ({marks})",  # noqa: S608
+        ids,
+    ):
+        variants.setdefault(int(object_id), []).append(str(variant))
+    found = {
+        int(row[0]): Item(
+            id=int(row[0]),
+            sha256=row[1],
+            collection=row[2],
+            path=row[3],
+            size=int(row[4]),
+            kind=row[5] or media.kind_of(row[3]),
+            taken=row[6] or "",
+            variants=tuple(sorted(variants.get(int(row[0]), []))),
+        )
+        for row in rows
+    }
+    return [found[object_id] for object_id in ids]
+
+
+def folder(
+    cat: Catalog,
+    bucket: str | None,
+    collection: str,
+    path: str = "",
+    *,
+    offset: int = 0,
+    limit: int = PAGE_SIZE,
+) -> FolderView:
+    """The subfolders of a folder and a page of the files directly in it.
+
+    Raises NotFound when no verified file of ``bucket`` is in that collection and folder.
+    """
+    _check_page(offset, limit)
+    path = clean_path(path)
+    prefix = f"{path}/" if path else ""
+    start = len(prefix) + 1
+    # The rest of the path after the folder's prefix, and its first part.
+    rest = f"substr(o.rel_path, {start})"
+    where = f"{_VERIFIED} AND o.collection = ? AND substr(o.rel_path, 1, ?) = ?"
+    params: list[object] = [bucket, collection, len(prefix), prefix]
+    folders = [
+        Folder(name=row[0], path=f"{prefix}{row[0]}", files=int(row[1]), size=int(row[2]))
+        for row in cat.query(
+            f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, count(*), "  # noqa: S608
+            f"coalesce(sum(o.size), 0) FROM objects o WHERE {where} AND instr({rest}, '/') > 0 "
+            "GROUP BY name ORDER BY name COLLATE NOCASE, name",
+            params,
+        )
+    ]
+    files_where = f"{where} AND instr({rest}, '/') = 0"
+    total = int(
+        cat.query(f"SELECT count(*) FROM objects o WHERE {files_where}", params)[0][0]  # noqa: S608
+    )
+    if not folders and not total:
+        place = f"{collection}/{path}" if path else collection
+        raise NotFound(f"No archived file is in {place}.")
+    ids = [
+        int(row[0])
+        for row in cat.query(
+            f"SELECT o.id FROM objects o WHERE {files_where} "  # noqa: S608
+            "ORDER BY o.rel_path COLLATE NOCASE, o.id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        )
+    ]
+    parts = path.split("/") if path else []
+    parents = [(collection, "")] + [
+        (part, "/".join(parts[: index + 1])) for index, part in enumerate(parts)
+    ]
+    return FolderView(
+        collection=collection,
+        path=path,
+        folders=folders,
+        files=Page(_items(cat, ids), total, offset, limit),
+        parents=parents,
+    )
+
+
+def timeline(cat: Catalog, bucket: str | None) -> list[Month]:
+    """The months that have verified files of ``bucket``, newest first."""
+    rows = cat.query(
+        f"SELECT substr({WHEN_SQL}, 1, 7) AS month, count(*) FROM objects o "  # noqa: S608
+        f"LEFT JOIN media m ON m.object_id = o.id WHERE {_VERIFIED} "
+        "GROUP BY month ORDER BY month DESC",
+        (bucket,),
+    )
+    months = []
+    for row in rows:
+        found = _MONTH.match(row[0] or "")
+        if found:
+            months.append(Month(int(found.group(1)), int(found.group(2)), int(row[1])))
+    return months
+
+
+def month(
+    cat: Catalog,
+    bucket: str | None,
+    year: int,
+    month_number: int,
+    *,
+    offset: int = 0,
+    limit: int = PAGE_SIZE,
+) -> Page:
+    """A page of the verified files of ``bucket`` dated in that month, oldest first."""
+    _check_page(offset, limit)
+    where = f"{_VERIFIED} AND substr({WHEN_SQL}, 1, 7) = ?"
+    params: list[object] = [bucket, f"{year:04d}-{month_number:02d}"]
+    source = f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where}"
+    total = int(cat.query(f"SELECT count(*) {source}", params)[0][0])
+    ids = [
+        int(row[0])
+        for row in cat.query(
+            f"SELECT o.id {source} ORDER BY {WHEN_SQL}, o.id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        )
+    ]
+    return Page(_items(cat, ids), total, offset, limit)

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{% if title %}{{ title }}: {% endif %}Timeline: IceDepot{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{% block content %}
+    {% set active = "timeline" %}{% include "_browse_nav.html" %}
+    {% if error %}
+      <h2>Timeline</h2>
+      <p class="banner">{{ error }}</p>
+      <p><a href="/timeline">All months</a></p>
+    {% elif files %}
+      <h2><a href="/timeline">Timeline</a> / <span aria-current="location">{{ title }}</span></h2>
+      {% if files.total %}
+        {% include "_grid.html" %}
+      {% else %}
+        <p>No archived file is dated in this month.</p>
+      {% endif %}
+    {% else %}
+      <h2>Timeline</h2>
+      {% if years %}
+        {% for year, months in years.items() %}
+        <h3>{{ year }}</h3>
+        <ul class="months">
+          {% for m, name in months %}
+          <li><a href="/timeline?month={{ m.key }}">{{ name }}</a> <span class="hint">{{ m.files|plural("file") }}</span></li>
+          {% endfor %}
+        </ul>
+        {% endfor %}
+      {% else %}
+      <p>Nothing is archived yet. <a href="/archive">Archive a folder</a></p>
+      {% endif %}
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/lightbox.js" defer></script>{% endblock %}

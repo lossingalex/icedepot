@@ -1,0 +1,62 @@
+# archive-browsing Specification
+
+## Purpose
+
+Let the user look through the archive without a restore: a folder view as on their computer, a timeline by capture date, and a thumbnail grid with a lightbox, read from the local catalog and the preview route only.
+
+## Requirements
+
+### Requirement: Browse from the catalog only
+The folder view, the timeline and the lightbox SHALL read only the local catalog and the preview route. They SHALL show the verified objects of the bucket of the catalog's latest batch, SHALL never request a restore, never read under `data/`, and never write anything.
+
+#### Scenario: Empty catalog
+- **WHEN** nothing is archived yet
+- **THEN** the folder view and the timeline say that nothing is archived yet and link to the archive page
+
+#### Scenario: Not verified
+- **WHEN** an object is still uploading or missing
+- **THEN** it is not listed
+
+### Requirement: Folder view
+`GET /browse` SHALL list the collections of the archive with their number of files and total size. `GET /browse?collection=<name>&path=<folder>` SHALL list that folder's subfolders (with their number of files and total size, counting all files below them) and the files directly in it, in a thumbnail grid, sorted by name ignoring case. It SHALL show the path as links to each parent folder. An unknown collection or folder SHALL get a 404 with a message.
+
+#### Scenario: Nested folders
+- **WHEN** a collection holds `Koh Samui/IMG_1.jpg`, `Koh Samui/beach/IMG_2.jpg` and `notes.txt`
+- **THEN** its top folder shows the folder `Koh Samui` with 2 files and the file `notes.txt`, and `Koh Samui` shows the folder `beach` with 1 file and the file `IMG_1.jpg`
+
+#### Scenario: Unknown folder
+- **WHEN** the browser asks for a folder with no archived file below it
+- **THEN** the server answers 404
+
+### Requirement: Timeline
+`GET /timeline` SHALL list the years and months that have archived files, newest first, with the number of files in each month. The date of a file SHALL be its capture date, or its modified time in local time when it has none. `GET /timeline?month=<YYYY-MM>` SHALL show that month's files in a thumbnail grid, oldest first. A month that is not written `YYYY-MM` SHALL get a 400 with a message.
+
+#### Scenario: Months
+- **WHEN** two photos are taken in July 2019 and one video in March 2021
+- **THEN** the timeline shows March 2021 with 1 file before July 2019 with 2 files
+
+#### Scenario: Wrong month
+- **WHEN** the browser asks for `/timeline?month=2019-13`
+- **THEN** the server answers 400 and names the value
+
+### Requirement: Thumbnail grid
+Each file in a grid SHALL show its grid thumbnail from `/previews/<SHA-256>/s256` when the catalog records one, otherwise its name in a plain tile, with its name as the text alternative. Each tile SHALL link to the file's largest stored still: the photo preview `p1600`, else the poster, else the thumbnail. A grid SHALL show at most 200 files per page with links to the previous and next pages.
+
+#### Scenario: Photo without preview
+- **WHEN** a photo has a grid thumbnail and no `p1600`
+- **THEN** its tile links to `/previews/<SHA-256>/s256`
+
+#### Scenario: Many files
+- **WHEN** a folder holds 250 files
+- **THEN** the first page shows 200 and links to a second page with 50
+
+### Requirement: Lightbox
+With JavaScript on, choosing a tile SHALL open the file in a dialog over the grid: a photo in its largest stored still, a video playing its clip `clip480` when stored, else its poster. The dialog SHALL have previous, next and close buttons, and SHALL answer the left and right arrow keys and Escape. The script SHALL be served from the app's own `static/` folder with no inline script, and the grid SHALL work without it.
+
+#### Scenario: Video with clip
+- **WHEN** the user opens a video tile whose clip is stored
+- **THEN** the dialog plays `/previews/<SHA-256>/clip480`
+
+#### Scenario: JavaScript off
+- **WHEN** the browser has JavaScript disabled
+- **THEN** choosing a tile opens the preview itself
