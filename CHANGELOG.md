@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The plan now says the app never deletes, moves or trashes local files: it reports which local copies are safe to delete, and the user deletes them. Every delete from the archive asks for confirmation first.
-- The `IceDepotAdmin` role (delete and bucket settings) now needs a sign-in with MFA: an IAM user signed in through `aws login` with MFA. Identity Center sessions cannot use it for now. Everyday work through `IceDepotUser` does not need MFA. To update a stack you already created: in CloudFormation, select the stack, choose Update, "Replace existing template", upload the new template, keep every parameter ("Use existing value" for the password), tick the IAM acknowledgment, and Submit. Only the `IceDepotAdmin` role changes.
+- The `IceDepotAdmin` role (delete and bucket settings) now needs a sign-in with MFA: an IAM user signed in through `aws login` with MFA. Sessions without MFA cannot use it. Everyday work through `IceDepotUser` does not need MFA. To update a stack you already created: in CloudFormation, select the stack, choose Update, "Replace existing template", upload the new template, keep every parameter ("Use existing value" for the password), tick the IAM acknowledgment, and Submit. Only the `IceDepotAdmin` role changes.
+- The sign-in plan is now `aws login` only: the in-app sign-in button and the built-in IAM Identity Center sign-in are dropped. Next: `aws login` sessions of up to 90 days, with admin still needing a recent MFA sign-in. An optional access key stays in the backlog. The guide explains which region to give `aws login`.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main
