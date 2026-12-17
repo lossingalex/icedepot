@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from icedepot.core import cost, plan, scanner
+from icedepot.core import cost, media, plan, scanner
 from icedepot.core.cost import PriceError
 from icedepot.core.plan import Action
 from icedepot.core.storage import MIB
@@ -260,6 +260,7 @@ def test_thumbnails_of_photos_and_a_video(prices: cost.Prices) -> None:
     result = cost.estimate(
         a_plan(entry("a.jpg", 5), entry("B.HEIC", 5), entry("clip.mp4", 5), entry("doc.pdf", 5)),
         prices,
+        previews=media.NO_PREVIEWS,
     )
     assert result.thumbnails == 4
     assert result.thumbnail_bytes == 300 * 1024
@@ -270,6 +271,28 @@ def test_thumbnails_of_photos_and_a_video(prices: cost.Prices) -> None:
 def test_thumbnails_are_kept_out_of_the_minimum(prices: cost.Prices) -> None:
     photo = cost.estimate(a_plan(entry("a.jpg", 10**9)), prices)
     other = cost.estimate(a_plan(entry("a.bin", 10**9)), prices)
-    thumbnail = Decimal(50 * 1024) / Decimal(10**9) * prices.standard_storage_gb_month
-    assert photo.per_month == other.per_month + thumbnail
+    extra = Decimal(50 * 1024 + 400 * 1024) / Decimal(10**9) * prices.standard_storage_gb_month
+    assert photo.per_month == other.per_month + extra
     assert photo.minimum == other.minimum
+
+
+# --- Previews -----------------------------------------------------------------
+
+
+def test_previews_of_photos_and_a_video(prices: cost.Prices) -> None:
+    files = a_plan(entry("a.jpg", 5), entry("b.jpg", 5), entry("clip.mp4", 5), entry("d.pdf", 5))
+    result = cost.estimate(files, prices)
+    assert result.previews == 3
+    assert result.preview_bytes == 2 * 400 * 1024 + 3 * 1024 * 1024
+    without = cost.estimate(files, prices, previews=media.NO_PREVIEWS)
+    assert (without.previews, without.preview_bytes) == (0, 0)
+    assert result.upload == without.upload + 3 * prices.standard_put_per_1000 / 1000
+    assert result.minimum == without.minimum
+
+
+def test_clips_can_be_left_out(prices: cost.Prices) -> None:
+    files = a_plan(entry("a.jpg", 5), entry("clip.mp4", 5))
+    photos_only = cost.estimate(files, prices, previews=media.Previews(photos=True, clips=False))
+    assert (photos_only.previews, photos_only.preview_bytes) == (1, 400 * 1024)
+    clips_only = cost.estimate(files, prices, previews=media.Previews(photos=False, clips=True))
+    assert (clips_only.previews, clips_only.preview_bytes) == (1, 3 * 1024 * 1024)

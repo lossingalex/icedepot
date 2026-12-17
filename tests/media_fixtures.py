@@ -65,8 +65,12 @@ def video(
     seconds: float = 3,
     *,
     created: str | None = None,
+    sound: bool = False,
 ) -> Path:
-    """A short H.264 video of the ffmpeg test pattern, with ``creation_time`` if given."""
+    """A short H.264 video of the ffmpeg test pattern, with ``creation_time`` if given.
+
+    With ``sound``, it also has a sine tone in AAC.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     command = [
         imageio_ffmpeg.get_ffmpeg_exe(),
@@ -82,6 +86,9 @@ def video(
         "-pix_fmt",
         "yuv420p",
     ]
+    if sound:
+        command[-4:-4] = ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+        command += ["-c:a", "aac", "-shortest"]
     if created is not None:
         command += ["-metadata", f"creation_time={created}"]
     subprocess.run([*command, str(path)], check=True, capture_output=True)  # noqa: S603

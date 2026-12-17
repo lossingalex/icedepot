@@ -494,3 +494,100 @@ def test_missing_previews_point_to_the_limitations(
     assert result.exit_code == 0, result.output
     assert f"clip.mp4: {media.NO_FFMPEG}" in result.output
     assert result.output.count(cli.LIMITATIONS_HINT) == 1
+
+
+# --- Previews -----------------------------------------------------------------
+
+
+def archive_photo_and_video(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, *args: str
+) -> Any:
+    from tests.media_fixtures import photo, video
+
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    photo(folder / "a.jpg")
+    video(folder / "clip.mp4", (320, 240), 1)
+    return archive(folder, "--yes", *args)
+
+
+def test_previews_in_the_estimate_and_summary(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = archive_photo_and_video(tmp_path, session, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert "Includes 2 previews (1600 px photos, 10-second video clips)" in result.output
+    assert "Previews made: 2." in result.output
+    assert "Archived without a preview" not in result.output
+
+
+def test_no_clips_option(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = archive_photo_and_video(tmp_path, session, monkeypatch, "--no-clips")
+    assert result.exit_code == 0, result.output
+    assert "Includes 1 preview " in result.output
+    assert "Previews made: 1." in result.output
+
+
+def test_no_previews_option(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = archive_photo_and_video(tmp_path, session, monkeypatch, "--no-previews", "--no-clips")
+    assert result.exit_code == 0, result.output
+    assert "previews (1600 px" not in result.output
+    assert "Previews made: 0." in result.output
+
+
+def preview(*args: str) -> Any:
+    return runner.invoke(cli.app, ["preview", *args])
+
+
+def test_preview_command_fetches_the_clip_then_uses_the_cache(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert archive_photo_and_video(tmp_path, session, monkeypatch).exit_code == 0
+    result = preview("data/2019/clip.mp4")
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("Preview (clip480) of data/2019/clip.mp4: ")
+    local = Path(result.output.split(": ", 1)[1].strip())
+    assert local.suffix == ".mp4"
+    assert local.read_bytes()[4:8] == b"ftyp"
+
+    asked: list[int] = []
+    signed_out = status.Overview(auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION, None), [])
+
+    def not_signed_in() -> status.Overview:
+        asked.append(1)
+        return signed_out
+
+    monkeypatch.setattr(status, "overview", not_signed_in)
+    again = preview("data/2019/clip.mp4", "--output", str(tmp_path / "copy.mp4"))
+    assert again.exit_code == 0, again.output
+    assert (tmp_path / "copy.mp4").read_bytes() == local.read_bytes()
+    assert asked == []  # the cache answered without signing in
+    photo_result = preview("data/2019/a.jpg")
+    assert photo_result.exit_code == 1  # not cached yet and not signed in
+    assert "the preview is not saved locally" in photo_result.output
+    assert asked == [1]
+
+
+def test_preview_command_never_replaces_a_file(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert archive_photo_and_video(tmp_path, session, monkeypatch).exit_code == 0
+    taken = tmp_path / "taken.webp"
+    taken.write_bytes(b"mine")
+    result = preview("data/2019/a.jpg", "--output", str(taken))
+    assert result.exit_code == 1
+    assert "never replaces a file" in result.output
+    assert taken.read_bytes() == b"mine"
+
+
+def test_preview_of_an_unknown_file(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert archive_photo_and_video(tmp_path, session, monkeypatch).exit_code == 0
+    result = preview("data/2019/nothing.jpg")
+    assert result.exit_code == 1
+    assert "not in the catalog" in result.output

@@ -285,8 +285,8 @@ def test_file_changed_while_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     info = path.stat()
     real = media._photo
 
-    def and_touch(target: Path) -> Any:
-        found = real(target)
+    def and_touch(target: Path, *args: Any) -> Any:
+        found = real(target, *args)
         path.write_bytes(b"edited")
         return found
 
@@ -384,7 +384,7 @@ def test_ffmpeg_command_allows_local_files_only(tmp_path: Path) -> None:
     seen: list[list[str]] = []
     path = tmp_path / "http:clip.mp4"
     path.write_bytes(b"video")
-    prepared = prepare(path, tools=fake(seen=seen))
+    prepared = prepare(path, tools=fake(seen=seen), previews=media.NO_PREVIEWS)
     assert prepared.problem == "ffmpeg found no picture in the video"
     assert len(seen) == 2  # a short or unknown video is tried again at its first frame
     command = seen[0]
@@ -397,7 +397,7 @@ def test_ffmpeg_command_allows_local_files_only(tmp_path: Path) -> None:
 def test_long_video_is_not_tried_twice(tmp_path: Path) -> None:
     seen: list[list[str]] = []
     path = boxes.movie(tmp_path / "long.mov", seconds=60)
-    prepared = prepare(path, tools=fake(seen=seen))
+    prepared = prepare(path, tools=fake(seen=seen), previews=media.NO_PREVIEWS)
     assert prepared.problem == "ffmpeg found no picture in the video"
     assert len(seen) == 1
 
@@ -447,7 +447,7 @@ def test_heic_thumbnail_on_macos(tmp_path: Path) -> None:
     seen: list[list[str]] = []
     path = photo(tmp_path / "IMG_2.HEIC", (300, 400), taken="2019:07:14 16:12:33")
     before = files_in(tmp_path)
-    prepared = prepare(path, tools=quick_look(seen=seen))
+    prepared = prepare(path, tools=quick_look(seen=seen), previews=media.NO_PREVIEWS)
     assert prepared.problem == ""
     assert set(prepared.thumbnails) == {media.GRID}
     assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
@@ -466,7 +466,7 @@ def test_video_thumbnails_on_macos(tmp_path: Path) -> None:
     path = boxes.movie(
         tmp_path / "IMG_0001.MOV", created=datetime(2019, 7, 14, 9, 12, 33, tzinfo=UTC)
     )
-    prepared = prepare(path, tools=quick_look((640, 360)))
+    prepared = prepare(path, tools=quick_look((640, 360)), previews=media.NO_PREVIEWS)
     assert prepared.problem == ""
     assert picture(prepared.thumbnails[media.POSTER]).size == (640, 360)
     assert picture(prepared.thumbnails[media.GRID]).size == (256, 144)
@@ -487,7 +487,7 @@ def test_video_thumbnails_on_macos(tmp_path: Path) -> None:
 )
 def test_quick_look_failures(tmp_path: Path, tools: media.Tools, problem: str) -> None:
     for path in (photo(tmp_path / "a.heic"), boxes.movie(tmp_path / "b.mov")):
-        prepared = prepare(path, tools=tools)
+        prepared = prepare(path, tools=tools, previews=media.NO_PREVIEWS)
         assert prepared.thumbnails == {}
         assert prepared.problem.startswith(problem)
         assert prepared.media is not None
@@ -498,14 +498,15 @@ def test_unreadable_quick_look_picture(tmp_path: Path) -> None:
         (Path(command[command.index("-o") + 1]) / "x.png").write_bytes(b"not a png")
         return subprocess.CompletedProcess(command, 0, b"", b"")
 
-    prepared = prepare(boxes.movie(tmp_path / "b.mov"), tools=media.Tools(system="darwin", run=run))
+    tools = media.Tools(system="darwin", run=run)
+    prepared = prepare(boxes.movie(tmp_path / "b.mov"), tools=tools, previews=media.NO_PREVIEWS)
     assert prepared.problem.startswith("the thumbnail from macOS cannot be read")
 
 
 def test_macos_never_uses_ffmpeg(tmp_path: Path) -> None:
     seen: list[list[str]] = []
     tools = media.Tools(system="darwin", ffmpeg="ffmpeg", run=quick_look(seen=seen).run)
-    prepare(boxes.movie(tmp_path / "b.mov"), tools=tools)
+    prepare(boxes.movie(tmp_path / "b.mov"), tools=tools, previews=media.NO_PREVIEWS)
     assert [command[0] for command in seen] == [media.QUICK_LOOK]
 
 
@@ -643,3 +644,254 @@ def test_file_date_uses_the_computers_time_zone() -> None:
         else:
             os.environ["TZ"] = before
         time.tzset()
+
+
+# --- Previews: 1600 px photos and 10-second clips (SPEC 4.2) -------------------
+
+
+def test_photo_preview_is_1600_px_without_metadata(tmp_path: Path) -> None:
+    path = photo(tmp_path / "big.jpg", (4000, 3000), taken="2019:07:14 16:12:33", orientation=6)
+    prepared = prepare(path, tools=LINUX)
+    assert prepared.problem == ""
+    assert prepared.preview_problem == ""
+    preview = picture(prepared.thumbnails[media.PREVIEW])
+    assert preview.format == "WEBP"
+    assert preview.size == (1200, 1600)  # turned upright like the grid thumbnail
+    assert not preview.getexif()
+    assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
+
+
+def test_small_photo_preview_is_not_enlarged(tmp_path: Path) -> None:
+    prepared = prepare(photo(tmp_path / "small.png", (400, 300)), tools=LINUX)
+    assert picture(prepared.thumbnails[media.PREVIEW]).size == (400, 300)
+
+
+def test_photo_preview_can_be_turned_off(tmp_path: Path) -> None:
+    path = photo(tmp_path / "a.jpg")
+    off = media.Previews(photos=False, clips=True)
+    prepared = prepare(path, tools=LINUX, previews=off)
+    assert set(prepared.thumbnails) == {media.GRID}
+    assert prepared.preview_problem == ""
+
+
+def test_photo_without_thumbnail_has_no_preview_either(tmp_path: Path) -> None:
+    path = tmp_path / "broken.jpg"
+    path.write_bytes(b"not a picture")
+    prepared = prepare(path, tools=LINUX)
+    assert prepared.thumbnails == {}
+    assert prepared.preview_problem == prepared.problem
+
+
+def test_heic_preview_on_macos_asks_quick_look_for_1600_px(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = photo(tmp_path / "IMG_2.HEIC", (300, 400))
+    prepared = prepare(path, tools=quick_look((1200, 1600), seen=seen))
+    assert prepared.problem == ""
+    assert picture(prepared.thumbnails[media.PREVIEW]).size == (1200, 1600)
+    assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
+    assert [command[command.index("-s") + 1] for command in seen] == ["1600"]
+
+
+def clip_facts(data: bytes, folder: Path) -> bmff.Movie:
+    target = folder / "seen.mp4"
+    target.write_bytes(data)
+    return bmff.read_movie(target)
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [((1920, 1080), (854, 480)), ((1080, 1920), (480, 854)), ((320, 240), (320, 240))],
+)
+def test_video_clip_is_10_seconds_480p(
+    tmp_path: Path, size: tuple[int, int], expected: tuple[int, int]
+) -> None:
+    path = video(tmp_path / "in" / "film.mp4", size, 12, created="2019-07-14T09:12:33Z")
+    prepared = prepare(path, tools=LINUX)
+    assert prepared.preview_problem == ""
+    data = prepared.thumbnails[media.CLIP]
+    assert data[4:8] == b"ftyp"
+    assert data.index(b"moov") < data.index(b"mdat")  # starts playing before it is all read
+    facts = clip_facts(data, tmp_path)
+    assert (facts.width, facts.height) == expected
+    assert facts.duration_s == pytest.approx(10.0, abs=0.3)
+    assert facts.created is None  # no date, place or device copied into the clip
+
+
+def test_video_clip_keeps_the_sound_as_aac(tmp_path: Path) -> None:
+    path = video(tmp_path / "in" / "film.mp4", (640, 360), 2, sound=True)
+    data = prepare(path, tools=LINUX).thumbnails[media.CLIP]
+    assert b"mp4a" in data
+    assert clip_facts(data, tmp_path).duration_s == pytest.approx(2.0, abs=0.3)
+
+
+def test_clip_leaves_the_folder_and_temp_untouched(tmp_path: Path) -> None:
+    folder = tmp_path / "in"
+    video(folder / "film.mp4", (320, 240), 1)
+    before = files_in(folder)
+    seen: list[list[str]] = []
+
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        seen.append(command)
+        return subprocess.run(command, capture_output=True, timeout=timeout, check=False)  # noqa: S603
+
+    tools = media.Tools(system="linux", ffmpeg=imageio_ffmpeg.get_ffmpeg_exe(), run=run)
+    clip, problem = media.make_clip(folder / "film.mp4", tools)
+    assert problem == ""
+    assert clip is not None
+    assert files_in(folder) == before
+    output = Path(seen[-1][-1].removeprefix("file:"))
+    assert output.parent.name.startswith("icedepot-clip-")
+    assert not output.parent.exists()
+
+
+def test_clips_can_be_turned_off(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    prepare(path, tools=fake(seen=seen), previews=media.Previews(photos=True, clips=False))
+    assert all("-c:v" not in command for command in seen)
+
+
+def test_no_ffmpeg_means_no_clip(tmp_path: Path) -> None:
+    path = video(tmp_path / "clip.mp4", (320, 240), 1)
+    prepared = prepare(path, tools=NO_FFMPEG)
+    assert media.CLIP not in prepared.thumbnails
+    assert prepared.preview_problem == media.NO_FFMPEG_CLIP
+    assert media.NO_FFMPEG_CLIP in media.LIMITATIONS
+
+
+def encoders(
+    works: set[str], seen: list[str], output: bytes = b"\0\0\0\x18ftypisom"
+) -> media.Tools:
+    """A fake ffmpeg whose H.264 encoders in ``works`` write ``output``; others fail."""
+
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        if "-c:v" not in command:  # the poster frame
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        encoder = command[command.index("-c:v") + 1]
+        seen.append(encoder)
+        if encoder not in works:
+            return subprocess.CompletedProcess(command, 1, b"", b"Unknown encoder")
+        Path(command[-1].removeprefix("file:")).write_bytes(output)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    return media.Tools(system="linux", ffmpeg="ffmpeg", run=run)
+
+
+def test_clip_tries_the_next_h264_encoder(tmp_path: Path) -> None:
+    seen: list[str] = []
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    clip, problem = media.make_clip(path, encoders({"libopenh264"}, seen))
+    assert problem == ""
+    assert clip is not None
+    assert seen == ["libx264", "libopenh264"]
+
+
+def test_clip_without_any_h264_encoder(tmp_path: Path) -> None:
+    seen: list[str] = []
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    prepared = prepare(path, tools=encoders(set(), seen))
+    assert seen == list(media.H264_ENCODERS)
+    assert media.CLIP not in prepared.thumbnails
+    assert prepared.preview_problem == media.NO_H264
+
+
+@pytest.mark.parametrize(
+    ("output", "problem"),
+    [
+        (b"", "the preview clip is empty"),
+        (b"<html>not a video</html>", "the preview clip is not an MP4 file"),
+    ],
+)
+def test_clip_output_is_checked(tmp_path: Path, output: bytes, problem: str) -> None:
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    tools = encoders({"libx264"}, [], output)
+    clip, found = media.make_clip(path, tools)
+    assert clip is None
+    if output:
+        assert found == problem
+    else:
+        assert found == media.NO_H264  # an empty file counts as a failed try
+
+
+def test_too_large_clip_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(media, "CLIP_MAX_BYTES", 10)
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    clip, problem = media.make_clip(path, encoders({"libx264"}, []))
+    assert clip is None
+    assert problem.startswith("the preview clip is larger than")
+
+
+@pytest.mark.parametrize(
+    ("error", "problem"),
+    [
+        (subprocess.TimeoutExpired("ffmpeg", 600), "ffmpeg took longer than"),
+        (FileNotFoundError("ffmpeg"), "ffmpeg could not be started"),
+    ],
+)
+def test_clip_tool_failures(tmp_path: Path, error: BaseException, problem: str) -> None:
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        raise error
+
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"video")
+    clip, found = media.make_clip(path, media.Tools(system="linux", ffmpeg="ffmpeg", run=run))
+    assert clip is None
+    assert found.startswith(problem)
+
+
+def avconvert(
+    seen: list[list[str]], *, works: bool = True, error: BaseException | None = None
+) -> media.Tools:
+    """A fake macOS: Quick Look writes a poster, avconvert writes a small MP4."""
+    quick = quick_look((640, 360)).run
+
+    def run(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        seen.append(list(command))
+        if command[0] == media.QUICK_LOOK:
+            return quick(command, timeout)
+        if error is not None:
+            raise error
+        if not works:
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        target = Path(command[command.index("--output") + 1])
+        target.write_bytes(b"\0\0\0\x18ftypmp42")
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    return media.Tools(system="darwin", ffmpeg="ffmpeg", run=run)
+
+
+def test_clip_on_macos_uses_avconvert_never_ffmpeg(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = boxes.movie(tmp_path / "IMG_0001.MOV")
+    prepared = prepare(path, tools=avconvert(seen))
+    assert prepared.preview_problem == ""
+    assert prepared.thumbnails[media.CLIP][4:8] == b"ftyp"
+    assert [command[0] for command in seen] == [media.QUICK_LOOK, media.AVCONVERT]
+    command = seen[1]
+    assert command[command.index("--preset") + 1] == media.AVCONVERT_PRESET
+    assert command[command.index("--source") + 1] == str(path.resolve())
+    assert command[command.index("--duration") + 1] == str(media.CLIP_SECONDS)
+    assert Path(command[command.index("--output") + 1]).parent != tmp_path
+
+
+@pytest.mark.parametrize(
+    ("tools", "problem"),
+    [
+        (avconvert([], works=False), "macOS could not make a preview clip of this video"),
+        (
+            avconvert([], error=subprocess.TimeoutExpired("avconvert", 120)),
+            "avconvert took longer than",
+        ),
+        (avconvert([], error=FileNotFoundError("avconvert")), "avconvert could not be started"),
+    ],
+)
+def test_avconvert_failures(tmp_path: Path, tools: media.Tools, problem: str) -> None:
+    prepared = prepare(boxes.movie(tmp_path / "b.mov"), tools=tools)
+    assert media.CLIP not in prepared.thumbnails
+    assert prepared.preview_problem.startswith(problem)
+    assert prepared.problem == ""  # the poster is still made
