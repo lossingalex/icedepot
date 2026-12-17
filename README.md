@@ -64,6 +64,12 @@ At the end of every run, `archive` lists which files and folders are safe to del
 
 `uv run icedepot report <folder>` prints the same list later from the catalog alone, without signing in or reading file contents. A file whose modified time changed since it was archived is listed as changed; running `archive` on the folder again checks it by its content and remembers the result.
 
+### If you lose your catalog
+
+At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 30 copies are kept. `uv run icedepot snapshot` saves one at any time.
+
+`uv run icedepot rebuild-catalog` builds the catalog again from the bucket alone, for example on a new computer: it starts from the newest copy, adds every archive run listed under `_manifests/` that the copy does not hold yet, recovers files that are in `data/` but in no list from their own metadata, and marks files that are no longer in the bucket as missing. It only reads the bucket. Before it replaces a catalog you already have, it asks, and keeps the old one as `catalog-before-rebuild-<time>.sqlite` next to it. `--from-manifests` ignores the copies; `--snapshot <key>` starts from a copy you choose.
+
 Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.

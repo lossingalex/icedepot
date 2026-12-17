@@ -287,7 +287,7 @@ s3://icedepot-123456789012-us-east-1/
 ├── _manifests/                             STANDARD
 │   └── <batch-id>.jsonl.gz                 one line per file: key, size, sha256, mtime, media metadata
 ├── _catalog/                               STANDARD
-│   └── catalog-<UTC timestamp>.sqlite.gz   last 30 snapshots kept
+│   └── catalog-<UTC timestamp>-<6 hex>.sqlite.gz   last 30 snapshots kept
 └── _restores/                              STANDARD
     └── <basket-id>.json                    keys of a restore basket, read by the email function
 ```

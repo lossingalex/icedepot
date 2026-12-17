@@ -89,6 +89,8 @@ class Stored:
     storage_class: str
     version_id: str | None
     batch_id: str | None = None
+    mtime: str | None = None
+    captured: str | None = None
 
 
 def crc64nvme_b64(value: int) -> str:
@@ -338,6 +340,8 @@ def head(s3: Any, bucket: str, key: str) -> Stored | None:
         storage_class=str(answer.get("StorageClass") or STANDARD),
         version_id=answer.get("VersionId"),
         batch_id=meta.get(META_BATCH),
+        mtime=meta.get(META_MTIME),
+        captured=meta.get(META_CAPTURED),
     )
 
 
@@ -400,10 +404,14 @@ def manifest_key(batch_id: str) -> str:
     return f"{MANIFEST_PREFIX}{batch_id}.jsonl.gz"
 
 
+def gzip_bytes(data: bytes) -> bytes:
+    """gzip with mtime=0, so the same input always gives the same bytes."""
+    return gzip.compress(data, mtime=0)
+
+
 def manifest_bytes(lines: Iterable[Mapping[str, object]]) -> bytes:
     text = "".join(json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n" for line in lines)
-    # mtime=0 keeps the bytes the same for the same lines.
-    return gzip.compress(text.encode("utf-8"), mtime=0)
+    return gzip_bytes(text.encode("utf-8"))
 
 
 def read_manifest(data: bytes) -> list[dict[str, Any]]:
