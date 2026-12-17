@@ -416,3 +416,13 @@ def test_estimate(cat: catalog.Catalog, store: restore.Store) -> None:
     assert restore.estimate(basket, None, "Bulk", 7) is None
     with pytest.raises(cost.RestoreEstimateError):
         restore.estimate(basket, None, "Fast", 7)
+
+
+def test_s3_message_text_is_not_shown(cat: catalog.Catalog, store: restore.Store) -> None:
+    refused = ClientError(
+        {"Error": {"Code": "SlowDown", "Message": "details from /some/where"}}, "RestoreObject"
+    )
+    fake = FakeS3({}, {"data/trip/a.jpg": refused})
+    result = requested(cat, store, fake)
+    (failed,) = [item for item in result.basket.items if item.state == restore.FAILED]
+    assert failed.error == "S3 refused it (SlowDown)"

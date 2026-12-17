@@ -582,8 +582,8 @@ def _reason(error: ClientError | BotoCoreError) -> str:
         return "the file is not in the bucket"
     if code in ("AccessDenied", "403"):
         return "S3 refused it: the IceDepot role may not do this (AccessDenied)"
-    message = str(error.response.get("Error", {}).get("Message", "")).strip()
-    return f"S3 refused it ({code}{': ' + message if message else ''})"
+    # The code only: S3's own message text stays out of what the pages and commands show.
+    return f"S3 refused it ({code or 'no error code'})"
 
 
 def basket_document(basket: Basket, tier: str, days: int, now: datetime) -> bytes:
