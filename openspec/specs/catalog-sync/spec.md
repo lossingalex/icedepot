@@ -1,0 +1,121 @@
+# catalog-sync Specification
+
+## Purpose
+
+Defines how `icedepot sync`, the archive command and the home page keep the catalog of each computer level with the catalog saved in the bucket: downloading it when only the bucket changed, uploading under the archive lock when only this computer changed, and merging when both did, without touching local files or archived originals.
+
+## Requirements
+
+### Requirement: Sync record
+IceDepot SHALL keep, per bucket, the generation and key of the catalog snapshot the local catalog last matched and the SHA-256 of the local catalog file at that moment, in `catalog-sync.json` in the app data folder. The file SHALL hold no secret. A missing or unreadable file, or no entry for the bucket, SHALL mean the local catalog was never synced with that bucket.
+
+#### Scenario: Record after a download
+- **WHEN** a sync downloads snapshot `S` with generation 4
+- **THEN** `catalog-sync.json` holds generation 4, key `S` and the SHA-256 of the local catalog for that bucket
+
+### Requirement: Bucket catalog state
+The bucket's catalog SHALL be the snapshot that `icedepot.json` names. When `icedepot.json` names none, it SHALL be the newest snapshot under `_catalog/`, with the generation from its metadata. A bucket with neither SHALL have no catalog. An `icedepot.json` made by a newer IceDepot, or that cannot be read, SHALL stop the sync with nothing changed.
+
+#### Scenario: Marker without a catalog
+- **WHEN** `icedepot.json` has no catalog block and the bucket holds snapshots
+- **THEN** the sync compares the local catalog with the newest snapshot
+
+### Requirement: Local changes are detected
+The local catalog SHALL count as changed when its SHA-256 differs from the one in the sync record. With no sync record, it SHALL count as changed when it holds any object or batch. An empty local catalog SHALL never count as changed, so it is never sent over the bucket's catalog.
+
+#### Scenario: Run that ended before its snapshot
+- **WHEN** a computer synced, then recorded a new object, and no snapshot was saved
+- **THEN** the next sync sees the local catalog as changed
+
+#### Scenario: Local catalog lost
+- **WHEN** a computer that synced before has lost its local catalog
+- **THEN** the sync downloads the bucket's catalog and uploads nothing
+
+### Requirement: Up to date
+When the local catalog is unchanged and the bucket's catalog is the one in the sync record, the sync SHALL change nothing and say the catalog is up to date.
+
+#### Scenario: Nothing changed
+- **WHEN** a sync runs twice with no change between
+- **THEN** the second sync reads the bucket only and reports up to date
+
+### Requirement: Bucket newer
+When the local catalog is unchanged (or never synced and empty) and the bucket's catalog differs from the sync record, the sync SHALL download the bucket's snapshot, check it as the rebuild does, replace the local catalog's content with it, update the sync record and name the computer that saved it. It SHALL NOT need the archive lock, even while another computer holds it.
+
+#### Scenario: Second computer
+- **WHEN** computer A archives a folder, and computer B, with an empty catalog, syncs with the same bucket
+- **THEN** B's catalog holds every object A archived, and B's safe-to-delete report on a copy of that folder finds them archived
+
+#### Scenario: Lock held elsewhere
+- **WHEN** another computer holds the archive lock and the bucket's catalog is newer
+- **THEN** the sync still downloads it and writes nothing to the bucket
+
+### Requirement: Unusable snapshot
+When the bucket's snapshot cannot be downloaded or fails the catalog checks, the sync SHALL stop with the local catalog unchanged and suggest `icedepot rebuild-catalog`.
+
+#### Scenario: Damaged snapshot
+- **WHEN** the snapshot `icedepot.json` names is not a valid gzip file
+- **THEN** the sync stops, the local catalog is unchanged, and the message names `icedepot rebuild-catalog`
+
+### Requirement: Local newer
+When the local catalog changed and the bucket's catalog is the one in the sync record (or the bucket has no catalog), the sync SHALL take the archive lock, save a snapshot of the local catalog, write its generation to `icedepot.json`, release the lock and update the sync record. When the lock is held by another computer, it SHALL change nothing and say which computer holds the lock.
+
+#### Scenario: Upload after a stopped run
+- **WHEN** the local catalog changed after the last sync and the bucket's catalog did not
+- **THEN** a new snapshot with the next generation is saved and `icedepot.json` names it
+
+#### Scenario: Lock held elsewhere
+- **WHEN** the local catalog changed and another computer holds the lock
+- **THEN** nothing is written to the bucket or the local catalog, and the sync names that computer
+
+### Requirement: Both changed
+When the local catalog changed and the bucket's catalog differs from the sync record, the sync SHALL NOT pick one side silently. Under the archive lock it SHALL rebuild from the local catalog as the base: every manifest whose batch the base does not hold, objects recovered from their metadata, missing objects marked and thumbnails matched. It SHALL then replace the local catalog with the result, save it as a new snapshot named in `icedepot.json`, and say what was merged.
+
+#### Scenario: Two computers archived separately
+- **WHEN** computers A and B were in sync, A archived folder `x` and saved a snapshot, and B archived folder `y` without saving one
+- **THEN** B's sync holds the objects of both `x` and `y`, and the bucket's newest snapshot holds both
+
+### Requirement: Merge keeps the old catalog
+Before a merge replaces the local catalog, IceDepot SHALL keep a copy of the old one in the app data folder and name it. When another computer holds the lock, a merge SHALL change nothing and say which computer holds it.
+
+#### Scenario: Copy kept
+- **WHEN** a sync merges
+- **THEN** a `catalog-before-sync-…sqlite` copy of the old local catalog is in the app data folder
+
+#### Scenario: Lock held elsewhere
+- **WHEN** both sides changed and another computer holds the lock
+- **THEN** nothing is written to the bucket or the local catalog
+
+### Requirement: Own snapshots are recorded
+After this computer saves a snapshot (archive, `icedepot snapshot` or sync) and `icedepot.json` names it, IceDepot SHALL update the sync record with its generation, key and the SHA-256 of the catalog it holds, so the next sync reports up to date.
+
+#### Scenario: Sync after an archive
+- **WHEN** a computer archives a folder and then syncs
+- **THEN** the sync reports up to date
+
+### Requirement: Sync only touches the catalog
+A sync SHALL NOT write, change or delete anything under `data/` or `_manifests/`, and SHALL NOT touch any local file other than the catalog, its kept copy and `catalog-sync.json`.
+
+#### Scenario: Merge leaves data alone
+- **WHEN** a sync merges two catalogs
+- **THEN** the objects under `data/` and `_manifests/` are the same as before
+
+### Requirement: Sync command
+`icedepot sync` SHALL check the sign-in, run the sync for the sign-in's bucket and print what it did. It SHALL exit with 0 when the catalog is up to date, downloaded, uploaded or merged, and with 1 when it was signed out, stopped by an error, or left changes because another computer holds the lock.
+
+#### Scenario: Sync from the terminal
+- **WHEN** the user runs `icedepot sync` on a second computer
+- **THEN** it prints that the catalog saved by the first computer was downloaded and exits with 0
+
+### Requirement: Archive syncs first
+`icedepot archive` (not the dry run) SHALL sync after the sign-in and lock checks and before planning. A sync that fails or is left for later SHALL be printed as a warning, and the archive SHALL go on.
+
+#### Scenario: Files archived on the other computer
+- **WHEN** computer A archived a folder and computer B archives a copy of it
+- **THEN** B's archive syncs first and reports every file as already archived, uploading nothing
+
+### Requirement: Home page sync
+When the home page finds the sign-in ready, IceDepot SHALL start one sync per server run in the background and the page SHALL show one line on the catalog: syncing, up to date, downloaded (from which computer), uploaded, merged, left for later (and why), or the error. The page SHALL offer a "Sync now" button that starts another sync.
+
+#### Scenario: Page after start
+- **WHEN** the user opens the home page while signed in, and the sync has downloaded the other computer's catalog
+- **THEN** the page says the catalog saved by that computer was downloaded

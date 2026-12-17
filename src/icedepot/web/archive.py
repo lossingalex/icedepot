@@ -111,6 +111,23 @@ class ArchiveRunner:
             self._idle.clear()
             return True
 
+    def run_other(self, work: Callable[[], None]) -> bool:
+        """Run other work on the catalog (a catalog sync) as this server's one run, so it never
+        overlaps a plan or an upload. False when a run is under way. ``work`` must not raise."""
+        if not self._claim():
+            return False
+
+        def guarded() -> None:
+            try:
+                work()
+            finally:
+                with self._guard:
+                    self._busy = False
+                    self._idle.set()
+
+        self._start(guarded)
+        return True
+
     def plan(
         self,
         folder: Path,
@@ -241,7 +258,7 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     return out
 
 
-async def _form(request: Request, token: str) -> dict[str, str] | None:
+async def form_fields(request: Request, token: str) -> dict[str, str] | None:
     """The posted form fields, or None when the CSRF token is missing or wrong."""
     body = (await request.body()).decode("utf-8", errors="replace")
     fields = {name: values[0] for name, values in parse_qs(body).items()}
@@ -250,7 +267,7 @@ async def _form(request: Request, token: str) -> dict[str, str] | None:
     return fields
 
 
-_REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
+REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
 
 
 def add_archive_routes(
@@ -325,8 +342,8 @@ def add_archive_routes(
     async def pick(request: Request) -> Response:
         if not is_mac:
             return PlainTextResponse("The Finder folder dialog is only on macOS.\n", 404)
-        if await _form(request, settings.token) is None:
-            return _REFUSED
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
         chosen = await run_in_threadpool(pick_folder)
         if not chosen:
             return to("/archive")
@@ -334,9 +351,9 @@ def add_archive_routes(
 
     @app.post("/archive/plan")
     async def start_plan(request: Request) -> Response:
-        fields = await _form(request, settings.token)
+        fields = await form_fields(request, settings.token)
         if fields is None:
-            return _REFUSED
+            return REFUSED
         folder = fields.get("folder", "").strip()
         collection = fields.get("collection", "").strip()
         # A box left unticked is not sent at all.
@@ -373,23 +390,23 @@ def add_archive_routes(
 
     @app.post("/archive/upload")
     async def start_upload(request: Request) -> Response:
-        if await _form(request, settings.token) is None:
-            return _REFUSED
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
         if not runner.upload():
             return render(request, "busy.html", {}, 409)
         return to("/archive/run")
 
     @app.post("/archive/stop")
     async def stop(request: Request) -> Response:
-        if await _form(request, settings.token) is None:
-            return _REFUSED
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
         runner.stop()
         return to("/archive/run")
 
     @app.post("/archive/reset")
     async def reset(request: Request) -> Response:
-        if await _form(request, settings.token) is None:
-            return _REFUSED
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
         if not runner.reset():
             return render(request, "busy.html", {}, 409)
         return to("/archive")

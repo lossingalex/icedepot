@@ -58,6 +58,7 @@ class Saved:
     key: str
     unchanged: bool = False
     generation: int | None = None
+    sha256: str | None = None  # of the uncompressed catalog the snapshot holds
     removed: list[str] = field(default_factory=list)
     removal_error: str | None = None
 
@@ -128,7 +129,7 @@ def save(
         _stored(s3, bucket, existing[-1].key) if existing else (None, None)
     )
     if existing and newest_sha == digest:
-        saved = Saved(existing[-1].key, unchanged=True, generation=newest_generation)
+        saved = Saved(existing[-1].key, unchanged=True, generation=newest_generation, sha256=digest)
     else:
         generation = max(generation_after, newest_generation or 0) + 1
         key = snapshot_key(now)
@@ -152,10 +153,21 @@ def save(
             )
         except (ClientError, BotoCoreError) as error:
             raise SnapshotError(_explain(error, "store the catalog snapshot")) from None
-        saved = Saved(key, generation=generation)
+        saved = Saved(key, generation=generation, sha256=digest)
         existing.append(Snapshot(key, len(data)))
     saved.removed, saved.removal_error = _remove_old(s3, bucket, existing, keep)
     return saved
+
+
+def newest(s3: Any, bucket: str) -> tuple[Snapshot, int | None] | None:
+    """The newest snapshot and its ``icedepot-generation`` (None when it has none), or None.
+
+    Raises SnapshotError when the snapshots cannot be listed.
+    """
+    existing = list_snapshots(s3, bucket)
+    if not existing:
+        return None
+    return existing[-1], _stored(s3, bucket, existing[-1].key)[1]
 
 
 def _remove_old(
