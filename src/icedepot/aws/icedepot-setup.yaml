@@ -395,7 +395,7 @@ Resources:
         Version: "2012-10-17"
         Statement:
           # Only a session signed in with MFA (an IAM user through `aws login`). Bool, not
-          # BoolIfExists: a session without the key (Identity Center, access keys) is refused.
+          # BoolIfExists: a session without the key (for example access keys) is refused.
           - Effect: Allow
             Principal:
               AWS:

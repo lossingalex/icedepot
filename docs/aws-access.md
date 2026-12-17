@@ -13,11 +13,11 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 
 ## How IceDepot connects
 
-1. You run `aws login` and sign in, in your browser, as your IceDepot user.
+1. You run `aws login` and sign in, in your browser, as your IceDepot user. If it asks for a region, give the region where you created the setup stack, which is where your bucket lives. You can see it in the AWS console at the top right, next to your account name, and at the end of your bucket name. Give its code, for example `ap-southeast-2` for Sydney or `us-east-1` for N. Virginia.
 2. IceDepot reads that sign-in and **switches to IceDepotUser by itself**. You never switch roles by hand for everyday work, and IceDepot never uses your sign-in's own rights directly.
 3. Uploading, browsing and restoring all go through IceDepotUser. None of this needs MFA.
 
-IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes for up to 12 hours; after that, run `aws login` again.
+IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes, for up to 12 hours by default; after that, run `aws login` again. Longer sign-ins (up to 90 days) are planned for a later version.
 
 ## Why admin needs MFA
 
@@ -62,6 +62,6 @@ With IceDepotUser in the console, only look. Do not upload, rename or delete any
 - **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one.
 - **Lost access to root:** use AWS's "Forgot password" link on the root sign-in page, or contact AWS Support. This is why root's password and MFA should be kept safe and offline.
 
-## Identity Center (`aws sso login`)
+## Other sign-ins
 
-If you sign in through IAM Identity Center instead of an IAM user, IceDepot can use IceDepotUser if your permission set allows switching roles (`sts:AssumeRole`), but IceDepotAdmin is not available: AWS does not pass the MFA proof through an Identity Center sign-in in a way the role can check. Use your IceDepot user with MFA for admin work. A built-in Identity Center sign-in is planned for a later version.
+Other ways to sign in, such as IAM Identity Center (`aws sso login`), may work for everyday use, but they are not supported, and they never reach IceDepotAdmin. Use your IceDepot user with `aws login`.
