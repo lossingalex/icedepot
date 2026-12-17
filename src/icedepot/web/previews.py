@@ -8,6 +8,7 @@ miss, through one connection made on first use and kept for the run of the serve
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,26 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from icedepot.core import auth, catalog, previews
 
+log = logging.getLogger(__name__)
+
 Connect = Callable[[], auth.Connection]
+
+# What the page is told. Fixed texts: an error's own text (paths, S3 details) goes to the
+# server's log only, never into a response.
+NOT_FOUND = "No such preview."
+NOT_SIGNED_IN = (
+    "Not signed in, and this preview is not saved on this computer yet. "
+    "Sign in and reload the page."
+)
+OTHER_BUCKET = "This file is archived in another bucket than the one you are signed in to."
+NOT_FETCHED = (
+    "This preview cannot be fetched from the bucket right now. "
+    "The details are in the terminal window where IceDepot runs."
+)
+NO_CATALOG = (
+    "The catalog cannot be read right now. "
+    "The details are in the terminal window where IceDepot runs."
+)
 OpenCatalog = Callable[[], catalog.Catalog]
 
 
@@ -44,10 +64,7 @@ class PreviewSource:
             if self._client is None:
                 connection = self._connect()
                 if connection.state is not auth.SignIn.READY or connection.bucket is None:
-                    raise previews.PreviewError(
-                        "Not signed in, and this preview is not saved on this computer yet. "
-                        "Sign in and reload the page."
-                    )
+                    raise previews.NotSignedIn(NOT_SIGNED_IN)
                 self._client = connection.client("s3")
                 self._bucket = connection.bucket
             if bucket != self._bucket:
@@ -69,19 +86,25 @@ def add_preview_routes(app: FastAPI, source: PreviewSource) -> None:
     @app.get("/previews/{sha256}/{variant}")
     def preview(sha256: str, variant: str) -> Response:
         if not previews.valid(sha256, variant):
-            return _text("No such preview.", 404)
+            return _text(NOT_FOUND, 404)
         try:
             with source.open_catalog() as archive_catalog:
                 path = previews.fetch(
                     archive_catalog, sha256, variant, s3_for=source.s3_for, root=source.root
                 )
         except previews.NotFound:
-            return _text("No such preview.", 404)
+            return _text(NOT_FOUND, 404)
         except previews.OtherBucket as error:
-            return _text(str(error), 409)
-        except previews.PreviewError as error:
+            log.warning("Preview %s/%s: %s", sha256, variant, error)
+            return _text(OTHER_BUCKET, 409)
+        except previews.NotSignedIn:
             source.forget()
-            return _text(str(error), 502)
+            return _text(NOT_SIGNED_IN, 503)
+        except previews.PreviewError as error:
+            log.warning("Preview %s/%s not fetched: %s", sha256, variant, error)
+            source.forget()
+            return _text(NOT_FETCHED, 502)
         except catalog.CatalogError as error:
-            return _text(str(error), 503)
+            log.warning("Preview %s/%s: catalog not read: %s", sha256, variant, error)
+            return _text(NO_CATALOG, 503)
         return FileResponse(path, media_type=previews.content_type(variant))
