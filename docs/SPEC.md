@@ -74,7 +74,7 @@
 | S2 | I scroll a timeline of all archived photos and play a short preview of a 2019 Koh Samui video, without restoring anything. | v0.2 |
 | S3 | I search "samui 2019 mp4" or filter by date range and camera, and get results in under a second. | v0.2 |
 | S4 | I add 40 photos to a restore basket, see "about $0.05, ready within 48 hours", get an email when ready, and download them with checksums verified. | v0.3 |
-| S5 | On the Mac, I pick Apple Photos albums or a date range, export the originals with full metadata (downloading from iCloud where needed), archive them, and the app adds them to a Photos album "IceDepot: archived" so I can delete them myself. | v0.4 |
+| S5 | On the Mac, I pick Apple Photos albums or a date range, export the originals with full metadata (downloading from iCloud where needed), archive them, and the app adds them to a Photos album "IceDepot: archived" so I can delete them myself. | v0.5 |
 | S6 | My family opens the README in the bucket and can recover files with the AWS console if I am not available. | v0.1 |
 | S7 | Once a quarter, the app restores one random small file in Bulk mode to prove the archive still works (a few cents). | After 1.0 |
 | S8 | As the maintainer, I can switch the repository from private to public on any day without cleanup: license, notices and community files are already in place, and no secret or personal file was ever committed. | M0 |
@@ -100,8 +100,8 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Never overwrite an archived object | Must | Same key and same SHA-256: skip. Same key with different content: store it with a ` (2)` suffix and report it. |
 | Dry run (`--dry-run` and a button in the interface) | Must | Full scan, duplicate check and cost estimate. Nothing uploaded, nothing moved. |
 | Keep the computer awake while jobs run | Must | `caffeinate` on macOS, SetThreadExecutionState on Windows. |
-| Pause, resume, bandwidth limit | Should | v0.4. |
-| Background mode so uploads continue after closing the browser tab or terminal | Should | v0.4: macOS LaunchAgent, Windows scheduled task. Until then the app runs in the foreground: closing the browser tab is fine, closing the terminal pauses the jobs, and they resume on the next start. |
+| Pause, resume, bandwidth limit | Should | v0.5. |
+| Background mode so uploads continue after closing the browser tab or terminal | Should | v0.5: macOS LaunchAgent, Windows scheduled task. Until then the app runs in the foreground: closing the browser tab is fine, closing the terminal pauses the jobs, and they resume on the next start. |
 | Scheduled uploads (for example at night) | Could | |
 | Watch folder ("inbox"): anything dropped there gets archived after N days | Could | |
 
@@ -112,7 +112,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Photo preview (1600 px WebP) for the lightbox | Must | Configurable: thumbnails only, or thumbnails plus previews. |
 | Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | macOS Quick Look on macOS; on Windows and Linux an ffmpeg the user installed (or the opt-in `video` extra), run as a separate process. |
 | Video preview clip (480p, about 10 s, H.264 MP4) playable without restore | Should | About 2 MB per video. Off or on per batch. |
-| RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. v0.4. |
+| RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Backlog (14). |
 | Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
 | PDFs and documents: first-page thumbnail | Could | |
 
@@ -149,9 +149,9 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 |---|---|---|
 | Local folders and external drives | Must | |
 | Cloud-synced folders (iCloud Drive, Google Drive for desktop): detect cloud-only files and Google pointer files | Must | See 5.5. v0.1 detects, warns and estimates the disk space needed. |
-| Chunked mode for cloud-synced folders: download, archive and verify a few GB at a time | Should | v0.4. Needed when the folder is larger than the free disk space. Between chunks the app pauses while the user frees space; it never removes local files itself. |
+| Chunked mode for cloud-synced folders: download, archive and verify a few GB at a time | Should | v0.5. Needed when the folder is larger than the free disk space. Between chunks the app pauses while the user frees space; it never removes local files itself. |
 | Apple Photos import on Mac via osxphotos | Should | Export originals with metadata, `--download-missing` from iCloud, then add archived items to a Photos album for manual deletion. |
-| iCloud for Windows photos folder as a source | Should | |
+| iCloud for Windows photos folder as a source | Should | Backlog (14). |
 | Second copy to another provider (for example pCloud via rclone) and per-file copy status | Could | |
 
 ### 4.6 Operations, safety and trust
@@ -205,7 +205,7 @@ All reads come from the local catalog and the `_thumbs/` objects (cached locally
 
 ### 5.5 Cloud-synced folders (iCloud Drive, Google Drive for desktop)
 Most of the files to archive live in folders synced by iCloud Drive or Google Drive, which behave differently from plain folders:
-- **Cloud-only files.** With "Optimize Mac Storage" or Drive streaming, many files are placeholders. Reading them to hash and upload downloads them first. The scan detects them (the dataless flag on macOS), shows how much will be downloaded, and checks free disk space before starting. Chunked mode (v0.4) processes a few GB at a time and pauses while the user frees space, so the disk never fills.
+- **Cloud-only files.** With "Optimize Mac Storage" or Drive streaming, many files are placeholders. Reading them to hash and upload downloads them first. The scan detects them (the dataless flag on macOS), shows how much will be downloaded, and checks free disk space before starting. Chunked mode (v0.5) processes a few GB at a time and pauses while the user frees space, so the disk never fills.
 - **Google pointer files.** `.gdoc`, `.gsheet`, `.gslides` and similar files are links to online documents, not the documents. They are skipped and listed in the report. Google documents must be exported first (Download in the Google editor, or Google Takeout) before they can be archived.
 - **Deleting is not free space yet.** When the user deletes archived files from iCloud Drive they go to Recently Deleted, and from Google Drive to the Drive bin. Both keep counting against the quota for about 30 days unless emptied. The report says so.
 - **Never scan library bundles.** `.photoslibrary` and similar packages are skipped. Photos go through the Apple Photos import (5.4).
@@ -433,7 +433,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 - **Install and run:** `uvx icedepot` (uv installs Python by itself) or `uv tool install icedepot`. Mac users who want Apple Photos import: `uvx --from "icedepot[apple-photos]" icedepot`.
 - **Release:** pushing a tag `vX.Y.Z` runs `release.yml`: build with `uv build`, publish to PyPI with trusted publishing (no stored tokens) from a GitHub environment named `pypi`, then create a GitHub release with notes. Nothing to code-sign.
 - **First launch:** opens the browser at the local address with the launch token; setup wizard checks credentials, region, bucket health.
-- **Background mode:** foreground only until v0.4, which adds LaunchAgent (Mac) and scheduled task (Windows) installers.
+- **Background mode:** foreground only until v0.5, which adds LaunchAgent (Mac) and scheduled task (Windows) installers.
 - **Updates:** `uvx icedepot@latest` runs the newest release.
 - **PyPI name:** no empty placeholder (PyPI's name policy treats empty packages as name squatting, and a pending trusted publisher does not reserve the name). Configure the pending publisher at the start of M0, and publish `0.1.0a1` at the end of M0, when `uvx icedepot` serves a real page. Publishing to PyPI makes the source public (the sdist contains it), even while the repository is private.
 - **Platform notes:**
@@ -736,6 +736,6 @@ A person who is not technical can set up and use IceDepot: root approves the set
 | Area | Change |
 |---|---|
 | Sign-in modes | `aws login` only; other boto3 sessions work but are not supported; 90-day sign-in planned for M1; access key in the backlog, decide later (10.1) |
-| Dropped | In-app "Sign in with AWS" button (open question 11 closed); built-in Identity Center sign-in and device code (M4); `keyring` and "remember me" refresh tokens (6, 10.2, 14) |
+| Dropped | In-app "Sign in with AWS" button (open question 11 closed); built-in Identity Center sign-in and device code; `keyring` and "remember me" refresh tokens (6, 10.2, 14) |
 | Admin | Sessions without MFA never reach `IceDepotAdmin`; with 90-day sessions, an MFA-age limit keeps admin behind a recent MFA sign-in (9, 10.1) |
 | Backlog | Rows for the 90-day sign-in and the access key (4.6) |
