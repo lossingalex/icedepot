@@ -26,6 +26,7 @@ KEEP = 30
 MAX_IMAGE_BYTES = 4 * 1000**3
 META_CATALOG_VERSION = "icedepot-catalog-version"
 META_OBJECTS = "icedepot-objects"
+META_GENERATION = "icedepot-generation"
 GZIP = "application/gzip"
 
 _NAME = re.compile(r"^_catalog/catalog-(\d{8}T\d{6}Z)-[0-9a-f]{6}\.sqlite\.gz$")
@@ -56,6 +57,7 @@ class Saved:
 
     key: str
     unchanged: bool = False
+    generation: int | None = None
     removed: list[str] = field(default_factory=list)
     removal_error: str | None = None
 
@@ -92,29 +94,43 @@ def list_snapshots(s3: Any, bucket: str) -> list[Snapshot]:
     return sorted(found, key=lambda snap: snap.key)
 
 
-def _stored_sha256(s3: Any, bucket: str, key: str) -> str | None:
+def _stored(s3: Any, bucket: str, key: str) -> tuple[str | None, int | None]:
+    """The snapshot's ``icedepot-sha256`` and ``icedepot-generation``, when it has them."""
     try:
         answer = s3.head_object(Bucket=bucket, Key=key)
     except (ClientError, BotoCoreError):
-        return None
+        return None, None
     meta = {str(k).lower(): str(v) for k, v in (answer.get("Metadata") or {}).items()}
-    return meta.get(storage.META_SHA256)
+    generation = meta.get(META_GENERATION, "")
+    return meta.get(storage.META_SHA256), int(generation) if generation.isdigit() else None
 
 
 def save(
-    s3: Any, bucket: str, cat: catalog.Catalog, *, keep: int = KEEP, now: datetime | None = None
+    s3: Any,
+    bucket: str,
+    cat: catalog.Catalog,
+    *,
+    keep: int = KEEP,
+    now: datetime | None = None,
+    generation_after: int = 0,
 ) -> Saved:
     """Save a snapshot of the catalog, unless the newest one already holds it.
 
-    Then remove the snapshots older than the newest ``keep``. Raises SnapshotError when the
-    snapshot cannot be saved; a failed removal is only reported in the result.
+    A new snapshot gets the generation one above the highest of ``generation_after`` (the
+    generation in ``icedepot.json``) and the newest snapshot's. Then the snapshots older than
+    the newest ``keep`` are removed. Raises SnapshotError when the snapshot cannot be saved;
+    a failed removal is only reported in the result.
     """
     image = cat.image()
     digest = hashlib.sha256(image).hexdigest()
     existing = list_snapshots(s3, bucket)
-    if existing and _stored_sha256(s3, bucket, existing[-1].key) == digest:
-        saved = Saved(existing[-1].key, unchanged=True)
+    newest_sha, newest_generation = (
+        _stored(s3, bucket, existing[-1].key) if existing else (None, None)
+    )
+    if existing and newest_sha == digest:
+        saved = Saved(existing[-1].key, unchanged=True, generation=newest_generation)
     else:
+        generation = max(generation_after, newest_generation or 0) + 1
         key = snapshot_key(now)
         data = storage.gzip_bytes(image)
         try:
@@ -128,6 +144,7 @@ def save(
                     storage.META_SHA256: digest,
                     META_CATALOG_VERSION: str(catalog.SCHEMA_VERSION),
                     META_OBJECTS: str(cat.object_count()),
+                    META_GENERATION: str(generation),
                     storage.META_SCHEMA: storage.LAYOUT_VERSION,
                 },
                 ChecksumCRC64NVME=storage.crc64nvme_b64(storage.crc64nvme(data)),
@@ -135,7 +152,7 @@ def save(
             )
         except (ClientError, BotoCoreError) as error:
             raise SnapshotError(_explain(error, "store the catalog snapshot")) from None
-        saved = Saved(key)
+        saved = Saved(key, generation=generation)
         existing.append(Snapshot(key, len(data)))
     saved.removed, saved.removal_error = _remove_old(s3, bucket, existing, keep)
     return saved

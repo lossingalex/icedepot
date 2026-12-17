@@ -70,6 +70,14 @@ At the end of every run that changed the catalog, `archive` saves a copy of it t
 
 `uv run icedepot rebuild-catalog` builds the catalog again from the bucket alone, for example on a new computer: it starts from the newest copy, adds every archive run listed under `_manifests/` that the copy does not hold yet, recovers files that are in `data/` but in no list from their own metadata, and marks files that are no longer in the bucket as missing. It only reads the bucket. Before it replaces a catalog you already have, it asks, and keeps the old one as `catalog-before-rebuild-<time>.sqlite` next to it. `--from-manifests` ignores the copies; `--snapshot <key>` starts from a copy you choose.
 
+### Getting files back without IceDepot
+
+Before the first upload, `archive` writes `README.txt` at the root of the bucket. It explains in plain words, for your family or a future you, what each folder holds and how to get a file back with the AWS console or the AWS command line, without IceDepot. A README you replaced with your own is left as it is.
+
+### Using the archive from several computers
+
+`icedepot.json` at the root of the bucket marks it as an IceDepot archive: the bucket layout version, and the generation number of the newest catalog copy (it goes up with each new copy). It also holds a lock, so only one computer changes the archive at a time: `archive` and `snapshot` take it before they write and give it back when they finish. If another computer holds it, they stop before uploading anything and say which computer and until when. A lock lasts 15 minutes and is renewed every 5 minutes while a run goes on, so a lock left by a run that stopped clears by itself. `uv run icedepot unlock` removes it sooner, after asking; only use it when IceDepot is not running on the other computer.
+
 Who can do what (your IceDepot user, the IceDepotUser and IceDepotAdmin roles, MFA, root) and how to look at your archive in the AWS console: [docs/aws-access.md](docs/aws-access.md).
 
 To install the `icedepot` command from the repository instead, run `uv tool install <path-to-clone>` or `uv tool install git+https://github.com/lossingalex/icedepot.git`.

@@ -22,11 +22,14 @@ from icedepot import setup_guide
 from icedepot.core import (
     archive,
     auth,
+    bucket_files,
     catalog,
     config,
     cost,
     health,
+    marker,
     plan,
+    readme,
     rebuild,
     report,
     scanner,
@@ -718,20 +721,113 @@ def _print_saved(saved: snapshot.Saved) -> None:
         typer.echo(f"Older snapshots not all removed: {saved.removal_error}.", err=True)
 
 
-def _save_snapshot(s3: object, bucket: str) -> bool:
+def _save_snapshot(s3: object, bucket: str, generation_after: int = 0) -> snapshot.Saved | None:
     """Save a catalog snapshot after a run that wrote to the catalog. Never raises."""
     typer.echo("")
     try:
         with catalog.open_read_only() as archive_catalog:
-            saved = snapshot.save(s3, bucket, archive_catalog)
+            saved = snapshot.save(s3, bucket, archive_catalog, generation_after=generation_after)
     except (catalog.CatalogError, snapshot.SnapshotError) as error:
         typer.echo(
             f"Catalog snapshot not saved: {error}. Run `icedepot snapshot` to save one.",
             err=True,
         )
-        return False
+        return None
     _print_saved(saved)
+    return saved
+
+
+def _marker_error(error: marker.MarkerError) -> str:
+    text = f"Error: {error}."
+    if isinstance(error, marker.LockBusy) and error.lock is not None:
+        text += (
+            f" If IceDepot is not running on {error.lock.device}, run `icedepot unlock` "
+            "to remove the lock."
+        )
+    return text
+
+
+def _check_marker(s3: object, bucket: str) -> bool:
+    """A read-only look at icedepot.json before any work. False (and says why) when busy."""
+    try:
+        marker.check(s3, bucket)
+    except marker.MarkerError as error:
+        typer.echo(f"{_marker_error(error)} Nothing was read or uploaded.", err=True)
+        return False
     return True
+
+
+def _take_lock(s3: object, bucket: str, nothing_done: str) -> marker.Held | None:
+    """Take the archive lock. Prints why and returns None when it cannot be taken."""
+    try:
+        held = marker.acquire(s3, bucket)
+    except marker.MarkerError as error:
+        typer.echo(f"{_marker_error(error)} {nothing_done}", err=True)
+        return None
+    if held.took_over is not None:
+        typer.echo(
+            f"Took over the archive lock left by {held.took_over.device}: it expired at "
+            f"{held.took_over.expires}."
+        )
+    return held
+
+
+def _ensure_readme(s3: object, bucket: str, region: str) -> None:
+    """Write README.txt to the bucket when needed. Never raises: a failure is a warning."""
+    try:
+        outcome = readme.ensure(s3, bucket, region)
+    except readme.ReadmeError as error:
+        typer.echo(
+            f"Bucket README not written: {error}. It is tried again on the next archive.",
+            err=True,
+        )
+        return
+    if outcome is readme.Outcome.WRITTEN:
+        typer.echo(
+            f"Bucket README written: {bucket_files.README_KEY} explains how to get the files "
+            "back without IceDepot."
+        )
+    elif outcome is readme.Outcome.UPDATED:
+        typer.echo(f"Bucket README updated: {bucket_files.README_KEY} has the current text.")
+    elif outcome is readme.Outcome.KEPT:
+        typer.echo(
+            f"Bucket README: {bucket_files.README_KEY} was not written by IceDepot, "
+            "so it was left as it is."
+        )
+
+
+def _catalog_info(held: marker.Held, saved: snapshot.Saved | None) -> marker.CatalogInfo | None:
+    """The catalog block for icedepot.json after a snapshot, or None to keep the current one."""
+    if saved is None:
+        return None
+    current = held.marker.catalog
+    if saved.unchanged and current is not None and current.snapshot == saved.key:
+        return None
+    generation = saved.generation if saved.generation is not None else held.marker.generation
+    saved_at = datetime.fromisoformat(snapshot.Snapshot(saved.key, 0).saved_at)
+    return marker.CatalogInfo(generation, saved.key, held.lock.device, marker.format_time(saved_at))
+
+
+def _release(held: marker.Held, saved: snapshot.Saved | None) -> None:
+    """Give the archive lock back, with the new catalog generation. Never raises."""
+    if held.renew_error:
+        typer.echo(f"The archive lock could not always be renewed: {held.renew_error}.", err=True)
+    try:
+        released = held.release(_catalog_info(held, saved))
+    except marker.MarkerError as error:
+        typer.echo(
+            f"Archive lock not released: {error}. It clears by itself within "
+            f"{int(marker.LOCK_DURATION.total_seconds() // 60)} minutes, "
+            "or run `icedepot unlock`.",
+            err=True,
+        )
+        return
+    if not released:
+        typer.echo(
+            "The archive lock was taken over by another run while this one worked "
+            "(it could not be renewed in time). It was left as it is.",
+            err=True,
+        )
 
 
 def _signed_in(overview: OverviewProvider) -> status.Overview | None:
@@ -756,14 +852,86 @@ def run_snapshot(overview: OverviewProvider = status.overview) -> int:
     if ready is None:
         return 1
     bucket = str(ready.connection.bucket)
-    try:
-        with catalog.open_read_only() as archive_catalog:
-            saved = snapshot.save(ready.connection.client("s3"), bucket, archive_catalog)
-    except (catalog.CatalogError, snapshot.SnapshotError) as error:
-        typer.echo(f"Error: the catalog snapshot was not saved: {error}.", err=True)
+    s3 = ready.connection.client("s3")
+    held = _take_lock(s3, bucket, "No snapshot was saved.")
+    if held is None:
         return 1
+    saved: snapshot.Saved | None = None
+    try:
+        with held.keep_alive():
+            try:
+                with catalog.open_read_only() as archive_catalog:
+                    saved = snapshot.save(
+                        s3, bucket, archive_catalog, generation_after=held.marker.generation
+                    )
+            except (catalog.CatalogError, snapshot.SnapshotError) as error:
+                typer.echo(f"Error: the catalog snapshot was not saved: {error}.", err=True)
+                return 1
+    finally:
+        _release(held, saved)
     _print_saved(saved)
     return 0
+
+
+def run_unlock(yes: bool, overview: OverviewProvider = status.overview) -> int:
+    """Remove the archive lock in icedepot.json after asking. Returns the exit code."""
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    s3 = ready.connection.client("s3")
+    try:
+        found = marker.load(s3, bucket)
+    except marker.Unreadable as error:
+        typer.echo(f"{bucket_files.MARKER_KEY} in the bucket cannot be read ({error.reason}).")
+        question = (
+            f"Replace it with a new {bucket_files.MARKER_KEY}? The next catalog snapshot "
+            "fills in the catalog generation again."
+        )
+        if not yes and not _ask(question):
+            typer.echo("Nothing was changed.")
+            return 1
+        try:
+            marker.replace_unreadable(s3, bucket, error.etag)
+        except marker.MarkerError as write_error:
+            typer.echo(f"Error: {write_error}. Nothing was changed.", err=True)
+            return 1
+        typer.echo(f"{bucket_files.MARKER_KEY} replaced with a new one, without a lock.")
+        return 0
+    except marker.MarkerError as error:
+        typer.echo(f"Error: {error}. Nothing was changed.", err=True)
+        return 1
+    lock = found.marker.lock
+    if lock is None:
+        typer.echo("The archive is not locked: nothing to remove.")
+        return 0
+    state = (
+        "it has expired"
+        if lock.expired(datetime.now(UTC))
+        else f"it expires at {lock.expires} unless renewed"
+    )
+    typer.echo(f"The archive is locked by {lock.device} since {lock.since} ({state}).")
+    question = (
+        f"Remove the archive lock held by {lock.device}? "
+        "Only do this if IceDepot is not running there."
+    )
+    if not yes and not _ask(question):
+        typer.echo("Nothing was changed.")
+        return 1
+    try:
+        marker.remove_lock(s3, bucket, found)
+    except marker.MarkerError as error:
+        typer.echo(f"Error: {error}. Nothing was changed.", err=True)
+        return 1
+    typer.echo("Archive lock removed.")
+    return 0
+
+
+def _ask(question: str) -> bool:
+    try:
+        return bool(typer.confirm(question, default=False))
+    except typer.Abort:
+        return False
 
 
 def _print_rebuild(result: rebuild.RebuildResult, bucket: str) -> None:
@@ -880,6 +1048,21 @@ def run_report(
     return 0 if written else 1
 
 
+def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
+    """Take the lock, make sure of the README, save a snapshot, release. Never raises."""
+    typer.echo("")
+    held = _take_lock(s3, bucket, "No catalog snapshot was saved; run `icedepot snapshot` later.")
+    if held is None:
+        return
+    saved: snapshot.Saved | None = None
+    try:
+        with held.keep_alive():
+            _ensure_readme(s3, bucket, region)
+            saved = _save_snapshot(s3, bucket, held.marker.generation)
+    finally:
+        _release(held, saved)
+
+
 def run_archive(
     folder: Path,
     dry_run: bool,
@@ -919,17 +1102,21 @@ def run_archive(
         if ready is None:
             return 1
         bucket = str(ready.connection.bucket)
+        region = ready.connection.region
+        s3 = ready.connection.client("s3")
+        if not _check_marker(s3, bucket):
+            return 1
         with catalog.open_read_only() as archive_catalog:
             planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage)
         if planned is None:
             return 1
         hashes, archive_plan = planned
-        estimate = _print_estimate(archive_plan, ready.connection.region, part_size)
+        estimate = _print_estimate(archive_plan, region, part_size)
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
             written = _report(folder, name, ignore, note, hashes)
-            _save_snapshot(ready.connection.client("s3"), bucket)
+            _snapshot_under_lock(s3, bucket, region)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
@@ -937,25 +1124,33 @@ def run_archive(
             typer.echo("Nothing was uploaded and nothing was changed.")
             return 1
         typer.echo("")
+        held = _take_lock(s3, bucket, "Nothing was uploaded.")
+        if held is None:
+            return 1
         todo = sum(
             1
             for entry in archive_plan.entries
             if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
         )
-        s3 = ready.connection.client("s3")
-        with catalog.open_catalog() as archive_catalog:
-            result = archive.carry_out(
-                archive_plan,
-                s3,
-                bucket,
-                archive_catalog,
-                source=Path(os.path.abspath(folder)),
-                part_size=part_size,
-                progress=_print_progress(todo),
-            )
-        code = _print_summary(result, archive_plan, hashes)
-        written = _report(folder, name, ignore, note, hashes)
-        _save_snapshot(s3, bucket)
+        saved: snapshot.Saved | None = None
+        try:
+            with held.keep_alive():
+                _ensure_readme(s3, bucket, region)
+                with catalog.open_catalog() as archive_catalog:
+                    result = archive.carry_out(
+                        archive_plan,
+                        s3,
+                        bucket,
+                        archive_catalog,
+                        source=Path(os.path.abspath(folder)),
+                        part_size=part_size,
+                        progress=_print_progress(todo),
+                    )
+                code = _print_summary(result, archive_plan, hashes)
+                written = _report(folder, name, ignore, note, hashes)
+                saved = _save_snapshot(s3, bucket, held.marker.generation)
+        finally:
+            _release(held, saved)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return code or (0 if written else 1)
@@ -1037,6 +1232,17 @@ def snapshot_command() -> None:
     """Save a copy of the local catalog to the bucket now (archive runs do this by themselves).
     Keeps the newest 30."""
     code = run_snapshot(status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("unlock")
+def unlock_command(
+    yes: Annotated[bool, typer.Option("--yes", help="Remove the lock without asking.")] = False,
+) -> None:
+    """Remove the archive lock left in the bucket by a run that stopped. Only use it when no
+    IceDepot run is going on: a lock also clears by itself 15 minutes after a run stops."""
+    code = run_unlock(yes, status.overview)
     if code:
         raise typer.Exit(code=code)
 

@@ -451,6 +451,11 @@ def test_estimate_uses_the_signed_in_region(
 ) -> None:
     identity = auth.Identity(ACCOUNT, f"arn:aws:sts::{ACCOUNT}:assumed-role/IceDepotUser/icedepot")
     connection = auth.Connection(auth.SignIn.READY, "ap-southeast-2", identity, session=session)
+    sydney = session.client("s3", region_name="ap-southeast-2")
+    sydney.create_bucket(
+        Bucket=f"icedepot-{ACCOUNT}-ap-southeast-2",
+        CreateBucketConfiguration={"LocationConstraint": "ap-southeast-2"},
+    )
     overview = status.Overview(connection, fakes.all_ok())
     monkeypatch.setattr(status, "overview", lambda: overview)
     folder = tmp_path / "2019"
