@@ -8,7 +8,7 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 |---|---|---|
 | **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Almost nothing on its own. It can sign in, change its own password, set up its own MFA, and switch to the two roles below. | No, but turn it on (see below) |
 | **IceDepotUser** (role) | Everyday work: upload files to the archive, browse it, restore files. It **cannot** delete archived files. | No |
-| **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes** |
+| **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes**, in the last 12 hours |
 | **Root** (your account email) | Everything in the account. Use it only to create the setup, and for emergencies. | Turn it on for root too |
 
 ## How IceDepot connects
@@ -20,11 +20,23 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 2. IceDepot reads that sign-in and **switches to IceDepotUser by itself**. You never switch roles by hand for everyday work, and IceDepot never uses your sign-in's own rights directly.
 3. Uploading, browsing and restoring all go through IceDepotUser. None of this needs MFA.
 
-IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes, for up to 12 hours by default; after that, run `aws login` again. Longer sign-ins (up to 90 days) are planned for a later version.
+IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's files on your computer. It renews itself every 15 minutes, for up to 12 hours by default, or up to 90 days if you set your IceDepot user's sign-in duration (below); after that, run `aws login` again.
+
+## How long a sign-in lasts
+
+Each IAM user has a **Sign-in duration** for `aws login`, from 1 hour to 90 days (12 hours unless you change it). It does not change how long console sign-ins last. The setup steps suggest 90 days for your IceDepot user, so you sign in a few times a year.
+
+To set it, sign in to the console as root (only root or another account administrator can change it), open **IAM**, choose **Users**, then your IceDepot user. In the **Summary** section, choose **Edit**. For **Sign-in duration**, choose 90 days (or **Custom duration** and 90 days), then choose **Save changes**. The new duration counts only for sign-ins made after the change, so run `aws login` again.
+
+Think about the trade-off before you choose 90 days:
+
+- The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose a shorter duration or keep the default.
+- Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
+- Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, AWS's [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) page explains how an account administrator ends it.
 
 ## Why admin needs MFA
 
-IceDepotAdmin can delete everything in the archive, including the older copies that versioning keeps. Your archive may hold your only copy of your photos, so a password alone is not enough to reach that role: AWS refuses the switch unless you signed in with MFA (a code from an authenticator app on your phone, or a security key).
+IceDepotAdmin can delete everything in the archive, including the older copies that versioning keeps. Your archive may hold your only copy of your photos, so a password alone is not enough to reach that role: AWS refuses the switch unless you signed in with MFA (a code from an authenticator app on your phone, or a security key) in the last 12 hours. With a 90-day sign-in, everyday work goes on for the whole 90 days, but before deleting or changing bucket settings you run `aws login` again with your MFA code.
 
 ### Turn on MFA for your IceDepot user
 
@@ -33,7 +45,7 @@ IceDepotAdmin can delete everything in the archive, including the older copies t
 3. Choose **Assign MFA device** and follow the steps with an authenticator app.
 4. Sign out and sign in again, so the new sign-in carries MFA. Then run `aws login` again, so IceDepot gets it too.
 
-If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA: sign out, sign in again with your MFA code, and try again.
+If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA, or more than 12 hours ago: sign out, sign in again with your MFA code, and try again (for IceDepot, run `aws login` again).
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 

@@ -395,13 +395,16 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: IceDepotAdmin
-      Description: IceDepot setup and archive delete. Needs a sign-in with MFA.
+      Description: IceDepot setup and archive delete. Needs a sign-in with MFA in the last 12 hours.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
           # Only a session signed in with MFA (an IAM user through `aws login`). Bool, not
           # BoolIfExists: a session without the key (for example access keys) is refused.
+          # The MFA sign-in must be less than 12 hours old, so a 90-day `aws login` session
+          # does everyday work but admin needs a recent MFA sign-in. A Numeric condition also
+          # refuses a session without the key.
           - Effect: Allow
             Principal:
               AWS:
@@ -411,6 +414,8 @@ Resources:
             Condition:
               Bool:
                 aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "43200"
       Policies:
         - PolicyName: icedepot-admin
           PolicyDocument:

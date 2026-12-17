@@ -14,6 +14,8 @@ TEMPLATE_NAME = "icedepot-setup.yaml"
 STACK_NAME = "icedepot"
 AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
+SIGN_IN_DAYS = 90
+ADMIN_MFA_MAX_AGE_HOURS = 12  # the IceDepotAdmin trust policy's aws:MultiFactorAuthAge limit
 
 
 def template_bytes() -> bytes:
@@ -67,6 +69,19 @@ def steps() -> list[Step]:
             '"Confirm subscription", so you get an email when restored files are ready.',
         ),
         Step(
+            f"Let your IceDepot sign-in last {SIGN_IN_DAYS} days",
+            'Still as root, open IAM, choose "Users", then your IceDepot user. In the '
+            '"Summary" section, choose "Edit". For "Sign-in duration", choose '
+            f'{SIGN_IN_DAYS} days (or "Custom duration" and {SIGN_IN_DAYS} days), then choose '
+            f'"Save changes". "aws login" then keeps you signed in for up to {SIGN_IN_DAYS} '
+            "days. Console sign-ins are not affected, and the new duration counts only for "
+            "sign-ins made after the change. The sign-in is a file on your computer: a copy "
+            "on another computer may give the same access until it ends, so on a shared "
+            "computer choose a shorter duration. You can skip this step; sign-ins then last "
+            "12 hours. Deleting and bucket settings still need a sign-in with MFA in the "
+            "last 12 hours.",
+        ),
+        Step(
             "Sign out of root and sign in as your IceDepot user",
             'In the stack\'s "Outputs" tab, open the SignInPage address. Sign in with your '
             "IceDepot user name and first password. AWS asks you to choose a new password.",
@@ -76,7 +91,9 @@ def steps() -> list[Step]:
             'Choose your user name at the top right, then "Security credentials", then '
             '"Assign MFA device", and follow the steps with an authenticator app. '
             "MFA is needed to delete from the archive and to change bucket settings. "
-            'Everyday work does not need it. If you turn it on later, run "aws login" again.',
+            'Everyday work does not need it. If you turn it on later, run "aws login" again. '
+            "Deleting and bucket settings need a sign-in with MFA in the last 12 hours, "
+            'so run "aws login" again before using them.',
         ),
         Step(
             "Sign in for IceDepot",

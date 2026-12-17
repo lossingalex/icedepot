@@ -13,6 +13,8 @@ import pytest
 from cfnlint.api import lint_file
 from cfnlint.decode import decode
 
+from icedepot import setup_guide
+
 TEMPLATE = Path(str(files("icedepot") / "aws" / "icedepot-setup.yaml"))
 
 
@@ -188,7 +190,26 @@ def test_admin_role_needs_mfa(template: dict[str, Any]) -> None:
     [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
         "Statement"
     ]
-    assert trust["Condition"] == {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+    # Numeric, not NumericIfExists: a session without an MFA age is refused, like one without MFA.
+    assert trust["Condition"] == {
+        "Bool": {"aws:MultiFactorAuthPresent": "true"},
+        "NumericLessThan": {"aws:MultiFactorAuthAge": "43200"},
+    }
+
+
+def test_admin_mfa_age_matches_the_setup_steps(template: dict[str, Any]) -> None:
+    [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
+        "Statement"
+    ]
+    limit = int(trust["Condition"]["NumericLessThan"]["aws:MultiFactorAuthAge"])
+    assert limit == setup_guide.ADMIN_MFA_MAX_AGE_HOURS * 3600
+
+
+def test_template_does_not_set_the_sign_in_duration(template: dict[str, Any]) -> None:
+    # CloudFormation has no property for it: the person sets it in the console (setup steps).
+    [user] = resources(template, "AWS::IAM::User").values()
+    assert set(user["Properties"]["LoginProfile"]) == {"Password", "PasswordResetRequired"}
+    assert "UpdateLoginProfile" not in TEMPLATE.read_text(encoding="utf-8")
 
 
 def test_everyday_role_does_not_need_mfa(template: dict[str, Any]) -> None:
