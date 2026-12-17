@@ -208,6 +208,32 @@ _OBJECT = (
 
 
 @dataclass(frozen=True)
+class VerifiedObject:
+    """A verified object with what its manifest line needs."""
+
+    id: int
+    key: str
+    collection: str
+    rel_path: str
+    size: int
+    sha256: str
+    mtime_ns: int
+    storage_class: str | None
+    s3_checksum: str | None
+    version_id: str | None
+
+
+@dataclass(frozen=True)
+class AliasRecord:
+    """An alias of a verified object, with the object's key."""
+
+    key: str
+    collection: str
+    rel_path: str
+    mtime_ns: int | None
+
+
+@dataclass(frozen=True)
 class MediaRecord:
     """A row of the ``media`` table."""
 
@@ -463,6 +489,39 @@ class Catalog:
             return None
         bucket, *thumb = rows[0]
         return bucket, Thumb(*thumb)
+
+    def unfinished_batches(self, bucket: str) -> list[Batch]:
+        """Batches of ``bucket`` that an archive run started and never finished.
+
+        Such a run was ended without its last step, for example when the program was closed
+        or crashed. Batches recorded by a catalog rebuild have no finish time either, but
+        always have a report, so they are not listed.
+        """
+        rows = self._rows(
+            "SELECT id, source, collection, started_at, finished_at, files, bytes, report, "
+            "bucket FROM batches WHERE finished_at IS NULL AND report IS NULL AND bucket = ? "
+            "ORDER BY started_at, id",
+            (bucket,),
+        )
+        return [Batch(*row) for row in rows]
+
+    def verified_in_batch(self, batch_id: str) -> list[VerifiedObject]:
+        rows = self._rows(
+            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, storage_class, "
+            "s3_checksum, version_id FROM objects WHERE batch_id = ? AND status = ? ORDER BY id",
+            (batch_id, STATUS_VERIFIED),
+        )
+        return [VerifiedObject(*row) for row in rows]
+
+    def aliases_in_batch(self, batch_id: str) -> list[AliasRecord]:
+        """Aliases recorded in the batch whose object is verified."""
+        rows = self._rows(
+            "SELECT o.key, a.collection, a.rel_path, a.mtime_ns FROM aliases a "
+            "JOIN objects o ON o.id = a.object_id WHERE a.batch_id = ? AND o.status = ? "
+            "ORDER BY a.id",
+            (batch_id, STATUS_VERIFIED),
+        )
+        return [AliasRecord(*row) for row in rows]
 
     def batch_ids(self) -> set[str]:
         return {str(row[0]) for row in self._rows("SELECT id FROM batches", ())}

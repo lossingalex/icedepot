@@ -42,6 +42,7 @@ from icedepot.core import (
     storage,
 )
 from icedepot.web.app import OverviewProvider, create_app
+from icedepot.web.archive import ArchiveRunner
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
 app = typer.Typer(
@@ -79,11 +80,18 @@ def bind_socket(port: int) -> socket.socket:
     return sock
 
 
+def make_runner(overview: OverviewProvider = status.overview) -> ArchiveRunner:
+    """The archive run of the server. Kept separate so tests can replace it."""
+    return ArchiveRunner(overview)
+
+
 def make_server(
-    settings: ServerSettings, overview: OverviewProvider = status.overview
+    settings: ServerSettings,
+    overview: OverviewProvider = status.overview,
+    runner: ArchiveRunner | None = None,
 ) -> uvicorn.Server:
     config = uvicorn.Config(
-        create_app(settings, overview),
+        create_app(settings, overview, runner=runner),
         log_level="warning",
         access_log=False,
         server_header=False,
@@ -107,6 +115,37 @@ def open_browser_when_started(server: uvicorn.Server, url: str) -> threading.Thr
 def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
     """Run until Ctrl+C. Kept separate so tests can replace it."""
     server.run(sockets=[sock])
+
+
+RUN_WAIT_STEP_S = 0.5
+
+
+def end_page_run(runner: ArchiveRunner) -> None:
+    """After the server stops, let a page run end cleanly before IceDepot exits.
+
+    The run stops after the current file, writes the manifest of what is verified, finishes
+    its batch and releases the bucket lock. Ctrl+C again quits at once: the next archive run
+    then finishes the records, and the lock clears by itself.
+    """
+    if not runner.busy:
+        return
+    typer.echo(
+        "An archive run is still going. It stops after the current file, then writes its "
+        "records and releases the bucket lock. Press Ctrl+C again to quit at once."
+    )
+    runner.stop()
+    minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
+    try:
+        while not runner.wait(RUN_WAIT_STEP_S):
+            pass
+    except KeyboardInterrupt:
+        typer.echo(
+            "Quit before the archive run ended. The next archive run finishes its records, "
+            f"and the bucket lock clears by itself within {minutes} minutes "
+            "(or run `icedepot unlock`)."
+        )
+        return
+    typer.echo("The archive run stopped. Archive the same folder again to carry on.")
 
 
 def _version_callback(value: bool) -> None:
@@ -156,7 +195,8 @@ def serve(
         raise typer.Exit(code=1) from None
 
     settings = ServerSettings(port=sock.getsockname()[1])
-    server = make_server(settings)
+    runner = make_runner()
+    server = make_server(settings, runner=runner)
     typer.echo(f"IceDepot {version('icedepot')} is running. Open this link in your browser:")
     typer.echo(f"  {settings.launch_url}")
     typer.echo("The link works only for this run. Press Ctrl+C to stop.")
@@ -164,8 +204,11 @@ def serve(
         open_browser_when_started(server, settings.launch_url)
     try:
         run_server(server, sock)
+    except KeyboardInterrupt:
+        pass  # Ctrl+C is how the server is stopped; Uvicorn raises it again once stopped
     finally:
         sock.close()
+    end_page_run(runner)
     typer.echo("IceDepot stopped.")
 
 
@@ -621,9 +664,17 @@ LIMITATIONS_HINT = (
 )
 
 
+def _print_recovered(recovered: archive.Recovered) -> None:
+    """Say what was done about runs that an earlier session left unfinished."""
+    for line in archive.recovered_lines(recovered):
+        typer.echo("")
+        typer.echo(line)
+
+
 def _print_summary(
     result: archive.ArchiveResult, archive_plan: plan.ArchivePlan, hashes: scanner.HashResult
 ) -> int:
+    _print_recovered(result.recovered)
     typer.echo("")
     typer.echo(
         f"Archived and verified: {plural(len(result.archived), 'file')}, "
@@ -1092,6 +1143,17 @@ def run_report(
     return 0 if written else 1
 
 
+def _finish_unfinished(s3: object, bucket: str) -> None:
+    """Finish the batches an earlier run left unfinished. Never raises."""
+    try:
+        with catalog.open_catalog() as archive_catalog:
+            recovered = archive.finish_unfinished(s3, bucket, archive_catalog)
+    except catalog.CatalogError as error:
+        typer.echo(f"Earlier unfinished runs were not checked: {error}")
+        return
+    _print_recovered(recovered)
+
+
 def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
     """Take the lock, make sure of the README, save a snapshot, release. Never raises."""
     typer.echo("")
@@ -1102,6 +1164,7 @@ def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
     try:
         with held.keep_alive():
             _ensure_readme(s3, bucket, region)
+            _finish_unfinished(s3, bucket)
             saved = _save_snapshot(s3, bucket, held.marker.generation)
     finally:
         _release(held, saved)

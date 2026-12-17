@@ -287,6 +287,24 @@ A command that keeps the computer awake SHALL print one line the first time: tha
 - **WHEN** keep-awake fails to turn on
 - **THEN** the output gives the reason and the same hint, and the command goes on
 
+### Requirement: Stopping the server during a page run
+When `icedepot serve` stops (Ctrl+C) while a page run is under way, it SHALL ask the run to stop after the current file and wait for it, so that the manifest is written, the batch finished and the archive lock released. It SHALL print that it waits and that Ctrl+C again quits at once. A second Ctrl+C SHALL quit at once, saying that the next archive run finishes the records and that the lock clears by itself.
+
+#### Scenario: Ctrl+C during a page upload
+- **WHEN** the user presses Ctrl+C in the terminal while the page uploads files
+- **THEN** the upload ends after the current file with its manifest written and the lock released, and the terminal says the run stopped
+
+#### Scenario: Ctrl+C twice
+- **WHEN** the user presses Ctrl+C again while IceDepot waits for the run
+- **THEN** IceDepot quits at once and says the next archive run finishes the records and the lock clears by itself
+
+### Requirement: Unfinished runs in the archive output
+`icedepot archive FOLDER` SHALL say which earlier runs it finished (see archive-upload, "Finish runs left unfinished") and which it could not, also when there is nothing to upload.
+
+#### Scenario: Earlier run finished
+- **WHEN** an earlier run was closed before its last step and the user archives a folder with nothing left to upload
+- **THEN** the output says the records of 1 earlier run were finished
+
 ### Requirement: Bucket of the dry run and the report
 `icedepot archive --dry-run` SHALL plan for the bucket the next archive would use: the account of the last bucket archived to, in the region IceDepot signs in to. `icedepot report` SHALL check against the last bucket archived to on this computer. Both SHALL print that bucket, or say that no bucket is known yet, without any AWS call.
 
