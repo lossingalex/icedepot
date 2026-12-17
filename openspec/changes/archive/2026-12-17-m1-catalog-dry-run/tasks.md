@@ -29,3 +29,4 @@
 ## Workflow follow-up
 
 - Review, then archive this change on the same branch before merge.
+- Optional later: label an UPLOAD that resumes an unfinished upload (reviewer suggestion, deferred to the upload piece).
