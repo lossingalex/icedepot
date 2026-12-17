@@ -591,11 +591,6 @@ def _print_summary(
         "Archived without a thumbnail",
         [f"{item.rel_path}: {item.thumbnail_problem}" for item in result.without_thumbnail],
     )
-    typer.echo(f"Thumbnails made: {result.thumbnails_made}.")
-    _print_list(
-        "Archived without a thumbnail",
-        [f"{item.rel_path}: {item.thumbnail_problem}" for item in result.without_thumbnail],
-    )
     _print_list(
         "Renamed so nothing archived is overwritten",
         [f"{item.rel_path} -> {item.key}" for item in result.renamed],

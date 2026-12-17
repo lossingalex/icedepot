@@ -470,6 +470,6 @@ def test_thumbnails_in_the_summary(
     write(folder / "broken.jpg", b"not a picture")
     result = archive(folder, "--yes")
     assert result.exit_code == 0, result.output
-    assert "Thumbnails made: 1." in result.output
-    assert "Archived without a thumbnail (1):" in result.output
+    assert result.output.count("Thumbnails made: 1.") == 1
+    assert result.output.count("Archived without a thumbnail (1):") == 1
     assert "broken.jpg: the picture cannot be read" in result.output

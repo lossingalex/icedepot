@@ -15,9 +15,10 @@ import os
 import re
 import subprocess
 import unicodedata
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,8 @@ FFMPEG_TIMEOUT_S = 120
 POSTER_AT_S = 1.0
 TEXT_LIMIT = 100
 EARLIEST_YEAR = 1900
+SIXTEEN_BIT_TOP = 65535.0
+TOO_LARGE = "the picture is too large to make a thumbnail safely"
 
 _heif_registered = False
 
@@ -113,10 +116,14 @@ def kind_of(name: str) -> str:
     return OTHER
 
 
-def file_date(mtime_ns: int) -> str:
-    """A modified time as UTC ISO 8601 text, such as ``2020-01-02T03:04:05Z``."""
-    moment = datetime.fromtimestamp(mtime_ns // 1_000_000_000, UTC)
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+def file_date(mtime_ns: int, zone: tzinfo | None = None) -> str:
+    """A modified time as ISO 8601 text in this computer's time zone (or ``zone``).
+
+    Such as ``2020-01-02T10:04:05+07:00``: the day matches the one the user sees for the file.
+    """
+    seconds = mtime_ns // 1_000_000_000
+    moment = datetime.fromtimestamp(seconds, zone) if zone else datetime.fromtimestamp(seconds)
+    return moment.astimezone(zone).isoformat()
 
 
 def prepare(
@@ -180,23 +187,56 @@ def _webp(image: Image.Image, longest: int, quality: int) -> bytes:
 
     No ``exif`` argument is given, so the WebP holds no EXIF or GPS data.
     """
-    copy = image.copy()
+    copy = _displayable(image)
     copy.thumbnail((longest, longest), Image.Resampling.LANCZOS)
-    if copy.mode not in ("RGB", "RGBA"):
-        copy = copy.convert("RGBA" if "A" in copy.getbands() else "RGB")
     out = io.BytesIO()
     copy.save(out, format="WEBP", quality=quality, method=4)
     return out.getvalue()
+
+
+def _displayable(image: Image.Image) -> Image.Image:
+    """A copy in RGB or RGBA, keeping transparency and the tones of 16-bit pictures."""
+    if image.mode in ("RGB", "RGBA"):
+        return image.copy()
+    if image.mode in ("I", "F") or image.mode.startswith("I;16"):
+        # 16-bit (or wider) grey: scale to 8 bits; a plain convert would clip to white.
+        grey = image.convert("I") if image.mode.startswith("I;16") else image
+        extrema = grey.getextrema()
+        top = extrema[1] if isinstance(extrema[1], (int, float)) else SIXTEEN_BIT_TOP
+        high = float(top)
+        scale = 255.0 / (high if high > SIXTEEN_BIT_TOP else SIXTEEN_BIT_TOP)
+        scaled = grey.point(lambda value: value * scale)
+        return scaled.convert("L").convert("RGB")
+    transparent = "A" in image.getbands() or "transparency" in image.info
+    return image.convert("RGBA" if transparent else "RGB")
+
+
+def _too_large(image: Image.Image) -> bool:
+    """Over Pillow's safe size (it only warns up to twice that), except JPEGs.
+
+    JPEGs are decoded at a reduced size (``draft``), so a large camera JPEG stays cheap.
+    """
+    width, height = image.size
+    limit = Image.MAX_IMAGE_PIXELS
+    return image.format != "JPEG" and limit is not None and width * height > limit
 
 
 def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
     _register_heif()
     media = Media(kind=PHOTO)
     try:
-        with Image.open(path) as image:
+        with warnings.catch_warnings():
+            # Checked below instead: Pillow only warns for pictures up to twice its limit.
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            image = Image.open(path)
+        with image:
             exif = image.getexif()
             media = _exif_media(exif)
             full_size = image.size
+            if _too_large(image):
+                width, height = _shown_size(full_size, exif.get(ExifTags.Base.Orientation))
+                media = Media(**{**media.__dict__, "width": width, "height": height})
+                return media, {}, TOO_LARGE
             if image.format == "JPEG":
                 # Decode at a reduced size: much faster for large JPEGs.
                 image.draft("RGB", (GRID_SIZE * 2, GRID_SIZE * 2))
@@ -205,7 +245,7 @@ def _photo(path: Path) -> tuple[Media, dict[str, bytes], str]:
             media = Media(**{**media.__dict__, "width": width, "height": height})
             return media, {GRID: _webp(upright, GRID_SIZE, GRID_QUALITY)}, ""
     except Image.DecompressionBombError:
-        return media, {}, "the picture is too large to make a thumbnail safely"
+        return media, {}, TOO_LARGE
     except Exception as error:  # any decoder error: never stop the archive
         return media, {}, f"the picture cannot be read ({_short(error)})"
 

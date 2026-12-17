@@ -303,8 +303,9 @@ class _Run:
             # stopped after S3 stored the file and before the catalog recorded it.
             "uploaded_in_batch": stored.batch_id,
         }
-        made, problem = self._thumbnails(object_id, item.sha256, line)
+        # The line goes in first: a run stopped during the thumbnails still lists the file.
         self.lines.append(line)
+        made, problem = self._thumbnails(object_id, item.sha256, line)
         outcome = Outcome.FOUND if found else Outcome.UPLOADED
         return FileResult(entry.rel_path, outcome, key, item.size, "", renamed, made, problem)
 
