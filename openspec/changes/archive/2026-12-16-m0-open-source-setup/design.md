@@ -18,7 +18,7 @@ See proposal.md (Why). S9 already added `.gitignore`, pre-commit with gitleaks, 
 
 **1. Standard texts come from their official sources, unchanged.** The Apache License 2.0 text comes from the SPDX license list (`spdx/license-list-data`, `text/Apache-2.0.txt`). Contributor Covenant 2.1 comes from its own repository (`EthicalSource/contributor_covenant`). Only the placeholder fields are filled in. Alternative: writing them from memory. A license must be the exact text.
 
-**2. Code of conduct contact.** Contributor Covenant needs a contact method. Build default: "contact the maintainer privately through the contact details on the [@lossingalex GitHub profile](https://github.com/lossingalex)", so no email address is put into the repository. Alex can replace this with a dedicated address. See Open Questions.
+**2. Code of conduct contact.** Contributor Covenant needs a contact method. Build default: "contact the maintainer privately through the contact details on the [@lossingalex GitHub profile](https://github.com/lossingalex)", so no email address is put into the repository. The maintainer can replace this with a dedicated address. See Open Questions.
 
 **3. License metadata (PEP 639).** In `pyproject.toml`: `license = "Apache-2.0"`, `license-files = ["LICENSE", "NOTICE"]` and `readme = "README.md"`. uv_build supports these. Classifiers and project URLs belong to the packaging change.
 

@@ -7,8 +7,8 @@ The repository is private for now and can be made public on any day (story S8). 
 Claude Code sessions cannot change these through the GitHub API, so the maintainer sets them in the GitHub UI.
 
 **Settings → General**
-- [ ] Pull Requests: allow **squash merging** only (turn off "Allow merge commits" and "Allow rebase merging").
-- [ ] Pull Requests: turn on **Automatically delete head branches**.
+- [x] Pull Requests: allow **squash merging** only (turn off "Allow merge commits" and "Allow rebase merging"; already set).
+- [x] Pull Requests: turn on **Automatically delete head branches** (already set).
 - [x] Features: issues on, wiki off, discussions off (already set).
 
 **Settings → Actions → General**
@@ -34,7 +34,7 @@ In this order:
 5. [ ] **Security settings:** secret scanning with push protection on, private vulnerability reporting on (`SECURITY.md` points to it).
 6. [ ] **Discussions** on, if wanted.
 7. [ ] **Topics:** aws, s3, glacier, archive, photos, python.
-8. [ ] **CI cost plan:** in `.github/workflows/ci.yml`, run the full matrix (macOS and Windows) on every pull request, since Actions minutes are free for public repositories.
+8. [ ] **CI cost plan:** Actions minutes are free for public repositories, so in `.github/workflows/ci.yml` run the full matrix (macOS and Windows) on every pull request. Undo any change made only to save minutes while private, such as running routine CI on Linux only.
 9. [ ] **Public copy of the setup template**, so the "Launch stack" link works (CloudFormation reads template URLs only from S3, not from GitHub):
    - Create a small S3 bucket used for templates only, in the maintainer's account. Never use an archive bucket, and never make an archive bucket or any object in it public.
    - Turn off Block Public Access for this bucket only, as far as its policy needs, and add a bucket policy that allows `s3:GetObject` on the `templates/` prefix only. Listing stays off.
