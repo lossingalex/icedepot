@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Price data file
-The rates IceDepot uses for estimates SHALL live in one data file bundled with the app. It SHALL hold the AWS region the rates are for, the date they were checked, where they came from, the currency, and these rates: Deep Archive storage per GB-month, S3 Standard storage per GB-month, Deep Archive PUT and multipart-finish requests per 1,000, Deep Archive multipart-start and part requests per 1,000, Deep Archive other requests (such as HeadObject) per 1,000, the per-object overhead in KB at each rate, and the minimum storage days of Deep Archive. Rates SHALL be read as exact decimals, not floating-point numbers.
+The rates IceDepot uses for estimates SHALL live in one data file bundled with the app, with the AWS region they are for, the date they were checked, where they came from and the currency. Rates SHALL be read as exact decimals, not floating-point numbers.
 
 #### Scenario: Rates checked on a date
 - **WHEN** the app loads the price data file
@@ -11,6 +11,13 @@ The rates IceDepot uses for estimates SHALL live in one data file bundled with t
 - **WHEN** the price data file lacks a rate or holds a value that is not a decimal number
 - **THEN** loading it fails with an error that names the missing or bad entry
 
+### Requirement: Rates in the data file
+The data file SHALL hold these rates: Deep Archive storage and S3 Standard storage per GB-month; per 1,000 Deep Archive requests, the PUT and multipart-finish rate, the multipart-start and part rate, and the rate of other requests such as HeadObject; the per-object overhead in KB at each storage rate; and the minimum storage days of Deep Archive.
+
+#### Scenario: Every rate present
+- **WHEN** the bundled data file is loaded
+- **THEN** each of these rates has a value of zero or more
+
 ### Requirement: Only files to upload are counted
 The estimate SHALL count only the files the plan will upload, renamed files included. Files already archived, duplicates recorded as other paths, and files whose key is too long SHALL add nothing.
 
@@ -19,15 +26,18 @@ The estimate SHALL count only the files the plan will upload, renamed files incl
 - **THEN** the estimate counts one file and its bytes only
 
 ### Requirement: Upload requests
-For each file to upload, the estimate SHALL count the requests the upload makes: one PUT when the file fits in one part (the same part size the upload uses, 64 MiB or larger for very large files), otherwise one request to start a multipart upload, one per part and one to finish it. It SHALL add one check request (HeadObject) per file. The one-time cost SHALL be the PUT and finish requests at the Deep Archive PUT rate, the start and part requests at the part rate, and the checks at the other-requests rate.
-
-#### Scenario: Small files
-- **WHEN** a plan uploads 1,000 files of 5 MB
-- **THEN** the estimate counts 1,000 PUT requests and 1,000 checks, and the one-time cost is $0.05 plus $0.0004
+For each file to upload, the estimate SHALL count the requests the upload makes: one PUT when the file fits in one part (the part size the upload uses, 64 MiB or larger for very large files), otherwise one start of a multipart upload, one request per part and one finish. It SHALL add one check (HeadObject) per file.
 
 #### Scenario: Large file
 - **WHEN** a plan uploads one file of 200 MiB
 - **THEN** the estimate counts one start, 4 parts, one finish and one check
+
+### Requirement: One-time upload cost
+The one-time cost SHALL be the PUT and finish requests at the Deep Archive PUT rate, the start and part requests at the part rate, and the checks at the other-requests rate.
+
+#### Scenario: Small files
+- **WHEN** a plan uploads 1,000 files of 5 MB
+- **THEN** the estimate counts 1,000 PUT requests and 1,000 checks, and the one-time cost is $0.05 plus $0.0004
 
 ### Requirement: Storage per month
 The estimate SHALL give the storage cost per month the files add: their bytes at the Deep Archive rate, plus for each file the overhead AWS bills for an archived object (8 KB at the S3 Standard rate and 32 KB at the Deep Archive rate). Sizes SHALL be converted with 1 GB = 10^9 bytes and 1 KB = 1,024 bytes, which errs on the high side since AWS counts a GB as 2^30 bytes.

@@ -26,9 +26,7 @@ def bundled() -> dict[str, Any]:
 
 def entry(rel_path: str, size: int, action: Action = Action.UPLOAD) -> plan.PlanEntry:
     item = scanner.ScannedFile(rel_path, Path("/nowhere") / rel_path, size, 1)
-    return plan.PlanEntry(
-        scanner.HashedFile(item, "0" * 64, size, 1), action, f"data/c/{rel_path}"
-    )
+    return plan.PlanEntry(scanner.HashedFile(item, "0" * 64, size, 1), action, f"data/c/{rel_path}")
 
 
 def a_plan(*entries: plan.PlanEntry) -> plan.ArchivePlan:
