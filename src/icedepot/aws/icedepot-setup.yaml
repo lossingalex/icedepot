@@ -349,6 +349,12 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: ListBucketNames
+                # Bucket names only, for the S3 console's bucket list. AWS accepts only "*" here,
+                # so this is the one S3 allow without the aws:ResourceAccount condition.
+                Effect: Allow
+                Action: s3:ListAllMyBuckets
+                Resource: "*"
               - Sid: ListAndCheckBucket
                 Effect: Allow
                 Action:
@@ -410,6 +416,12 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: ListBucketNames
+                # Bucket names only, for the S3 console's bucket list. AWS accepts only "*" here,
+                # so this is the one S3 allow without the aws:ResourceAccount condition.
+                Effect: Allow
+                Action: s3:ListAllMyBuckets
+                Resource: "*"
               - Sid: ListAndCheckBucket
                 Effect: Allow
                 Action:

@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`icedepot archive --dry-run`: specs/command-line. Temporary folders only, no AWS call."""
+
+import builtins
+import hashlib
+import pathlib
+import sqlite3
+from pathlib import Path
+
+import boto3
+import botocore.session
+import pytest
+from typer.testing import CliRunner
+
+from icedepot.cli import main as cli
+from icedepot.core import catalog, plan, scanner
+
+runner = CliRunner()
+
+
+def write(path: Path, content: bytes = b"x") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+def data_dir(tmp_path: Path) -> Path:
+    # conftest points ICEDEPOT_DATA_DIR here.
+    return tmp_path / "icedepot-data"
+
+
+def test_help_lists_archive() -> None:
+    result = runner.invoke(cli.app, ["--help"])
+    assert "archive" in result.output
+
+
+def test_first_dry_run_creates_no_catalog(tmp_path: Path) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "trip" / "b.jpg", b"0123456789")
+    write(folder / "c.jpg", b"abc")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Archive plan for the collection '2019':" in result.output
+    assert "To upload: 2 files, 13 bytes." in result.output
+    assert "Already archived: 0 files." in result.output
+    assert "Duplicates inside this folder: 1 file, 10 bytes, not uploaded" in result.output
+    assert result.output.rstrip().endswith("Dry run: nothing was uploaded and nothing was changed.")
+    assert not data_dir(tmp_path).exists()
+
+
+def test_dry_run_against_the_catalog(tmp_path: Path) -> None:
+    folder = tmp_path / "photos"
+    write(folder / "IMG_1.jpg", b"new")
+    write(folder / "copy.jpg", b"archived")
+    write(folder / "same.jpg", b"same")
+    with catalog.open_catalog() as cat:
+        for key, content in (
+            ("data/photos/IMG_1.jpg", b"old"),
+            ("data/photos/a.jpg", b"archived"),
+            ("data/photos/same.jpg", b"same"),
+        ):
+            cat.add_object(
+                key=key,
+                collection="photos",
+                rel_path=key.removeprefix("data/photos/"),
+                size=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                mtime_ns=1,
+                status=catalog.STATUS_VERIFIED,
+            )
+    before = (data_dir(tmp_path) / "catalog.sqlite").read_bytes()
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "To upload: 1 file, 3 bytes." in result.output
+    assert "Already archived: 1 file." in result.output
+    assert "Duplicates of archived files: 1 file, 8 bytes" in result.output
+    assert "Renamed so nothing archived is overwritten (1):" in result.output
+    assert "IMG_1.jpg -> data/photos/IMG_1 (2).jpg" in result.output
+    assert (data_dir(tmp_path) / "catalog.sqlite").read_bytes() == before
+
+
+def test_collection_option(tmp_path: Path) -> None:
+    write(tmp_path / "src" / "a.jpg")
+    result = runner.invoke(
+        cli.app, ["archive", str(tmp_path / "src"), "--dry-run", "--collection", "Trips"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "collection 'Trips'" in result.output
+
+
+def no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a file was read")
+
+    monkeypatch.setattr(builtins, "open", fail)
+    monkeypatch.setattr(pathlib.Path, "open", fail)
+    monkeypatch.setattr(scanner, "scan", fail)
+
+
+def test_invalid_collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "a.jpg")
+    no_reads(monkeypatch)
+    result = runner.invoke(cli.app, ["archive", str(tmp_path), "--dry-run", "--collection", "a/b"])
+    assert result.exit_code == 1
+    assert "cannot hold '/'" in result.output
+
+
+def test_archive_without_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "a.jpg")
+    no_reads(monkeypatch)
+    result = runner.invoke(cli.app, ["archive", str(tmp_path)])
+    assert result.exit_code == 2
+    assert "uploading is not built yet" in result.output
+    assert "--dry-run" in result.output
+
+
+def test_unusable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "src" / "a.jpg")
+    with catalog.open_catalog():
+        pass
+    with sqlite3.connect(data_dir(tmp_path) / "catalog.sqlite") as db:
+        db.execute("PRAGMA user_version = 99")
+    db.close()
+    monkeypatch.setattr(scanner, "scan", lambda *a, **k: pytest.fail("scanned"))
+    result = runner.invoke(cli.app, ["archive", str(tmp_path / "src"), "--dry-run"])
+    assert result.exit_code == 1
+    assert "newer IceDepot" in result.output
+
+
+def test_missing_folder(tmp_path: Path) -> None:
+    result = runner.invoke(cli.app, ["archive", str(tmp_path / "nope"), "--dry-run"])
+    assert result.exit_code == 1
+    assert "nope" in result.output
+
+
+def test_not_enough_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "movie.mov", b"x" * 2500)
+    monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
+    monkeypatch.setattr(scanner, "_free_bytes", lambda _: 5 * 10**8)
+    monkeypatch.setattr(scanner, "sha256_of", lambda _: pytest.fail("a file was read"))
+    result = runner.invoke(cli.app, ["archive", str(tmp_path), "--dry-run"])
+    assert result.exit_code == 1
+    assert "need 1.0 GB free" in result.output
+    assert "has 500.0 MB free. Nothing was read." in result.output
+
+
+def test_key_too_long_is_listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A real 1,025-byte path does not fit in Windows' default path limit, so the limit is
+    # lowered here; the limit itself is tested in tests/unit/core/test_plan.py.
+    monkeypatch.setattr(plan, "MAX_KEY_BYTES", 20)
+    folder = tmp_path / "p"
+    write(folder / "short.jpg")
+    write(folder / "a-much-longer-name.jpg")
+    result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Not archived, key longer than 1,024 bytes: shorten the path (1):" in result.output
+    assert "  a-much-longer-name.jpg" in result.output
+    assert "To upload: 1 file" in result.output
+
+
+def test_dry_run_makes_no_aws_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_aws(*args: object, **kwargs: object) -> None:
+        raise AssertionError("an AWS client or session was created")
+
+    monkeypatch.setattr(boto3, "client", no_aws)
+    monkeypatch.setattr(boto3, "resource", no_aws)
+    monkeypatch.setattr(boto3, "Session", no_aws)
+    monkeypatch.setattr(boto3.session, "Session", no_aws)
+    monkeypatch.setattr(botocore.session, "get_session", no_aws)
+    monkeypatch.setattr(botocore.session, "Session", no_aws)
+    write(tmp_path / "p" / "a.jpg")
+    result = runner.invoke(cli.app, ["archive", str(tmp_path / "p"), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "To upload: 1 file" in result.output

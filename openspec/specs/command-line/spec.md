@@ -51,3 +51,50 @@ Running `icedepot` with no subcommand SHALL do the same as `icedepot serve`: sta
 #### Scenario: Not signed in
 - **WHEN** no AWS session is found
 - **THEN** `icedepot status` says so, prints the sign-in steps and exits with status 1
+
+### Requirement: Scan command
+`icedepot scan FOLDER` SHALL scan the folder read-only and print the number and total size of files to archive, then the ignored, skipped (links, Google pointer files, library bundles), cloud-only and unreadable entries. `--ignore PATTERN` (repeatable) SHALL add ignore patterns. The command SHALL make no AWS call. Without `--hash`, it SHALL NOT read file contents, so cloud-only files are not downloaded.
+
+#### Scenario: List only
+- **WHEN** the user runs `icedepot scan ~/Pictures/2019`
+- **THEN** it prints the file count and total size, and no file content is read
+
+#### Scenario: Missing folder
+- **WHEN** the user runs `icedepot scan` on a path that does not exist
+- **THEN** it exits with a non-zero status and a message that names the path
+
+### Requirement: Scan with hashing
+`icedepot scan FOLDER --hash` SHALL also hash the files and print the files changed while reading, the files that could not be read, and the groups of duplicates. It SHALL exit with a non-zero status, before reading any file, when there is not enough free space to read the cloud-only files.
+
+#### Scenario: Hash and duplicates
+- **WHEN** the user runs `icedepot scan FOLDER --hash` on a folder with two identical files
+- **THEN** it prints that group of duplicates and exits with status 0
+
+#### Scenario: Not enough space
+- **WHEN** the cloud-only files do not fit in the free space
+- **THEN** it exits with a non-zero status and prints the space needed and free
+
+### Requirement: Archive dry run
+`icedepot archive FOLDER --dry-run` SHALL scan and hash the folder as `scan --hash` does, build the archive plan against the catalog, and print the plan's totals, the renamed files with their new keys and the files whose keys are too long. It SHALL end with a line saying nothing was uploaded or changed. It SHALL make no AWS call and SHALL NOT create or change the catalog.
+
+#### Scenario: First dry run
+- **WHEN** the user runs `icedepot archive ~/Pictures/2019 --dry-run` with no catalog yet
+- **THEN** it prints the number and size of files to upload, says nothing was uploaded or changed, exits with status 0, and no catalog file is created
+
+#### Scenario: Not enough space
+- **WHEN** the cloud-only files do not fit in the free space
+- **THEN** it exits with a non-zero status before reading any file, and prints the space needed and free
+
+### Requirement: Archive options
+`--collection NAME` SHALL set the collection, which defaults to the folder's name. `--ignore PATTERN` (repeatable) SHALL add ignore patterns. An invalid collection name, a missing folder or a catalog that cannot be used SHALL end the command with a non-zero status and a message, before any file is read.
+
+#### Scenario: Invalid collection
+- **WHEN** the user runs `icedepot archive FOLDER --dry-run --collection "a/b"`
+- **THEN** it exits with a non-zero status and a message that a collection name cannot hold `/`
+
+### Requirement: Uploading is not available yet
+Until uploading is built, `icedepot archive FOLDER` without `--dry-run` SHALL exit with a non-zero status and a message to use `--dry-run`, without reading any file.
+
+#### Scenario: Archive without dry run
+- **WHEN** the user runs `icedepot archive FOLDER`
+- **THEN** it exits with a non-zero status and says uploading is not built yet and to use `--dry-run`

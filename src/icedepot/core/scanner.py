@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Scan a chosen folder and hash its files (SPEC 5.1 steps 2 and 3, and 5.5).
+
+Read-only (safety rule 2): files are listed with ``os.scandir`` and opened for reading only.
+Listing never reads file content, so cloud-only files are not downloaded by a scan. Hashing
+reads every file, so it first checks that the cloud-only files fit on the disk.
+"""
+
+from __future__ import annotations
+
+import enum
+import fnmatch
+import hashlib
+import os
+import shutil
+import stat
+import unicodedata
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_IGNORE = (
+    ".DS_Store",
+    "._*",
+    "Thumbs.db",
+    "desktop.ini",
+    "~$*",  # Microsoft Office lock files
+    ".~lock.*#",  # LibreOffice lock files
+    "*.tmp",
+)
+
+GOOGLE_POINTER_SUFFIXES = frozenset(
+    {
+        ".gdoc",
+        ".gsheet",
+        ".gslides",
+        ".gdraw",
+        ".gform",
+        ".gmap",
+        ".gsite",
+        ".gtable",
+        ".gjam",
+        ".gscript",
+        ".glink",
+    }
+)
+
+LIBRARY_BUNDLE_SUFFIXES = frozenset(
+    {
+        ".photoslibrary",
+        ".photolibrary",
+        ".aplibrary",
+        ".migratedphotolibrary",
+        ".migratedaplibrary",
+    }
+)
+
+# macOS 13 and earlier: iCloud Drive keeps a small hidden stub `.Name.icloud` in place of a
+# file that is only in iCloud. Its real size is unknown until it is downloaded.
+ICLOUD_STUB_SUFFIX = ".icloud"
+
+# macOS: the file's data is not on this disk (iCloud Drive "Optimize Mac Storage", File
+# Provider). `stat.SF_DATALESS` exists only from Python 3.13, so it is defined here.
+SF_DATALESS = 0x40000000
+# Windows: cloud placeholder (OneDrive, iCloud for Windows, Google Drive) or offline file.
+FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x00400000
+FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x00040000
+FILE_ATTRIBUTE_OFFLINE = 0x00001000
+_WINDOWS_CLOUD_ONLY = (
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE
+)
+# Windows: a junction (a folder link that is not a symbolic link).
+IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
+CHUNK_SIZE = 1024 * 1024
+FREE_SPACE_HEADROOM = 10**9  # 1 GB kept free after downloading cloud-only files
+
+
+class ScanError(Exception):
+    """The chosen folder cannot be scanned at all."""
+
+
+class NotEnoughSpace(Exception):
+    """Reading the cloud-only files would fill the disk."""
+
+    def __init__(self, needed: int, free: int) -> None:
+        super().__init__(f"needs {needed} bytes free, {free} free")
+        self.needed = needed
+        self.free = free
+
+
+class SkipReason(enum.Enum):
+    LINK = "link, not followed"
+    GOOGLE_POINTER = "Google pointer file: export the document first"
+    LIBRARY_BUNDLE = "library bundle: use the Apple Photos import"
+    NOT_A_FILE = "not a regular file"
+    ICLOUD_STUB = "iCloud placeholder: download it in Finder first"
+
+
+@dataclass(frozen=True)
+class ScannedFile:
+    rel_path: str
+    path: Path
+    size: int
+    mtime_ns: int
+    cloud_only: bool = False
+
+
+@dataclass(frozen=True)
+class Skipped:
+    rel_path: str
+    reason: SkipReason
+
+
+@dataclass(frozen=True)
+class Problem:
+    """An entry that could not be read, with the reason."""
+
+    rel_path: str
+    reason: str
+
+
+@dataclass
+class ScanResult:
+    root: Path
+    files: list[ScannedFile] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
+    skipped: list[Skipped] = field(default_factory=list)
+    unreadable: list[Problem] = field(default_factory=list)
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(f.size for f in self.files)
+
+    @property
+    def cloud_only(self) -> list[ScannedFile]:
+        return [f for f in self.files if f.cloud_only]
+
+    @property
+    def cloud_only_bytes(self) -> int:
+        return sum(f.size for f in self.cloud_only)
+
+
+@dataclass(frozen=True)
+class HashedFile:
+    """A file and its SHA-256, with the size and modified time read at hashing time."""
+
+    file: ScannedFile
+    sha256: str
+    size: int
+    mtime_ns: int
+
+
+@dataclass
+class HashResult:
+    hashed: list[HashedFile] = field(default_factory=list)
+    changed: list[ScannedFile] = field(default_factory=list)
+    unreadable: list[Problem] = field(default_factory=list)
+
+    def duplicates(self) -> list[list[HashedFile]]:
+        """Groups of two or more non-empty files with the same SHA-256, in scan order.
+
+        Empty files all share one hash and are not reported as duplicates.
+        """
+        groups: dict[str, list[HashedFile]] = defaultdict(list)
+        for item in self.hashed:
+            if item.size:
+                groups[item.sha256].append(item)
+        return [group for group in groups.values() if len(group) > 1]
+
+
+def is_cloud_only(st: object) -> bool:
+    """True if a stat result marks the file as a cloud placeholder whose data is elsewhere."""
+    flags = getattr(st, "st_flags", 0) or 0
+    attributes = getattr(st, "st_file_attributes", 0) or 0
+    return bool(flags & SF_DATALESS) or bool(attributes & _WINDOWS_CLOUD_ONLY)
+
+
+def _is_junction(st: object) -> bool:
+    return getattr(st, "st_reparse_tag", 0) == IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+def _matches(name: str, patterns: Iterable[str]) -> bool:
+    """Case-insensitive match on the NFC form of the name and of each pattern."""
+    lowered = _nfc(name).lower()
+    return any(fnmatch.fnmatchcase(lowered, _nfc(pattern).lower()) for pattern in patterns)
+
+
+def _is_bundle(name: str) -> bool:
+    return Path(name).suffix.lower() in LIBRARY_BUNDLE_SUFFIXES
+
+
+def _is_icloud_stub(name: str) -> bool:
+    return name.startswith(".") and name.lower().endswith(ICLOUD_STUB_SUFFIX) and len(name) > 8
+
+
+def _valid_unicode(name: str) -> bool:
+    """False for names that are not valid Unicode (kept by Python as lone surrogates)."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _reason(error: OSError) -> str:
+    return error.strerror or str(error)
+
+
+def scan(folder: Path, extra_ignore: Sequence[str] = ()) -> ScanResult:
+    """List the files under ``folder``. Reads names and stat values only, never content."""
+    root = Path(folder)
+    if not root.is_dir():
+        raise ScanError(f"{root} is not a folder, or does not exist.")
+    if any(_is_bundle(part) for part in root.resolve().parts):
+        raise ScanError(
+            f"{root} is inside a library bundle, which IceDepot never scans. "
+            "Photo libraries go through the Apple Photos import."
+        )
+    patterns = (*DEFAULT_IGNORE, *extra_ignore)
+    result = ScanResult(root=root)
+    pending: list[tuple[Path, str]] = []
+    seen: set[str] = set()
+    try:
+        _scan_folder(root, "", patterns, result, pending, seen)
+    except OSError as error:
+        raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
+    # Folders are listed with an explicit stack, not recursion, so deep trees cannot
+    # overflow Python's recursion limit. Pushed in reverse to keep name order.
+    while pending:
+        folder_path, rel = pending.pop()
+        try:
+            _scan_folder(folder_path, rel + "/", patterns, result, pending, seen)
+        except OSError as error:
+            result.unreadable.append(Problem(rel, _reason(error)))
+    return result
+
+
+def _scan_folder(
+    folder: Path,
+    prefix: str,
+    patterns: Sequence[str],
+    result: ScanResult,
+    pending: list[tuple[Path, str]],
+    seen_names: set[str],
+) -> None:
+    """List one folder and queue its subfolders. Raises OSError if it cannot be listed.
+
+    Files of a folder are listed before its subfolders' files; both in name order.
+    """
+    with os.scandir(folder) as iterator:
+        entries = sorted(iterator, key=lambda entry: entry.name)
+    subfolders: list[tuple[Path, str]] = []
+    for entry in entries:
+        rel = _nfc(prefix + entry.name)
+        if not _valid_unicode(entry.name):
+            result.unreadable.append(
+                Problem(
+                    rel.encode("utf-8", "backslashreplace").decode(), "name is not valid Unicode"
+                )
+            )
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+            is_link = entry.is_symlink() or _is_junction(st)
+            is_dir = not is_link and entry.is_dir(follow_symlinks=False)
+            is_file = not is_link and entry.is_file(follow_symlinks=False)
+        except OSError as error:
+            result.unreadable.append(Problem(rel, _reason(error)))
+            continue
+        if is_link:
+            result.skipped.append(Skipped(rel, SkipReason.LINK))
+        elif is_dir:
+            if _is_bundle(entry.name):
+                result.skipped.append(Skipped(rel, SkipReason.LIBRARY_BUNDLE))
+            else:
+                subfolders.append((Path(entry.path), rel))
+        elif not is_file:
+            result.skipped.append(Skipped(rel, SkipReason.NOT_A_FILE))
+        elif _matches(entry.name, patterns):
+            result.ignored.append(rel)
+        elif Path(entry.name).suffix.lower() in GOOGLE_POINTER_SUFFIXES:
+            result.skipped.append(Skipped(rel, SkipReason.GOOGLE_POINTER))
+        elif _is_icloud_stub(entry.name):
+            result.skipped.append(Skipped(rel, SkipReason.ICLOUD_STUB))
+        elif rel in seen_names:
+            result.unreadable.append(
+                Problem(rel, "another file has the same name in a different Unicode form")
+            )
+        else:
+            seen_names.add(rel)
+            result.files.append(
+                ScannedFile(
+                    rel_path=rel,
+                    path=Path(entry.path),
+                    size=st.st_size,
+                    mtime_ns=st.st_mtime_ns,
+                    cloud_only=is_cloud_only(st),
+                )
+            )
+    pending.extend(reversed(subfolders))
+
+
+def check_free_space(result: ScanResult, disk_usage: Callable[[Path], int] | None = None) -> None:
+    """Raise NotEnoughSpace if reading the cloud-only files would not leave 1 GB free."""
+    cloud_bytes = result.cloud_only_bytes
+    if not cloud_bytes:
+        return
+    free = (disk_usage or _free_bytes)(result.root)
+    needed = cloud_bytes + FREE_SPACE_HEADROOM
+    if free < needed:
+        raise NotEnoughSpace(needed=needed, free=free)
+
+
+def _free_bytes(path: Path) -> int:
+    return shutil.disk_usage(path).free
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(CHUNK_SIZE):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _hash_one(item: ScannedFile, hashes: HashResult) -> None:
+    try:
+        before = os.stat(item.path, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            hashes.unreadable.append(Problem(item.rel_path, "no longer a regular file"))
+            return
+        digest = sha256_of(item.path)
+        after = os.stat(item.path, follow_symlinks=False)
+    except OSError as error:
+        hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
+        return
+    if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
+        hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
+    else:
+        hashes.changed.append(item)
+
+
+def hash_files(
+    result: ScanResult,
+    progress: Callable[[ScannedFile], None] | None = None,
+    disk_usage: Callable[[Path], int] | None = None,
+) -> HashResult:
+    """SHA-256 of every scanned file. Checks free space first, before reading anything.
+
+    A file whose size or modified time changes while it is read gets no hash and is
+    reported as changed.
+    """
+    check_free_space(result, disk_usage)
+    hashes = HashResult()
+    for item in result.files:
+        _hash_one(item, hashes)
+        if progress is not None:
+            progress(item)
+    return hashes
