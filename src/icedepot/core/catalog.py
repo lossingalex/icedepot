@@ -338,6 +338,61 @@ class Catalog:
         )
         return [Thumb(*row) for row in rows]
 
+    def batch_ids(self) -> set[str]:
+        return {str(row[0]) for row in self._rows("SELECT id FROM batches", ())}
+
+    def batch_count(self) -> int:
+        return int(self._rows("SELECT COUNT(*) FROM batches", ())[0][0])
+
+    def all_objects(self) -> list[ArchivedObject]:
+        return self._objects(
+            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
+            "FROM objects ORDER BY id",
+            (),
+        )
+
+    def objects_without_thumbs(self) -> list[ArchivedObject]:
+        return self._objects(
+            "SELECT id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id "
+            "FROM objects o WHERE NOT EXISTS (SELECT 1 FROM thumbs t WHERE t.object_id = o.id) "
+            "ORDER BY id",
+            (),
+        )
+
+    def image(self) -> bytes:
+        """The whole catalog as the bytes of an SQLite file, read in one consistent step."""
+        try:
+            return bytes(self._db.serialize())
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+
+    def copy_to(self, target: Path) -> None:
+        """Write a copy of the catalog to a new file. Never replaces an existing file."""
+        try:
+            with target.open("xb"):
+                pass
+        except FileExistsError:
+            raise CatalogError(f"{target} already exists; it was not replaced.") from None
+        except OSError as error:
+            raise CatalogError(f"{target} cannot be written: {error.strerror or error}.") from None
+        try:
+            with closing(_connect(str(target))) as copy:
+                self._db.backup(copy)
+        except sqlite3.Error as error:
+            raise _explain(error, target) from None
+
+    def load_from(self, other: Catalog) -> None:
+        """Replace this catalog's whole content with ``other``'s, in one transaction.
+
+        SQLite's backup writes into the open file: no file is moved, renamed or deleted.
+        """
+        if self.read_only:
+            raise CatalogError("The catalog was opened read-only; nothing was written.")
+        try:
+            other._db.backup(self._db)
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+
     # Writes
 
     def _execute(self, sql: str, params: Iterable[object]) -> sqlite3.Cursor:
@@ -370,6 +425,25 @@ class Catalog:
         if found is None:  # pragma: no cover - the insert above succeeded
             raise CatalogError(f"Batch {batch_id} was not recorded.")
         return found
+
+    def record_batch(
+        self,
+        batch_id: str,
+        *,
+        source: str,
+        collection: str,
+        started_at: str,
+        bucket: str | None,
+        files: int = 0,
+        size: int = 0,
+        report: str | None = None,
+    ) -> None:
+        """Record a batch as found in the bucket (catalog rebuild): no finish time is known."""
+        self._write(
+            "INSERT INTO batches (id, source, collection, started_at, files, bytes, report, "
+            "bucket) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (batch_id, source, collection, started_at, files, size, report, bucket),
+        )
 
     def add_object(
         self,
@@ -679,3 +753,37 @@ def open_read_only(folder: Path | None = None) -> Catalog:
         connection.close()
         raise
     return Catalog(connection, path, read_only=True)
+
+
+def open_in_memory() -> Catalog:
+    """An empty catalog in memory, at the current schema, for writing."""
+    memory = _connect(":memory:")
+    _migrate(memory, None)
+    return Catalog(memory, None, read_only=False)
+
+
+def from_image(data: bytes, name: str = "the catalog copy") -> Catalog:
+    """Open a catalog from the bytes of its file, in memory, for writing.
+
+    Checked as a file is (IceDepot's application ID, a known schema version) and with SQLite's
+    integrity check; an older version is upgraded in memory. ``name`` is used in messages.
+    """
+    memory = _connect(":memory:")
+    label = Path(name)
+    try:
+        memory.deserialize(data)
+        application_id = int(memory.execute("PRAGMA application_id").fetchone()[0])
+        if application_id != APPLICATION_ID:
+            raise CatalogError(f"{name} is not an IceDepot catalog.")
+        _check_identity(memory, label)
+        check = memory.execute("PRAGMA integrity_check").fetchall()
+        if [str(row[0]) for row in check] != ["ok"]:
+            raise CatalogError(f"{name} is damaged (SQLite integrity check failed).")
+        _migrate(memory, label)
+    except sqlite3.Error as error:
+        memory.close()
+        raise CatalogError(f"{name} is not a usable IceDepot catalog: {error}.") from None
+    except BaseException:
+        memory.close()
+        raise
+    return Catalog(memory, None, read_only=False)

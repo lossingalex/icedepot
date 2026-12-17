@@ -1,0 +1,378 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Rebuild the catalog from the bucket (SPEC 7 and 8): `icedepot rebuild-catalog`.
+
+The new catalog is built in memory: from the newest usable snapshot (or none), then every
+manifest whose batch it does not hold yet, then objects under ``data/`` that are in no
+manifest, recovered from their object metadata. Objects recorded as verified that the bucket
+no longer holds become ``missing``. Thumbnails are matched by content. The bucket is only
+listed and read: nothing in it is written or deleted.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+from icedepot.core import catalog, media, snapshot, storage
+from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, Catalog
+
+DATA_PREFIX = "data/"
+REBUILT_SOURCE = "(rebuilt from the bucket)"
+THUMB_VARIANTS = ("s256", "p1600", "poster", "clip480")
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_BATCH_TIME = re.compile(r"^(\d{8}T\d{6}Z)-")
+_MANIFEST = re.compile(r"^_manifests/(.+)\.jsonl\.gz$")
+_THUMB = re.compile(
+    r"^_thumbs/[0-9a-f]{2}/([0-9a-f]{64})/(" + "|".join(THUMB_VARIANTS) + r")\.(?:webp|mp4)$"
+)
+_MEDIA_KINDS = frozenset({media.PHOTO, media.VIDEO, media.OTHER})
+
+
+class RebuildError(Exception):
+    """The rebuild cannot be done. Nothing was changed."""
+
+
+@dataclass(frozen=True)
+class Listed:
+    key: str
+    size: int
+    modified: str
+
+
+@dataclass
+class RebuildResult:
+    catalog: Catalog
+    base: str | None = None  # the snapshot key the rebuild started from
+    unusable_snapshots: list[str] = field(default_factory=list)
+    manifests_read: int = 0
+    objects_from_manifests: int = 0
+    aliases: int = 0
+    recovered: int = 0
+    thumbnails_matched: int = 0
+    problems: list[str] = field(default_factory=list)
+    unrecoverable: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+
+    @property
+    def clean(self) -> bool:
+        return not (self.unusable_snapshots or self.problems or self.unrecoverable or self.missing)
+
+
+def _list(s3: Any, bucket: str, prefix: str) -> Iterator[Listed]:
+    try:
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+            for item in page.get("Contents", []):
+                modified = item.get("LastModified")
+                when = (
+                    modified.astimezone(UTC).isoformat(timespec="seconds")
+                    if isinstance(modified, datetime)
+                    else ""
+                )
+                yield Listed(str(item["Key"]), int(item.get("Size", 0)), when)
+    except (ClientError, BotoCoreError) as error:
+        raise RebuildError(f"The bucket could not be listed under {prefix}: {error}") from None
+
+
+def _batch_time(batch_id: str, fallback: str) -> str:
+    match = _BATCH_TIME.match(batch_id)
+    if match is None:
+        return fallback or datetime.now(UTC).isoformat(timespec="seconds")
+    moment = datetime.strptime(match.group(1) + "+0000", "%Y%m%dT%H%M%SZ%z")
+    return moment.isoformat(timespec="seconds")
+
+
+def _base(
+    s3: Any, bucket: str, result_problems: list[str], use_snapshots: bool, named: str | None
+) -> tuple[Catalog, str | None]:
+    if named is not None:
+        try:
+            return snapshot.read(s3, bucket, named), named
+        except snapshot.SnapshotError as error:
+            raise RebuildError(f"The snapshot {named} cannot be used: {error}") from None
+    if use_snapshots:
+        try:
+            snapshots = snapshot.list_snapshots(s3, bucket)
+        except snapshot.SnapshotError as error:
+            raise RebuildError(str(error)) from None
+        for snap in reversed(snapshots):
+            try:
+                return snapshot.read(s3, bucket, snap.key), snap.key
+            except snapshot.SnapshotError as error:
+                result_problems.append(f"{snap.key}: {error}")
+    return catalog.open_in_memory(), None
+
+
+def rebuild(
+    s3: Any, bucket: str, *, use_snapshots: bool = True, snapshot_key: str | None = None
+) -> RebuildResult:
+    """Build a new catalog from the bucket, in memory. Raises RebuildError when it cannot."""
+    unusable: list[str] = []
+    cat, base = _base(s3, bucket, unusable, use_snapshots, snapshot_key)
+    result = RebuildResult(cat, base, unusable)
+    try:
+        data = {item.key: item for item in _list(s3, bucket, DATA_PREFIX)}
+        manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda m: m.key)
+        thumbs = list(_list(s3, bucket, storage.THUMBS_PREFIX))
+        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs)
+    except BaseException:
+        cat.close()
+        raise
+    return result
+
+
+class _Builder:
+    def __init__(self, s3: Any, bucket: str, cat: Catalog, result: RebuildResult) -> None:
+        self.s3 = s3
+        self.bucket = bucket
+        self.cat = cat
+        self.result = result
+        self.batches = cat.batch_ids()
+
+    def run(self, data: dict[str, Listed], manifests: list[Listed], thumbs: list[Listed]) -> None:
+        aliases: list[dict[str, Any]] = []
+        for manifest in manifests:
+            aliases += self._manifest(manifest)
+        for line in aliases:
+            self._alias(line)
+        for item in data.values():
+            if self.cat.object_by_key(item.key) is None:
+                self._recover(item)
+        for obj in self.cat.all_objects():
+            if obj.status == STATUS_VERIFIED and obj.key not in data:
+                self.cat.set_status(obj.id, STATUS_MISSING)
+                self.result.missing.append(obj.key)
+        self._thumbnails(thumbs)
+
+    # Manifests
+
+    def _manifest(self, listed: Listed) -> list[dict[str, Any]]:
+        match = _MANIFEST.match(listed.key)
+        if match is None:
+            return []
+        batch_id = match.group(1)
+        if batch_id in self.batches:
+            return []
+        try:
+            body = self.s3.get_object(Bucket=self.bucket, Key=listed.key)["Body"].read()
+            lines = storage.read_manifest(body)
+        except (ClientError, BotoCoreError) as error:
+            self.result.problems.append(f"{listed.key}: cannot be read ({error})")
+            return []
+        except (OSError, EOFError, ValueError) as error:
+            self.result.problems.append(f"{listed.key}: not a valid manifest ({error})")
+            return []
+        objects: list[dict[str, Any]] = []
+        aliases: list[dict[str, Any]] = []
+        for number, line in enumerate(lines, start=1):
+            kind = line.get("type") if isinstance(line, dict) else None
+            if kind == "object" and _valid_object(line):
+                objects.append(line)
+            elif kind == "alias" and _valid_alias(line):
+                aliases.append(line)
+            else:
+                self.result.problems.append(f"{listed.key} line {number}: missing or wrong field")
+        self.result.manifests_read += 1
+        first = (objects or aliases or [{}])[0]
+        self.cat.record_batch(
+            batch_id,
+            source=REBUILT_SOURCE,
+            collection=str(first.get("collection", "")),
+            started_at=_batch_time(batch_id, listed.modified),
+            bucket=self.bucket,
+            files=len(objects),
+            size=sum(int(line["size"]) for line in objects),
+            report=json.dumps({"rebuilt_from": listed.key}),
+        )
+        self.batches.add(batch_id)
+        for line in objects:
+            self._object(line, batch_id)
+        return [dict(line, batch_id=batch_id) for line in aliases]
+
+    def _object(self, line: dict[str, Any], batch_id: str) -> None:
+        if self.cat.object_by_key(line["key"]) is not None:
+            return
+        added = self.cat.add_object(
+            key=line["key"],
+            collection=line["collection"],
+            rel_path=line["rel_path"],
+            size=line["size"],
+            sha256=line["sha256"],
+            mtime_ns=line["mtime_ns"],
+            status=STATUS_VERIFIED,
+            batch_id=batch_id,
+            storage_class=_text(line.get("storage_class")),
+            s3_checksum=_text(line.get("crc64nvme")),
+            version_id=_text(line.get("version_id")),
+            mime=None,
+        )
+        self.result.objects_from_manifests += 1
+        found = _media(line.get("media"))
+        if found is not None:
+            self.cat.set_media(added.id, found)
+        for thumb in line.get("thumbs") or []:
+            if (
+                isinstance(thumb, dict)
+                and isinstance(thumb.get("variant"), str)
+                and isinstance(thumb.get("key"), str)
+                and _is_int(thumb.get("bytes"))
+            ):
+                self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
+
+    def _alias(self, line: dict[str, Any]) -> None:
+        target = self.cat.object_by_key(line["key"])
+        if target is None:
+            self.result.problems.append(
+                f"alias {line['collection']}/{line['rel_path']}: its object {line['key']} "
+                "is not in the bucket's records"
+            )
+            return
+        if self.cat.has_alias(target.id, line["collection"], line["rel_path"]):
+            return
+        self.cat.add_alias(
+            target.id,
+            line["collection"],
+            line["rel_path"],
+            line["batch_id"],
+            line.get("mtime_ns"),
+        )
+        self.result.aliases += 1
+
+    # Objects in no manifest
+
+    def _recover(self, item: Listed) -> None:
+        try:
+            stored = storage.head(self.s3, self.bucket, item.key)
+        except storage.StorageError as error:
+            self.result.problems.append(f"{item.key}: cannot be checked ({error})")
+            return
+        parts = item.key[len(DATA_PREFIX) :].split("/", 1)
+        sha256 = stored.sha256 if stored is not None else None
+        mtime = (stored.mtime if stored is not None else None) or ""
+        if (
+            stored is None
+            or sha256 is None
+            or not _SHA256.match(sha256)
+            or len(parts) != 2
+            or not all(parts)
+            or not mtime.isdigit()
+        ):
+            self.result.unrecoverable.append(item.key)
+            return
+        collection, rel_path = parts
+        batch_id = stored.batch_id
+        if batch_id is not None and batch_id not in self.batches:
+            self.cat.record_batch(
+                batch_id,
+                source=REBUILT_SOURCE,
+                collection=collection,
+                started_at=_batch_time(batch_id, item.modified),
+                bucket=self.bucket,
+                report=json.dumps({"rebuilt_from": "object metadata"}),
+            )
+            self.batches.add(batch_id)
+        added = self.cat.add_object(
+            key=item.key,
+            collection=collection,
+            rel_path=rel_path,
+            size=item.size,
+            sha256=sha256,
+            mtime_ns=int(mtime),
+            status=STATUS_VERIFIED,
+            batch_id=batch_id,
+            storage_class=stored.storage_class,
+            s3_checksum=stored.crc64nvme,
+            version_id=stored.version_id,
+        )
+        self.result.recovered += 1
+        kind = media.kind_of(rel_path)
+        if kind == media.OTHER:
+            return
+        captured = stored.captured
+        if captured:
+            source = media.FROM_EXIF if kind == media.PHOTO else media.FROM_VIDEO
+            found = media.Media(kind, captured_at=captured, captured_from=source)
+        else:
+            found = media.Media(
+                kind, captured_at=media.file_date(int(mtime)), captured_from=media.FROM_FILE
+            )
+        self.cat.set_media(added.id, found)
+
+    # Thumbnails
+
+    def _thumbnails(self, thumbs: list[Listed]) -> None:
+        by_sha: dict[str, list[tuple[str, Listed]]] = {}
+        for item in thumbs:
+            match = _THUMB.match(item.key)
+            if match is not None:
+                by_sha.setdefault(match.group(1), []).append((match.group(2), item))
+        for obj in self.cat.objects_without_thumbs():
+            for variant, item in by_sha.get(obj.sha256, []):
+                self.cat.add_thumb(obj.id, variant, item.key, item.size)
+                self.result.thumbnails_matched += 1
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _valid_object(line: dict[str, Any]) -> bool:
+    return (
+        isinstance(line.get("key"), str)
+        and line["key"].startswith(DATA_PREFIX)
+        and isinstance(line.get("collection"), str)
+        and isinstance(line.get("rel_path"), str)
+        and _is_int(line.get("size"))
+        and line["size"] >= 0
+        and isinstance(line.get("sha256"), str)
+        and _SHA256.match(line["sha256"]) is not None
+        and _is_int(line.get("mtime_ns"))
+    )
+
+
+def _valid_alias(line: dict[str, Any]) -> bool:
+    mtime = line.get("mtime_ns")
+    return (
+        isinstance(line.get("key"), str)
+        and isinstance(line.get("collection"), str)
+        and isinstance(line.get("rel_path"), str)
+        and (mtime is None or _is_int(mtime))
+    )
+
+
+def _media(value: object) -> media.Media | None:
+    if not isinstance(value, dict) or value.get("kind") not in _MEDIA_KINDS:
+        return None
+
+    def number(name: str) -> float | None:
+        found = value.get(name)
+        if isinstance(found, bool) or not isinstance(found, int | float):
+            return None
+        return float(found)
+
+    def whole(name: str) -> int | None:
+        found = value.get(name)
+        return found if _is_int(found) else None
+
+    return media.Media(
+        kind=str(value["kind"]),
+        captured_at=_text(value.get("captured_at")),
+        captured_from=_text(value.get("captured_from")),
+        width=whole("width"),
+        height=whole("height"),
+        duration_s=number("duration_s"),
+        camera=_text(value.get("camera")),
+        lens=_text(value.get("lens")),
+        lat=number("lat"),
+        lon=number("lon"),
+    )

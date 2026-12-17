@@ -530,3 +530,140 @@ def test_media_and_thumbs_are_replaced_not_doubled(tmp_path: Path) -> None:
             ("poster", 30),
             ("s256", 12),
         ]
+
+
+# Catalog copies and replacing the content (m1-catalog-snapshots)
+
+
+def test_copy_to_bytes_and_open_again(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        add(cat, "data/photos/a.jpg")
+        image = cat.image()
+    with catalog.from_image(image, "copy") as opened:
+        found = opened.object_by_key("data/photos/a.jpg")
+        assert found is not None and found.sha256 == SHA_A
+        add(opened, "data/photos/b.jpg", SHA_B)  # writable, in memory
+        assert opened.path is None
+
+
+def test_read_only_catalog_gives_its_image(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        add(cat, "data/photos/a.jpg")
+    with catalog.open_read_only(tmp_path / "app") as cat:
+        image = cat.image()
+    with catalog.from_image(image) as opened:
+        assert opened.object_count() == 1
+
+
+def test_bytes_from_another_program_are_refused(tmp_path: Path) -> None:
+    other = tmp_path / "other.sqlite"
+    raw(other, "PRAGMA application_id = 1234", "CREATE TABLE t (x)")
+    with pytest.raises(CatalogError, match="not an IceDepot catalog"):
+        catalog.from_image(other.read_bytes(), "other.sqlite")
+
+
+def test_bytes_that_are_not_sqlite_are_refused() -> None:
+    with pytest.raises(CatalogError, match="not a usable IceDepot catalog"):
+        catalog.from_image(b"hello" * 200, "junk")
+
+
+def test_bytes_from_a_newer_icedepot_are_refused(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        image = cat.image()
+    path = tmp_path / "newer.sqlite"
+    path.write_bytes(image)
+    raw(path, f"PRAGMA user_version = {catalog.SCHEMA_VERSION + 1}")
+    with pytest.raises(CatalogError, match="newer IceDepot"):
+        catalog.from_image(path.read_bytes(), "newer")
+
+
+def test_damaged_bytes_are_refused(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        for number in range(300):
+            add(cat, f"data/photos/{number:04}-{'x' * 200}.jpg")
+        image = bytearray(cat.image())
+    # Scramble a page in the middle: the header still says IceDepot, the content is broken.
+    middle = len(image) // 2
+    image[middle : middle + 2048] = bytes(range(256)) * 8
+    with pytest.raises(CatalogError):
+        catalog.from_image(bytes(image), "damaged")
+
+
+def test_older_bytes_are_upgraded_in_memory(tmp_path: Path) -> None:
+    path = tmp_path / "app" / "catalog.sqlite"
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        add(cat, "data/photos/a.jpg")
+    raw(path, "DROP TABLE thumbs", "DROP TABLE media", "PRAGMA user_version = 2")
+    with catalog.from_image(path.read_bytes(), "old") as opened:
+        assert opened.object_count() == 1
+        assert opened.thumbs_for(1) == []
+    assert user_version(path) == 2
+
+
+def test_copy_to_a_new_file_never_replaces(tmp_path: Path) -> None:
+    target = tmp_path / "copy.sqlite"
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        add(cat, "data/photos/a.jpg")
+        cat.copy_to(target)
+        with pytest.raises(CatalogError, match="already exists"):
+            cat.copy_to(target)
+    with catalog.open_read_only(tmp_path / "copy-folder") as empty:
+        assert empty.object_count() == 0
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT key FROM objects").fetchall() == [("data/photos/a.jpg",)]
+
+
+def test_copy_to_an_unwritable_place(tmp_path: Path) -> None:
+    with (
+        catalog.open_catalog(tmp_path / "app") as cat,
+        pytest.raises(CatalogError, match="cannot be written"),
+    ):
+        cat.copy_to(tmp_path / "no-such-folder" / "copy.sqlite")
+
+
+def test_load_from_replaces_the_content(tmp_path: Path) -> None:
+    folder = tmp_path / "app"
+    with catalog.open_catalog(folder) as cat:
+        add(cat, "data/photos/a.jpg")
+    other = catalog.open_in_memory()
+    add(other, "data/photos/b.jpg", SHA_B)
+    add(other, "data/photos/c.jpg", SHA_B)
+    with catalog.open_catalog(folder) as cat:
+        cat.load_from(other)
+    other.close()
+    with catalog.open_read_only(folder) as cat:
+        assert cat.object_by_key("data/photos/a.jpg") is None
+        assert cat.object_count() == 2
+    assert sorted(p.name for p in folder.iterdir()) == ["catalog.sqlite"]
+
+
+def test_load_from_refused_when_read_only(tmp_path: Path) -> None:
+    catalog.open_catalog(tmp_path / "app").close()
+    with (
+        catalog.open_read_only(tmp_path / "app") as cat,
+        catalog.open_in_memory() as other,
+        pytest.raises(CatalogError, match="read-only"),
+    ):
+        cat.load_from(other)
+
+
+def test_rebuild_queries(tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        cat.record_batch(
+            "B1",
+            source="(rebuilt)",
+            collection="photos",
+            started_at="2026-12-17T06:42:09+00:00",
+            bucket="bucket",
+            files=2,
+            size=20,
+        )
+        first = add(cat, "data/photos/a.jpg", batch_id="B1")
+        second = add(cat, "data/photos/b.jpg", SHA_B, batch_id="B1")
+        cat.add_thumb(first.id, "s256", "_thumbs/aa/x/s256.webp", 5)
+        assert cat.batch_ids() == {"B1"}
+        assert cat.batch_count() == 1
+        assert [obj.key for obj in cat.all_objects()] == [first.key, second.key]
+        assert [obj.key for obj in cat.objects_without_thumbs()] == [second.key]
+        batch = cat.batch("B1")
+        assert batch is not None and batch.finished_at is None and batch.files == 2
