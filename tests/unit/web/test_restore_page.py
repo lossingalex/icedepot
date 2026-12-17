@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from typing import Any
 from html import unescape
+from typing import Any
 
 import boto3
 import pytest

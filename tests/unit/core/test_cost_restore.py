@@ -32,10 +32,10 @@ def test_every_region_has_restore_rates() -> None:
 
 
 def test_tier_hours_match_the_price_file(prices: cost.Prices) -> None:
-    assert cost.TIER_HOURS == {
+    assert {
         cost.BULK: int(prices.bulk_hours),
         cost.STANDARD_TIER: int(prices.standard_hours),
-    }
+    } == cost.TIER_HOURS
 
 
 def test_tier_names_are_read_in_any_case() -> None:
