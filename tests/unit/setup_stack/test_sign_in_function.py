@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import boto3
 import pytest
@@ -141,11 +141,12 @@ def test_create_sets_90_days_on_the_wire(responses: list[dict[str, Any]]) -> Non
         "UserName": "icedepot",
         "MaxSigninSessionDuration": "7776000",
     }
-    assert request["url"].startswith("https://iam.amazonaws.com")
+    endpoint = urlsplit(request["url"])
+    assert (endpoint.scheme, endpoint.hostname) == ("https", "iam.amazonaws.com")
     assert request["auth"].startswith("AWS4-HMAC-SHA256 ")  # signed by botocore, body included
     [answer] = responses
     assert answer["method"] == "PUT"
-    assert answer["url"].startswith("https://cloudformation-custom-resource-response.example/")
+    assert answer["url"] == event("Create")["ResponseURL"]
     assert answer["body"]["Status"] == "SUCCESS"
     assert answer["body"]["PhysicalResourceId"] == "icedepot-sign-in-duration-icedepot"
     assert answer["body"]["Data"] == {"Result": "90 days"}
