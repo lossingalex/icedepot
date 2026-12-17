@@ -35,7 +35,7 @@ In this order:
 6. [ ] **Discussions** on, if wanted.
 7. [ ] **Topics:** aws, s3, glacier, archive, photos, python.
 8. [ ] **CI cost plan:** Actions minutes are free for public repositories, so in `.github/workflows/ci.yml` run the full matrix (macOS and Windows) on every pull request. Undo any change made only to save minutes while private, such as running routine CI on Linux only.
-9. [ ] **Public copy of the setup template**, so the "Launch stack" link works (CloudFormation reads template URLs only from S3, not from GitHub):
+9. [ ] **Optional, in the backlog: public copy of the setup template.** Not needed to go public. Decide later whether a one-click "Launch stack" link is worth a public bucket; if not, skip this step. Until then, people get the template from the IceDepot setup page or `icedepot setup aws`. If it is done (CloudFormation reads template URLs only from S3, not from GitHub):
    - Create a small S3 bucket used for templates only, in the maintainer's account. Never use an archive bucket, and never make an archive bucket or any object in it public.
    - Turn off Block Public Access for this bucket only, as far as its policy needs, and add a bucket policy that allows `s3:GetObject` on the `templates/` prefix only. Listing stays off.
    - Upload `src/icedepot/aws/icedepot-setup.yaml` as `templates/icedepot-setup-<version>.yaml`. Never overwrite an uploaded file: each release gets a new name, so old links keep working.

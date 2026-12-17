@@ -360,8 +360,8 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 
 ### 9.1 Getting the template
 
-- **While the repository is private:** the local IceDepot page has a "Download the setup template" button, served by the local server from the bundled file. The setup page then walks the person through CloudFormation → Create stack → "Upload a template file", with the exact button names.
-- **After going public:** a "Launch stack" link opens the CloudFormation console with the template and the stack name filled in. CloudFormation reads a template URL only from S3, not from GitHub, so the maintainer hosts a public copy in a separate templates bucket (see `docs/going-public.md`). The README and the setup page show the link. The local download stays as the offline path.
+- **From the setup page (the supported path):** the local IceDepot page has a "Download the setup template" button, served by the local server from the bundled file. The setup page then walks the person through CloudFormation → Create stack → "Upload a template file", with the exact button names.
+- **Later, only if decided (backlog):** a "Launch stack" link that opens the CloudFormation console with the template and the stack name filled in. CloudFormation reads a template URL only from S3, not from GitHub, so this needs a public copy in a separate templates bucket (see `docs/going-public.md`), and the README and the setup page would show the link. It is optional and not needed to make the repository public. Until it is decided, the download from the setup page and `icedepot setup aws` stay the supported paths, private or public.
 - **From the command line:** `icedepot setup aws` saves the bundled template as `icedepot-setup.yaml` (never overwriting a file) and prints the same console steps. It makes no AWS call and never asks for a password (safety rule 4). `--region` saves the archive's region for later runs. `icedepot status` then shows who is signed in and the bucket health.
 
 ---
