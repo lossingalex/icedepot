@@ -2,10 +2,11 @@
 """Apple Photos import: choose items, export a chunk, decide which go to the album (SPEC 5.4).
 
 The Photos library sits behind the small ``PhotosLibrary`` interface; the osxphotos adapter is
-``icedepot.integrations.apple_photos`` (macOS, optional extra). This module never deletes,
-moves or trashes a file: the export writes new copies into a new chunk folder only, and the
-user deletes the chunk folder once its copies are archived. The only change made in Photos is
-adding archived items to the album ``ARCHIVED_ALBUM``, where the user deletes them.
+``icedepot.integrations.apple_photos`` (macOS, optional extra). The export writes new copies
+into a new chunk folder only. The one exception to safety rule 2 is ``remove_staged_copies``:
+it removes those copies from that chunk folder once each is verified in the archive, and
+nothing else. The only change made in Photos is adding archived items to the album
+``ARCHIVED_ALBUM``, where the user deletes them; the originals in Photos are never touched.
 """
 
 from __future__ import annotations
@@ -333,3 +334,75 @@ def album_decision(exported: Iterable[Exported], safe: set[str]) -> AlbumDecisio
             continue
         decision.add.append(one)
     return decision
+
+
+@dataclass
+class Cleanup:
+    """What the staging cleanup removed and what it kept, as paths in the chunk folder."""
+
+    removed: list[str] = field(default_factory=list)
+    kept: list[tuple[str, str]] = field(default_factory=list)
+    folder_removed: bool = False
+
+
+def _inside_photos_library(path: Path) -> bool:
+    return any(part.casefold().endswith(".photoslibrary") for part in path.parts)
+
+
+def _staged_file(chunk: Path, rel: str) -> tuple[Path | None, str]:
+    """The file ``rel`` of ``chunk`` if the cleanup may remove it, else None and why."""
+    posix = PurePosixPath(rel)
+    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+        return None, "not a path inside the staging folder"
+    path = chunk.joinpath(*posix.parts)
+    if path.is_symlink():
+        return None, "a link, not a copy that IceDepot exported"
+    if not path.is_file():
+        return None, "not found"
+    if not path.resolve().is_relative_to(chunk):
+        return None, "not inside the staging folder"
+    return path, ""
+
+
+def remove_staged_copies(chunk: Path, decision: AlbumDecision) -> Cleanup:
+    """Remove the copies that this run exported into ``chunk`` and the archive verified.
+
+    Only the files of the items in ``decision.add`` are removed: every one of their files is
+    verified and unchanged in the archive (both halves of a Live Photo). Files of items left
+    out, and anything else in the folder, are kept. Nothing outside ``chunk`` is touched, and
+    nothing in the Photos library: the originals stay in Photos. Empty folders left in
+    ``chunk``, and ``chunk`` itself once empty, are removed.
+    """
+    chunk = chunk.resolve()
+    if _inside_photos_library(chunk):
+        raise PhotosError(f"{chunk} is inside a Photos library, so IceDepot removes nothing there.")
+    cleanup = Cleanup()
+    for one in decision.add:
+        for rel in one.files:
+            path, reason = _staged_file(chunk, rel)
+            if path is None:
+                cleanup.kept.append((rel, reason))
+                continue
+            try:
+                path.unlink()
+            except OSError as error:
+                cleanup.kept.append((rel, f"could not be removed: {error.strerror or error}"))
+                continue
+            cleanup.removed.append(rel)
+    for one, _reason in decision.left_out:
+        cleanup.kept.extend((rel, "not verified in the archive") for rel in one.files)
+    folders = [
+        path
+        for path in chunk.rglob("*")
+        if path.is_dir() and not path.is_symlink() and path.resolve().is_relative_to(chunk)
+    ]
+    for folder in [*sorted(folders, key=lambda p: len(p.parts), reverse=True), chunk]:
+        if any(folder.iterdir()):
+            continue
+        try:
+            folder.rmdir()
+        except OSError:
+            continue
+        if folder == chunk:
+            cleanup.folder_removed = True
+    return cleanup

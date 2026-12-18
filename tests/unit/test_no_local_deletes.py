@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Safety rule 2: no code path deletes, moves, renames or trashes a file.
 
-specs/quality-checks, "No code path deletes local files". The only exception is IceDepot's
-own settings file, replaced in one step when saved, and its own LaunchAgent file, removed
-when the background service is uninstalled. Any new exception must be added to
-ALLOWED below by file and call, so it shows up in review.
+specs/quality-checks, "No code path deletes local files". The only exceptions are IceDepot's
+own settings file, replaced in one step when saved, its own LaunchAgent file, removed
+when the background service is uninstalled, and the copies the Apple Photos import exported
+into its own staging chunk folder, removed once verified in the archive. Any new exception
+must be added to ALLOWED below by file and call, so it shows up in review.
 """
 
 import ast
@@ -26,9 +27,15 @@ FORBIDDEN_FUNCTIONS = {
 FORBIDDEN_METHODS = {"unlink", "rmdir", "rename", "replace"}
 FORBIDDEN_MODULES = {"send2trash"}
 
-# (path relative to src/icedepot, method name): replaces its own settings file, and removes
-# IceDepot's own LaunchAgent file when the background service is uninstalled.
-ALLOWED = {("core/config.py", "replace"), ("core/service.py", "unlink")}
+# (path relative to src/icedepot, method name): replaces its own settings file, removes
+# IceDepot's own LaunchAgent file when the background service is uninstalled, and removes
+# the verified copies (and then empty folders) of its own Photos staging chunk folder.
+ALLOWED = {
+    ("core/config.py", "replace"),
+    ("core/service.py", "unlink"),
+    ("core/photos_import.py", "unlink"),
+    ("core/photos_import.py", "rmdir"),
+}
 
 
 def _module_aliases(tree: ast.AST) -> dict[str, str]:
@@ -121,3 +128,13 @@ def test_the_settings_file_is_an_exception() -> None:
 def test_the_launch_agent_is_the_other_exception() -> None:
     found = _violations(SOURCE / "core" / "service.py", "elsewhere.py")
     assert found == [found[0]] and found[0].endswith("calls .unlink()")
+
+
+def test_the_photos_staging_cleanup_is_the_last_exception() -> None:
+    found = _violations(SOURCE / "core" / "photos_import.py", "elsewhere.py")
+    assert sorted(line.rsplit(" ", 1)[1] for line in found) == [".rmdir()", ".unlink()"]
+
+
+def test_no_other_photos_file_deletes() -> None:
+    for rel in ("cli/photos.py", "integrations/apple_photos.py"):
+        assert _violations(SOURCE / rel, "elsewhere.py") == []

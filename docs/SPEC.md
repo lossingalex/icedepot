@@ -202,6 +202,7 @@ All reads come from the local catalog and the `_thumbs/` objects (cached locally
 2. osxphotos exports originals plus edited versions (optional) with metadata into a staging folder, downloading missing originals from iCloud. Export in chunks of a few GB so the staging folder never fills the disk.
 3. Run the normal archive flow on the staging folder.
 4. Add the archived items to the Photos album "IceDepot: archived". The user deletes them in Photos manually, because deleting there also removes them from iCloud on every device.
+5. Remove the exported copies that are verified in the archive from the staging chunk folder (both files of a Live Photo), unless `--keep-staging` is given. These are IceDepot's own temporary copies: the originals in Photos are never deleted, moved or changed. This is the one exception to safety rule 2 (decision of December 18, 2026).
 
 ### 5.5 Cloud-synced folders (iCloud Drive, Google Drive for desktop)
 Most of the files to archive live in folders synced by iCloud Drive or Google Drive, which behave differently from plain folders:
@@ -456,7 +457,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 - AWS behaviour mocked with moto (check its restore emulation for Deep Archive) and tested end to end against a real test bucket with tiny files once per release.
 - Media fixtures: JPEG, PNG, HEIC, HEIC with GPS, iPhone HEVC MOV, H.264 MP4, a RAW file, odd file names (NFD, emoji, Windows-invalid characters, very long paths).
 - CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. The repository is public, so Actions minutes are free and every pull request, push to `main` and manual run checks all three systems with Python 3.11 to 3.13 (while it was private, only Linux ran on pull requests, to save minutes). CI does not run on other branches or on tags. macOS runs in its own workflow, because GitHub often gives macOS jobs no runner (since November 2026); the macOS workflow is then re-run on its own and does not turn the main CI red.
-- Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
+- Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function; the named exceptions are IceDepot's own settings file, LaunchAgent file and verified Photos staging copies); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
 - Automated tests never touch real user folders or a real AWS account: temporary folders and moto only. Real-bucket tests run only when `ICEDEPOT_TEST_BUCKET` is set.
 - Static checks: ruff, mypy (core), dependency audit.
 
@@ -671,7 +672,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 **Safety rules (this app moves people's only copies)**
 1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
-2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app.
+2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app. One exception: the Apple Photos import removes the copies it exported itself into its own staging chunk folder, once each is verified in the archive (never anything in the Photos library or elsewhere on disk), unless the user passes `--keep-staging`.
 3. No code path overwrites or deletes an object under `data/`, except the admin delete feature, which always asks the user to confirm first.
 4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
 5. No network calls except to AWS endpoints. All web assets are vendored.
@@ -710,7 +711,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 ## 22. No local deletes (2026-12-16)
 
-The app never deletes, moves or trashes a local file, in any story. It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
+The app never deletes, moves or trashes a local file, in any story, apart from the Apple Photos import's own staging copies once verified (5.4, added December 18, 2026). It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
 
 | Area | Change |
 |---|---|
