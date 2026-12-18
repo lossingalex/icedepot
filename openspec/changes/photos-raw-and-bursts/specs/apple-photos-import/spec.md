@@ -16,11 +16,15 @@
 - **THEN** it is not selected, and the command says how many bursts were left out and that they stay in Photos
 
 ### Requirement: Import dry run
-`icedepot photos import --dry-run` SHALL print how many items are selected, their total size, how many are Live Photos, how many are RAW+JPEG pairs and how many have their original only in iCloud, how many bursts were left out, and how many items the next chunk takes. It SHALL export nothing, archive nothing and change nothing in Photos.
+`icedepot photos import --dry-run` SHALL print how many items are selected, their total size, how many are Live Photos, how many are RAW+JPEG pairs and how many have their original only in iCloud, how many bursts were left out, and how many items the next chunk takes. The size of a RAW+JPEG pair SHALL count its RAW file: its size on the Mac, or a high estimate when it is only in iCloud. It SHALL export nothing, archive nothing and change nothing in Photos.
 
 #### Scenario: Dry run
 - **WHEN** the user runs `icedepot photos import --older-than 5 --dry-run`
 - **THEN** the counts are printed, no folder is created and the library is not changed
+
+#### Scenario: RAW pair only in iCloud
+- **WHEN** a selected RAW+JPEG pair has its RAW file only in iCloud
+- **THEN** its size counts the RAW file as several times the JPEG, so the chunk leaves room for it
 
 ### Requirement: What an export holds
 Each export SHALL hold the original (downloaded from iCloud when needed), an XMP sidecar with the Photos metadata, the Live Photo video beside its still with the same name before the extension, the RAW file of a RAW+JPEG pair beside its JPEG with the same name before the extension, and with `--edited` the edited version of edited items as `<name>_edited`. An item that cannot be exported, or whose video or RAW file was not written, SHALL be listed with the reason and left out of the album.
@@ -38,7 +42,7 @@ Each export SHALL hold the original (downloaded from iCloud when needed), an XMP
 - **THEN** the item is listed as not exported in full and is not added to the album
 
 ### Requirement: Album of archived items
-After the archive, the import SHALL add to the Photos album "IceDepot: archived" (made when missing) each exported item whose every exported file the safe-to-delete report lists as safe. A Live Photo SHALL be added only when its still and its video were both exported and are both safe, and a RAW+JPEG pair only when both files were. Items not added SHALL be listed with the reason.
+After the archive, the import SHALL add to the Photos album "IceDepot: archived" (made when missing) each exported item whose every exported file the safe-to-delete report lists as safe. A Live Photo SHALL be added only when its still and its video were both exported and are both safe, and a RAW+JPEG pair only when both files were. A burst whose other frames Photos keeps hidden SHALL never be added. Items not added SHALL be listed with the reason.
 
 #### Scenario: Both parts verified
 - **WHEN** the still and the video of a Live Photo are verified
@@ -51,3 +55,7 @@ After the archive, the import SHALL add to the Photos album "IceDepot: archived"
 #### Scenario: RAW not verified
 - **WHEN** the JPEG of a RAW+JPEG pair is verified and its RAW file is not
 - **THEN** the item is not added to the album and is listed
+
+#### Scenario: Burst exported anyway
+- **WHEN** a burst with hidden frames was exported and every exported file is verified
+- **THEN** it is not added to the album and is listed with the reason

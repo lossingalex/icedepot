@@ -7,6 +7,7 @@ install works without it. Photos is only read, except adding archived items to a
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -80,7 +81,7 @@ class OsxPhotosLibrary:
                 uuid=str(photo.uuid),
                 filename=str(photo.original_filename or photo.filename),
                 taken=photo.date,
-                size=int(photo.original_filesize or 0),
+                size=_export_size(photo),
                 live=bool(photo.live_photo),
                 edited=bool(photo.hasadjustments),
                 cloud_only=bool(photo.ismissing),
@@ -136,9 +137,38 @@ class OsxPhotosLibrary:
             ) from error
 
 
+# A RAW file is often 3 to 6 times the size of its JPEG. When the RAW is not on this Mac
+# (iCloud), its size is guessed on the high side, so a chunk does not fill the disk.
+RAW_SIZE_GUESS = 6
+
+
+def _export_size(photo: Any) -> int:
+    """The bytes an export of ``photo`` writes: the original, plus the RAW file of a RAW+JPEG
+    pair (its size on disk, or ``RAW_SIZE_GUESS`` times the original when not downloaded)."""
+    size = int(photo.original_filesize or 0)
+    if not photo.has_raw:
+        return size
+    raw = photo.path_raw
+    if raw:
+        try:
+            return size + os.path.getsize(raw)  # a stat only: the library is never changed
+        except OSError:
+            pass
+    return size + RAW_SIZE_GUESS * size
+
+
 def _hidden_frames(photo: Any) -> bool:
-    """Whether ``photo`` is a burst with frames ``PhotosDB.photos()`` leaves out: those that
-    are neither selected by the user nor the key frame."""
+    """Whether ``photo`` is a burst with frames ``PhotosDB.photos()`` leaves out."""
     if not photo.burst:
         return False
-    return any(not (frame.burst_selected or frame.burst_key) for frame in photo.burst_photos)
+    return not all(_shown(frame) for frame in photo.burst_photos)
+
+
+def _shown(frame: Any) -> bool:
+    """Whether ``PhotosDB.photos()`` returns this burst frame: selected by the user, the key
+    frame, or a burst pick type of 0 (osxphotos 0.78.3, ``PhotosDB.photos``). The pick type
+    has no public property; when it cannot be read, the frame counts as hidden."""
+    if frame.burst_selected or frame.burst_key:
+        return True
+    info = getattr(frame, "_info", None)
+    return isinstance(info, dict) and info.get("burstPickType") == 0

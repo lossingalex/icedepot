@@ -255,3 +255,12 @@ def test_bursts_are_split_out_and_counted() -> None:
     kept, bursts = photos_import.split_bursts([plain, burst, pair])
     assert kept == [plain, pair] and bursts == [burst]
     assert photos_import.summarize(kept).raw == 1
+
+
+def test_a_burst_never_goes_to_the_album() -> None:
+    burst = photos_import.Exported(item("burst", burst=True), files=["a/IMG_5.HEIC"])
+    decision = photos_import.album_decision([burst], {"a/IMG_5.HEIC"})
+    assert decision.add == []
+    assert [(one.item.uuid, reason) for one, reason in decision.left_out] == [
+        ("burst", photos_import.BURST_LEFT_OUT)
+    ]

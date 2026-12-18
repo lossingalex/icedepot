@@ -35,6 +35,9 @@ class Photo:
         self.burst_photos = values.get("burst_photos", [])
         self.burst_selected = values.get("burst_selected", False)
         self.burst_key = values.get("burst_key", False)
+        self.path_raw = values.get("path_raw")
+        if "pick" in values:
+            self._info = {"burstPickType": values["pick"]}
 
 
 class Database:
@@ -191,13 +194,17 @@ def test_raw_photo_exported_with_the_original_only(
 
 
 def test_raw_pairs_and_bursts_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    hidden = Photo("hidden", burst=True)
-    picked = Photo("picked", burst=True, burst_selected=True)
+    hidden = Photo("hidden", burst=True, pick=2)  # BURST_NOT_SELECTED
+    picked = Photo("picked", burst=True, burst_selected=True, pick=8)
+    loose = Photo("loose", burst=True, pick=0)  # PhotosDB.photos() returns these too
+    unknown = Photo("unknown", burst=True)  # no pick type to read: counts as hidden
     database = Database(
         [
             Photo("pair", has_raw=True),
             Photo("key", burst=True, burst_key=True, burst_photos=[hidden, picked]),
             Photo("chosen", burst=True, burst_selected=True, burst_photos=[picked]),
+            Photo("loosekey", burst=True, burst_key=True, burst_photos=[loose, picked]),
+            Photo("oddkey", burst=True, burst_key=True, burst_photos=[unknown]),
             Photo("plain"),
         ]
     )
@@ -206,4 +213,25 @@ def test_raw_pairs_and_bursts_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
     assert found["pair"].has_raw and not found["pair"].burst
     assert found["key"].burst  # one frame is neither selected nor the key: hidden
     assert not found["chosen"].burst  # every other frame was picked: none hidden
+    assert not found["loosekey"].burst  # pick type 0 is shown, as in osxphotos
+    assert found["oddkey"].burst
     assert not found["plain"].burst and not found["plain"].has_raw
+
+
+def test_raw_pairs_count_the_raw_file_in_their_size(tmp_path: Path) -> None:
+    raw = tmp_path / "IMG_0002.CR2"
+    raw.write_bytes(b"r" * 9000)
+    database = Database(
+        [
+            Photo("local", has_raw=True, size=2000, path_raw=str(raw)),
+            Photo("icloud", has_raw=True, size=2000),  # path_raw is None until downloaded
+            Photo("gone", has_raw=True, size=2000, path_raw=str(tmp_path / "missing.CR2")),
+            Photo("plain", size=2000),
+        ]
+    )
+    found = {one.uuid: one for one in apple_photos.OsxPhotosLibrary(database).items()}
+    guess = 2000 + apple_photos.RAW_SIZE_GUESS * 2000
+    assert found["local"].size == 11000
+    assert found["icloud"].size == guess
+    assert found["gone"].size == guess
+    assert found["plain"].size == 2000

@@ -148,6 +148,9 @@ def select(
     return sorted(chosen, key=lambda item: (_utc(item.taken), item.uuid))
 
 
+BURST_LEFT_OUT = "a burst with frames Photos keeps hidden, which the import cannot export"
+
+
 def split_bursts(items: Sequence[PhotoItem]) -> tuple[list[PhotoItem], list[PhotoItem]]:
     """``items`` without the bursts whose other frames are hidden, and those bursts.
 
@@ -343,12 +346,17 @@ class AlbumDecision:
 def album_decision(exported: Iterable[Exported], safe: set[str]) -> AlbumDecision:
     """Which items go to the album: those whose every exported file is in ``safe``.
 
+    A burst with hidden frames never goes, even when it was exported (``split_bursts``).
+
     ``safe`` holds the paths, in the chunk folder, that the safe-to-delete report lists.
     """
     decision = AlbumDecision()
     for one in exported:
         if one.problem is not None:
             decision.left_out.append((one, one.problem))
+            continue
+        if one.item.burst:  # its hidden frames were not exported (see split_bursts)
+            decision.left_out.append((one, BURST_LEFT_OUT))
             continue
         missing = [path for path in one.files if path not in safe]
         if missing:
