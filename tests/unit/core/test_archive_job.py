@@ -128,6 +128,7 @@ def test_prepare_not_enough_space(folder: Path, monkeypatch: pytest.MonkeyPatch)
     assert state.phase is Phase.FAILED
     assert "3.0 GB free" in state.error
     assert "1.0 GB free" in state.error
+    assert "icedepot archive FOLDER --chunked" in state.error
 
 
 def test_stop_during_hashing(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
