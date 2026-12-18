@@ -654,8 +654,14 @@ def test_speed_limit_out_of_range(
     write(folder / "a.jpg", b"one")
     no_reads(monkeypatch)
     result = archive(folder, "--yes", "--speed-limit", value)
-    assert result.exit_code != 0
-    assert "--speed-limit" in result.output
+    assert result.exit_code == 2  # a usage error, before any file is read
+
+
+def test_speed_limit_option_range() -> None:
+    # Read the option, not the rendered error, which CI colours and splits.
+    command = typer.main.get_command(cli.app).commands["archive"]  # type: ignore[attr-defined]
+    option = next(p for p in command.params if "--speed-limit" in p.opts)
+    assert (option.min, option.max) == (pacing.MIN_MBIT, pacing.MAX_MBIT)
 
 
 def test_enter_pauses_and_resumes(capsys: pytest.CaptureFixture[str]) -> None:
