@@ -98,3 +98,26 @@ def test_open(on_mac: list[str]) -> None:
     result = runner.invoke(cli.app, ["service", "open"])
     assert result.exit_code == 0, result.output
     assert on_mac == ["http://127.0.0.1:1/?token=x"]
+
+
+def test_background_serve_takes_the_data_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[str | None] = []
+
+    def fake_run(server, sock: socket.socket) -> None:
+        seen.append(service.saved_link())
+
+    monkeypatch.setattr(cli, "run_server", fake_run)
+    folder = tmp_path / "profile"
+    result = runner.invoke(cli.app, ["serve", "--background", "--data-dir", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert seen[0] is not None
+    assert (folder / service.LINK_FILE).is_file()
+
+
+def test_windows_install_names_the_task(monkeypatch: pytest.MonkeyPatch, on_mac: list[str]) -> None:
+    monkeypatch.setattr(service, "install", lambda: service.TASK_NAME)
+    result = runner.invoke(cli.app, ["service", "install"])
+    assert result.exit_code == 0, result.output
+    assert service.TASK_NAME in result.output
