@@ -199,10 +199,11 @@ def test_import_archives_and_fills_the_album(
     assert library.added == {ARCHIVED_ALBUM: ["live", "plain", "cloud"]}
     assert f'Added 3 items to the Photos album "{ARCHIVED_ALBUM}".' in result.output
     assert "IceDepot never deletes them." in result.output
-    [chunk] = list(staging().iterdir())
-    assert (chunk / "2019/2019-07-14/IMG_0001.mov").is_file()
-    assert f"The staging folder {chunk} only holds copies" in result.output
-    assert "IceDepot did not delete anything" in result.output
+    assert "Removed 7 exported files from the staging folder" in result.output
+    assert "The originals stay in Photos." in result.output
+    assert list(staging().iterdir()) == []
+    assert "is empty, so it was removed too" in result.output
+    assert {one.uuid for one in library.items()} == {"live", "plain", "cloud", "done"}
     with catalog.open_read_only() as cat:
         assert cat.object_count() == 7
 
@@ -223,6 +224,11 @@ def test_half_live_photo_and_failed_export_stay_out_of_the_album(
     assert "Not added to the album (2 items, keep them in Photos):" in result.output
     assert "IMG_0001.HEIC: the video of this Live Photo was not exported" in result.output
     assert "IMG_0003.JPG: the original could not be downloaded from iCloud" in result.output
+    [chunk] = list((tmp_path / "stage").iterdir())
+    assert not (chunk / "2019/2019-07-14/IMG_0002.JPG").exists()
+    assert (chunk / "2019/2019-07-14/IMG_0001.HEIC").is_file()
+    assert "Removed 2 exported files" in result.output
+    assert "2019/2019-07-14/IMG_0001.HEIC: not verified in the archive" in result.output
 
 
 def test_declined_upload_adds_nothing(
@@ -234,7 +240,10 @@ def test_declined_upload_adds_nothing(
     assert result.exit_code == 1
     assert library.added == {}
     assert "not verified in the archive" in result.output
-    assert "IceDepot did not delete anything" in result.output
+    [chunk] = list(staging().iterdir())
+    assert (chunk / "2019/2019-07-14/IMG_0001.mov").is_file()
+    assert f"Kept in {chunk} (7 files)" in result.output
+    assert "Removed" not in result.output
 
 
 def test_nothing_exported(monkeypatch: pytest.MonkeyPatch, session: boto3.Session) -> None:
@@ -289,3 +298,69 @@ def test_report_failure_adds_nothing(
     assert result.exit_code == 1
     assert "could not check which items are archived: catalog locked" in result.output
     assert library.added == {}
+
+
+def test_keep_staging_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    library = use(monkeypatch, library_sample())
+    result = run("import", "--yes", "--keep-staging")
+    assert result.exit_code == 0, result.output
+    assert library.added == {ARCHIVED_ALBUM: ["live", "plain", "cloud"]}
+    [chunk] = list(staging().iterdir())
+    assert len([path for path in chunk.rglob("*") if path.is_file()]) == 7
+    assert f"The staging folder {chunk} only holds copies" in result.output
+    assert "IceDepot did not delete anything" in result.output
+
+
+def test_cleanup_touches_only_this_run(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    use(monkeypatch, library_sample())
+    older = staging() / "chunk-20200101-000000"
+    older.mkdir(parents=True)
+    (older / "IMG_0009.JPG").write_bytes(b"kept")
+    mine = staging() / "mine.txt"
+    mine.write_bytes(b"kept")
+    result = run("import", "--yes")
+    assert result.exit_code == 0, result.output
+    assert (older / "IMG_0009.JPG").read_bytes() == b"kept"
+    assert mine.read_bytes() == b"kept"
+    assert sorted(path.name for path in staging().iterdir()) == [
+        "chunk-20200101-000000",
+        "mine.txt",
+    ]
+
+
+def test_cleanup_refused(monkeypatch: pytest.MonkeyPatch, session: boto3.Session) -> None:
+    ready(monkeypatch, session)
+    use(monkeypatch, library_sample())
+
+    def refuse(*_: object) -> None:
+        raise photos_import.PhotosError("refused for the test")
+
+    monkeypatch.setattr(photos_import, "remove_staged_copies", refuse)
+    result = run("import", "--yes")
+    assert "refused for the test" in result.output
+    assert "IceDepot did not delete anything" in result.output
+    [chunk] = list(staging().iterdir())
+    assert (chunk / "2019/2019-07-14/IMG_0001.mov").is_file()
+
+
+def test_folder_left_with_other_files(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    use(monkeypatch, library_sample())
+    real = photos_import.remove_staged_copies
+
+    def with_extra(folder: Path, decision: photos_import.AlbumDecision) -> photos_import.Cleanup:
+        (folder / "notes.txt").write_bytes(b"not exported")
+        return real(folder, decision)
+
+    monkeypatch.setattr(photos_import, "remove_staged_copies", with_extra)
+    result = run("import", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "still holds files IceDepot did not export" in result.output

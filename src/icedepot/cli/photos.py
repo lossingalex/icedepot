@@ -3,8 +3,9 @@
 
 The import exports a chunk of Photos items into a new staging folder, archives it with the
 normal archive flow, then adds the items whose files are all verified to the Photos album
-"IceDepot: archived", where the user deletes them. Nothing is deleted, moved or trashed: the
-user deletes the staging copies too.
+"IceDepot: archived", where the user deletes them. Then it removes the copies it exported
+that the archive verified from that new chunk folder (unless --keep-staging). Nothing in
+Photos is ever deleted, moved or changed, apart from adding items to that album.
 """
 
 from __future__ import annotations
@@ -101,8 +102,13 @@ def run_import(
     collection: str = photos_import.DEFAULT_COLLECTION,
     dry_run: bool = False,
     yes: bool = False,
+    keep_staging: bool = False,
 ) -> int:
-    """Export a chunk, archive it and add the archived items to the album. Exit code."""
+    """Export a chunk, archive it and add the archived items to the album. Exit code.
+
+    Unless ``keep_staging``, the exported copies that the archive verified are then removed
+    from the new chunk folder. The originals in Photos are never touched.
+    """
     from icedepot.cli import main as cli
 
     try:
@@ -172,7 +178,10 @@ def run_import(
         return 1
     added = _add_to_album(library, decision)
     _print_left_out(decision)
-    _print_staging(folder)
+    if keep_staging:
+        _print_staging(folder)
+    else:
+        _clean_staging(folder, decision)
     if len(chunk) < len(chosen):
         typer.echo("Run the same command again to export and archive the next chunk.")
     return 1 if code or decision.left_out or not added else 0
@@ -236,6 +245,36 @@ def _print_left_out(decision: photos_import.AlbumDecision) -> None:
         typer.echo(f"  {printable(one.item.filename)}: {reason}")
 
 
+def _clean_staging(folder: Path, decision: photos_import.AlbumDecision) -> None:
+    """Remove the verified copies from the chunk folder and say what is left."""
+    from icedepot.cli import main as cli
+
+    typer.echo("")
+    try:
+        cleanup = photos_import.remove_staged_copies(folder, decision)
+    except PhotosError as error:
+        typer.echo(f"Error: {error}", err=True)
+        _print_staging(folder)
+        return
+    if cleanup.removed:
+        typer.echo(
+            f"Removed {cli.plural(len(cleanup.removed), 'exported file')} "
+            "from the staging folder: each one is verified in the archive. The originals "
+            "stay in Photos."
+        )
+    if cleanup.folder_removed:
+        typer.echo(f"The staging folder {folder} is empty, so it was removed too.")
+        return
+    typer.echo(
+        f"Kept in {folder} ({cli.plural(len(cleanup.kept), 'file')}), because "
+        "they are not all verified in the archive:"
+        if cleanup.kept
+        else f"The staging folder {folder} still holds files IceDepot did not export."
+    )
+    for rel, reason in cleanup.kept:
+        typer.echo(f"  {printable(rel)}: {reason}")
+
+
 def _print_staging(folder: Path) -> None:
     typer.echo("")
     typer.echo(
@@ -289,6 +328,15 @@ def import_command(
     yes: Annotated[
         bool, typer.Option("--yes", help="Upload without asking for confirmation.")
     ] = False,
+    keep_staging: Annotated[
+        bool,
+        typer.Option(
+            "--keep-staging",
+            help="Keep the exported copies in the staging folder. By default IceDepot removes "
+            "the copies it exported once they are verified in the archive (never the "
+            "originals in Photos).",
+        ),
+    ] = False,
 ) -> None:
     """Export Photos items, archive them, then add them to the album "IceDepot: archived" so
     you can delete them in Photos. Live Photos keep their still and video together."""
@@ -310,6 +358,7 @@ def import_command(
         collection=collection,
         dry_run=dry_run,
         yes=yes,
+        keep_staging=keep_staging,
     )
     if code:
         raise typer.Exit(code=code)
