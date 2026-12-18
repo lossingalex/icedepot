@@ -30,6 +30,11 @@ class Photo:
         self.ismissing = values.get("missing", False)
         self.albums = ["Trips"]
         self.path_edited = values.get("path_edited")
+        self.has_raw = values.get("has_raw", False)
+        self.burst = values.get("burst", False)
+        self.burst_photos = values.get("burst_photos", [])
+        self.burst_selected = values.get("burst_selected", False)
+        self.burst_key = values.get("burst_key", False)
 
 
 class Database:
@@ -143,6 +148,7 @@ def test_export_original_live_video_sidecar_and_edited(
         "edited": False,
         "live_photo": True,
         "overwrite": False,
+        "raw_photo": True,
         "sidecar": 2,
     }
     assert edited[2]["edited"] is True and edited[2]["sidecar"] == 0
@@ -171,3 +177,33 @@ def test_add_to_album(fake_osxphotos: dict[str, Any]) -> None:
     fake_osxphotos["album_fails"] = True
     with pytest.raises(PhotosError, match="let your terminal app control Photos"):
         library.add_to_album(["u1"], "IceDepot: archived")
+
+
+def test_raw_photo_exported_with_the_original_only(
+    fake_osxphotos: dict[str, Any], tmp_path: Path
+) -> None:
+    library = apple_photos.open_library()
+    first, _second = library.items()
+    library.export(first, tmp_path, "IMG_0001", edited=True)
+    original, edited = fake_osxphotos["exports"]
+    assert original[2]["raw_photo"] is True
+    assert edited[2]["raw_photo"] is False
+
+
+def test_raw_pairs_and_bursts_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    hidden = Photo("hidden", burst=True)
+    picked = Photo("picked", burst=True, burst_selected=True)
+    database = Database(
+        [
+            Photo("pair", has_raw=True),
+            Photo("key", burst=True, burst_key=True, burst_photos=[hidden, picked]),
+            Photo("chosen", burst=True, burst_selected=True, burst_photos=[picked]),
+            Photo("plain"),
+        ]
+    )
+    library = apple_photos.OsxPhotosLibrary(database)
+    found = {one.uuid: one for one in library.items()}
+    assert found["pair"].has_raw and not found["pair"].burst
+    assert found["key"].burst  # one frame is neither selected nor the key: hidden
+    assert not found["chosen"].burst  # every other frame was picked: none hidden
+    assert not found["plain"].burst and not found["plain"].has_raw

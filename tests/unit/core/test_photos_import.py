@@ -221,3 +221,37 @@ def test_album_decision() -> None:
         ("half", "not verified in the archive: IMG_2.mov"),
         ("failed", "nothing was exported"),
     ]
+
+
+# RAW+JPEG pairs and bursts (M5/M6 audit, H2)
+
+
+def test_raw_pair_needs_its_raw_file(tmp_path: Path) -> None:
+    pair = item("pair", "IMG_0002.JPG", has_raw=True)
+    half = item("half", "IMG_0003.JPG", has_raw=True)
+    live_pair = item("livepair", "IMG_0004.HEIC", live=True, has_raw=True)
+    library = FakeLibrary([pair, half, live_pair], no_raw={"half", "livepair"})
+    by_uuid = {
+        one.item.uuid: one
+        for one in photos_import.export_chunk(
+            library, [pair, half, live_pair], tmp_path, edited=False
+        )
+    }
+    assert by_uuid["pair"].problem is None
+    assert "2019/2019-07-14/IMG_0002.CR2" in by_uuid["pair"].files
+    assert by_uuid["half"].problem == "the RAW file of this RAW+JPEG pair was not exported"
+    # The video of a Live Photo does not count as its RAW file.
+    assert by_uuid["livepair"].problem == "the RAW file of this RAW+JPEG pair was not exported"
+    decision = photos_import.album_decision(
+        by_uuid.values(), set().union(*(set(one.files) for one in by_uuid.values()))
+    )
+    assert [one.item.uuid for one in decision.add] == ["pair"]
+
+
+def test_bursts_are_split_out_and_counted() -> None:
+    plain = item("plain")
+    burst = item("burst", burst=True)
+    pair = item("pair", has_raw=True)
+    kept, bursts = photos_import.split_bursts([plain, burst, pair])
+    assert kept == [plain, pair] and bursts == [burst]
+    assert photos_import.summarize(kept).raw == 1

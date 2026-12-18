@@ -85,6 +85,8 @@ class OsxPhotosLibrary:
                 edited=bool(photo.hasadjustments),
                 cloud_only=bool(photo.ismissing),
                 albums=tuple(str(name) for name in photo.albums),
+                has_raw=bool(photo.has_raw),
+                burst=_hidden_frames(photo),
             )
             for photo in self._by_uuid().values()
         ]
@@ -108,6 +110,8 @@ class OsxPhotosLibrary:
                 edited=is_edited,
                 live_photo=True,
                 overwrite=False,
+                # The RAW file of a RAW+JPEG pair, beside the original with the same stem.
+                raw_photo=not is_edited,
                 sidecar=SIDECAR_XMP if not is_edited else 0,
             )
             try:
@@ -130,3 +134,11 @@ class OsxPhotosLibrary:
                 f"Could not add the items to the album {album!r}: {error}. In System Settings "
                 "> Privacy & Security > Automation, let your terminal app control Photos."
             ) from error
+
+
+def _hidden_frames(photo: Any) -> bool:
+    """Whether ``photo`` is a burst with frames ``PhotosDB.photos()`` leaves out: those that
+    are neither selected by the user nor the key frame."""
+    if not photo.burst:
+        return False
+    return any(not (frame.burst_selected or frame.burst_key) for frame in photo.burst_photos)

@@ -27,6 +27,8 @@ def item(
     edited: bool = False,
     cloud_only: bool = False,
     albums: tuple[str, ...] = (),
+    has_raw: bool = False,
+    burst: bool = False,
 ) -> PhotoItem:
     return PhotoItem(
         uuid=uuid,
@@ -37,6 +39,8 @@ def item(
         edited=edited,
         cloud_only=cloud_only,
         albums=albums,
+        has_raw=has_raw,
+        burst=burst,
     )
 
 
@@ -50,12 +54,14 @@ class FakeLibrary:
         *,
         broken: set[str] | None = None,
         no_video: set[str] | None = None,
+        no_raw: set[str] | None = None,
         album_error: str | None = None,
     ) -> None:
         self._items = items
         self._albums = albums if albums is not None else []
         self.broken = broken or set()
         self.no_video = no_video or set()
+        self.no_raw = no_raw or set()
         self.album_error = album_error
         self.exported: list[str] = []
         self.added: dict[str, list[str]] = {}
@@ -74,6 +80,8 @@ class FakeLibrary:
         written = [folder / f"{stem}{suffix}", folder / f"{stem}{suffix}.xmp"]
         if item.live and item.uuid not in self.no_video:
             written.append(folder / f"{stem}.mov")
+        if item.has_raw and item.uuid not in self.no_raw:
+            written.append(folder / f"{stem}.CR2")
         if edited and item.edited:
             written.append(folder / f"{stem}{EDITED_SUFFIX}.jpeg")
         for path in written:

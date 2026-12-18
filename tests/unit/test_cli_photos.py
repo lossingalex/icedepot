@@ -364,3 +364,22 @@ def test_folder_left_with_other_files(
     result = run("import", "--yes")
     assert result.exit_code == 0, result.output
     assert "still holds files IceDepot did not export" in result.output
+
+
+def test_bursts_left_out_and_raw_pairs_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    library = use(
+        monkeypatch,
+        FakeLibrary(
+            [
+                item("pair", "IMG_0005.JPG", "2019-07-14T10:00:00", has_raw=True),
+                item("burst", "IMG_0006.JPG", "2019-07-14T11:00:00", burst=True),
+                item("plain", "IMG_0007.JPG", "2019-07-14T12:00:00"),
+            ]
+        ),
+    )
+    result = run("import", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Left out: 1 burst." in result.output
+    assert "Selected: 2 items" in result.output
+    assert "1 RAW+JPEG pair (both files kept together)" in result.output
+    assert library.exported == []
