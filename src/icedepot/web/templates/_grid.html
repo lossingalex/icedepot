@@ -12,6 +12,7 @@
        {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}
        data-name="{{ item.name }}"
        data-share="/share?id={{ item.id }}"
+       data-delete="/delete?id={{ item.id }}"
        data-detail="{{ item.collection }}/{{ item.path }}: {{ item.size|size }}, {{ item.day }}">
       {% if item.thumb %}
       <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
@@ -43,6 +44,7 @@
     <button type="button" class="button secondary" data-action="previous">Previous</button>
     <button type="button" class="button secondary" data-action="next">Next</button>
     <a class="button secondary" data-share-link href="/gallery">Share</a>
+    <a class="button secondary" data-delete-link href="/gallery">Delete</a>
     <button type="button" class="button" data-action="close">Close</button>
   </p>
 </dialog>

@@ -1,0 +1,577 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Delete from the archive: specs/archive-delete. moto and temporary folders only, no real AWS."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from icedepot.core import (
+    archive,
+    archive_delete,
+    auth,
+    catalog,
+    config,
+    cost,
+    deletions,
+    marker,
+    plan,
+    rebuild,
+    scanner,
+    search,
+    storage,
+)
+from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED
+from tests.media_fixtures import photo
+from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
+
+NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.client("s3", region_name=REGION)
+        make_bucket(client)
+        emulate_checksums(client)
+        yield client
+
+
+@pytest.fixture
+def cat(tmp_path: Path) -> Iterator[catalog.Catalog]:
+    with catalog.open_catalog(tmp_path / "app") as opened:
+        yield opened
+
+
+def archive_folder(folder: Path, s3: Any, cat: catalog.Catalog) -> None:
+    hashes = scanner.hash_files(scanner.scan(folder))
+    archive_plan = plan.build_plan(hashes, "photos", cat, bucket=BUCKET)
+    result = archive.carry_out(
+        archive_plan, s3, BUCKET, cat, source=folder, part_size=storage.MIN_PART_SIZE
+    )
+    assert result.ok
+
+
+def archived(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> dict[str, catalog.ArchivedObject]:
+    """Three photos archived: a.jpg, b.jpg and copy/a.jpg (an alias of a.jpg)."""
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg", (320, 200))
+    photo(folder / "b.jpg", (200, 320))
+    (folder / "copy").mkdir()
+    (folder / "copy" / "a.jpg").write_bytes((folder / "a.jpg").read_bytes())
+    archive_folder(folder, s3, cat)
+    found = {}
+    for name in ("a.jpg", "b.jpg"):
+        obj = cat.object_by_key(f"data/photos/{name}", BUCKET)
+        assert obj is not None
+        found[name] = obj
+    return found
+
+
+def keys(s3: Any, prefix: str = "") -> list[str]:
+    answer = s3.list_object_versions(Bucket=BUCKET, Prefix=prefix)
+    found = [v["Key"] for v in answer.get("Versions", []) + answer.get("DeleteMarkers", [])]
+    return sorted(found)
+
+
+def admin(s3: Any) -> Any:
+    return s3  # moto does not evaluate IAM: the same client stands for IceDepotAdmin
+
+
+# Plan
+
+
+def test_plan_lists_the_file_its_other_paths_and_thumbnails(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    thumbs = [t.key for t in cat.thumbs_for(found["a.jpg"].id)]
+    assert thumbs
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"], now=NOW)
+    [item] = deletion.items
+    assert item.key == "data/photos/a.jpg"
+    assert item.path == "photos/a.jpg"
+    assert item.aliases == ("photos/copy/a.jpg",)
+    assert sorted(item.thumbs) == sorted(thumbs)
+    assert item.in_bucket
+    lines = archive_delete.summary_lines(deletion)
+    assert lines[0].startswith("photos/a.jpg (data/photos/a.jpg): stored ")
+    assert "  also recorded at photos/copy/a.jpg" in lines
+    assert any("thumbnail" in line for line in lines)
+    # Planning writes nothing.
+    assert "data/photos/a.jpg" in keys(s3, "data/")
+    assert keys(s3, archive_delete.DELETIONS_PREFIX) == []
+
+
+def test_early_deletion_charge(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
+    found = archived(tmp_path, s3, cat)
+    uploaded = archive_delete._parse_time(cat.upload_time(found["a.jpg"].id))
+    assert uploaded is not None
+    prices = cost.prices_for(REGION)
+    assert prices is not None
+    soon = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"], now=uploaded + timedelta(30))
+    [item] = soon.items
+    assert item.days_stored == 30
+    assert item.remaining_days == 150
+    expected = archive_delete.early_charge(found["a.jpg"].size, 150, prices)
+    assert item.charge == expected
+    assert soon.charge == expected > 0
+    assert soon.charge_text().startswith("Early-deletion charge: under $0.01.")
+    assert "at least 180 days" in soon.charge_text()
+    late = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"], now=uploaded + timedelta(200))
+    assert late.items[0].remaining_days == 0
+    assert late.charge == Decimal(0)
+    assert late.charge_text().startswith("No early-deletion charge")
+
+
+def test_charge_formula() -> None:
+    prices = cost.prices_for("us-east-1")
+    assert prices is not None
+    size = 10**9 - 40 * 1024  # one GB billed with the overhead
+    assert archive_delete.early_charge(size, 30, prices) == prices.deep_archive_storage_gb_month
+    assert archive_delete.early_charge(size, 0, prices) == 0
+
+
+def test_without_an_upload_time_the_whole_minimum_counts(cat: catalog.Catalog) -> None:
+    obj = cat.add_object(
+        bucket=BUCKET,
+        key="data/p/x.bin",
+        collection="p",
+        rel_path="x.bin",
+        size=1000,
+        sha256="ab" * 32,
+        mtime_ns=0,
+        status=STATUS_VERIFIED,
+    )
+    assert cat.upload_time(obj.id) is None
+    [item] = archive_delete.plan(cat, BUCKET, [obj.key], now=NOW).items
+    assert item.days_stored is None
+    assert item.remaining_days == 180
+    assert (
+        "upload date not recorded"
+        in archive_delete.summary_lines(archive_delete.plan(cat, BUCKET, [obj.key], now=NOW))[0]
+    )
+
+
+def test_region_without_prices(cat: catalog.Catalog) -> None:
+    bucket = "icedepot-123456789012-eu-west-3"
+    cat.add_object(
+        bucket=bucket,
+        key="data/p/x.bin",
+        collection="p",
+        rel_path="x.bin",
+        size=1000,
+        sha256="ab" * 32,
+        mtime_ns=0,
+        status=STATUS_VERIFIED,
+    )
+    deletion = archive_delete.plan(cat, bucket, ["data/p/x.bin"], now=NOW)
+    assert not deletion.priced
+    assert deletion.charge is None
+    assert "cannot estimate the charge" in deletion.charge_text()
+
+
+def test_plan_refuses_unknown_other_bucket_and_uploading(cat: catalog.Catalog) -> None:
+    cat.add_object(
+        bucket=BUCKET,
+        key="data/p/up.bin",
+        collection="p",
+        rel_path="up.bin",
+        size=1,
+        sha256="cd" * 32,
+        mtime_ns=0,
+        status=STATUS_UPLOADING,
+    )
+    cat.add_object(
+        bucket="icedepot-123456789012-eu-west-1",
+        key="data/p/other.bin",
+        collection="p",
+        rel_path="other.bin",
+        size=1,
+        sha256="ef" * 32,
+        mtime_ns=0,
+        status=STATUS_VERIFIED,
+    )
+    with pytest.raises(archive_delete.NotFound, match="not an archived file"):
+        archive_delete.plan(cat, BUCKET, ["data/p/none.bin"])
+    with pytest.raises(archive_delete.NotFound, match="not an archived file"):
+        archive_delete.plan(cat, BUCKET, ["data/p/other.bin"])
+    with pytest.raises(archive_delete.NotFound, match="still being uploaded"):
+        archive_delete.plan(cat, BUCKET, ["data/p/up.bin"])
+    with pytest.raises(archive_delete.NotFound, match="No file"):
+        archive_delete.plan(cat, BUCKET, [])
+
+
+def test_missing_file_only_loses_its_records(cat: catalog.Catalog) -> None:
+    obj = cat.add_object(
+        bucket=BUCKET,
+        key="data/p/gone.bin",
+        collection="p",
+        rel_path="gone.bin",
+        size=5000,
+        sha256="ab" * 32,
+        mtime_ns=0,
+        status=STATUS_MISSING,
+    )
+    [item] = archive_delete.plan(cat, BUCKET, [obj.key], now=NOW).items
+    assert not item.in_bucket
+    assert item.remaining_days == 0
+    assert item.charge == 0
+
+
+# Confirmation
+
+
+def test_nothing_happens_without_confirmation(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    archived(tmp_path, s3, cat)
+    before = keys(s3)
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"])
+    with pytest.raises(archive_delete.NotConfirmed):
+        archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=False)
+    with pytest.raises(archive_delete.NotConfirmed):
+        archive_delete.run(deletion, s3=s3, admin_s3=admin(s3), confirmed=False)
+    assert keys(s3) == before
+    assert cat.object_by_key("data/photos/a.jpg", BUCKET) is not None
+    assert marker.load(s3, BUCKET).etag is None or marker.load(s3, BUCKET).marker.lock is None
+
+
+# Deleting
+
+
+def test_delete_removes_every_version_thumbnails_and_records(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    thumbs = [t.key for t in cat.thumbs_for(a.id)]
+    # A delete marker and a second version, as a console user could leave them.
+    s3.delete_object(Bucket=BUCKET, Key=a.key)
+    s3.put_object(Bucket=BUCKET, Key=a.key, Body=b"again", IfNoneMatch="*")
+    other_keys = keys(s3, "data/photos/b.jpg")
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    result = archive_delete.delete(
+        deletion,
+        s3=s3,
+        admin_s3=admin(s3),
+        cat=cat,
+        confirmed=True,
+        device="desk",
+        clock=lambda: NOW,
+    )
+    assert result.deleted == [a.key]
+    assert result.failed is None
+    assert result.thumbs_removed == len(thumbs)
+    assert keys(s3, a.key) == []
+    for thumb in thumbs:
+        assert keys(s3, thumb) == []
+    assert keys(s3, "data/photos/b.jpg") == other_keys
+    assert cat.object_by_key(a.key, BUCKET) is None
+    assert cat.thumbs_for(a.id) == []
+    assert cat.media_for(a.id) is None
+    assert cat.alias_paths(a.id) == []
+    assert cat.object_by_key("data/photos/b.jpg", BUCKET) is not None
+    hits = search.search(cat, BUCKET, search.make_query(words="a.jpg"))
+    assert all(hit["key"] != a.key for hit in hits.as_dict()["items"])
+    # The record came first and names the file.
+    assert result.record_key.startswith("_deletions/20261218T090000Z-")
+    body = json.loads(s3.get_object(Bucket=BUCKET, Key=result.record_key)["Body"].read())
+    assert body["kind"] == deletions.KIND
+    assert body["device"] == "desk"
+    assert body["objects"] == [{"key": a.key, "sha256": a.sha256, "size": a.size}]
+
+
+def test_shared_content_keeps_its_thumbnails(cat: catalog.Catalog, s3: Any) -> None:
+    sha = "ab" * 32
+    ids = []
+    for name in ("one.jpg", "two.jpg"):
+        obj = cat.add_object(
+            bucket=BUCKET,
+            key=f"data/p/{name}",
+            collection="p",
+            rel_path=name,
+            size=4,
+            sha256=sha,
+            mtime_ns=0,
+            status=STATUS_VERIFIED,
+        )
+        cat.add_thumb(obj.id, "s256", storage.thumbnail_key(sha, "s256"), 3)
+        s3.put_object(Bucket=BUCKET, Key=obj.key, Body=b"same", IfNoneMatch="*")
+        ids.append(obj.id)
+    s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "s256"), Body=b"web")
+    deletion = archive_delete.plan(cat, BUCKET, ["data/p/one.jpg"])
+    assert deletion.items[0].thumbs == ()
+    assert deletion.items[0].thumbs_kept
+    assert "its thumbnails stay" in archive_delete.summary_lines(deletion)[-1]
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3, storage.thumbnail_key(sha, "s256")) != []
+    # Both at once: the thumbnail goes, once.
+    deletion = archive_delete.plan(cat, BUCKET, ["data/p/two.jpg"])
+    assert deletion.items[0].thumbs == (storage.thumbnail_key(sha, "s256"),)
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == sorted(keys(s3, "_deletions/"))
+
+
+def test_two_files_with_one_content_remove_the_thumbnail_once(
+    cat: catalog.Catalog, s3: Any
+) -> None:
+    sha = "cd" * 32
+    for name in ("one.jpg", "two.jpg"):
+        obj = cat.add_object(
+            bucket=BUCKET,
+            key=f"data/p/{name}",
+            collection="p",
+            rel_path=name,
+            size=4,
+            sha256=sha,
+            mtime_ns=0,
+            status=STATUS_VERIFIED,
+        )
+        cat.add_thumb(obj.id, "s256", storage.thumbnail_key(sha, "s256"), 3)
+    deletion = archive_delete.plan(cat, BUCKET, ["data/p/one.jpg", "data/p/two.jpg"])
+    assert [len(item.thumbs) for item in deletion.items] == [1, 0]
+    assert deletion.thumb_count == 1
+
+
+def test_record_not_written_means_nothing_deleted(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    archived(tmp_path, s3, cat)
+    before = keys(s3)
+
+    class Refusing:
+        def put_object(self, **_: Any) -> None:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"])
+    with pytest.raises(archive_delete.DeleteError, match=r"AccessDenied.*nothing was deleted"):
+        archive_delete.delete(deletion, s3=Refusing(), admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before
+    assert cat.object_by_key("data/photos/a.jpg", BUCKET) is not None
+
+
+def test_a_refused_delete_stops_the_run(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
+    archived(tmp_path, s3, cat)
+
+    class RefusingDeletes:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **_: Any) -> dict[str, Any]:
+            return {"Errors": [{"Code": "AccessDenied", "Key": "x"}]}
+
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg", "data/photos/b.jpg"])
+    result = archive_delete.delete(
+        deletion, s3=s3, admin_s3=RefusingDeletes(), cat=cat, confirmed=True
+    )
+    assert result.deleted == []
+    assert result.failed is not None and "AccessDenied" in result.failed
+    assert result.failed.startswith("data/photos/a.jpg")
+    assert result.not_done == ["data/photos/b.jpg"]
+    assert cat.object_by_key("data/photos/a.jpg", BUCKET) is not None
+    assert keys(s3, "data/photos/a.jpg") != []
+
+
+def test_a_version_left_behind_is_a_failure(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/p/x", Body=b"x", IfNoneMatch="*")
+
+    class Ignoring:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **_: Any) -> dict[str, Any]:
+            return {}
+
+    with pytest.raises(archive_delete.DeleteError, match="still holds"):
+        archive_delete.remove_every_version(Ignoring(), BUCKET, "data/p/x")
+
+
+def test_exact_key_only(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="data/p/x.jpg", Body=b"x", IfNoneMatch="*")
+    s3.put_object(Bucket=BUCKET, Key="data/p/x.jpg.json", Body=b"y", IfNoneMatch="*")
+    assert archive_delete.remove_every_version(s3, BUCKET, "data/p/x.jpg") == 1
+    assert keys(s3) == ["data/p/x.jpg.json"]
+
+
+# The whole run
+
+
+def test_run_takes_the_lock_and_saves_a_snapshot(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with catalog.open_catalog() as cat:
+        archived(tmp_path, s3, cat)
+        deletion = archive_delete.plan(cat, BUCKET, ["data/photos/b.jpg"])
+    seen: list[Any] = []
+    real = archive_delete.delete
+
+    def watching(*args: Any, **kwargs: Any) -> Any:
+        seen.append(marker.load(s3, BUCKET).marker.lock)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(archive_delete, "delete", watching)
+    outcome = archive_delete.run(deletion, s3=s3, admin_s3=admin(s3), confirmed=True)
+    assert seen[0] is not None  # the lock was held while deleting
+    assert outcome.result.deleted == ["data/photos/b.jpg"]
+    assert outcome.saved is not None
+    assert outcome.warnings == []
+    found = marker.load(s3, BUCKET).marker
+    assert found.lock is None
+    assert found.catalog is not None and found.catalog.snapshot == outcome.saved.key
+    with catalog.open_read_only() as cat:
+        assert cat.object_by_key("data/photos/b.jpg", BUCKET) is None
+
+
+def test_run_with_the_lock_busy_deletes_nothing(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with catalog.open_catalog() as cat:
+        archived(tmp_path, s3, cat)
+        deletion = archive_delete.plan(cat, BUCKET, ["data/photos/b.jpg"])
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    before = keys(s3, "data/")
+    with pytest.raises(marker.LockBusy):
+        archive_delete.run(deletion, s3=s3, admin_s3=admin(s3), confirmed=True)
+    assert keys(s3, "data/") == before
+    assert keys(s3, archive_delete.DELETIONS_PREFIX) == []
+    held.release()
+
+
+# Rebuild and merge
+
+
+def test_rebuild_leaves_deleted_files_out(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
+    archived(tmp_path, s3, cat)
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"])
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    # The manifests still list a.jpg; the deletion record leaves it out.
+    result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+    with result.catalog as rebuilt:
+        assert rebuilt.object_by_key("data/photos/a.jpg", BUCKET) is None
+        assert rebuilt.object_by_key("data/photos/b.jpg", BUCKET) is not None
+    assert result.deleted == ["data/photos/a.jpg"]
+    assert result.missing == []
+    assert result.problems == []
+
+
+def test_another_computers_catalog_drops_the_deleted_file(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    archived(tmp_path, s3, cat)
+    other = catalog.open_in_memory()
+    other.load_from(cat)  # a second computer, synced before the delete
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"])
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    result = rebuild.rebuild(s3, BUCKET, base=other, base_name="local")
+    with result.catalog as merged:
+        assert merged.object_by_key("data/photos/a.jpg", BUCKET) is None
+    assert result.deleted == ["data/photos/a.jpg"]
+    assert result.missing == []
+
+
+def test_without_a_record_a_gone_file_is_still_missing(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    archived(tmp_path, s3, cat)
+    archive_delete.remove_every_version(s3, BUCKET, "data/photos/a.jpg")
+    result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+    with result.catalog as rebuilt:
+        obj = rebuilt.object_by_key("data/photos/a.jpg", BUCKET)
+        assert obj is not None and obj.status == STATUS_MISSING
+    assert result.missing == ["data/photos/a.jpg"]
+
+
+def test_a_record_never_hides_a_file_the_bucket_holds(s3: Any) -> None:
+    s3.put_object(
+        Bucket=BUCKET,
+        Key="_deletions/20261218T090000Z-abcdef.json",
+        Body=json.dumps({"kind": deletions.KIND, "objects": [{"key": "data/p/x.jpg"}]}),
+    )
+    s3.put_object(Bucket=BUCKET, Key="_deletions/bad.json", Body=b"not json")
+    s3.put_object(Bucket=BUCKET, Key="_deletions/list.json", Body=b"[1]")
+    found, problems = deletions.deleted_keys(s3, BUCKET)
+    assert found == {"data/p/x.jpg"}
+    assert sorted(problems) == [
+        "_deletions/bad.json: not a valid deletion record",
+        "_deletions/list.json: not a valid deletion record",
+    ]
+
+
+# The catalog
+
+
+def test_remove_object_keeps_the_batch_and_refuses_read_only(tmp_path: Path, s3: Any) -> None:
+    folder = tmp_path / "photos"
+    photo(folder / "a.jpg", (64, 64))
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        archive_folder(folder, s3, cat)
+        obj = cat.object_by_key("data/photos/a.jpg", BUCKET)
+        assert obj is not None and obj.batch_id is not None
+        cat.remove_object(obj.id)
+        assert cat.object_by_id(obj.id) is None
+        assert cat.batch(obj.batch_id) is not None
+        with pytest.raises(catalog.CatalogError):
+            cat.remove_object(obj.id)
+    with catalog.open_read_only(tmp_path / "app") as cat, pytest.raises(catalog.CatalogError):
+        cat.remove_object(1)
+
+
+# The admin role
+
+
+def test_admin_client_assumes_the_admin_role() -> None:
+    with mock_aws():
+        connection = auth.connect(settings=config.Settings(region=REGION))
+        calls: list[dict[str, Any]] = []
+        real = connection.sign_in_session
+
+        class Recording:
+            def client(self, service: str, **kwargs: Any) -> Any:
+                sts = real.client(service, **kwargs) if real else None
+
+                class Sts:
+                    def assume_role(self, **params: Any) -> Any:
+                        calls.append(params)
+                        return sts.assume_role(**params)  # type: ignore[union-attr]
+
+                return Sts()
+
+        from dataclasses import replace
+
+        fake = replace(connection, sign_in_session=Recording())  # type: ignore[arg-type]
+        client = auth.admin_client(fake)
+        assert client.meta.service_model.service_name == "s3"
+        assert calls[0]["RoleArn"] == "arn:aws:iam::123456789012:role/IceDepotAdmin"
+
+
+def test_admin_client_refused_says_mfa() -> None:
+    with mock_aws():
+        connection = auth.connect(settings=config.Settings(region=REGION))
+
+        class Refusing:
+            def client(self, *_: Any, **__: Any) -> Any:
+                class Sts:
+                    def assume_role(self, **_: Any) -> Any:
+                        raise ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole")
+
+                return Sts()
+
+        from dataclasses import replace
+
+        fake = replace(connection, sign_in_session=Refusing())  # type: ignore[arg-type]
+        with pytest.raises(auth.AdminUnavailable) as raised:
+            auth.admin_client(fake)
+        assert str(raised.value) == auth.ADMIN_NEEDS_MFA
+        assert "MFA in the last 12 hours" in auth.ADMIN_NEEDS_MFA
+    with pytest.raises(auth.AdminUnavailable, match="Not signed in"):
+        auth.admin_client(auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))

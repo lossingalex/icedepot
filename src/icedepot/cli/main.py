@@ -2408,3 +2408,7 @@ app.add_typer(restore_app, name="restore")
 from icedepot.cli.photos import photos_app  # noqa: E402 - uses the helpers above
 
 app.add_typer(photos_app, name="photos")
+
+from icedepot.cli.delete import delete_command  # noqa: E402 - uses the helpers above
+
+app.command("delete")(delete_command)

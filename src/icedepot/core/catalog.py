@@ -497,6 +497,38 @@ class Catalog:
         found = self._objects(f"SELECT {_OBJECT} WHERE id = ?", (object_id,))
         return found[0] if found else None
 
+    def upload_time(self, object_id: int) -> str | None:
+        """When the object was uploaded (ISO 8601): its own time, else its batch's start.
+
+        None when neither is recorded (an object recovered with no batch)."""
+        rows = self._rows(
+            "SELECT coalesce(o.uploaded_at, b.started_at) FROM objects o "
+            "LEFT JOIN batches b ON b.id = o.batch_id WHERE o.id = ?",
+            (object_id,),
+        )
+        return str(rows[0][0]) if rows and rows[0][0] is not None else None
+
+    def alias_paths(self, object_id: int) -> list[str]:
+        """The other paths recorded for the object's content, as ``collection/rel_path``."""
+        rows = self._rows(
+            "SELECT collection, rel_path FROM aliases WHERE object_id = ? ORDER BY id",
+            (object_id,),
+        )
+        return [f"{row[0]}/{row[1]}" for row in rows]
+
+    def content_kept_elsewhere(self, sha256: str, bucket: str | None, ids: Iterable[int]) -> bool:
+        """Whether another object of ``bucket`` than ``ids`` has this content (any status).
+
+        Thumbnails are named by content, so they stay while such an object does."""
+        skip = sorted(set(ids))
+        marks = ", ".join("?" for _ in skip) or "NULL"
+        rows = self._rows(
+            f"SELECT 1 FROM objects WHERE bucket = ? AND sha256 = ? "  # noqa: S608 - marks only
+            f"AND id NOT IN ({marks}) LIMIT 1",
+            (bucket, sha256, *skip),
+        )
+        return bool(rows)
+
     def has_alias(self, object_id: int, collection: str, rel_path: str) -> bool:
         rows = self._rows(
             "SELECT 1 FROM aliases WHERE object_id = ? AND collection = ? AND rel_path = ?",
@@ -1032,6 +1064,35 @@ class Catalog:
             "INSERT OR REPLACE INTO thumbs (object_id, variant, key, bytes) VALUES (?, ?, ?, ?)",
             (object_id, variant, key, size),
         )
+
+    def remove_object(self, object_id: int) -> None:
+        """Remove an object's records (thumbnails, media, aliases, the object), in one step.
+
+        Only for an object deleted from the archive (specs/archive-delete). Its batch stays.
+        The search index follows by its triggers."""
+        if self.read_only:
+            raise CatalogError("The catalog was opened read-only; nothing was written.")
+        db = self._db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for table in ("thumbs", "media", "aliases"):
+                    db.execute(
+                        f"DELETE FROM {table} WHERE object_id = ?",  # noqa: S608 - fixed names
+                        (object_id,),
+                    )
+                if db.execute("DELETE FROM objects WHERE id = ?", (object_id,)).rowcount != 1:
+                    raise CatalogError(
+                        f"The object with id {object_id} was not found in the catalog; "
+                        "nothing was changed."
+                    )
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
 
     def set_status(self, object_id: int, status: str) -> None:
         if status not in STATUSES:

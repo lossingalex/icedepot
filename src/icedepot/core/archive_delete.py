@@ -1,0 +1,435 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Delete from the archive (SPEC 4.4, specs/archive-delete).
+
+Deleting is the one exception to safety rule 3: it removes archived files under ``data/``. It
+is done in three steps, so nothing is removed by mistake:
+
+1. ``plan`` reads the catalog only and says what will be deleted: each file, the other paths
+   recorded for its content, its thumbnails and previews, and the early-deletion charge for
+   files stored less than the 180-day minimum of Deep Archive.
+2. The person confirms, by typing ``delete`` (command line) or on the delete page.
+3. ``delete`` refuses to run without that confirmation. It writes a deletion record under
+   ``_deletions/`` first, then, through the ``IceDepotAdmin`` role, removes every version of
+   each file and of its thumbnails and previews, and then its catalog records.
+
+Every version is removed, so storage stops: a deleted file cannot be brought back. Thumbnails
+and previews are named by content, so they stay when another file of the bucket has the same
+content. The deletion record lets a catalog rebuild or merge leave a deleted file out instead
+of listing it as missing. No local file is read, changed or deleted.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+from icedepot.core import catalog, cost, deletions, marker, snapshot, sync
+from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, Catalog
+
+CONFIRM_WORD = "delete"
+DELETIONS_PREFIX = deletions.PREFIX
+RECORD_KIND = deletions.KIND
+RECORD_VERSION = 1
+# S3 deletes at most 1,000 keys or versions per DeleteObjects request.
+DELETE_BATCH = 1000
+
+Clock = Callable[[], datetime]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class DeleteError(Exception):
+    """Nothing more can be deleted; the text says why."""
+
+
+class NotFound(DeleteError):
+    """A key is not a file of the bucket that can be deleted."""
+
+
+class NotConfirmed(DeleteError):
+    """The delete was not confirmed: nothing was deleted."""
+
+
+@dataclass(frozen=True)
+class Planned:
+    """One archived file to delete, with what goes with it."""
+
+    object_id: int
+    key: str
+    path: str  # collection/rel_path
+    size: int
+    sha256: str
+    in_bucket: bool  # False for a file the catalog records as missing from the bucket
+    days_stored: int | None  # None when the upload time is not recorded
+    remaining_days: int  # days short of the minimum storage time
+    charge: Decimal | None  # the early-deletion charge; None without prices for the region
+    aliases: tuple[str, ...] = ()
+    thumbs: tuple[str, ...] = ()  # thumbnail and preview keys removed with it
+    thumbs_kept: bool = False  # another file of the bucket has the same content
+
+
+@dataclass(frozen=True)
+class DeletePlan:
+    bucket: str
+    items: tuple[Planned, ...]
+    minimum_days: int
+    priced: bool  # IceDepot has prices for the bucket's region
+
+    @property
+    def size(self) -> int:
+        return sum(item.size for item in self.items)
+
+    @property
+    def charge(self) -> Decimal | None:
+        if not self.priced:
+            return None
+        return sum((item.charge or Decimal(0) for item in self.items), Decimal(0))
+
+    @property
+    def thumb_count(self) -> int:
+        return sum(len(item.thumbs) for item in self.items)
+
+    def charge_text(self) -> str:
+        """The early-deletion charge, in one sentence."""
+        early = [item for item in self.items if item.in_bucket and item.remaining_days > 0]
+        if not early:
+            return (
+                f"No early-deletion charge: every file has been stored at least "
+                f"{self.minimum_days} days."
+            )
+        if self.charge is None:
+            return (
+                f"Deep Archive charges storage for at least {self.minimum_days} days: deleting "
+                "sooner is billed as the storage of the days left. IceDepot has no prices for "
+                "this region, so it cannot estimate the charge."
+            )
+        money = cost.format_money(self.charge)
+        amount = money if money.startswith("under") else f"about {money}"
+        return (
+            f"Early-deletion charge: {amount}. Deep Archive charges "
+            f"storage for at least {self.minimum_days} days, and "
+            f"{_count(len(early), 'file')} {'was' if len(early) == 1 else 'were'} stored for less."
+        )
+
+
+@dataclass
+class DeleteResult:
+    record_key: str
+    deleted: list[str] = field(default_factory=list)
+    thumbs_removed: int = 0
+    failed: str | None = None  # the key and why the run stopped there
+    not_done: list[str] = field(default_factory=list)
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+def _parse_time(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:  # recorded in UTC without an offset
+        return datetime.combine(moment.date(), moment.time(), UTC)
+    return moment.astimezone(UTC)
+
+
+def early_charge(size: int, remaining_days: int, prices: cost.Prices) -> Decimal:
+    """The storage of the days left of the minimum, for one file (rounded later, up)."""
+    if remaining_days <= 0:
+        return Decimal(0)
+    overhead = (prices.overhead_deep_archive_kb + prices.overhead_standard_kb) * cost.BYTES_PER_KB
+    gigabytes = (Decimal(size) + overhead) / cost.BYTES_PER_GB
+    return gigabytes * prices.deep_archive_storage_gb_month * remaining_days / cost.DAYS_PER_MONTH
+
+
+def plan(
+    cat: Catalog, bucket: str, keys: Iterable[str], *, now: datetime | None = None
+) -> DeletePlan:
+    """What deleting ``keys`` from ``bucket`` would remove and cost. Reads the catalog only.
+
+    Raises NotFound for a key that is not a file of the bucket in the catalog, or one still
+    being uploaded.
+    """
+    moment = now or _utc_now()
+    wanted = list(dict.fromkeys(keys))
+    if not wanted:
+        raise NotFound("No file was named.")
+    region = catalog.bucket_region(bucket)
+    prices = cost.prices_for(region) if region else None
+    minimum = int(prices.minimum_days) if prices else _minimum_days()
+    found = []
+    for key in wanted:
+        obj = cat.object_by_key(key, bucket)
+        if obj is None:
+            raise NotFound(f"{key} is not an archived file of {bucket} in the catalog.")
+        if obj.status == STATUS_UPLOADING:
+            raise NotFound(
+                f"{key} is still being uploaded. Finish the archive run first (archive the "
+                "folder again), then delete it."
+            )
+        found.append(obj)
+    ids = {obj.id for obj in found}
+    taken: set[str] = set()
+    items = []
+    for obj in found:
+        in_bucket = obj.status != STATUS_MISSING
+        uploaded = _parse_time(cat.upload_time(obj.id))
+        days = None if uploaded is None else max(0, (moment - uploaded).days)
+        # Without an upload time, count the whole minimum: the estimate errs high.
+        remaining = 0 if not in_bucket else max(0, minimum - (days or 0))
+        charge = early_charge(obj.size, remaining, prices) if prices else None
+        kept = cat.content_kept_elsewhere(obj.sha256, bucket, ids)
+        thumbs: tuple[str, ...] = ()
+        if not kept:
+            thumbs = tuple(thumb.key for thumb in cat.thumbs_for(obj.id) if thumb.key not in taken)
+            taken.update(thumbs)
+        items.append(
+            Planned(
+                object_id=obj.id,
+                key=obj.key,
+                path=f"{obj.collection}/{obj.rel_path}",
+                size=obj.size,
+                sha256=obj.sha256,
+                in_bucket=in_bucket,
+                days_stored=days,
+                remaining_days=remaining,
+                charge=charge,
+                aliases=tuple(cat.alias_paths(obj.id)),
+                thumbs=thumbs,
+                thumbs_kept=kept and bool(cat.thumbs_for(obj.id)),
+            )
+        )
+    return DeletePlan(bucket, tuple(items), minimum, prices is not None)
+
+
+def _minimum_days() -> int:
+    try:
+        first = next(iter(cost.load_prices().values()))
+    except (cost.PriceError, StopIteration):
+        return 180
+    return int(first.minimum_days)
+
+
+# Writing the deletion record
+
+
+def record_key(moment: datetime) -> str:
+    return f"{DELETIONS_PREFIX}{moment.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}.json"
+
+
+def record_body(deletion: DeletePlan, moment: datetime, device: str) -> bytes:
+    return json.dumps(
+        {
+            "kind": RECORD_KIND,
+            "version": RECORD_VERSION,
+            "deleted_at": moment.isoformat(timespec="seconds"),
+            "device": device,
+            "objects": [
+                {"key": item.key, "sha256": item.sha256, "size": item.size}
+                for item in deletion.items
+            ],
+        },
+        indent=1,
+        ensure_ascii=True,
+    ).encode("ascii")
+
+
+def _write_record(s3: Any, deletion: DeletePlan, moment: datetime, device: str) -> str:
+    key = record_key(moment)
+    try:
+        s3.put_object(
+            Bucket=deletion.bucket,
+            Key=key,
+            Body=record_body(deletion, moment, device),
+            ContentType="application/json",
+            IfNoneMatch="*",
+        )
+    except (ClientError, BotoCoreError) as error:
+        raise DeleteError(
+            f"The deletion record could not be written ({_reason(error)}); nothing was deleted."
+        ) from None
+    return key
+
+
+# Deleting
+
+
+_reason = deletions.reason
+
+
+def _versions(s3: Any, bucket: str, key: str) -> list[dict[str, str]]:
+    """Every version and delete marker at exactly ``key``."""
+    found: list[dict[str, str]] = []
+    for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix=key):
+        for entry in page.get("Versions", []) + page.get("DeleteMarkers", []):
+            if entry.get("Key") == key:
+                found.append({"Key": key, "VersionId": str(entry.get("VersionId") or "null")})
+    return found
+
+
+def remove_every_version(admin_s3: Any, bucket: str, key: str) -> int:
+    """Remove every version of ``key``, then check that none is left. Raises DeleteError."""
+    try:
+        versions = _versions(admin_s3, bucket, key)
+        for start in range(0, len(versions), DELETE_BATCH):
+            answer = admin_s3.delete_objects(
+                Bucket=bucket,
+                Delete={"Objects": versions[start : start + DELETE_BATCH], "Quiet": True},
+            )
+            errors = answer.get("Errors") or []
+            if errors:
+                raise DeleteError(f"S3 refused to delete it ({errors[0].get('Code', 'refused')})")
+        if _versions(admin_s3, bucket, key):
+            raise DeleteError("S3 still holds a version of it")
+    except (ClientError, BotoCoreError) as error:
+        raise DeleteError(f"S3 refused to delete it ({_reason(error)})") from None
+    return len(versions)
+
+
+def delete(
+    deletion: DeletePlan,
+    *,
+    s3: Any,
+    admin_s3: Any,
+    cat: Catalog,
+    confirmed: bool,
+    device: str | None = None,
+    clock: Clock = _utc_now,
+) -> DeleteResult:
+    """Delete the planned files. Raises NotConfirmed, without any call, unless ``confirmed``.
+
+    ``s3`` (the everyday role) writes the deletion record first; ``admin_s3`` (IceDepotAdmin)
+    removes every version of each file and of its thumbnails, then its catalog records go.
+    The run stops at the first file that cannot be removed and says which ones were not done.
+    Raises DeleteError, with nothing deleted, when the record cannot be written.
+    """
+    if not confirmed:
+        raise NotConfirmed("The delete was not confirmed, so nothing was deleted.")
+    key = _write_record(s3, deletion, clock(), device or marker.device_name())
+    result = DeleteResult(key)
+    for number, item in enumerate(deletion.items):
+        try:
+            remove_every_version(admin_s3, deletion.bucket, item.key)
+            for thumb in item.thumbs:
+                remove_every_version(admin_s3, deletion.bucket, thumb)
+                result.thumbs_removed += 1
+            cat.remove_object(item.object_id)
+        except (DeleteError, catalog.CatalogError) as error:
+            result.failed = f"{item.key}: {error}"
+            result.not_done = [later.key for later in deletion.items[number + 1 :]]
+            break
+        result.deleted.append(item.key)
+    return result
+
+
+# The whole run: lock, delete, snapshot
+
+
+@dataclass
+class Outcome:
+    result: DeleteResult
+    saved: snapshot.Saved | None = None
+    merged: sync.SyncResult | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+def run(
+    deletion: DeletePlan,
+    *,
+    s3: Any,
+    admin_s3: Any,
+    open_catalog: Callable[[], Catalog] = catalog.open_catalog,
+    confirmed: bool,
+) -> Outcome:
+    """Take the archive lock, delete, save a catalog snapshot and give the lock back.
+
+    Raises NotConfirmed or MarkerError (the lock cannot be taken) before anything is deleted,
+    and DeleteError when the deletion record cannot be written. Snapshot and lock problems
+    after the delete are returned as warnings.
+    """
+    if not confirmed:
+        raise NotConfirmed("The delete was not confirmed, so nothing was deleted.")
+    held = marker.acquire(s3, deletion.bucket)
+    try:
+        with held.keep_alive():
+            outcome = _delete_and_save(deletion, held, s3, admin_s3, open_catalog)
+    except BaseException:
+        _release(held, None, deletion.bucket)
+        raise
+    warning = _release(held, outcome.saved, deletion.bucket)
+    if warning:
+        outcome.warnings.append(warning)
+    return outcome
+
+
+def _delete_and_save(
+    deletion: DeletePlan,
+    held: marker.Held,
+    s3: Any,
+    admin_s3: Any,
+    open_catalog: Callable[[], Catalog],
+) -> Outcome:
+    with open_catalog() as cat:
+        outcome = Outcome(delete(deletion, s3=s3, admin_s3=admin_s3, cat=cat, confirmed=True))
+    if not outcome.result.deleted:
+        return outcome
+    try:
+        settled = sync.save_under_lock(s3, deletion.bucket, held)
+    except sync.SyncError as error:
+        outcome.warnings.append(
+            f"Catalog snapshot not saved: {sync.snapshot_problem(error)}. "
+            "Run `icedepot snapshot` to save one."
+        )
+        return outcome
+    outcome.saved = settled.saved
+    outcome.merged = settled.merged
+    return outcome
+
+
+def _release(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> str | None:
+    """Give the lock back. Returns a warning, or None. Never raises."""
+    try:
+        released = held.release(sync.catalog_info(held, saved))
+    except marker.MarkerError as error:
+        minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
+        return (
+            f"Archive lock not released: {error}. It clears by itself within {minutes} "
+            "minutes, or run `icedepot unlock`."
+        )
+    if not released:
+        return "The archive lock was taken over by another run meanwhile; it was left as it is."
+    sync.note_released(bucket, held, saved)
+    return None
+
+
+def summary_lines(deletion: DeletePlan) -> list[str]:
+    """What will be deleted, in plain lines (the terminal and the delete page)."""
+    lines = []
+    for item in deletion.items:
+        detail = f"{item.path} ({item.key})"
+        if not item.in_bucket:
+            detail += ": not in the bucket any more, only its records go"
+        elif item.days_stored is None:
+            detail += ": upload date not recorded"
+        else:
+            detail += f": stored {_count(item.days_stored, 'day')}"
+        lines.append(detail)
+        lines.extend(f"  also recorded at {alias}" for alias in item.aliases)
+        if item.thumbs:
+            lines.append(f"  with its {_count(len(item.thumbs), 'thumbnail or preview')}")
+        elif item.thumbs_kept:
+            lines.append("  its thumbnails stay: another archived file has the same content")
+    return lines

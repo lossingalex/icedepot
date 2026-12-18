@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The delete page (specs/archive-delete). moto and temporary folders only."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from typing import Any
+
+import boto3
+import pytest
+from fastapi.testclient import TestClient
+from moto import mock_aws
+
+from icedepot.core import auth, catalog, config, deletions, marker, media, storage
+from icedepot.web import delete as delete_page
+from icedepot.web.app import create_app
+from icedepot.web.security import csrf_token
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import fakes
+from tests.unit.web.conftest import PORT
+
+REGION = "eu-west-3"
+BUCKET = f"icedepot-123456789012-{REGION}"
+SHA = "ef" * 32
+KEY = "data/trips/Koh Samui/IMG_1.jpg"
+THUMB = storage.thumbnail_key(SHA, media.PREVIEW)
+
+
+class Page:
+    def __init__(self, connect: Any = None, admin: Any = None) -> None:
+        self.settings = ServerSettings(port=PORT)
+        app = create_app(
+            self.settings,
+            overview=fakes.overview(),
+            connect=connect or (lambda: auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION)),
+            admin_client=admin or (lambda _connection: None),
+        )
+        self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
+        self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
+        self.csrf = csrf_token(self.settings.token)
+
+    def post(self, object_id: int | str, **fields: str) -> Any:
+        data = {"csrf": self.csrf, "id": str(object_id), "confirm": "delete", **fields}
+        return self.client.post("/delete", data=data)
+
+
+@pytest.fixture
+def s3() -> Iterator[Any]:
+    with mock_aws():
+        client = boto3.client("s3", region_name=REGION)
+        client.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        client.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
+        client.put_object(Bucket=BUCKET, Key=KEY, Body=b"photo", StorageClass="DEEP_ARCHIVE")
+        client.put_object(Bucket=BUCKET, Key=THUMB, Body=b"webp")
+        yield client
+
+
+def moto_connect() -> auth.Connection:
+    return auth.connect(settings=config.Settings(region=REGION))
+
+
+def add_file() -> int:
+    with catalog.open_catalog() as cat:
+        found = cat.add_object(
+            bucket=BUCKET,
+            key=KEY,
+            collection="trips",
+            rel_path="Koh Samui/IMG_1.jpg",
+            size=5,
+            sha256=SHA,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        )
+        cat.set_media(found.id, media.Media(kind=media.PHOTO))
+        cat.add_thumb(found.id, media.PREVIEW, THUMB, 4)
+        return found.id
+
+
+def present(s3: Any, key: str) -> bool:
+    answer = s3.list_object_versions(Bucket=BUCKET, Prefix=key)
+    return bool(answer.get("Versions") or answer.get("DeleteMarkers"))
+
+
+def in_catalog() -> bool:
+    with catalog.open_read_only() as cat:
+        return cat.object_by_key(KEY, BUCKET) is not None
+
+
+def test_form_shows_what_goes_and_the_charge() -> None:
+    object_id = add_file()
+    page = Page()
+    response = page.client.get(f"/delete?id={object_id}")
+    assert response.status_code == 200
+    text = response.text
+    assert "IMG_1.jpg" in text and KEY in text
+    assert "cannot estimate the charge" in text
+    assert "This cannot be undone" in text
+    assert "MFA in the last 12 hours" in text
+    assert f'name="csrf" value="{page.csrf}"' in text
+    assert 'name="confirm"' in text
+
+
+@pytest.mark.parametrize("value", ["", "abc", "999"])
+def test_unknown_file(value: str) -> None:
+    response = Page().client.get(f"/delete?id={value}")
+    assert response.status_code == 404
+    assert delete_page.NO_FILE in response.text
+
+
+def test_delete_after_typing_the_word(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    response = page.post(object_id)
+    assert response.status_code == 200, response.text
+    assert "was deleted from the archive, with 1 thumbnail or preview" in response.text
+    assert not present(s3, KEY)
+    assert not present(s3, THUMB)
+    assert present(s3, deletions.PREFIX)
+    assert not in_catalog()
+
+
+@pytest.mark.parametrize("word", ["", "yes", "Delete it"])
+def test_without_the_word_nothing_happens(s3: Any, word: str) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    response = page.post(object_id, confirm=word)
+    assert response.status_code == 400
+    assert "Nothing was deleted" in response.text
+    assert present(s3, KEY) and in_catalog()
+
+
+def test_without_csrf_is_refused(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    response = page.client.post(
+        "/delete", data={"csrf": "wrong", "id": str(object_id), "confirm": "delete"}
+    )
+    assert response.status_code == 403
+    assert present(s3, KEY) and in_catalog()
+
+
+def test_admin_role_refused(s3: Any, caplog: pytest.LogCaptureFixture) -> None:
+    object_id = add_file()
+
+    def refused(_connection: auth.Connection) -> Any:
+        raise auth.AdminUnavailable("AWS refused the IceDepotAdmin role: Throttling.")
+
+    def needs_mfa(_connection: auth.Connection) -> Any:
+        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+
+    with caplog.at_level(logging.WARNING):
+        response = Page(connect=moto_connect, admin=refused).post(object_id)
+    assert response.status_code == 409
+    assert delete_page.NO_ADMIN in response.text
+    assert "Throttling" not in response.text
+    assert "Throttling" in caplog.text
+    response = Page(connect=moto_connect, admin=needs_mfa).post(object_id)
+    assert response.status_code == 409
+    assert "MFA in the last 12 hours" in response.text
+    assert present(s3, KEY) and in_catalog()
+
+
+def test_not_signed_in(s3: Any) -> None:
+    object_id = add_file()
+    response = Page(admin=lambda _connection: s3).post(object_id)
+    assert response.status_code == 409
+    assert delete_page.NOT_SIGNED_IN in response.text
+    assert present(s3, KEY) and in_catalog()
+
+
+def test_lock_busy(s3: Any) -> None:
+    object_id = add_file()
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    response = Page(connect=moto_connect, admin=lambda _connection: s3).post(object_id)
+    assert response.status_code == 409
+    assert delete_page.BUSY.replace("'", "&#39;") in response.text
+    assert present(s3, KEY) and in_catalog()
+    held.release()
+
+
+def test_a_refused_delete_is_reported(s3: Any) -> None:
+    object_id = add_file()
+
+    class Refusing:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **_: Any) -> dict[str, Any]:
+            return {"Errors": [{"Code": "AccessDenied", "Key": KEY}]}
+
+    response = Page(connect=moto_connect, admin=lambda _connection: Refusing()).post(object_id)
+    assert response.status_code == 500
+    assert delete_page.STOPPED in response.text
+    assert "AccessDenied" not in response.text
+    assert present(s3, KEY) and in_catalog()
+
+
+def test_lightbox_links_to_the_delete_page() -> None:
+    add_file()
+    response = Page().client.get("/gallery")
+    assert response.status_code == 200
+    assert 'data-delete="/delete?id=' in response.text
+    assert "data-delete-link" in response.text
