@@ -9,9 +9,9 @@ Subfolders are grouped in SQL so a large folder is listed without loading every 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from icedepot.core import media
+from icedepot.core import live_photos, media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.search import WHEN_SQL
 
@@ -42,6 +42,8 @@ class Item:
     kind: str
     taken: str
     variants: tuple[str, ...] = ()
+    # The video of a Live Photo, on the photo's item (core.live_photos).
+    motion: Item | None = None
 
     @property
     def name(self) -> str:
@@ -147,10 +149,9 @@ def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
     return [Folder(row[0], "", int(row[1]), int(row[2])) for row in rows]
 
 
-def items(cat: Catalog, ids: list[int]) -> list[Item]:
-    """The items of ``ids``, in that order."""
+def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
     if not ids:
-        return []
+        return {}
     marks = ", ".join("?" for _ in ids)
     rows = cat.query(
         f"SELECT o.id, o.sha256, o.collection, o.rel_path, o.size, m.kind, {WHEN_SQL} "  # noqa: S608
@@ -163,7 +164,7 @@ def items(cat: Catalog, ids: list[int]) -> list[Item]:
         ids,
     ):
         variants.setdefault(int(object_id), []).append(str(variant))
-    found = {
+    return {
         int(row[0]): Item(
             id=int(row[0]),
             sha256=row[1],
@@ -176,7 +177,26 @@ def items(cat: Catalog, ids: list[int]) -> list[Item]:
         )
         for row in rows
     }
-    return [found[object_id] for object_id in ids]
+
+
+def items(cat: Catalog, ids: list[int]) -> list[Item]:
+    """The items of ``ids``, in that order, with Live Photos kept together.
+
+    The video of a Live Photo is left out and set as the ``motion`` of its photo, so a page
+    can hold fewer items than ``ids``.
+    """
+    found = _build(cat, ids)
+    paired = live_photos.partners(cat, ids)
+    others = _build(cat, [other for other in paired.values() if other not in found])
+    result = []
+    for object_id in ids:
+        item = found[object_id]
+        other = paired.get(object_id)
+        if other is None:
+            result.append(item)
+        elif item.kind != media.VIDEO:
+            result.append(replace(item, motion=found.get(other) or others.get(other)))
+    return result
 
 
 def folder(

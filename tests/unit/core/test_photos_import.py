@@ -1,0 +1,223 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Apple Photos import core (specs/apple-photos-import). Fake library, temporary folders."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+from icedepot.core import photos_import
+from icedepot.core.photos_import import (
+    ARCHIVED_ALBUM,
+    GB,
+    Album,
+    PhotosError,
+    Selection,
+)
+from tests.photos_fakes import FakeLibrary, item
+
+ALBUMS = [Album("Trips", 2), Album("Family", 1), Album(ARCHIVED_ALBUM, 1)]
+TODAY = date(2026, 12, 18)
+
+
+def sample() -> list[photos_import.PhotoItem]:
+    return [
+        item("new", taken="2025-03-01T08:00:00", albums=("Family",)),
+        item("old", taken="2015-05-01T08:00:00", albums=("Trips",)),
+        item("mid", taken="2019-07-14T10:00:00", albums=("Trips",), live=True),
+        item("done", taken="2014-01-01T08:00:00", albums=(ARCHIVED_ALBUM,)),
+    ]
+
+
+def uuids(items: list[photos_import.PhotoItem]) -> list[str]:
+    return [one.uuid for one in items]
+
+
+def test_select_everything_oldest_first_without_archived_items() -> None:
+    assert uuids(photos_import.select(sample(), Selection(), ALBUMS, TODAY)) == [
+        "old",
+        "mid",
+        "new",
+    ]
+
+
+def test_select_filters_combine() -> None:
+    by_album = Selection(albums=("Trips",))
+    assert uuids(photos_import.select(sample(), by_album, ALBUMS, TODAY)) == ["old", "mid"]
+    dates = Selection(start=date(2019, 7, 14), end=date(2025, 3, 1))
+    assert uuids(photos_import.select(sample(), dates, ALBUMS, TODAY)) == ["mid", "new"]
+    until = Selection(end=date(2019, 12, 31))
+    assert uuids(photos_import.select(sample(), until, ALBUMS, TODAY)) == ["old", "mid"]
+    older = Selection(older_than=7)
+    assert uuids(photos_import.select(sample(), older, ALBUMS, TODAY)) == ["old", "mid"]
+    both = Selection(albums=("Trips",), older_than=10)
+    assert uuids(photos_import.select(sample(), both, ALBUMS, TODAY)) == ["old"]
+
+
+def test_select_mixes_naive_and_aware_times() -> None:
+    items = [
+        item("aware", taken="2019-01-01T08:00:00+07:00"),
+        item("naive", taken="2018-01-01T08:00:00"),
+    ]
+    assert uuids(photos_import.select(items, Selection(), [], TODAY)) == ["naive", "aware"]
+
+
+@pytest.mark.parametrize(
+    ("selection", "message"),
+    [
+        (Selection(albums=("Nowhere",)), "no album named 'Nowhere'"),
+        (Selection(older_than=-1), "0 or more"),
+        (Selection(start=date(2020, 1, 1), end=date(2019, 1, 1)), "--from is after --to"),
+    ],
+)
+def test_select_refuses(selection: Selection, message: str) -> None:
+    with pytest.raises(PhotosError, match=message):
+        photos_import.select(sample(), selection, ALBUMS, TODAY)
+
+
+def test_years_before_29_february() -> None:
+    assert photos_import.years_before(date(2024, 2, 29), 1) == date(2023, 2, 28)
+    assert photos_import.years_before(date(2026, 12, 18), 5) == date(2021, 12, 18)
+
+
+def test_take_chunk() -> None:
+    items = [item(str(n), size=3 * GB) for n in range(3)]
+    assert uuids(photos_import.take_chunk(items, 7 * GB)) == ["0", "1"]
+    assert uuids(photos_import.take_chunk(items, 1)) == ["0"]
+    assert photos_import.take_chunk([], GB) == []
+
+
+def test_summarize() -> None:
+    items = [item("a", live=True, size=5), item("b", cloud_only=True, size=7)]
+    assert photos_import.summarize(items) == photos_import.Summary(
+        items=2, size=12, live=1, cloud_only=1
+    )
+
+
+def test_staged_names_by_day_with_numbers_for_clashes() -> None:
+    items = [
+        item("a", "IMG_0001.JPG"),
+        item("b", "img_0001.heic"),
+        item("c", "IMG_0001.JPG"),
+        item("d", "IMG_0001.JPG", taken="2019-07-15T10:00:00"),
+        item("e", "a/b\\..JPG"),
+        item("f", ".JPG"),
+    ]
+    names = photos_import.staged_names(items)
+    assert names["a"] == photos_import.Staged("2019/2019-07-14", "IMG_0001")
+    assert names["b"].stem == "img_0001 (2)"
+    assert names["c"].stem == "IMG_0001 (3)"
+    assert names["d"] == photos_import.Staged("2019/2019-07-15", "IMG_0001")
+    assert "/" not in names["e"].stem and "\\" not in names["e"].stem
+    assert names["f"].stem == ".JPG"
+
+
+def test_check_staging(tmp_path: Path) -> None:
+    photos_import.check_staging(tmp_path / "staging")
+    with pytest.raises(PhotosError, match="inside a Photos library"):
+        photos_import.check_staging(tmp_path / "Photos Library.photoslibrary" / "x")
+
+
+def test_check_space() -> None:
+    photos_import.check_space(6 * GB, 5 * GB)
+    with pytest.raises(PhotosError, match=r"has 5\.5 GB free and this chunk needs 6\.0 GB"):
+        photos_import.check_space(int(5.5 * GB), 5 * GB)
+
+
+def test_new_chunk_folder_is_never_an_existing_one(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+    first = photos_import.new_chunk_folder(tmp_path / "staging", now)
+    second = photos_import.new_chunk_folder(tmp_path / "staging", now)
+    assert first.name == "chunk-20261218-060000"
+    assert second.name == "chunk-20261218-060000-2"
+    assert first.is_dir() and second.is_dir()
+
+
+def test_new_chunk_folder_gives_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_mkdir = Path.mkdir
+
+    def taken(self: Path, *args: object, **kwargs: object) -> None:
+        if kwargs.get("exist_ok"):
+            real_mkdir(self, parents=True, exist_ok=True)
+            return
+        raise FileExistsError(str(self))
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setattr(Path, "mkdir", taken)
+    with pytest.raises(PhotosError, match="Could not make a new chunk folder"):
+        photos_import.new_chunk_folder(staging, datetime(2026, 1, 1, tzinfo=UTC))
+
+
+def test_export_chunk_keeps_live_photos_together(tmp_path: Path) -> None:
+    items = [
+        item("live", "IMG_0001.HEIC", live=True),
+        item("plain", "IMG_0002.JPG", edited=True),
+        item("broken", "IMG_0003.JPG"),
+        item("half", "IMG_0004.HEIC", live=True),
+    ]
+    library = FakeLibrary(items, broken={"broken"}, no_video={"half"})
+    seen: list[int] = []
+    exported = photos_import.export_chunk(
+        library, items, tmp_path, edited=True, progress=lambda n, _: seen.append(n)
+    )
+    assert seen == [1, 2, 3, 4]
+    by_uuid = {one.item.uuid: one for one in exported}
+    assert by_uuid["live"].files == [
+        "2019/2019-07-14/IMG_0001.HEIC",
+        "2019/2019-07-14/IMG_0001.HEIC.xmp",
+        "2019/2019-07-14/IMG_0001.mov",
+    ]
+    assert by_uuid["live"].problem is None
+    assert "2019/2019-07-14/IMG_0002_edited.jpeg" in by_uuid["plain"].files
+    assert by_uuid["broken"].problem == "the original could not be downloaded from iCloud"
+    assert by_uuid["half"].problem == "the video of this Live Photo was not exported"
+    assert (tmp_path / "2019/2019-07-14/IMG_0001.mov").is_file()
+
+
+class OddLibrary(FakeLibrary):
+    def __init__(self, written: list[str], error: Exception | None = None) -> None:
+        super().__init__([])
+        self.written = written
+        self.error = error
+
+    def export(
+        self, item: photos_import.PhotoItem, folder: Path, stem: str, *, edited: bool
+    ) -> list[Path]:
+        if self.error is not None:
+            raise self.error
+        return [folder / name for name in self.written]
+
+
+@pytest.mark.parametrize(
+    ("written", "error", "problem"),
+    [
+        ([], None, "nothing was exported"),
+        (["IMG_0001.mov"], None, "the still of this Live Photo was not exported"),
+        (["../x.HEIC"], None, "a file was written outside its folder"),
+        ([], PermissionError("Permission denied"), "Permission denied"),
+        ([], OSError(), "OSError"),
+    ],
+)
+def test_export_problems(
+    tmp_path: Path, written: list[str], error: Exception | None, problem: str
+) -> None:
+    one = item("x", "IMG_0001.HEIC", live=True)
+    [result] = photos_import.export_chunk(OddLibrary(written, error), [one], tmp_path, edited=False)
+    assert result.problem is not None and problem in result.problem
+
+
+def test_album_decision() -> None:
+    ok = photos_import.Exported(item("ok"), files=["a/IMG_1.HEIC", "a/IMG_1.mov"])
+    half = photos_import.Exported(item("half"), files=["a/IMG_2.HEIC", "a/IMG_2.mov"])
+    failed = photos_import.Exported(item("failed"), problem="nothing was exported")
+    decision = photos_import.album_decision(
+        [ok, half, failed], {"a/IMG_1.HEIC", "a/IMG_1.mov", "a/IMG_2.HEIC"}
+    )
+    assert [one.item.uuid for one in decision.add] == ["ok"]
+    assert [(one.item.uuid, reason) for one, reason in decision.left_out] == [
+        ("half", "not verified in the archive: IMG_2.mov"),
+        ("failed", "nothing was exported"),
+    ]

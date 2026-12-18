@@ -46,6 +46,11 @@ Changelog = "https://github.com/lossingalex/icedepot/blob/main/CHANGELOG.md"
 video = [
     "imageio-ffmpeg>=0.8.2",
 ]
+# Apple Photos import (macOS only): osxphotos reads the Photos library and exports originals
+# with their metadata, downloading them from iCloud when needed. Nothing on Windows and Linux.
+apple-photos = [
+    "osxphotos>=0.78.3; sys_platform == 'darwin'",
+]
 
 [build-system]
 requires = ["uv_build>=0.11.32,<0.14.0"]
@@ -97,6 +102,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # imageio-ffmpeg ships no type information; only get_ffmpeg_exe() is used.
 module = ["imageio_ffmpeg"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# osxphotos is a macOS-only extra, absent on Linux and Windows; its values are treated as Any.
+module = ["osxphotos", "osxphotos.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

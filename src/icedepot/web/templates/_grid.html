@@ -9,6 +9,7 @@
        data-kind="{{ item.kind }}"
        data-still="/previews/{{ item.sha256 }}/{{ item.still }}"
        {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
+       {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}
        data-name="{{ item.name }}"
        data-share="/share?id={{ item.id }}"
        data-detail="{{ item.collection }}/{{ item.path }}: {{ item.size|size }}, {{ item.day }}">
@@ -18,6 +19,7 @@
       <span class="placeholder">{{ item.name }}</span>
       {% endif %}
       {% if item.kind == "video" %}<span class="badge" aria-hidden="true">&#9654;</span>{% endif %}
+      {% if item.motion %}<span class="badge">Live</span>{% endif %}
     </a>
     {% else %}
     <span class="placeholder" title="No preview stored">{{ item.name }}</span>

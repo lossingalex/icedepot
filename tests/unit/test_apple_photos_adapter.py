@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The osxphotos adapter (specs/apple-photos-import), against a fake osxphotos module.
+
+Only the calls IceDepot makes are faked; the real osxphotos is not tried here (no Mac).
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from icedepot.core.photos_import import EDITED_SUFFIX, ExportError, PhotosError
+from icedepot.integrations import apple_photos
+
+
+class Photo:
+    def __init__(self, uuid: str, **values: Any) -> None:
+        self.uuid = uuid
+        self.original_filename = values.get("original_filename", "IMG_0001.HEIC")
+        self.filename = "ABC.heic"
+        self.date = datetime(2019, 7, 14, 10, tzinfo=UTC)
+        self.original_filesize = values.get("size", 2000)
+        self.live_photo = values.get("live", True)
+        self.hasadjustments = values.get("edited", False)
+        self.ismissing = values.get("missing", False)
+        self.albums = ["Trips"]
+        self.path_edited = values.get("path_edited")
+
+
+class Database:
+    def __init__(self, photos: list[Photo]) -> None:
+        self._photos = photos
+        self.album_info = [
+            types.SimpleNamespace(title="Trips", photos=photos),
+            types.SimpleNamespace(title=None, photos=[]),
+        ]
+
+    def photos(self) -> list[Photo]:
+        return self._photos
+
+
+class Results:
+    def __init__(self, exported: list[str], xmp: list[str], error: list[Any]) -> None:
+        self.exported = exported
+        self.sidecar_xmp_written = xmp
+        self.error = error
+
+
+@pytest.fixture
+def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    calls: dict[str, Any] = {"exports": [], "albums": []}
+    root = types.ModuleType("osxphotos")
+    constants = types.ModuleType("osxphotos._constants")
+    constants.SIDECAR_XMP = 2  # type: ignore[attr-defined]
+    exporter_module = types.ModuleType("osxphotos.photoexporter")
+    album_module = types.ModuleType("osxphotos.photosalbum")
+
+    class ExportOptions:
+        def __init__(self, **options: Any) -> None:
+            self.options = options
+
+    class PhotoExporter:
+        def __init__(self, photo: Photo) -> None:
+            self.photo = photo
+
+        def export(self, dest: str, filename: str, options: ExportOptions) -> Results:
+            calls["exports"].append((dest, filename, options.options))
+            if calls.get("raise"):
+                raise RuntimeError("AppleScript timed out")
+            if calls.get("error"):
+                return Results([], [], [(filename, "download failed")])
+            stem = Path(filename).stem
+            files = [f"{dest}/{filename}"]
+            if options.options["live_photo"]:
+                files.append(f"{dest}/{stem}.mov")
+            xmp = [f"{dest}/{filename}.xmp"] if options.options["sidecar"] else []
+            return Results(files, xmp, [])
+
+    class PhotosAlbum:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def add_list(self, photos: list[Photo]) -> None:
+            if calls.get("album_fails"):
+                raise RuntimeError("not allowed")
+            calls["albums"].append((self.name, [photo.uuid for photo in photos]))
+
+    exporter_module.ExportOptions = ExportOptions  # type: ignore[attr-defined]
+    exporter_module.PhotoExporter = PhotoExporter  # type: ignore[attr-defined]
+    album_module.PhotosAlbum = PhotosAlbum  # type: ignore[attr-defined]
+    photos = [
+        Photo("u1", edited=True, path_edited="/lib/edited/u1.jpeg"),
+        Photo("u2", live=False, original_filename=None, missing=True, edited=True),
+    ]
+    root.PhotosDB = lambda: Database(photos)  # type: ignore[attr-defined]
+    for name, module in {
+        "osxphotos": root,
+        "osxphotos._constants": constants,
+        "osxphotos.photoexporter": exporter_module,
+        "osxphotos.photosalbum": album_module,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(apple_photos.sys, "platform", "darwin")
+    return calls
+
+
+def test_items_and_albums(fake_osxphotos: dict[str, Any]) -> None:
+    library = apple_photos.open_library()
+    assert [(a.name, a.count) for a in library.albums()] == [("Trips", 2)]
+    first, second = library.items()
+    assert (first.uuid, first.filename, first.size, first.live, first.edited) == (
+        "u1",
+        "IMG_0001.HEIC",
+        2000,
+        True,
+        True,
+    )
+    assert (second.filename, second.cloud_only, second.live) == ("ABC.heic", True, False)
+    assert first.albums == ("Trips",)
+
+
+def test_export_original_live_video_sidecar_and_edited(
+    fake_osxphotos: dict[str, Any], tmp_path: Path
+) -> None:
+    library = apple_photos.open_library()
+    first, second = library.items()
+    written = library.export(first, tmp_path, "IMG_0001 (2)", edited=True)
+    assert [path.name for path in written] == [
+        "IMG_0001 (2).HEIC",
+        "IMG_0001 (2).mov",
+        "IMG_0001 (2).HEIC.xmp",
+        f"IMG_0001 (2){EDITED_SUFFIX}.jpeg",
+        f"IMG_0001 (2){EDITED_SUFFIX}.mov",
+    ]
+    original, edited = fake_osxphotos["exports"]
+    assert original[2] == {
+        "download_missing": True,
+        "edited": False,
+        "live_photo": True,
+        "overwrite": False,
+        "sidecar": 2,
+    }
+    assert edited[2]["edited"] is True and edited[2]["sidecar"] == 0
+    library.export(second, tmp_path, "ABC", edited=True)
+    assert fake_osxphotos["exports"][-1][1] == f"ABC{EDITED_SUFFIX}.jpeg"
+
+
+def test_export_errors(fake_osxphotos: dict[str, Any], tmp_path: Path) -> None:
+    library = apple_photos.open_library()
+    first = library.items()[0]
+    fake_osxphotos["error"] = True
+    with pytest.raises(ExportError, match="download failed"):
+        library.export(first, tmp_path, "IMG_0001", edited=False)
+    fake_osxphotos["raise"] = True
+    with pytest.raises(ExportError, match="AppleScript timed out"):
+        library.export(first, tmp_path, "IMG_0001", edited=False)
+    gone = type(first)(**{**first.__dict__, "uuid": "gone"})
+    with pytest.raises(ExportError, match="no longer in the Photos library"):
+        library.export(gone, tmp_path, "IMG_0001", edited=False)
+
+
+def test_add_to_album(fake_osxphotos: dict[str, Any]) -> None:
+    library = apple_photos.open_library()
+    library.add_to_album(["u2", "missing", "u1"], "IceDepot: archived")
+    assert fake_osxphotos["albums"] == [("IceDepot: archived", ["u2", "u1"])]
+    fake_osxphotos["album_fails"] = True
+    with pytest.raises(PhotosError, match="let your terminal app control Photos"):
+        library.add_to_album(["u1"], "IceDepot: archived")
