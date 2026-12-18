@@ -315,8 +315,8 @@ def add_restore_routes(
         try:
             await run_in_threadpool(work)
         except (restore.RestoreError, catalog.CatalogError) as problem:
-            text = shown(problem, "The restore basket could not be changed")
-            return PlainTextResponse(f"{text}\n", 503)
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
         return to("/restore")
 
     @app.post("/restore/clear")
@@ -333,8 +333,8 @@ def add_restore_routes(
         try:
             await run_in_threadpool(work)
         except (restore.RestoreError, catalog.CatalogError) as problem:
-            text = shown(problem, "The restore basket could not be changed")
-            return PlainTextResponse(f"{text}\n", 503)
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
         return to("/restore")
 
     def signed_in() -> tuple[auth.Connection | None, str | None]:

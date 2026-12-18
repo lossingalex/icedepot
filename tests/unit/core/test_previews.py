@@ -227,3 +227,9 @@ def test_catalog_stored_thumb_needs_a_verified_object(
     assert thumb.key == storage.thumbnail_key(sha_of(jpg), media.GRID)
     assert cat.stored_thumb(sha_of(jpg), media.CLIP) is None
     assert cat.stored_thumb("0" * 64, media.GRID) is None
+
+
+def test_a_cache_path_never_leaves_the_cache(tmp_path: Path) -> None:
+    assert previews.cache_path(tmp_path, "ab" * 32, media.GRID).is_relative_to(tmp_path)
+    with pytest.raises(previews.NotFound):
+        previews.cache_path(tmp_path, "../../outside", media.GRID)

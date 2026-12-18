@@ -75,7 +75,12 @@ def cache_path(root: Path, sha256: str, variant: str, copy: int = 0) -> Path:
     """
     extension = storage.thumbnail_extension(variant)
     name = f"{variant}.{extension}" if copy == 0 else f"{variant}.{copy}.{extension}"
-    return root / sha256[:2] / sha256 / name
+    base = os.path.normpath(root)
+    full = os.path.normpath(os.path.join(base, sha256[:2], sha256, name))
+    # valid() already allows only hex names; this keeps any other name inside the cache.
+    if not full.startswith(base + os.sep):
+        raise NotFound(f"IceDepot makes no {variant!r} for {sha256!r}.")
+    return Path(full)
 
 
 def valid(sha256: str, variant: str) -> bool:
