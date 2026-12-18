@@ -28,6 +28,7 @@ from icedepot.core import (
     browse,
     bucket_files,
     catalog,
+    chunks,
     config,
     cost,
     health,
@@ -534,10 +535,12 @@ def _staying_awake(announce: bool = True) -> Iterator[None]:
 
 
 def _hash_or_report(
-    result: scanner.ScanResult, disk_usage: Callable[[Path], int] | None
+    result: scanner.ScanResult,
+    disk_usage: Callable[[Path], int] | None,
+    chunk_hint: bool = False,
 ) -> scanner.HashResult | None:
     """Hash the files, keeping the computer awake, or print why there is not enough space
-    and return None."""
+    and return None. ``chunk_hint`` adds how to archive the folder in chunks."""
     try:
         with _staying_awake():
             return scanner.hash_files(result, disk_usage=disk_usage)
@@ -549,6 +552,12 @@ def _hash_or_report(
             f"{format_size(error.free)} free. Nothing was read.",
             err=True,
         )
+        if chunk_hint:
+            typer.echo(
+                "To archive this folder a few GB at a time, add --chunked: IceDepot then "
+                "waits between chunks while you free space.",
+                err=True,
+            )
         return None
 
 
@@ -621,7 +630,7 @@ def _hash_and_plan(
     """Scan, hash and plan, printing each step. None when hashing could not start."""
     result = scanner.scan(folder, extra_ignore=ignore)
     _print_scan(result)
-    hashes = _hash_or_report(result, disk_usage)
+    hashes = _hash_or_report(result, disk_usage, chunk_hint=True)
     if hashes is None:
         return None
     _print_hashes(hashes)
@@ -830,10 +839,21 @@ _LOCAL_FILES_UNCHANGED = "Your local files were not changed: IceDepot only read 
 
 def _print_report(result: report.Report) -> None:
     typer.echo("")
-    typer.echo(
-        f"Safe to delete (archived, verified and unchanged): "
-        f"{plural(len(result.safe), 'file')}, {format_size(result.safe_bytes)}."
+    _print_safe(result, "Safe to delete (archived, verified and unchanged)")
+    _print_list(
+        "Not safe to delete: keep these",
+        [f"{item.rel_path}: {item.text}" for item in result.not_safe],
     )
+    typer.echo("")
+    typer.echo(
+        "IceDepot did not delete anything and never will. Remove the files listed as safe "
+        "yourself, outside IceDepot, when you are ready."
+    )
+
+
+def _print_safe(result: report.Report, title: str) -> None:
+    """The safe files of a report: their count, then the safe folders and loose files."""
+    typer.echo(f"{title}: {plural(len(result.safe), 'file')}, {format_size(result.safe_bytes)}.")
     if result.whole_folder:
         typer.echo(f"The whole folder {result.root} is safe to delete.")
     else:
@@ -845,15 +865,6 @@ def _print_report(result: report.Report) -> None:
             "Files safe to delete, outside those folders",
             [f"{item.rel_path}" for item in result.loose_files],
         )
-    _print_list(
-        "Not safe to delete: keep these",
-        [f"{item.rel_path}: {item.text}" for item in result.not_safe],
-    )
-    typer.echo("")
-    typer.echo(
-        "IceDepot did not delete anything and never will. Remove the files listed as safe "
-        "yourself, outside IceDepot, when you are ready."
-    )
 
 
 def _note_path_ok(note: Path | None, folder: Path) -> bool:
@@ -1368,6 +1379,263 @@ def _start_pause_keys(pacer: pacing.Pacer, lines: TextIO | None) -> threading.Ev
     return finished
 
 
+def _print_chunks(parts: chunks.Split, size: int) -> None:
+    typer.echo("")
+    typer.echo(
+        f"Chunked mode: {plural(parts.files, 'file')} to read, "
+        f"{format_size(parts.total_bytes)}, in {plural(len(parts.chunks), 'chunk')} of at most "
+        f"{format_size(size)} to download each ({format_size(parts.cloud_only_bytes)} to "
+        "download in all)."
+    )
+    if parts.known:
+        typer.echo(
+            "Already archived, not read again (same size and modified time as recorded): "
+            f"{plural(len(parts.known), 'file')}, {format_size(parts.known_bytes)}."
+        )
+    for chunk in parts.chunks:
+        typer.echo(
+            f"  Chunk {chunk.number}: {plural(len(chunk.files), 'file')}, "
+            f"{format_size(chunk.total_bytes)}, {format_size(chunk.cloud_only_bytes)} to download."
+        )
+
+
+def _print_upper_estimate(
+    parts: chunks.Split,
+    name: str,
+    bucket: str | None,
+    region: str,
+    part_size: int,
+    previews: media.Previews,
+) -> cost.Estimate | None:
+    """The cost if every file still to read were uploaded: duplicates are found later."""
+    files = [item for chunk in parts.chunks for item in chunk.files]
+    if not files:
+        return None
+    typer.echo("")
+    typer.echo(
+        "The cost below counts every file still to read as uploaded. Files already archived "
+        "and duplicates are found as each chunk is read, so the real cost can only be lower."
+    )
+    return _print_estimate(chunks.unread_plan(files, name, bucket), region, part_size, previews)
+
+
+def _confirm_chunked(parts: chunks.Split, bucket: str, estimate: cost.Estimate | None) -> bool:
+    typer.echo("")
+    cost_text = "Cost estimate not available. "
+    if estimate is not None:
+        cost_text = (
+            f"Estimated cost, at most: {cost.format_money(estimate.upload)} once, then "
+            f"{cost.format_money(estimate.per_month)} a month. "
+        )
+    question = (
+        f"Archive up to {plural(parts.files, 'file')} ({format_size(parts.total_bytes)}) to "
+        f"Deep Archive in the bucket {bucket}, one chunk at a time "
+        f"({plural(len(parts.chunks), 'chunk')})? {cost_text}"
+        "Deep Archive bills each file for at least 180 days, even if it is deleted sooner."
+    )
+    try:
+        return bool(typer.confirm(question, default=False))
+    except typer.Abort:
+        return False
+
+
+def _safe_so_far(
+    folder: Path, name: str, ignore: list[str], done: list[chunks.ChunkDone], bucket: str
+) -> report.Report | None:
+    """The safe-to-delete report of the whole folder now, or None when it cannot be made."""
+    hashed = {item.file.rel_path: item for part in done for item in part.hashes.hashed}
+    try:
+        listing = scanner.scan(folder, extra_ignore=ignore)
+        with catalog.open_read_only() as archive_catalog:
+            return report.build(listing, name, archive_catalog, bucket, hashed=hashed)
+    except (catalog.CatalogError, scanner.ScanError):
+        return None
+
+
+def _print_chunked_totals(run: chunks.ChunkedRun) -> None:
+    typer.echo("")
+    typer.echo(
+        f"Chunks done: {len(run.done)} of {len(run.chunks)}. Archived and verified in all: "
+        f"{plural(len(run.archived), 'file')}, {format_size(run.archived_bytes)}. "
+        f"Not archived: {plural(len(run.failures), 'file')}."
+    )
+    left = run.not_started
+    if left:
+        files = sum(len(chunk.files) for chunk in left)
+        typer.echo(
+            f"Not read yet, because the run stopped first: {plural(files, 'file')} in "
+            f"{plural(len(left), 'chunk')}. Run the same command again to carry on: files "
+            "already archived are not read again."
+        )
+
+
+def _run_chunked(
+    folder: Path,
+    dry_run: bool,
+    name: str,
+    ignore: list[str],
+    size: int,
+    disk_usage: Callable[[Path], int] | None,
+    yes: bool,
+    overview: OverviewProvider,
+    part_size: int,
+    note: Path | None,
+    previews: media.Previews,
+    speed_limit: float | None,
+    pause_keys: TextIO | None,
+    sleep: Callable[[float], None],
+) -> int:
+    """``icedepot archive --chunked``: archive the folder one chunk at a time."""
+    if dry_run:
+        listing = scanner.scan(folder, extra_ignore=ignore)
+        _print_scan(listing)
+        with catalog.open_read_only() as archive_catalog:
+            expected = archive_job.local_bucket(archive_catalog.last_bucket())
+            parts = chunks.split(
+                listing.files,
+                size,
+                collection=name,
+                archive_catalog=archive_catalog,
+                bucket=expected,
+            )
+        _print_chunks(parts, size)
+        _print_upper_estimate(
+            parts, name, expected, archive_job.local_region(), part_size, previews
+        )
+        typer.echo("")
+        typer.echo("Dry run: no file was read, nothing was uploaded and nothing was changed.")
+        return 0
+    ready = _ready_to_upload(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    region = ready.connection.region
+    s3 = ready.connection.client("s3")
+    if not _check_marker(s3, bucket):
+        return 1
+    _sync_before_archive(s3, bucket)
+    listing = scanner.scan(folder, extra_ignore=ignore)
+    _print_scan(listing)
+    with catalog.open_read_only() as archive_catalog:
+        parts = chunks.split(
+            listing.files, size, collection=name, archive_catalog=archive_catalog, bucket=bucket
+        )
+    _print_chunks(parts, size)
+    if not parts.chunks:
+        typer.echo("")
+        typer.echo("Nothing to read: every file is already archived or listed above.")
+        written = _report(folder, name, ignore, note, scanner.HashResult(), bucket)
+        _save_under_lock(s3, bucket, region)
+        typer.echo("")
+        typer.echo(_LOCAL_FILES_UNCHANGED)
+        return 0 if written else 1
+    estimate = _print_upper_estimate(parts, name, bucket, region, part_size, previews)
+    if not yes and not _confirm_chunked(parts, bucket, estimate):
+        typer.echo("Nothing was read or uploaded, and nothing was changed.")
+        return 1
+    typer.echo("")
+    held = _take_lock(s3, bucket, "Nothing was uploaded.")
+    if held is None:
+        return 1
+    total = len(parts.chunks)
+    done: list[chunks.ChunkDone] = []
+    codes: list[int] = []
+    shown: dict[str, Callable[[archive.FileResult], None]] = {}
+    saved: snapshot.Saved | None = None
+    pacer = pacing.Pacer(speed_limit)
+    if speed_limit is not None:
+        typer.echo(f"Upload speed limited to {pacing.format_mbit(speed_limit)}.")
+
+    def waiting(chunk: chunks.Chunk, needed: int, free: int) -> None:
+        typer.echo("")
+        typer.echo(
+            f"Waiting for free space: chunk {chunk.number} of {total} needs "
+            f"{format_size(needed)} free to download its cloud-only files (including 1 GB to "
+            f"spare), and the disk has {format_size(free)} free."
+        )
+        found = _safe_so_far(folder, name, ignore, done, bucket)
+        if found is not None and found.safe:
+            _print_safe(found, "Safe to delete so far")
+        typer.echo(
+            "To free space, delete files listed as safe to delete (then empty the Trash or "
+            "bin), or make files online-only again in iCloud Drive or Google Drive (in "
+            "Finder: Remove Download). IceDepot never removes files itself."
+        )
+        typer.echo(
+            f"IceDepot checks the free space every {chunks.POLL_SECONDS:g} seconds and carries "
+            "on by itself. Ctrl+C stops; running the same command again carries on."
+        )
+
+    def planned(
+        chunk: chunks.Chunk, hashes: scanner.HashResult, chunk_plan: plan.ArchivePlan
+    ) -> None:
+        upload = plan.Action.UPLOAD
+        typer.echo("")
+        typer.echo(
+            f"Chunk {chunk.number} of {total}: {plural(len(hashes.hashed), 'file')} read and "
+            f"hashed, {plural(chunk_plan.count(upload), 'file')} to upload "
+            f"({format_size(chunk_plan.bytes(upload))})."
+        )
+        todo = sum(
+            1
+            for entry in chunk_plan.entries
+            if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
+        )
+        shown["progress"] = _print_progress(todo)
+
+    def progress(result: archive.FileResult) -> None:
+        shown["progress"](result)
+
+    def chunk_done(part: chunks.ChunkDone) -> None:
+        nonlocal saved
+        done.append(part)
+        codes.append(_print_summary(part.result, part.plan, part.hashes))
+        if part.result.interrupted or part.chunk.number == total:
+            return
+        found = _safe_so_far(folder, name, ignore, done, bucket)
+        if found is not None:
+            typer.echo("")
+            typer.echo(
+                f"Safe to delete so far: {plural(len(found.safe), 'file')}, "
+                f"{format_size(found.safe_bytes)}."
+            )
+        saved = _save_snapshot(s3, bucket, held) or saved
+
+    listening = _start_pause_keys(pacer, pause_keys)
+    try:
+        with _staying_awake(announce=False), held.keep_alive():
+            _ensure_readme(s3, bucket, region)
+            run = chunks.carry_out_in_chunks(
+                parts.chunks,
+                root=listing.root,
+                collection=name,
+                s3=s3,
+                bucket=bucket,
+                source=Path(os.path.abspath(folder)),
+                disk_usage=disk_usage,
+                sleep=sleep,
+                waiting=waiting,
+                planned=planned,
+                progress=progress,
+                chunk_done=chunk_done,
+                part_size=part_size,
+                previews=previews,
+                pacer=pacer,
+            )
+            listening.set()
+            _print_chunked_totals(run)
+            written = _report(folder, name, ignore, note, run.hashes, bucket)
+            saved = _save_snapshot(s3, bucket, held) or saved
+    finally:
+        listening.set()
+        _release(held, saved, bucket)
+    typer.echo("")
+    typer.echo(_LOCAL_FILES_UNCHANGED)
+    if run.interrupted:
+        return 130
+    return max(codes, default=0) or (0 if written else 1)
+
+
 def run_archive(
     folder: Path,
     dry_run: bool,
@@ -1381,12 +1649,15 @@ def run_archive(
     previews: media.Previews = media.ALL_PREVIEWS,
     speed_limit: float | None = None,
     pause_keys: TextIO | None = None,
+    chunk_gb: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
 
     ``speed_limit`` is in Mbit/s. ``pause_keys`` are the lines that pause and resume the
-    uploads; by default the terminal's, when there is one. Returns the exit code. Kept
-    separate for tests.
+    uploads; by default the terminal's, when there is one. ``chunk_gb`` turns on chunked
+    mode, with chunks of that many GB to download; ``sleep`` is how chunked mode waits
+    between checks of the free space. Returns the exit code. Kept separate for tests.
     """
     if dry_run and note is not None:
         typer.echo(
@@ -1399,6 +1670,23 @@ def run_archive(
         return 1
     try:
         name = plan.collection_name(folder, collection)
+        if chunk_gb is not None:
+            return _run_chunked(
+                folder,
+                dry_run,
+                name,
+                ignore,
+                chunks.chunk_bytes(chunk_gb),
+                disk_usage,
+                yes,
+                overview,
+                part_size,
+                note,
+                previews,
+                speed_limit,
+                pause_keys,
+                sleep,
+            )
         if dry_run:
             with catalog.open_read_only() as archive_catalog:
                 expected = archive_job.local_bucket(archive_catalog.last_bucket())
@@ -1536,6 +1824,25 @@ def archive_command(
             "In a terminal, Enter pauses and resumes the uploads.",
         ),
     ] = None,
+    chunked: Annotated[
+        bool,
+        typer.Option(
+            "--chunked",
+            help="For iCloud Drive or Google Drive folders larger than the free disk space: "
+            "download, archive and verify a few GB at a time, and wait between chunks while "
+            "you free space. Never removes files itself.",
+        ),
+    ] = False,
+    chunk_size: Annotated[
+        float | None,
+        typer.Option(
+            "--chunk-size",
+            min=chunks.MIN_CHUNK_GB,
+            max=chunks.MAX_CHUNK_GB,
+            help=f"Most GB to download per chunk (default {chunks.DEFAULT_CHUNK_GB:g}). "
+            "Turns on --chunked.",
+        ),
+    ] = None,
 ) -> None:
     """Archive a folder to Deep Archive, verifying every file, then say which files are safe
     to delete. Never deletes local files."""
@@ -1549,6 +1856,9 @@ def archive_command(
         note=note,
         previews=media.Previews(photos=photo_previews, clips=clips),
         speed_limit=speed_limit,
+        chunk_gb=chunk_size
+        if chunk_size is not None
+        else (chunks.DEFAULT_CHUNK_GB if chunked else None),
     )
     if code:
         raise typer.Exit(code=code)
