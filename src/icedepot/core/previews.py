@@ -28,6 +28,8 @@ from icedepot.core.catalog import Catalog
 CACHE_FOLDER = "previews"
 # Larger than any thumbnail or clip IceDepot makes: a bigger object is not what it stored.
 MAX_BYTES = 2 * media.CLIP_MAX_BYTES
+# Copies of one variant the cache may hold: more means earlier copies keep failing.
+CACHE_COPIES = 3
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # The largest variant first: what a viewer shows when it can.
@@ -65,9 +67,15 @@ def cache_root(folder: Path | None = None) -> Path:
     return (folder or config.data_dir()) / CACHE_FOLDER
 
 
-def cache_path(root: Path, sha256: str, variant: str) -> Path:
-    """``<root>/<sha[0:2]>/<sha>/<variant>.<ext>``, as in the bucket's ``_thumbs/``."""
-    return root / sha256[:2] / sha256 / f"{variant}.{storage.thumbnail_extension(variant)}"
+def cache_path(root: Path, sha256: str, variant: str, copy: int = 0) -> Path:
+    """``<root>/<sha[0:2]>/<sha>/<variant>.<ext>``, as in the bucket's ``_thumbs/``.
+
+    ``copy`` 1, 2... give ``<variant>.<copy>.<ext>``: where a new copy goes when an earlier one
+    has the wrong size (a copy that stopped part way is left where it is, never replaced).
+    """
+    extension = storage.thumbnail_extension(variant)
+    name = f"{variant}.{extension}" if copy == 0 else f"{variant}.{copy}.{extension}"
+    return root / sha256[:2] / sha256 / name
 
 
 def valid(sha256: str, variant: str) -> bool:
@@ -97,7 +105,8 @@ def fetch(
 ) -> Path:
     """A local copy of a thumbnail or preview of the content ``sha256``.
 
-    The cache is used when it holds the file: then ``s3_for`` is not called. Otherwise
+    The cache is used when it holds the file with the size the catalog records: then
+    ``s3_for`` is not called. Otherwise
     ``s3_for(bucket)`` gives an S3 client for the object's bucket (or raises OtherBucket),
     and the file is downloaded from ``_thumbs/``. Raises NotFound or PreviewError.
     """
@@ -107,20 +116,35 @@ def fetch(
     if found is None:
         raise NotFound(f"The catalog holds no {variant} for this file.")
     root = root or cache_root()
-    target = cache_path(root, sha256, variant)
-    if target.is_file():
-        return target
     bucket, thumb = found
+    target: Path | None = None
+    for copy in range(CACHE_COPIES):
+        path = cache_path(root, sha256, variant, copy)
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            target = path
+            break
+        except OSError:
+            continue
+        # A copy that does not have the recorded size was not written in full: skip it.
+        if path.is_file() and (thumb.bytes <= 0 or size == thumb.bytes):
+            return path
+    if target is None:
+        raise PreviewError(f"The preview cache holds only damaged copies of this {variant}.")
     if bucket is None:
         raise PreviewError("The catalog does not say which bucket holds this file.")
     if thumb.key != storage.thumbnail_key(sha256, variant):
         raise PreviewError(f"The catalog records an unexpected key for this {variant}.")
-    download(s3_for(bucket), bucket, thumb.key, target)
+    download(s3_for(bucket), bucket, thumb.key, target, size=thumb.bytes or None)
     return target
 
 
-def download(s3: Any, bucket: str, key: str, target: Path) -> None:
-    """Download ``_thumbs/`` object ``key`` to ``target``, which appears only when complete."""
+def download(s3: Any, bucket: str, key: str, target: Path, *, size: int | None = None) -> None:
+    """Download ``_thumbs/`` object ``key`` to ``target``, which appears only when complete.
+
+    With ``size``, an object of another size is refused: it is not what the catalog records.
+    """
     if not key.startswith(storage.THUMBS_PREFIX):
         raise PreviewError(f"{key} is not a thumbnail or preview.")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +163,10 @@ def download(s3: Any, bucket: str, key: str, target: Path) -> None:
             raise PreviewError(f"S3 could not be reached ({error}).") from None
         if copied == 0:
             raise PreviewError(f"{key} is empty in the bucket.")
+        if size is not None and copied != size:
+            raise PreviewError(
+                f"{key} holds {copied} bytes in the bucket, not the {size} the catalog records."
+            )
         _place(part, target)
 
 

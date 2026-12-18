@@ -145,3 +145,17 @@ def test_home_links_to_browse(authed: TestClient) -> None:
     text = authed.get("/").text
     assert 'href="/browse"' in text
     assert 'href="/timeline"' in text
+
+
+def test_unreadable_catalog_shows_fixed_words(
+    authed: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = catalog.catalog_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a database" * 100)
+    for url in ("/browse", "/browse?collection=x", "/timeline", "/gallery"):
+        response = authed.get(url)
+        assert response.status_code == 503, url
+        assert "terminal window" in response.text
+        assert str(path) not in unescape(response.text)
+    assert str(path) in caplog.text

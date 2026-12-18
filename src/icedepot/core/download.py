@@ -5,7 +5,8 @@ Each ready file of a requested basket goes to ``<folder>/<collection>/<path>``. 
 ever created where none exists (exclusive create), so nothing on the computer is overwritten;
 when the name is taken by another file, the download goes to ``name (restored).ext``. The bytes
 are hashed while they arrive and compared with the catalog's SHA-256. A download that stopped
-part way is resumed in the same file with a ``Range`` request. No local file is deleted,
+part way is resumed in the same file with a ``Range`` request, only while that file is still
+the one the download wrote (same device and file number). No local file is deleted,
 moved, renamed, replaced or truncated: a damaged copy stays where it is and is reported.
 
 Free-download mode stops at the free internet transfer left this month, counted from what
@@ -98,6 +99,12 @@ def target_path(folder: Path, item: Item) -> Path | None:
     except (OSError, RuntimeError):
         return None
     return target if inside else None
+
+
+def file_id(found: os.stat_result) -> str:
+    """Which file this is on its drive (device and file number), to tell it from another file
+    put later at the same path."""
+    return f"{found.st_dev}:{found.st_ino}"
 
 
 def free_name(target: Path, attempt: int) -> Path:
@@ -247,7 +254,13 @@ class _Downloader:
         except OSError as error:
             self._fail(plan, _reason(error))
             return
-        self.store._download_started(basket_id, item.key, str(path), self.clock(), plan.earlier)
+        try:
+            identity = file_id(os.fstat(handle.fileno()))
+        except OSError:
+            identity = None  # never resumed then: a later run starts again under a free name
+        self.store._download_started(
+            basket_id, item.key, str(path), self.clock(), plan.earlier, identity
+        )
         received = 0
         try:
             with handle:
@@ -320,14 +333,21 @@ def _plan(folder: Path, item: Item, record: Download | None, result: Result) -> 
     if target is None:
         result.failed.append((item.key, "unsafe path: it would leave the chosen folder"))
         return None
-    if record is not None and record.state == restore.DOWNLOADING:
+    if record is not None and record.state == restore.DOWNLOADING and record.file_id:
         recorded = Path(record.path)
         try:
-            size = recorded.stat().st_size if recorded.is_file() else -1
+            found = recorded.stat() if recorded.is_file() else None
         except OSError:
-            size = -1
-        if 0 <= size <= item.size and _inside(recorded, folder):
-            return _Plan(item, target, resume=recorded, offset=size, earlier=earlier)
+            found = None
+        # Resume only in the very file this download wrote: another file put at the same
+        # path (the partial one deleted, a copy from elsewhere put there) is never touched.
+        if (
+            found is not None
+            and file_id(found) == record.file_id
+            and found.st_size <= item.size
+            and _inside(recorded, folder)
+        ):
+            return _Plan(item, target, resume=recorded, offset=found.st_size, earlier=earlier)
     if _same_file(target, item):
         result.already.append((item.key, str(target)))
         return _Plan(item, target, offset=-1, earlier=earlier)

@@ -139,7 +139,10 @@ def _mvhd(f: BinaryIO, moov: Box) -> tuple[float | None, datetime | None]:
     except struct.error:
         return None, None
     duration = round(length / scale, 3) if scale and length not in (0, 0xFFFFFFFF) else None
-    moment = _EPOCH_1904 + timedelta(seconds=created) if created else None
+    try:
+        moment = _EPOCH_1904 + timedelta(seconds=created) if created else None
+    except OverflowError:
+        moment = None  # a date past the year 9999: unknown, the rest of the header is still used
     return duration, moment
 
 

@@ -252,8 +252,12 @@ def record_confirmations(report: Report, catalog: Catalog) -> int:
     return len(report.confirmations)
 
 
-def _printable(text: str) -> str:
-    """Show control characters (such as a line break in a file name) as escapes."""
+def printable(text: str) -> str:
+    """Show control characters (such as a line break in a file name) as escapes.
+
+    Used for every file name or key shown in a note or a terminal: names can come from other
+    computers through sync or a rebuild, and a control character could rewrite the terminal.
+    """
     return "".join(
         char.encode("unicode_escape").decode("ascii")
         if unicodedata.category(char) == "Cc"
@@ -271,7 +275,7 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
     else:
         bucket = "the IceDepot bucket of your AWS account (icedepot-<account-id>-<region>)"
     size = report.safe_bytes
-    prefixes = ", ".join(_printable(p) for p in report.key_prefixes) or _printable(
+    prefixes = ", ".join(printable(p) for p in report.key_prefixes) or printable(
         f"{DATA_PREFIX}{report.collection}/"
     )
     lines = [
@@ -284,16 +288,19 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
         "checked after upload (size and checksums), and had not changed since. IceDepot did",
         "not delete them: if they are gone from this computer, you removed them yourself.",
         "",
-        f"Folder on this computer: {_printable(str(report.root))}",
-        f"Collection: {_printable(report.collection)}",
+        f"Folder on this computer: {printable(str(report.root))}",
+        f"Collection: {printable(report.collection)}",
         f"Bucket: {bucket}",
         f"Key prefix: {prefixes}",
         f"Files listed: {len(report.safe)} ({size:,} bytes)",
         f"Files left out because they were not safe to delete: {report.files_not_safe}",
         "",
         "How to get files back",
-        "- With IceDepot: restoring from IceDepot is planned for a later version. Until then,",
-        "  use the AWS console as below.",
+        "- With IceDepot: icedepot restore add KEY adds files to the restore basket,",
+        "  icedepot restore request asks S3 to restore them (it shows the cost first),",
+        "  icedepot restore status says when they are ready, and icedepot restore download",
+        "  gets them back and checks them. The restore page of icedepot serve does the same.",
+        "  On a computer without the catalog, run icedepot sync first.",
         "- Without IceDepot, in the AWS console (S3, then the bucket):",
         "  1. Find the file under its key, listed below.",
         "  2. Choose Actions, then Initiate restore. Choose Bulk retrieval and a number of days.",
@@ -303,7 +310,7 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
         "",
         "Files (path in the folder -> key in the bucket)",
     ]
-    lines += [f"{_printable(item.rel_path)} -> {_printable(item.key)}" for item in report.safe]
+    lines += [f"{printable(item.rel_path)} -> {printable(item.key)}" for item in report.safe]
     return "\n".join(lines) + "\n"
 
 

@@ -485,3 +485,52 @@ def test_s3_message_text_is_not_shown(cat: catalog.Catalog, store: restore.Store
     result = requested(cat, store, fake)
     (failed,) = [item for item in result.basket.items if item.state == restore.FAILED]
     assert failed.error == "S3 refused it (SlowDown)"
+
+
+def test_a_refused_check_keeps_what_was_recorded(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    deep = {"StorageClass": "DEEP_ARCHIVE"}
+    ready = 'ongoing-request="false", expiry-date="Fri, 04 Dec 2026 00:00:00 GMT"'
+    fake = FakeS3(
+        {
+            "data/trip/a.jpg": {**deep, "Restore": ready},
+            "data/trip/day 2/b.jpg": {**deep, "Restore": ready},
+            "data/trip/day 2/c.mov": {**deep, "Restore": ready},
+        }
+    )
+    basket = requested(cat, store, fake).basket
+    restore.check(store, fake, basket.id, clock=clock)
+    # The sign-in ran out, S3 slows down, and one file is gone from the bucket.
+    fake.heads["data/trip/a.jpg"] = error("ExpiredToken")
+    fake.heads["data/trip/day 2/b.jpg"] = error("SlowDown")
+    fake.heads["data/trip/day 2/c.mov"] = error("404")
+    checked = restore.check(store, fake, basket.id, clock=clock)
+    states = {item.key: item for item in checked.items}
+    for key in ("data/trip/a.jpg", "data/trip/day 2/b.jpg"):
+        assert states[key].state == restore.READY
+        assert states[key].expires_at == "2026-12-04T00:00:00+00:00"
+        assert (states[key].error or "").startswith("Not checked:")
+    assert states["data/trip/day 2/c.mov"].state == restore.FAILED
+
+
+def test_a_basket_file_left_by_a_stopped_request_gets_a_new_id(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg"), clock)
+    old = store.open_basket(BUCKET)
+    # An earlier request wrote the basket file, then stopped before marking it requested.
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=old.basket_key,
+        Body=restore.basket_document(old, "Bulk", 7, clock()),
+    )
+    store.add(cat, BUCKET, ids(cat, "day 2/b.jpg"), clock)
+    result = restore.request(store, s3, BUCKET, clock=clock)
+    assert result.basket_file_written
+    assert result.basket.id != old.id
+    assert store.basket(old.id) is None
+    document = json.loads(s3.get_object(Bucket=BUCKET, Key=result.basket.basket_key)["Body"].read())
+    assert document["keys"] == ["data/trip/a.jpg", "data/trip/day 2/b.jpg"]
+    assert len(result.basket.items) == 2
+    assert [b.id for b in store.requested(BUCKET)] == [result.basket.id]

@@ -116,6 +116,6 @@ def add_gallery_routes(
             context["error"] = str(error)
             code = 400
         except catalog.CatalogError as error:
-            context["error"] = str(error)
+            context["error"] = browse_pages.catalog_failed(error, "Gallery")
             code = 503
         return templates.TemplateResponse(request, "gallery.html", context, code)
