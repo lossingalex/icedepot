@@ -2,7 +2,8 @@
 """Safety rule 2: no code path deletes, moves, renames or trashes a file.
 
 specs/quality-checks, "No code path deletes local files". The only exception is IceDepot's
-own settings file, replaced in one step when saved. Any new exception must be added to
+own settings file, replaced in one step when saved, and its own LaunchAgent file, removed
+when the background service is uninstalled. Any new exception must be added to
 ALLOWED below by file and call, so it shows up in review.
 """
 
@@ -25,8 +26,9 @@ FORBIDDEN_FUNCTIONS = {
 FORBIDDEN_METHODS = {"unlink", "rmdir", "rename", "replace"}
 FORBIDDEN_MODULES = {"send2trash"}
 
-# (path relative to src/icedepot, method name): replaces its own settings file.
-ALLOWED = {("core/config.py", "replace")}
+# (path relative to src/icedepot, method name): replaces its own settings file, and removes
+# IceDepot's own LaunchAgent file when the background service is uninstalled.
+ALLOWED = {("core/config.py", "replace"), ("core/service.py", "unlink")}
 
 
 def _module_aliases(tree: ast.AST) -> dict[str, str]:
@@ -109,8 +111,13 @@ def test_the_check_catches_deletes(tmp_path: Path) -> None:
     ]
 
 
-def test_the_settings_file_is_the_only_exception() -> None:
+def test_the_settings_file_is_an_exception() -> None:
     config = SOURCE / "core" / "config.py"
     found = _violations(config, "elsewhere.py")
     assert len(found) == 1
     assert found[0].endswith("calls .replace()")
+
+
+def test_the_launch_agent_is_the_other_exception() -> None:
+    found = _violations(SOURCE / "core" / "service.py", "elsewhere.py")
+    assert found == [found[0]] and found[0].endswith("calls .unlink()")
