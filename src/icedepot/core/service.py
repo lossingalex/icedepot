@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Background service on macOS: a LaunchAgent that runs `icedepot serve --background`.
+"""Background service: `icedepot serve --background` at login, on macOS and Windows.
 
-SPEC 4.1, v0.5. The LaunchAgent starts the local server at login, so page uploads carry
-on after the terminal is closed. The server saves its one-time link in the app data folder,
-readable by the user only, and `icedepot service open` opens it. The only file this module
-removes is IceDepot's own LaunchAgent file, on uninstall.
+SPEC 4.1, v0.5. On macOS, a LaunchAgent starts the local server at login; on Windows, a
+scheduled task of the user does, with ``pythonw`` so no window stays open. Page uploads
+then carry on after the terminal is closed. The server saves its one-time link in the app
+data folder, readable by the user only, and `icedepot service open` opens it. The only file
+this module removes is IceDepot's own LaunchAgent file, on uninstall; on Windows, uninstall
+deletes IceDepot's own scheduled task and no file.
 """
 
 from __future__ import annotations
 
+import getpass
 import os
 import plistlib
 import subprocess
@@ -16,6 +19,8 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
+from xml.sax.saxutils import escape
 
 from icedepot.core import config
 
@@ -24,12 +29,23 @@ LINK_FILE = "server-link.txt"
 LOG_FILE = "server.log"
 # launchd starts agents with a short PATH; add the usual places of user-installed tools.
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
-NOT_MAC = (
-    "The background service is for macOS for now. On this system, keep "
+NOT_SUPPORTED = (
+    "The background service is for macOS and Windows. On this system, keep "
     "`icedepot serve` running in a terminal while uploads run."
 )
+MACOS = "darwin"
+WINDOWS = "win32"
+# Windows: IceDepot's own scheduled task, in the root folder of the Task Scheduler, and the
+# task file written for `schtasks /Create /XML` (kept, so no file is removed).
+TASK_NAME = "IceDepot Server"
+TASK_FILE = "icedepot-task.xml"
+SCHTASKS = "schtasks.exe"
+POWERSHELL = "powershell.exe"
+# Ask for the task's state by name: "Running", "Ready", "Disabled"... (not translated).
+TASK_STATE = f"(Get-ScheduledTask -TaskName '{TASK_NAME}' -TaskPath '\\' -ErrorAction Stop).State"
 
 Run = Callable[[Sequence[str]], int]
+RunText = Callable[[Sequence[str]], tuple[int, str]]
 
 
 class ServiceError(Exception):
@@ -50,8 +66,25 @@ def _run(command: Sequence[str]) -> int:
         return -1
 
 
+def _run_text(command: Sequence[str]) -> tuple[int, str]:
+    """Run a fixed system command; its exit code and output (-1 when it could not run)."""
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed schtasks and PowerShell arguments
+            list(command),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return -1, ""
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
 def supported(platform: str = sys.platform) -> bool:
-    return platform == "darwin"
+    return platform in (MACOS, WINDOWS)
 
 
 def agent_path(home: Path | None = None) -> Path:
@@ -95,15 +128,8 @@ class Status:
     running: bool
 
 
-def install(
-    *,
-    home: Path | None = None,
-    data: Path | None = None,
-    python: str = sys.executable,
-    run: Run = _run,
-) -> Path:
+def _install_mac(home: Path | None, data: Path, python: str, run: Run) -> Path:
     """Write IceDepot's LaunchAgent and load it. Returns its path. Raises ServiceError."""
-    data = data or config.data_dir()
     path = agent_path(home)
     try:
         log_path(data).parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +146,7 @@ def install(
     return path
 
 
-def uninstall(*, home: Path | None = None, run: Run = _run) -> bool:
+def _uninstall_mac(home: Path | None, run: Run) -> bool:
     """Unload the service and remove IceDepot's own LaunchAgent file. False if none."""
     path = agent_path(home)
     run(["launchctl", "bootout", f"{_domain()}/{LABEL}"])
@@ -133,10 +159,207 @@ def uninstall(*, home: Path | None = None, run: Run = _run) -> bool:
     return True
 
 
-def status(*, home: Path | None = None, run: Run = _run) -> Status:
+def _status_mac(home: Path | None, run: Run) -> Status:
     installed = agent_path(home).is_file()
     running = installed and run(["launchctl", "print", f"{_domain()}/{LABEL}"]) == 0
     return Status(installed, running)
+
+
+# Windows
+
+
+def task_path(data: Path | None = None) -> Path:
+    return (data or config.data_dir()) / TASK_FILE
+
+
+def windowless_python(python: str) -> str:
+    """``pythonw.exe`` beside ``python``, which runs with no console window; else ``python``."""
+    quiet = Path(python).with_name("pythonw.exe")
+    return str(quiet) if quiet.is_file() else python
+
+
+def windows_user() -> str:
+    """The signed-in user as Windows names it in a task: ``DOMAIN\\name``."""
+    name = os.environ.get("USERNAME") or getpass.getuser()
+    domain = os.environ.get("USERDOMAIN")
+    return f"{domain}\\{name}" if domain else name
+
+
+def task(python: str, data: Path, user: str, data_override: str | None = None) -> str:
+    """The scheduled task: run the server at the user's logon, with no time limit, again
+    after a failure (3 times, a minute apart), and never twice at once."""
+    arguments = ["-m", "icedepot", "serve", "--background"]
+    if data_override:
+        arguments += ["--data-dir", data_override]
+    command_line = subprocess.list2cmdline(arguments)
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>IceDepot: runs the local IceDepot server in the background.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{escape(user)}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{escape(user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(python)}</Command>
+      <Arguments>{escape(command_line)}</Arguments>
+      <WorkingDirectory>{escape(str(data))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def _schtasks(*arguments: str) -> list[str]:
+    return [SCHTASKS, *arguments]
+
+
+def _install_windows(data: Path, python: str, run: RunText) -> str:
+    """Register IceDepot's scheduled task and start it. Returns its name. Raises ServiceError."""
+    path = task_path(data)
+    try:
+        log_path(data).parent.mkdir(parents=True, exist_ok=True)
+        content = task(
+            windowless_python(python),
+            data,
+            windows_user(),
+            os.environ.get(config.DATA_DIR_VARIABLE),
+        )
+        # schtasks reads task files reliably in UTF-16 with a byte order mark.
+        path.write_bytes(content.encode("utf-16"))
+    except OSError as error:
+        raise ServiceError(f"Cannot write {path}: {error.strerror or error}.") from None
+    run(_schtasks("/End", "/TN", TASK_NAME))  # an earlier one, if any
+    code, output = run(_schtasks("/Create", "/TN", TASK_NAME, "/XML", str(path), "/F"))
+    if code != 0:
+        detail = " ".join(output.split())[:300]
+        raise ServiceError(
+            "Windows did not add the scheduled task"
+            + (f" ({detail})" if detail else "")
+            + ". Run `icedepot service install` again, or `icedepot serve` in a terminal."
+        )
+    if run(_schtasks("/Run", "/TN", TASK_NAME))[0] != 0:
+        raise ServiceError(
+            "The scheduled task was added but did not start; it starts at the next sign-in. "
+            "Run `icedepot service install` again to start it now."
+        )
+    return TASK_NAME
+
+
+def _task_exists(run: RunText) -> bool:
+    return run(_schtasks("/Query", "/TN", TASK_NAME))[0] == 0
+
+
+def _uninstall_windows(run: RunText) -> bool:
+    """Stop and delete IceDepot's own scheduled task. False if there is none."""
+    if not _task_exists(run):
+        return False
+    run(_schtasks("/End", "/TN", TASK_NAME))
+    code, output = run(_schtasks("/Delete", "/TN", TASK_NAME, "/F"))
+    if code != 0:
+        detail = " ".join(output.split())[:300]
+        raise ServiceError(
+            f"Windows did not remove the scheduled task {TASK_NAME!r}"
+            + (f" ({detail})" if detail else "")
+            + "."
+        )
+    return True
+
+
+def _status_windows(run: RunText) -> Status:
+    if not _task_exists(run):
+        return Status(False, False)
+    code, output = run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", TASK_STATE])
+    return Status(True, code == 0 and output.strip() == "Running")
+
+
+# Either system
+
+
+def install(
+    *,
+    home: Path | None = None,
+    data: Path | None = None,
+    python: str = sys.executable,
+    run: Run = _run,
+    run_text: RunText = _run_text,
+    system: str = sys.platform,
+) -> str:
+    """Install the service and start it: macOS LaunchAgent or Windows scheduled task.
+
+    Returns where it is (the LaunchAgent file, or the task's name). Raises ServiceError.
+    """
+    data = data or config.data_dir()
+    if system == WINDOWS:
+        return _install_windows(data, python, run_text)
+    return str(_install_mac(home, data, python, run))
+
+
+def uninstall(
+    *,
+    home: Path | None = None,
+    run: Run = _run,
+    run_text: RunText = _run_text,
+    system: str = sys.platform,
+) -> bool:
+    """Stop and remove the service. False if it was not installed. Raises ServiceError."""
+    if system == WINDOWS:
+        return _uninstall_windows(run_text)
+    return _uninstall_mac(home, run)
+
+
+def status(
+    *,
+    home: Path | None = None,
+    run: Run = _run,
+    run_text: RunText = _run_text,
+    system: str = sys.platform,
+) -> Status:
+    if system == WINDOWS:
+        return _status_windows(run_text)
+    return _status_mac(home, run)
+
+
+def background_output(data: Path | None = None) -> IO[str]:
+    """The server's log file, opened to add to it, for a server started with no console
+    (``pythonw`` on Windows has no output to write to)."""
+    path = log_path(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("a", encoding="utf-8", buffering=1)
 
 
 def save_link(url: str, data: Path | None = None) -> Path:
