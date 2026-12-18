@@ -187,11 +187,66 @@ def test_unfinished_download_is_resumed(
     partial = tmp_path / "trip" / "day 2" / "b.jpg"
     partial.parent.mkdir(parents=True)
     partial.write_bytes(body[:10])
-    store._download_started(basket.id, "data/trip/day 2/b.jpg", str(partial), NOW)
+    store._download_started(
+        basket.id,
+        "data/trip/day 2/b.jpg",
+        str(partial),
+        NOW,
+        file_id=download.file_id(partial.stat()),
+    )
     result = run(store, s3, basket, tmp_path)
     assert result.verified == [("data/trip/day 2/b.jpg", str(partial))]
     assert partial.read_bytes() == body
     assert result.fetched == len(body) - 10
+
+
+def test_new_download_records_which_file_it_writes(
+    cat: catalog.Catalog, store: restore.Store, s3: Any, tmp_path: Path
+) -> None:
+    basket = requested(cat, store, s3, "a.jpg")
+    run(store, s3, basket, tmp_path)
+    record = store.downloads(basket.id)["data/trip/a.jpg"]
+    assert record.file_id == download.file_id(Path(record.path).stat())
+
+
+def test_another_file_at_the_recorded_path_is_never_resumed(
+    cat: catalog.Catalog, store: restore.Store, s3: Any, tmp_path: Path
+) -> None:
+    basket = requested(cat, store, s3, "day 2/b.jpg")
+    body = FILES["day 2/b.jpg"]
+    there = tmp_path / "trip" / "day 2" / "b.jpg"
+    there.parent.mkdir(parents=True)
+    other = tmp_path / "trip" / "day 2" / "elsewhere.jpg"
+    other.write_bytes(body[:10])
+    # The partial file was written as another file (another device and file number) ...
+    store._download_started(
+        basket.id,
+        "data/trip/day 2/b.jpg",
+        str(there),
+        NOW,
+        file_id=download.file_id(other.stat()),
+    )
+    # ... and what is at the recorded path now is someone's own file of a smaller size.
+    there.write_bytes(b"my own")
+    result = run(store, s3, basket, tmp_path)
+    assert there.read_bytes() == b"my own"
+    restored = tmp_path / "trip" / "day 2" / "b (restored).jpg"
+    assert result.verified == [("data/trip/day 2/b.jpg", str(restored))]
+    assert restored.read_bytes() == body
+
+
+def test_unfinished_download_from_before_file_ids_is_not_resumed(
+    cat: catalog.Catalog, store: restore.Store, s3: Any, tmp_path: Path
+) -> None:
+    basket = requested(cat, store, s3, "day 2/b.jpg")
+    partial = tmp_path / "trip" / "day 2" / "b.jpg"
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(FILES["day 2/b.jpg"][:10])
+    store._download_started(basket.id, "data/trip/day 2/b.jpg", str(partial), NOW)
+    result = run(store, s3, basket, tmp_path)
+    assert partial.read_bytes() == FILES["day 2/b.jpg"][:10]
+    restored = partial.with_name("b (restored).jpg")
+    assert result.verified == [("data/trip/day 2/b.jpg", str(restored))]
 
 
 def test_unfinished_download_whose_file_is_gone_starts_again(

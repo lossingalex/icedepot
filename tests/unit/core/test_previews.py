@@ -82,6 +82,46 @@ def test_preview_is_downloaded_once_then_cached(
     assert sorted(p.name for p in path.parent.iterdir()) == ["p1600.webp"]  # no leftovers
 
 
+def test_a_cached_copy_of_the_wrong_size_is_left_and_fetched_again(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg", (2000, 1500))
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    root = tmp_path / "cache"
+    half = previews.cache_path(root, sha, media.PREVIEW)
+    half.parent.mkdir(parents=True)
+    half.write_bytes(b"half a picture")  # a copy that stopped part way
+    path = previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(s3), root=root)
+    assert path == root / sha[:2] / sha / "p1600.1.webp"
+    key = storage.thumbnail_key(sha, media.PREVIEW)
+    assert path.read_bytes() == s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+    assert half.read_bytes() == b"half a picture"  # left where it is, never replaced
+    # Next time the good copy is used, without S3.
+    assert previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(None), root=root) == path
+    # When every copy the cache may hold is damaged, it says so.
+    path.write_bytes(b"damaged too")
+    previews.cache_path(root, sha, media.PREVIEW, 2).write_bytes(b"and this one")
+    with pytest.raises(previews.PreviewError, match="damaged copies"):
+        previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(s3), root=root)
+
+
+def test_an_object_of_another_size_than_recorded_is_refused(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg", (2000, 1500))
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    key = storage.thumbnail_key(sha, media.GRID)
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"another picture")
+    root = tmp_path / "cache"
+    with pytest.raises(previews.PreviewError, match="the catalog records"):
+        previews.fetch(cat, sha, media.GRID, s3_for=Counting(s3), root=root)
+    assert not previews.cache_path(root, sha, media.GRID).exists()
+
+
 def test_best_variant_is_the_largest(
     tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
 ) -> None:
@@ -187,3 +227,9 @@ def test_catalog_stored_thumb_needs_a_verified_object(
     assert thumb.key == storage.thumbnail_key(sha_of(jpg), media.GRID)
     assert cat.stored_thumb(sha_of(jpg), media.CLIP) is None
     assert cat.stored_thumb("0" * 64, media.GRID) is None
+
+
+def test_a_cache_path_never_leaves_the_cache(tmp_path: Path) -> None:
+    assert previews.cache_path(tmp_path, "ab" * 32, media.GRID).is_relative_to(tmp_path)
+    with pytest.raises(previews.NotFound):
+        previews.cache_path(tmp_path, "../../outside", media.GRID)

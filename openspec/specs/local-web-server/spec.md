@@ -28,6 +28,10 @@ At each start the server SHALL create a new random launch token of at least 128 
 - **WHEN** the browser still has the cookie from a previous run
 - **THEN** the server answers 403, because each run has a new token
 
+#### Scenario: Token with other characters
+- **WHEN** a launch URL or cookie carries a token with characters outside ASCII
+- **THEN** the server answers 403, as for any wrong token
+
 ### Requirement: Host header check
 The server SHALL reject with status 400 any request whose Host header is not `127.0.0.1:<port>` or `localhost:<port>` for its own port, to block DNS-rebinding attacks.
 
@@ -89,3 +93,11 @@ When a request fails on an error that is not one of IceDepot's own messages for 
 #### Scenario: Adding to the restore basket fails
 - **WHEN** adding files to the restore basket fails because the restore file cannot be written
 - **THEN** the add route answers 503 with a fixed text that points to the terminal window, and the error's text appears only in the log
+
+#### Scenario: Restore basket cannot be changed
+- **WHEN** taking files out of the restore basket, or emptying it, fails because the restore file cannot be written
+- **THEN** the route answers 503 with a fixed text that points to the terminal window, and the error's text appears only in the log
+
+#### Scenario: Catalog cannot be read on a browse page
+- **WHEN** the folder view, timeline, gallery or search endpoint cannot read the catalog
+- **THEN** it answers 503 (500 for the search endpoint) with a fixed text that points to the terminal window, and the catalog's path appears only in the log

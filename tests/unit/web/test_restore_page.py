@@ -273,3 +273,22 @@ def test_own_messages_are_still_shown(caplog: pytest.LogCaptureFixture) -> None:
     system = restore.StoreError(f"The restore file cannot be read: {SECRET}.")
     assert restore_pages.shown(system, "Failed") == f"Failed. {restore_pages.DETAILS}"
     assert SECRET in caplog.text
+
+
+def test_remove_and_clear_failures_show_fixed_words(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    page = Page()
+    page.post("/restore/add", {"scope": "folder", "collection": "trip", "back": "/restore"})
+
+    def broken(*_: object, **__: object) -> None:
+        raise restore.StoreError("The restore file /home/me/secret/restores.sqlite is locked.")
+
+    monkeypatch.setattr(restore.Store, "remove", broken)
+    monkeypatch.setattr(restore.Store, "clear", broken)
+    for url, data in (("/restore/remove", {"key": KEYS[0]}), ("/restore/clear", {})):
+        response = page.post(url, data)
+        assert response.status_code == 503
+        assert "terminal window" in response.text
+        assert "/home/me/secret" not in response.text
+    assert "/home/me/secret" in caplog.text

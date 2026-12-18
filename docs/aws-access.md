@@ -6,7 +6,7 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 
 | Who | What it can do | MFA needed? |
 |---|---|---|
-| **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Almost nothing on its own. It can sign in, change its own password, set up its own MFA, and switch to the two roles below. | No, but turn it on (see below) |
+| **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Almost nothing on its own. It can sign in, change its own password, change its own MFA devices (only with a recent MFA sign-in), and switch to the two roles below. | No, but turn it on (see below) |
 | **IceDepotUser** (role) | Everyday work: upload files to the archive, browse it, restore files. It **cannot** delete archived files. | No |
 | **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes**, in the last 12 hours |
 | **Root** (your account email) | Everything in the account. Use it only to create the setup, and for emergencies. | Turn it on for root too |
@@ -33,6 +33,7 @@ If your setup is older than this feature, or **SignInDuration** says "Not set", 
 Think about the trade-off before you choose 90 days:
 
 - The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose fewer days, or 0 for AWS's default of 12 hours.
+- A copy of the sign-in cannot replace or delete your archived files (`data/`) or the manifests (`_manifests/`): the bucket refuses that for everyone. It can still save a new catalog snapshot and point `icedepot.json` at it, so your computers download a wrong catalog at their next sync, and it can replace thumbnails and previews (`_thumbs/`), so the gallery and preview share links show other pictures. Nothing archived is lost, and a wrong catalog alone cannot make a file look safe to delete: the report also checks each file's size and modified time on your computer. If you think this happened, rebuild the catalog from the manifests (`icedepot rebuild-catalog --from-manifests`).
 - Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
 - Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, AWS's [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) page explains how an account administrator ends it.
 
@@ -42,10 +43,14 @@ IceDepotAdmin can delete everything in the archive, including the older copies t
 
 ### Turn on MFA for your IceDepot user
 
-1. Sign in to the AWS console as your IceDepot user.
-2. Choose your user name at the top right, then **Security credentials**.
-3. Choose **Assign MFA device** and follow the steps with an authenticator app.
-4. Sign out and sign in again, so the new sign-in carries MFA. Then run `aws login` again, so IceDepot gets it too.
+Root adds the first MFA device. Your IceDepot user can change its own MFA devices only within 15 minutes of a sign-in with MFA, so it cannot add its first one itself. This is on purpose: otherwise anyone with a copy of your `aws login` sign-in could add an MFA device of their own and use it to reach IceDepotAdmin, or remove yours.
+
+1. Sign in to the AWS console as root (your account email). During the setup you are already signed in as root.
+2. Open **IAM**, choose **Users**, then your IceDepot user, then the **Security credentials** tab.
+3. Choose **Assign MFA device** and follow the steps with an authenticator app on your phone.
+4. Sign out of root and sign in as your IceDepot user, with your MFA code. Then run `aws login` again, so IceDepot gets a sign-in with MFA too.
+
+Later, to add a second device or remove one, sign in to the console as your IceDepot user with your MFA code, choose your user name at the top right, then **Security credentials**, and do it within 15 minutes. After that, AWS refuses it until you sign in again.
 
 If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA, or more than 12 hours ago: sign out, sign in again with your MFA code, and try again (for IceDepot, run `aws login` again).
 
@@ -96,7 +101,7 @@ A monthly budget (default 5 US dollars) that emails you when the month's cost pa
 |---|---|
 | Sign in on AWS's page and with `aws login` (AWS's managed `SignInLocalDevelopmentAccess` policy) | Any access to the bucket on its own |
 | Change its own password (AWS makes it change the first one) | Access keys: the setup creates none |
-| Set up, use and remove its own MFA device | Change other users, or MFA devices in use by them |
+| Add, change and remove its own MFA devices, within 15 minutes of a sign-in with MFA (root adds the first one) | Change its MFA devices without a recent MFA sign-in, change other users, or MFA devices in use by them |
 | Switch to IceDepotUser, and to IceDepotAdmin with MFA | Anything else in your account |
 
 ### The two roles
@@ -144,7 +149,7 @@ With IceDepotUser in the console, only look. Do not upload, rename or delete any
 
 ## Locked out?
 
-- **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one.
+- **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one. Your IceDepot user cannot do this itself without a working MFA device.
 - **Lost access to root:** use AWS's "Forgot password" link on the root sign-in page, or contact AWS Support. This is why root's password and MFA should be kept safe and offline.
 
 ## Other sign-ins

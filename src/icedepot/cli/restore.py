@@ -15,6 +15,7 @@ from typing import Annotated, Any
 import typer
 
 from icedepot.core import browse, catalog, cost, download, restore, search, status
+from icedepot.core.report import printable
 
 restore_app = typer.Typer(
     help="Bring archived files back: fill a restore basket, request it, follow its status.",
@@ -111,11 +112,11 @@ def _print_allowance(store: restore.Store) -> None:
 def _print_items(basket: restore.Basket, limit: int = 50) -> None:
     size = _cli().format_size
     for item in basket.items[:limit]:
-        line = f"  {item.state:<9}  {size(item.size):>11}  {item.key}"
+        line = f"  {item.state:<9}  {size(item.size):>11}  {printable(item.key)}"
         if item.state == restore.READY and item.expires_at:
             line += f"  (copy until {_time(item.expires_at)})"
         if item.error:
-            line += f"  ({item.error})"
+            line += f"  ({printable(item.error)})"
         typer.echo(line)
     if len(basket.items) > limit:
         typer.echo(f"  ... and {len(basket.items) - limit} more.")
@@ -212,7 +213,7 @@ def add_command(
         raise _fail(str(error)) from None
     typer.echo(result.summary())
     for key in result.not_archived[:10]:
-        typer.echo(f"  Not archived in {name}: {key}")
+        typer.echo(f"  Not archived in {name}: {printable(key)}")
     typer.echo(
         f"The basket holds {_cli().plural(basket.files, 'file')}, "
         f"{_cli().format_size(basket.bytes)}. See it with `icedepot restore show`."
@@ -354,7 +355,7 @@ def run_request(
         )
     for item in result.basket.items:
         if item.state == restore.FAILED:
-            typer.echo(f"  Refused: {item.key} ({item.error})")
+            typer.echo(f"  Refused: {printable(item.key)} ({printable(item.error or '')})")
     if result.unmarked:
         files = main.plural(result.unmarked, "file")
         typer.echo(
@@ -452,11 +453,15 @@ def _print_download(result: download.Result) -> None:
         f"{main.format_size(result.fetched)} downloaded."
     )
     for key, path in result.damaged:
-        typer.echo(f"  Damaged (SHA-256 differs from the archive): {path} ({key})")
+        typer.echo(
+            f"  Damaged (SHA-256 differs from the archive): {printable(path)} ({printable(key)})"
+        )
     for key, reason in result.failed:
-        typer.echo(f"  Failed: {key} ({reason})")
+        typer.echo(f"  Failed: {printable(key)} ({printable(reason)})")
     for path in result.earlier_damaged:
-        typer.echo(f"  A damaged copy from before is still at {path}: you can delete it.")
+        typer.echo(
+            f"  A damaged copy from before is still at {printable(path)}: you can delete it."
+        )
     if result.damaged:
         typer.echo("Damaged copies are left where they are: delete them yourself.")
     if result.waiting:

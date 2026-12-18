@@ -115,6 +115,11 @@ _MIGRATIONS: tuple[str, ...] = (
         bytes INTEGER NOT NULL
     );
     """,
+    # Which file a download writes (device and file number), so a resume never appends to
+    # another file put at the same path. Rows from before have none and are never resumed.
+    """
+    ALTER TABLE downloads ADD COLUMN file_id TEXT;
+    """,
 )
 
 _ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
@@ -172,6 +177,7 @@ class Download:
     finished_at: str | None = None
     error: str | None = None
     earlier: tuple[str, ...] = ()
+    file_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -524,6 +530,24 @@ class Store:
             )
         self._write(statements)
 
+    def _new_id(self, basket: Basket, new_id: str) -> Basket:
+        """Give an open basket and its files a new id; returns the basket under it."""
+        try:
+            with self._db:
+                # The items point at the basket's id: check that only once both are changed.
+                self._db.execute("BEGIN")
+                self._db.execute("PRAGMA defer_foreign_keys = ON")
+                self._db.execute(
+                    "UPDATE baskets SET id = ? WHERE id = ? AND requested_at IS NULL",
+                    (new_id, basket.id),
+                )
+                self._db.execute(
+                    "UPDATE items SET basket_id = ? WHERE basket_id = ?", (new_id, basket.id)
+                )
+        except sqlite3.Error as error:
+            raise StoreError(f"The restore file cannot be written: {error}.") from None
+        return _with(basket, id=new_id)
+
     def _record(self, basket_id: str, results: list[tuple[str, Answer]]) -> None:
         self._write(
             [
@@ -553,7 +577,8 @@ class Store:
     def downloads(self, basket_id: str) -> dict[str, Download]:
         """Each recorded download of a basket, by key."""
         rows = self._rows(
-            "SELECT key, path, state, started_at, finished_at, error, earlier FROM downloads "
+            "SELECT key, path, state, started_at, finished_at, error, earlier, file_id "
+            "FROM downloads "
             "WHERE basket_id = ?",
             (basket_id,),
         )
@@ -566,22 +591,37 @@ class Store:
                 finished_at=row[4],
                 error=row[5],
                 earlier=tuple(line for line in (row[6] or "").split("\n") if line),
+                file_id=row[7],
             )
             for row in rows
         }
 
     def _download_started(
-        self, basket_id: str, key: str, path: str, now: datetime, earlier: Iterable[str] = ()
+        self,
+        basket_id: str,
+        key: str,
+        path: str,
+        now: datetime,
+        earlier: Iterable[str] = (),
+        file_id: str | None = None,
     ) -> None:
         self._write(
             [
                 (
-                    "INSERT INTO downloads (basket_id, key, path, state, started_at, earlier) "
-                    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (basket_id, key) DO UPDATE SET "
-                    "path = excluded.path, state = excluded.state, "
+                    "INSERT INTO downloads (basket_id, key, path, state, started_at, earlier, "
+                    "file_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (basket_id, key) "
+                    "DO UPDATE SET path = excluded.path, state = excluded.state, "
                     "started_at = excluded.started_at, finished_at = NULL, error = NULL, "
-                    "earlier = excluded.earlier",
-                    (basket_id, key, path, DOWNLOADING, _text(now), "\n".join(earlier) or None),
+                    "earlier = excluded.earlier, file_id = excluded.file_id",
+                    (
+                        basket_id,
+                        key,
+                        path,
+                        DOWNLOADING,
+                        _text(now),
+                        "\n".join(earlier) or None,
+                        file_id,
+                    ),
                 )
             ]
         )
@@ -920,6 +960,11 @@ def request(
         chosen, later = free_choice(store, basket, now)
         basket = _with(basket, items=chosen)
     written = _put_basket_file(s3, bucket, basket, tier, days, now)
+    if not written and basket.requested_at is None:
+        # An earlier request of this open basket wrote its file, then stopped before marking
+        # it requested here. That file may list other files: give the basket a new id.
+        basket = store._new_id(basket, new_basket_id(clock))
+        written = _put_basket_file(s3, bucket, basket, tier, days, now)
     next_id = new_basket_id(clock) if later else None
     if basket.requested_at is None:
         store._mark_requested(basket, tier, days, now, [item.key for item in later], next_id)
@@ -977,7 +1022,15 @@ def _check_one(s3: Any, bucket: str, item: Item, now: datetime) -> Answer:
     try:
         head = s3.head_object(Bucket=bucket, Key=item.key)
     except ClientError as error:
-        return Answer(FAILED, error=_reason(error))
+        if _code(error) in _NOT_FOUND:
+            return Answer(FAILED, error=_reason(error))
+        # Any other refusal (an expired sign-in, throttling) says nothing about the file:
+        # keep what was recorded, as when S3 is not reached.
+        return Answer(
+            item.state,
+            expires_at=item.expires_at,
+            error=f"Not checked: {_reason(error)}",
+        )
     except BotoCoreError as error:
         # Not reached this time: keep what was recorded.
         return Answer(

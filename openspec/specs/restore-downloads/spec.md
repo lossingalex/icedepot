@@ -47,7 +47,7 @@ When a file already exists at the target and has the item's size and SHA-256, th
 - **THEN** the damaged file stays and a new copy goes to a new name
 
 ### Requirement: Resume an unfinished download
-When a file is recorded as downloading and its file exists and is not larger than the item, a new download of the basket SHALL resume it: it SHALL hash the bytes already there and ask S3 only for the rest (a `Range` request), appending to the same file. When the file is gone, the download SHALL start again at the same path.
+When a file is recorded as downloading, its file is still the file that download wrote, and it is not larger than the item, a new download of the basket SHALL resume it: it SHALL hash the bytes already there and ask S3 only for the rest (a `Range` request), appending to the same file. When the file is gone, the download SHALL start again at the same path.
 
 #### Scenario: Stopped half way
 - **WHEN** a download stopped after half of a file and the basket is downloaded again
@@ -133,3 +133,10 @@ The basket page SHALL show each file's download state and local path. The reques
 #### Scenario: Allowance on the Restore page
 - **WHEN** IceDepot downloaded 30 GB this month
 - **THEN** the Restore page shows 70 GB left, counting only IceDepot's downloads on this computer
+
+### Requirement: A resume never appends to another file
+When a download starts, IceDepot SHALL record which file it writes (its device and file number). When another file is at the recorded path, or no file was recorded (a download from before this record), a new download SHALL NOT touch that file and SHALL start again under a free name.
+
+#### Scenario: Another file put at the same path
+- **WHEN** a download stopped half way, its partial file was deleted, and another smaller file was put at the same path before the basket is downloaded again
+- **THEN** that file is left as it is and the download goes to `name (restored).ext`

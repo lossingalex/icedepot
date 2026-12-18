@@ -140,3 +140,27 @@ def test_search_has_its_options() -> None:
         assert option in text
     for option in ("--collection", "--status", "--sort", "--limit", "--offset", "--json"):
         assert option in text
+
+
+def test_control_characters_in_names_are_shown_as_escapes() -> None:
+    with catalog.open_catalog() as cat:
+        cat.start_batch("b", "/src", "photos", BUCKET)
+        cat.add_object(
+            bucket=BUCKET,
+            key="data/photos/samui\x1b[2Jx.jpg",
+            collection="photos",
+            rel_path="samui\x1b[2Jx.jpg",
+            size=1,
+            sha256="f" * 64,
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+            batch_id="b",
+        )
+    result = run("samui")
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output
+    assert "photos/samui\\x1b[2Jx.jpg" in result.output
+    folders = runner.invoke(cli.app, ["folders", "photos"])
+    assert folders.exit_code == 0, folders.output
+    assert "\x1b" not in folders.output
+    assert "samui\\x1b[2Jx.jpg" in folders.output

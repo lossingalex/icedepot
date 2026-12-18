@@ -135,3 +135,16 @@ def test_security_headers_on_not_found(authed: TestClient) -> None:
 def test_no_api_docs_are_served(authed: TestClient) -> None:
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert authed.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("token", ["%C3%A9t%C3%A9", "caf%C3%A9"])
+def test_token_with_other_characters_is_refused(client: TestClient, token: str) -> None:
+    response = client.get(f"/?token={token}")
+    assert response.status_code == 403
+    assert_security_headers(response)
+
+
+def test_cookie_with_other_characters_is_refused(client: TestClient) -> None:
+    response = client.get("/", headers={"cookie": f"{TOKEN_COOKIE}=été".encode()})
+    assert response.status_code == 403
+    assert "IceDepot session is not open" in response.text

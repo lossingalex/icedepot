@@ -367,6 +367,10 @@ Resources:
                 Effect: Allow
                 Action: iam:GetAccountPasswordPolicy
                 Resource: "*"
+              # Changing MFA devices needs a sign-in with MFA from the last 15 minutes. Without
+              # this, a copied `aws login` sign-in (up to 90 days) could add an MFA device of its
+              # own, sign in again with it and reach IceDepotAdmin, or remove the owner's device.
+              # The user cannot add its first device itself: root assigns it (setup steps).
               # The console lets the person name the MFA device freely, so any name is allowed.
               # A device that is still assigned to a user cannot be deleted (DeleteConflict),
               # and only the user's own devices can be deactivated, so this reaches no one else.
@@ -376,18 +380,57 @@ Resources:
                   - iam:CreateVirtualMFADevice
                   - iam:DeleteVirtualMFADevice
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*
+                Condition:
+                  Bool:
+                    aws:MultiFactorAuthPresent: "true"
+                  NumericLessThan:
+                    aws:MultiFactorAuthAge: "900"
               - Sid: OwnMfaSettings
                 Effect: Allow
                 Action:
                   - iam:EnableMFADevice
                   - iam:DeactivateMFADevice
-                  - iam:ListMFADevices
                   - iam:ResyncMFADevice
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+                Condition:
+                  Bool:
+                    aws:MultiFactorAuthPresent: "true"
+                  NumericLessThan:
+                    aws:MultiFactorAuthAge: "900"
+              - Sid: ListOwnMfaDevices
+                Effect: Allow
+                Action: iam:ListMFADevices
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
               - Sid: ListMfaDevices
                 Effect: Allow
                 Action: iam:ListVirtualMFADevices
                 Resource: "*"
+              # The same rule as an explicit Deny, so no other policy can open it again.
+              # IfExists: a session without the key (no MFA) is refused too.
+              - Sid: NoMfaChangesWithoutMfa
+                Effect: Deny
+                Action:
+                  - iam:CreateVirtualMFADevice
+                  - iam:DeleteVirtualMFADevice
+                  - iam:EnableMFADevice
+                  - iam:DeactivateMFADevice
+                  - iam:ResyncMFADevice
+                Resource: "*"
+                Condition:
+                  BoolIfExists:
+                    aws:MultiFactorAuthPresent: "false"
+              - Sid: NoMfaChangesWithOldMfa
+                Effect: Deny
+                Action:
+                  - iam:CreateVirtualMFADevice
+                  - iam:DeleteVirtualMFADevice
+                  - iam:EnableMFADevice
+                  - iam:DeactivateMFADevice
+                  - iam:ResyncMFADevice
+                Resource: "*"
+                Condition:
+                  NumericGreaterThanEqualsIfExists:
+                    aws:MultiFactorAuthAge: "900"
 
   # --- How long an `aws login` sign-in lasts ----------------------------------------
   # CloudFormation has no property for an IAM user's sign-in duration (MaxSigninSessionDuration
