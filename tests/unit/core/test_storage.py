@@ -14,7 +14,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import pacing, storage
+from icedepot.core import media, pacing, storage
 from tests.s3_checksums import (
     BUCKET,
     REGION,
@@ -511,3 +511,18 @@ def test_pause_waits_between_parts(
     # Between parts and before completing, never before the first; paused only once.
     assert waits == [(1, True), (2, False), (3, False)]
     assert sent.crc64nvme == crc_b64(content)
+
+
+def test_thumbnail_key_check() -> None:
+    sha = "3f" * 32
+    for variant in media.VARIANTS:
+        assert storage.is_thumbnail_key(sha, variant, storage.thumbnail_key(sha, variant))
+    assert storage.THUMBNAIL_VARIANTS == media.VARIANTS
+    assert storage.thumbnail_key(sha, "clip480").endswith("/clip480.mp4")
+    assert not storage.is_thumbnail_key(sha, "s256", "data/photos/b.jpg")
+    assert not storage.is_thumbnail_key(sha, "s256", f"_thumbs/00/{sha}/s256.webp")
+    assert not storage.is_thumbnail_key(sha, "s256", f"_thumbs/3f/{sha}/s256.mp4")
+    assert not storage.is_thumbnail_key(sha, "clip480", storage.thumbnail_key(sha, "s256"))
+    assert not storage.is_thumbnail_key(sha, "big", f"_thumbs/3f/{sha}/big.webp")
+    assert not storage.is_thumbnail_key("../" * 4, "s256", storage.thumbnail_key("../" * 4, "s256"))
+    assert not storage.is_thumbnail_key("", "s256", "_thumbs///s256.webp")

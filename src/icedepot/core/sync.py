@@ -323,6 +323,11 @@ def _unchanged(local: catalog.Catalog, digest: str, bucket: str) -> bool:
     return catalog_digest(local, bucket) == digest
 
 
+def dropped_warnings(dropped: list[str]) -> list[str]:
+    """Warnings for thumbnail records left out because their key is not the standard one."""
+    return [f"Thumbnail record with an unexpected key, not kept: {line}" for line in dropped]
+
+
 def _download(
     s3: Any,
     bucket: str,
@@ -345,7 +350,7 @@ def _download(
                     raise SyncError(
                         "the local catalog changed while syncing; it was not replaced. Sync again"
                     )
-                local.replace_bucket(downloaded, bucket)
+                dropped = local.replace_bucket(downloaded, bucket)
                 new_digest = catalog_digest(local, bucket)
                 objects = local.object_count(bucket)
         except catalog.CatalogError as error:
@@ -363,6 +368,7 @@ def _download(
         device=info.device,
         saved_at=info.saved_at,
         objects=objects,
+        warnings=dropped_warnings(dropped),
     )
 
 
@@ -457,7 +463,7 @@ def _merge(s3: Any, bucket: str, folder: Path | None, clock: Clock) -> SyncResul
                         "the local catalog changed while syncing; it was not replaced. Sync again"
                     )
                 kept = _keep_copy(local, clock)
-                local.replace_bucket(merged, bucket)
+                dropped = local.replace_bucket(merged, bucket)
                 objects = local.object_count(bucket)
         except catalog.CatalogError as error:
             raise SyncError(str(error)) from None
@@ -468,6 +474,7 @@ def _merge(s3: Any, bucket: str, folder: Path | None, clock: Clock) -> SyncResul
     result.warnings += [
         f"In data/ without IceDepot metadata, not recorded: {key}" for key in rebuilt.unrecoverable
     ]
+    result.warnings += dropped_warnings(dropped)
     return result
 
 

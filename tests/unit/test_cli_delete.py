@@ -49,7 +49,13 @@ def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
             )
             cat.set_media(found.id, media.Media(kind=media.PHOTO))
             cat.add_thumb(found.id, media.PREVIEW, THUMB, 4)
-        client.put_object(Bucket=BUCKET, Key=KEY, Body=b"photo", StorageClass="DEEP_ARCHIVE")
+        client.put_object(
+            Bucket=BUCKET,
+            Key=KEY,
+            Body=b"photo",
+            StorageClass="DEEP_ARCHIVE",
+            Metadata={storage.META_SHA256: SHA},
+        )
         client.put_object(Bucket=BUCKET, Key=THUMB, Body=b"webp")
         yield client
 

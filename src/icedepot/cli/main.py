@@ -1270,8 +1270,10 @@ def _replace_catalog(rebuilt: catalog.Catalog, bucket: str, yes: bool) -> bool:
                     return False
             local.copy_to(keep)
             typer.echo(f"The previous catalog is kept as {keep}.")
-        local.replace_bucket(rebuilt, bucket)
+        dropped = local.replace_bucket(rebuilt, bucket)
         typer.echo(f"Catalog rebuilt: {catalog.catalog_path()}.")
+    for line in sync.dropped_warnings(dropped):
+        typer.echo(f"Warning: {report.printable(line)}", err=True)
     return True
 
 

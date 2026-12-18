@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,7 @@ from icedepot.core import (
     scanner,
     search,
     storage,
+    sync,
 )
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED
 from tests.media_fixtures import photo
@@ -255,9 +257,17 @@ def test_delete_removes_every_version_thumbnails_and_records(
     found = archived(tmp_path, s3, cat)
     a = found["a.jpg"]
     thumbs = [t.key for t in cat.thumbs_for(a.id)]
-    # A delete marker and a second version, as a console user could leave them.
+    # A delete marker and a second version of the same content, as a console user could
+    # leave them.
+    body = (tmp_path / "photos" / "a.jpg").read_bytes()
     s3.delete_object(Bucket=BUCKET, Key=a.key)
-    s3.put_object(Bucket=BUCKET, Key=a.key, Body=b"again", IfNoneMatch="*")
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=a.key,
+        Body=body,
+        Metadata={storage.META_SHA256: a.sha256},
+        IfNoneMatch="*",
+    )
     other_keys = keys(s3, "data/photos/b.jpg")
     deletion = archive_delete.plan(cat, BUCKET, [a.key])
     result = archive_delete.delete(
@@ -306,7 +316,13 @@ def test_shared_content_keeps_its_thumbnails(cat: catalog.Catalog, s3: Any) -> N
             status=STATUS_VERIFIED,
         )
         cat.add_thumb(obj.id, "s256", storage.thumbnail_key(sha, "s256"), 3)
-        s3.put_object(Bucket=BUCKET, Key=obj.key, Body=b"same", IfNoneMatch="*")
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=obj.key,
+            Body=b"same",
+            Metadata={storage.META_SHA256: sha},
+            IfNoneMatch="*",
+        )
         ids.append(obj.id)
     s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "s256"), Body=b"web")
     deletion = archive_delete.plan(cat, BUCKET, ["data/p/one.jpg"])
@@ -350,6 +366,9 @@ def test_record_not_written_means_nothing_deleted(
     before = keys(s3)
 
     class Refusing:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
         def put_object(self, **_: Any) -> None:
             raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
 
@@ -575,3 +594,171 @@ def test_admin_client_refused_says_mfa() -> None:
         assert "MFA in the last 12 hours" in auth.ADMIN_NEEDS_MFA
     with pytest.raises(auth.AdminUnavailable, match="Not signed in"):
         auth.admin_client(auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))
+
+
+# Planted thumbnail records (M5/M6 audit, H1)
+
+
+def test_planted_thumbnail_keys_are_named_and_kept(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    standard = {t.variant: t.key for t in cat.thumbs_for(a.id)}
+    cat.add_thumb(a.id, "s256", "data/photos/b.jpg", 1)  # replaces the real s256 row
+    cat.add_thumb(a.id, "x1", "_deletions/x.json", 1)  # a variant IceDepot does not make
+    b_versions = keys(s3, "data/photos/b.jpg")
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    [item] = deletion.items
+    assert "data/photos/b.jpg" not in item.thumbs
+    assert set(item.thumbs) == {key for variant, key in standard.items() if variant != "s256"}
+    assert sorted(item.refused) == ["_deletions/x.json", "data/photos/b.jpg"]
+    lines = archive_delete.summary_lines(deletion)
+    assert "  not deleted: data/photos/b.jpg is recorded as its thumbnail but is not one" in lines
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == [a.key]
+    assert keys(s3, "data/photos/b.jpg") == b_versions
+    assert cat.object_by_key("data/photos/b.jpg", BUCKET) is not None
+
+
+def test_summary_plural() -> None:
+    assert archive_delete._things(1) == "1 thumbnail or preview"
+    assert archive_delete._things(3) == "3 thumbnails or previews"
+
+
+def _forged(deletion: archive_delete.DeletePlan, **changes: Any) -> archive_delete.DeletePlan:
+    item = dataclasses.replace(deletion.items[0], **changes)
+    return dataclasses.replace(deletion, items=(item,))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"key": "data/photos/b.jpg"}, "does not match the catalog"),
+        ({"key": "_manifests/x.jsonl.gz"}, "is not an archived file under data/"),
+        ({"key": "data/"}, "is not an archived file under data/"),
+        ({"thumbs": ("data/photos/b.jpg",)}, "is not a thumbnail or preview"),
+        ({"thumbs": ("_thumbs/aa/other/s256.webp",)}, "is not a thumbnail or preview"),
+        ({"size": 1}, "does not match the catalog"),
+        ({"sha256": "0" * 64}, "is not a thumbnail or preview"),
+    ],
+)
+def test_checks_before_anything_is_written(
+    tmp_path: Path,
+    s3: Any,
+    cat: catalog.Catalog,
+    changes: dict[str, Any],
+    message: str,
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    before = keys(s3)
+    deletion = _forged(archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]), **changes)
+    with pytest.raises(archive_delete.DeleteError, match=f"{message}.*Nothing was deleted"):
+        archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before  # no deletion record either
+    assert cat.object_by_key(found["a.jpg"].key, BUCKET) is not None
+
+
+def test_object_with_other_content_is_refused(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    b = found["b.jpg"]
+    deletion = _forged(
+        archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]),
+        sha256=b.sha256,
+        thumbs=(),
+    )
+    before = keys(s3)
+    with pytest.raises(archive_delete.DeleteError, match="does not match the catalog"):
+        archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before
+
+
+def test_object_that_cannot_be_checked(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
+    found = archived(tmp_path, s3, cat)
+    before = keys(s3)
+
+    class Offline:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def head_object(self, **_: Any) -> None:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "HeadObject")
+
+    deletion = archive_delete.plan(cat, BUCKET, [found["a.jpg"].key])
+    with pytest.raises(archive_delete.DeleteError, match="could not be checked"):
+        archive_delete.delete(deletion, s3=Offline(), admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before
+
+
+def test_object_without_current_version_passes_the_checks(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    s3.delete_object(Bucket=BUCKET, Key=a.key)  # only a delete marker on top
+    cat.set_status(a.id, STATUS_MISSING)
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == [a.key]
+    assert keys(s3, a.key) == []
+
+
+def test_planted_key_through_a_downloaded_snapshot(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    """The audit's scenario: a second computer with the same everyday sign-in plants
+    ``data/photos/b.jpg`` as a thumbnail of a.jpg and syncs; this computer syncs, then
+    deletes a.jpg only."""
+    one, two = tmp_path / "app", tmp_path / "two"
+    found = archived(tmp_path, s3, cat)
+    assert sync.sync(s3, BUCKET, folder=one, device="one").action is sync.Action.UPLOADED
+    assert sync.sync(s3, BUCKET, folder=two, device="two").action is sync.Action.DOWNLOADED
+    with catalog.open_catalog(two) as other:
+        planted = other.object_by_key("data/photos/a.jpg", BUCKET)
+        assert planted is not None
+        other.add_thumb(planted.id, "s256", "data/photos/b.jpg", 1)
+    assert sync.sync(s3, BUCKET, folder=two, device="two").action is sync.Action.UPLOADED
+    downloaded = sync.sync(s3, BUCKET, folder=one, device="one")
+    assert downloaded.action is sync.Action.DOWNLOADED
+    assert downloaded.warnings == [
+        "Thumbnail record with an unexpected key, not kept: "
+        "data/photos/a.jpg: s256 data/photos/b.jpg"
+    ]
+    a = cat.object_by_key("data/photos/a.jpg", BUCKET)
+    assert a is not None
+    assert "data/photos/b.jpg" not in [t.key for t in cat.thumbs_for(a.id)]
+    b_versions = keys(s3, "data/photos/b.jpg")
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3, "data/photos/b.jpg") == b_versions
+    assert found["b.jpg"].key in [o.key for o in cat.all_objects()]
+
+
+def test_planted_key_through_a_manifest(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    line = {
+        "type": "object",
+        "key": a.key,
+        "collection": a.collection,
+        "rel_path": a.rel_path,
+        "size": a.size,
+        "sha256": a.sha256,
+        "mtime_ns": a.mtime_ns,
+        "thumbs": [{"variant": "s256", "key": "data/photos/b.jpg", "bytes": 1}],
+    }
+    body = storage.gzip_bytes((json.dumps(line) + "\n").encode())
+    s3.put_object(Bucket=BUCKET, Key="_manifests/0-x.jsonl.gz", Body=body, IfNoneMatch="*")
+    rebuilt = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+    assert any("unexpected key" in problem for problem in rebuilt.problems)
+    with rebuilt.catalog as fresh:
+        assert cat.replace_bucket(fresh, BUCKET) == []
+    a_now = cat.object_by_key(a.key, BUCKET)
+    assert a_now is not None
+    assert "data/photos/b.jpg" not in [t.key for t in cat.thumbs_for(a_now.id)]
+    b_versions = keys(s3, "data/photos/b.jpg")
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3, "data/photos/b.jpg") == b_versions
