@@ -12,7 +12,17 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from icedepot.core import archive_job, auth, awake, bucket_files, catalog, health, marker, scanner
+from icedepot.core import (
+    archive_job,
+    auth,
+    awake,
+    bucket_files,
+    catalog,
+    health,
+    marker,
+    scanner,
+    sync,
+)
 from icedepot.core import status as core_status
 from icedepot.core.archive_job import ArchiveJob, Phase
 from tests import fakes
@@ -290,3 +300,126 @@ def test_prepare_without_sign_in_uses_the_last_account(
     assert archive_job.local_bucket(BUCKET) == BUCKET
     assert archive_job.local_bucket(None) is None
     assert archive_job.local_bucket("my-own-bucket") is None
+
+
+# Two computers, one bucket (specs/catalog-sync: snapshots under the lock merge first)
+
+
+def on_computer(monkeypatch: pytest.MonkeyPatch, data: Path) -> None:
+    """Switch to the computer whose app data folder is ``data``."""
+    monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(data))
+
+
+def catalog_keys() -> list[str]:
+    with catalog.open_read_only() as cat:
+        return sorted(obj.key for obj in cat.all_objects())
+
+
+def archived(job: ArchiveJob, session: boto3.Session) -> archive_job.State:
+    job.upload(ready(session))
+    state = job.view()
+    assert state.phase is Phase.DONE, state.error
+    return state
+
+
+def test_two_computers_archive_to_one_bucket(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    write(tmp_path / "seed" / "s.jpg", b"seed")
+    write(tmp_path / "b1" / "one.jpg", b"from one")
+    write(tmp_path / "b2" / "two.jpg", b"from two")
+
+    on_computer(monkeypatch, one)
+    seed = ArchiveJob(tmp_path / "seed", keep_awake=AwakeCounter())
+    seed.prepare(ready(session))
+    archived(seed, session)
+
+    on_computer(monkeypatch, two)
+    second = ArchiveJob(tmp_path / "b2", keep_awake=AwakeCounter())
+    second.prepare(ready(session))  # syncs first: the seed comes down
+    assert any(note.startswith("Downloaded") for note in second.view().catalog_notes)
+    assert catalog_keys() == ["data/seed/s.jpg"]
+
+    on_computer(monkeypatch, one)
+    first = ArchiveJob(tmp_path / "b1", keep_awake=AwakeCounter())
+    first.prepare(ready(session))
+    assert archived(first, session).catalog_notes == []  # nothing newer: no merge
+
+    on_computer(monkeypatch, two)
+    state = archived(second, session)  # its catalog misses b1: merged before the snapshot
+    assert any("merged it first" in note for note in state.catalog_notes)
+    everything = ["data/b1/one.jpg", "data/b2/two.jpg", "data/seed/s.jpg"]
+    assert catalog_keys() == everything
+    s3 = session.client("s3")
+    assert sync.sync(s3, BUCKET).action is sync.Action.UP_TO_DATE
+
+    on_computer(monkeypatch, one)
+    assert sync.sync(s3, BUCKET).action is sync.Action.DOWNLOADED
+    assert catalog_keys() == everything
+
+
+def test_plan_on_the_second_computer_sees_the_archive(
+    tmp_path: Path, folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_computer(monkeypatch, tmp_path / "one")
+    first = ArchiveJob(folder, keep_awake=AwakeCounter())
+    first.prepare(ready(session))
+    archived(first, session)
+
+    on_computer(monkeypatch, tmp_path / "two")
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.phase is Phase.PLANNED, state.error
+    assert state.to_do == 0  # already archived from the other computer
+    assert any(note.startswith("Downloaded") for note in state.catalog_notes)
+
+
+def test_plan_when_the_sync_fails_uses_the_local_catalog(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise sync.SyncError("the bucket's catalog snapshot cannot be used")
+
+    monkeypatch.setattr(archive_job.sync, "sync", broken)
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.phase is Phase.PLANNED, state.error
+    assert any("was not synced with the bucket" in line for line in state.warnings)
+
+
+def test_plan_while_another_computer_holds_the_lock(folder: Path, session: boto3.Session) -> None:
+    s3 = session.client("s3")
+    with catalog.open_catalog() as cat:
+        cat.add_object(
+            bucket=BUCKET,
+            key="data/old/x.jpg",
+            collection="old",
+            rel_path="x.jpg",
+            size=1,
+            sha256="ab" * 32,
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+        )
+    marker.acquire(s3, BUCKET, device="other-mac")
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.phase is Phase.PLANNED, state.error
+    assert state.warnings  # the sync waits for the lock: the plan still comes
+
+
+def test_lost_lock_saves_no_snapshot(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def taken(*_: object, **__: object) -> None:
+        raise sync.LockLost(sync.LOCK_LOST)
+
+    monkeypatch.setattr(archive_job.sync, "save_under_lock", taken)
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = archived(job, session)
+    assert state.saved is None
+    assert any(line.startswith("The archive lock was taken over") for line in state.warnings)

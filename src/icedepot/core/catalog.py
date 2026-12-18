@@ -230,6 +230,52 @@ SQLITE_NOTADB = 26
 SQLITE_READONLY_ROLLBACK = 776
 
 
+# The rows of one bucket, per table, parents first and in a fixed order (``bucket_copy``).
+# ``{columns}`` is filled with the table's own column names.
+_BUCKET_TABLES: tuple[tuple[str, str], ...] = (
+    (
+        "batches",
+        "SELECT {columns} FROM batches t WHERE t.bucket = ? "
+        "OR t.id IN (SELECT batch_id FROM objects WHERE bucket = ?) "
+        "OR t.id IN (SELECT a.batch_id FROM aliases a JOIN objects o ON o.id = a.object_id "
+        "WHERE o.bucket = ?) ORDER BY t.id",
+    ),
+    ("objects", "SELECT {columns} FROM objects t WHERE t.bucket = ? ORDER BY t.id"),
+    (
+        "aliases",
+        "SELECT {columns} FROM aliases t "
+        "WHERE t.object_id IN (SELECT id FROM objects WHERE bucket = ?) ORDER BY t.id",
+    ),
+    (
+        "media",
+        "SELECT {columns} FROM media t "
+        "WHERE t.object_id IN (SELECT id FROM objects WHERE bucket = ?) ORDER BY t.object_id",
+    ),
+    (
+        "thumbs",
+        "SELECT {columns} FROM thumbs t "
+        "WHERE t.object_id IN (SELECT id FROM objects WHERE bucket = ?) "
+        "ORDER BY t.object_id, t.variant",
+    ),
+)
+# Removes the records of one bucket, children first; a batch stays while a kept record uses it.
+_DROP_BUCKET: tuple[str, ...] = (
+    "DELETE FROM thumbs WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
+    "DELETE FROM media WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
+    "DELETE FROM aliases WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
+    "DELETE FROM objects WHERE bucket = ?",
+    "DELETE FROM batches WHERE bucket = ? "
+    "AND id NOT IN (SELECT batch_id FROM objects WHERE batch_id IS NOT NULL) "
+    "AND id NOT IN (SELECT batch_id FROM aliases WHERE batch_id IS NOT NULL)",
+)
+
+
+def _insert_sql(table: str, columns: list[str], verb: str = "INSERT") -> str:
+    """An insert into one of the catalog's own tables, with its own column names."""
+    marks = ", ".join("?" for _ in columns)
+    return f"{verb} INTO {table} ({', '.join(columns)}) VALUES ({marks})"
+
+
 _ICEDEPOT_BUCKET = re.compile(r"^icedepot-(\d{12})-(.+)$")
 
 
@@ -519,8 +565,21 @@ class Catalog:
         )
         return Batch(*rows[0]) if rows else None
 
-    def object_count(self) -> int:
-        return int(self._rows("SELECT COUNT(*) FROM objects", ())[0][0])
+    def object_count(self, bucket: str | None = None) -> int:
+        """Objects in the catalog, or in ``bucket`` only when given."""
+        if bucket is None:
+            return int(self._rows("SELECT COUNT(*) FROM objects", ())[0][0])
+        return int(self._rows("SELECT COUNT(*) FROM objects WHERE bucket = ?", (bucket,))[0][0])
+
+    def holds_bucket(self, bucket: str) -> bool:
+        """Whether any object or batch of ``bucket`` is recorded."""
+        return bool(
+            self._rows(
+                "SELECT 1 FROM objects WHERE bucket = ? "
+                "UNION ALL SELECT 1 FROM batches WHERE bucket = ? LIMIT 1",
+                (bucket, bucket),
+            )
+        )
 
     def media_for(self, object_id: int) -> MediaRecord | None:
         rows = self._rows(
@@ -638,6 +697,115 @@ class Catalog:
             other._db.backup(self._db)
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
+
+    # One bucket's part
+
+    def _bucket_rows(self, bucket: str) -> list[tuple[str, list[str], list[tuple[Any, ...]]]]:
+        """The rows of ``bucket``, per table, parents first, in a fixed order."""
+        found = []
+        for table, sql in _BUCKET_TABLES:
+            columns = [str(row[1]) for row in self._rows(f"PRAGMA table_info({table})", ())]
+            listed = ", ".join(f"t.{name}" for name in columns)
+            rows = self._rows(sql.format(columns=listed), (bucket,) * sql.count("?"))
+            found.append((table, columns, rows))
+        return found
+
+    def bucket_copy(self, bucket: str) -> Catalog:
+        """A new in-memory catalog holding only the records of ``bucket`` (with their ids).
+
+        Made the same way every time, so the same records give the same bytes whatever other
+        buckets this catalog holds.
+        """
+        copy = open_in_memory()
+        try:
+            rows = self._bucket_rows(bucket)
+            copy._db.execute("BEGIN IMMEDIATE")
+            for table, columns, found in rows:
+                copy._db.executemany(_insert_sql(table, columns), found)
+            copy._db.execute("COMMIT")
+        except sqlite3.Error as error:
+            copy.close()
+            raise _explain(error, self.path) from None
+        except BaseException:
+            copy.close()
+            raise
+        return copy
+
+    def bucket_image(self, bucket: str) -> bytes:
+        """The bytes of ``bucket_copy(bucket)``: what a snapshot of that bucket holds."""
+        with self.bucket_copy(bucket) as copy:
+            return copy.image()
+
+    def replace_bucket(self, other: Catalog, bucket: str) -> None:
+        """Replace this catalog's records of ``bucket`` with ``other``'s, in one transaction.
+
+        Records of other buckets, and objects with no bucket, are kept. A replaced object
+        keeps its id when it is free here, else it gets a new one. No file is moved, renamed
+        or deleted.
+        """
+        if self.read_only:
+            raise CatalogError("The catalog was opened read-only; nothing was written.")
+        incoming = {table: (columns, rows) for table, columns, rows in other._bucket_rows(bucket)}
+        db = self._db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in _DROP_BUCKET:
+                    db.execute(statement, (bucket,) * statement.count("?"))
+                self._insert_bucket(incoming)
+                if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise CatalogError(
+                        "The catalog records of the bucket could not be replaced (records "
+                        "pointing to missing records); the catalog is unchanged."
+                    )
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.IntegrityError as error:
+            raise CatalogError(
+                f"The catalog records of the bucket could not be replaced: {error}. "
+                "The catalog is unchanged."
+            ) from None
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+
+    def _insert_bucket(self, incoming: dict[str, tuple[list[str], list[tuple[Any, ...]]]]) -> None:
+        """Insert one bucket's rows, inside the caller's transaction."""
+        db = self._db
+
+        def insert(table: str, columns: list[str], row: Iterable[object]) -> int:
+            return int(db.execute(_insert_sql(table, columns), tuple(row)).lastrowid or 0)
+
+        columns, rows = incoming["batches"]
+        db.executemany(_insert_sql("batches", columns, "INSERT OR IGNORE"), rows)
+        columns, rows = incoming["objects"]
+        at = columns.index("id")
+        taken = {int(row[0]) for row in db.execute("SELECT id FROM objects")}
+        ids: dict[int, int] = {}
+        moved: list[tuple[Any, ...]] = []
+        for row in rows:  # ids that are free here are kept
+            if int(row[at]) in taken:
+                moved.append(row)
+                continue
+            ids[int(row[at])] = insert("objects", columns, row)
+        rest = [name for name in columns if name != "id"]
+        for row in moved:  # the others get new ids
+            values = [value for name, value in zip(columns, row, strict=True) if name != "id"]
+            ids[int(row[at])] = insert("objects", rest, values)
+        for table in ("aliases", "media", "thumbs"):
+            columns, rows = incoming[table]
+            kept = [name for name in columns if not (table == "aliases" and name == "id")]
+            spot = columns.index("object_id")
+            for row in rows:
+                values = list(row)
+                values[spot] = ids[int(row[spot])]
+                insert(
+                    table,
+                    kept,
+                    [value for name, value in zip(columns, values, strict=True) if name in kept],
+                )
 
     # Writes
 

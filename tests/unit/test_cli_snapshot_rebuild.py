@@ -17,7 +17,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, marker, snapshot, status
+from icedepot.core import auth, catalog, marker, snapshot, status, sync
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -209,13 +209,25 @@ def test_rebuild_keeps_the_old_catalog(
             status=catalog.STATUS_UPLOADING,
             bucket=BUCKET,
         )
+        cat.add_object(
+            key="data/photos/other-bucket.txt",
+            collection="photos",
+            rel_path="other-bucket.txt",
+            size=1,
+            sha256="e" * 64,
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+            bucket="another-bucket",
+        )
     old = keys_in_catalog(path)
     result = runner.invoke(cli.app, ["rebuild-catalog", "--from-manifests"], input="y\n")
     assert result.exit_code == 0, result.output
     assert "Started from an empty catalog" in result.output
-    assert "Replace the local catalog (3 objects) with the rebuilt one (2 objects)?" in (
-        result.output
+    assert (
+        f"Replace the local catalog's records of {BUCKET} (3 objects) with the rebuilt ones "
+        "(2 objects)? Records of other buckets are kept." in result.output
     )
+    assert "data/photos/other-bucket.txt" in keys_in_catalog(path)  # other bucket kept
     copies = sorted(data_dir(tmp_path).glob("catalog-before-rebuild-*.sqlite"))
     assert len(copies) == 1
     assert f"The previous catalog is kept as {copies[0]}." in result.output
@@ -272,3 +284,51 @@ def test_rebuild_into_an_unusable_catalog(
     assert result.exit_code == 1
     assert "is not an IceDepot catalog" in result.output
     assert path.read_bytes() == b"this is not a database at all" * 100
+
+
+def record(key: str) -> None:
+    with catalog.open_catalog() as cat:
+        cat.add_object(
+            key=key,
+            collection="p",
+            rel_path=key.rsplit("/", 1)[-1],
+            size=1,
+            sha256="a" * 64,
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+            bucket=BUCKET,
+        )
+
+
+def test_snapshot_command_merges_another_computers_catalog(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    record("data/p/here.txt")
+    monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(tmp_path / "other-computer"))
+    record("data/p/there.txt")
+    assert runner.invoke(cli.app, ["snapshot"]).exit_code == 0
+    monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(data_dir(tmp_path)))
+    result = runner.invoke(cli.app, ["snapshot"])
+    assert result.exit_code == 0, result.output
+    assert "merged it first" in result.output
+    assert "catalog-before-sync-" in result.output  # the catalog before the merge is kept
+
+
+def test_snapshot_command_with_a_lost_lock(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    record("data/p/a.txt")
+
+    def taken(*_: object, **__: object) -> None:
+        raise sync.LockLost(sync.LOCK_LOST)
+
+    monkeypatch.setattr(sync, "save_under_lock", taken)
+    result = runner.invoke(cli.app, ["snapshot"])
+    assert result.exit_code == 1
+    assert "Error: the archive lock was taken over" in result.output
+    assert snapshots(session) == []
+    archive = runner.invoke(cli.app, ["archive", str(archived_folder(tmp_path)), "--yes"])
+    assert archive.exit_code == 0, archive.output  # the files are archived and verified
+    assert "Warning: the archive lock was taken over" in archive.output

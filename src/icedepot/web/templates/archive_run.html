@@ -176,6 +176,7 @@
       {{ start_over("Archive another folder") }}
     {% endif %}
 
+    {% for line in s.catalog_notes %}<p class="next">{{ line }}</p>{% endfor %}
     {% if s.warnings %}
       <ul class="warnings">{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
     {% endif %}

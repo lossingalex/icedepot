@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Catalog sync between computers (SPEC 8.1).
 
-Each computer keeps its own local catalog. ``icedepot.json`` in the bucket names the newest
-catalog snapshot and its generation. Each computer remembers, per bucket, the snapshot its
-catalog last matched and the SHA-256 of its catalog file at that moment (``catalog-sync.json``
-in the app data folder, no secrets). A sync compares both sides:
+Each computer keeps its own local catalog, which can hold records of several buckets. A
+bucket's snapshots hold that bucket's records only (``Catalog.bucket_copy``), and a sync only
+ever replaces the local records of the bucket it syncs. ``icedepot.json`` in the bucket names
+the newest catalog snapshot and its generation. Each computer remembers, per bucket, the
+snapshot its catalog last matched and the SHA-256 of its part for that bucket at that moment
+(``catalog-sync.json`` in the app data folder, no secrets). A sync compares both sides:
 
 - nothing changed: up to date;
 - only the bucket changed: download its snapshot (no lock needed, reading only);
 - only the local catalog changed: save a snapshot under the archive lock;
 - both changed: under the lock, rebuild from the local catalog plus the bucket's manifests,
   keep a copy of the old local catalog, and save the result as a new snapshot.
+
+A run that saves a snapshot under the lock (an archive, ``icedepot snapshot``) does the same
+check first with ``save_under_lock``: when another computer saved a newer catalog since this
+one last synced, it merges before saving, so neither computer's batches are dropped.
 
 Nothing under ``data/`` or ``_manifests/`` is written or deleted, and no local file is touched
 besides the catalog, its kept copy and ``catalog-sync.json``.
@@ -42,6 +48,10 @@ def _utc_now() -> datetime:
 class SyncError(Exception):
     """The sync could not be done. The message says why; the local catalog is unchanged
     unless the message says otherwise."""
+
+
+class LockLost(SyncError):
+    """The archive lock was taken over by another run: no snapshot was saved."""
 
 
 class Action(enum.Enum):
@@ -167,21 +177,21 @@ def save_record(bucket: str, record: Record, folder: Path | None = None) -> None
         raise SyncError(f"{path} cannot be written: {error.strerror or error}") from None
 
 
-def catalog_digest(cat: catalog.Catalog) -> str:
-    return hashlib.sha256(cat.image()).hexdigest()
+def catalog_digest(cat: catalog.Catalog, bucket: str) -> str:
+    """The SHA-256 of the catalog's part for ``bucket``: what a snapshot of it holds."""
+    return hashlib.sha256(cat.bucket_image(bucket)).hexdigest()
 
 
-def _local_digest(folder: Path | None) -> tuple[str, bool]:
-    """The SHA-256 of the local catalog file, and whether it holds nothing.
+def _local_digest(folder: Path | None, bucket: str) -> tuple[str, bool]:
+    """The SHA-256 of the local catalog's part for ``bucket``, and whether that part is empty.
 
-    Opened for writing, so an older catalog is upgraded on disk first and the digest is the
-    one the next snapshot will hold. With no catalog file yet, none is made: ("", True).
+    Opened for writing, so an older catalog is upgraded on disk first. With no catalog file
+    yet, none is made: ("", True).
     """
     if not catalog.catalog_path(folder).exists():
         return "", True
     with catalog.open_catalog(folder) as local:
-        empty = local.object_count() == 0 and local.batch_count() == 0
-        return catalog_digest(local), empty
+        return catalog_digest(local, bucket), not local.holds_bucket(bucket)
 
 
 # Recording a snapshot this computer saved
@@ -272,7 +282,7 @@ def sync(
         raise SyncError(str(error)) from None
     info = bucket_catalog(s3, bucket, found)
     try:
-        digest, empty = _local_digest(folder)
+        digest, empty = _local_digest(folder, bucket)
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
     record = load_records(folder).get(bucket)
@@ -294,23 +304,23 @@ def sync(
             generation=info.generation,
             device=info.device,
             saved_at=info.saved_at,
-            objects=_objects(folder),
+            objects=_objects(folder, bucket),
         )
     if not local_changed:
         return _download(s3, bucket, info, digest, folder, clock)
     return _under_lock(s3, bucket, info, record, folder, device, clock)
 
 
-def _objects(folder: Path | None) -> int:
+def _objects(folder: Path | None, bucket: str) -> int:
     with catalog.open_read_only(folder) as local:
-        return local.object_count()
+        return local.object_count(bucket)
 
 
-def _unchanged(local: catalog.Catalog, digest: str) -> bool:
-    """Whether the local catalog is still the one seen at the start ("": none, so empty)."""
+def _unchanged(local: catalog.Catalog, digest: str, bucket: str) -> bool:
+    """Whether the local part for ``bucket`` is still the one seen at the start ("": none)."""
     if not digest:
-        return local.object_count() == 0 and local.batch_count() == 0
-    return catalog_digest(local) == digest
+        return not local.holds_bucket(bucket)
+    return catalog_digest(local, bucket) == digest
 
 
 def _download(
@@ -331,13 +341,13 @@ def _download(
     with downloaded:
         try:
             with catalog.open_catalog(folder) as local:
-                if not _unchanged(local, digest):
+                if not _unchanged(local, digest, bucket):
                     raise SyncError(
                         "the local catalog changed while syncing; it was not replaced. Sync again"
                     )
-                local.load_from(downloaded)
-                new_digest = catalog_digest(local)
-                objects = local.object_count()
+                local.replace_bucket(downloaded, bucket)
+                new_digest = catalog_digest(local, bucket)
+                objects = local.object_count(bucket)
         except catalog.CatalogError as error:
             raise SyncError(str(error)) from None
     save_record(
@@ -412,7 +422,7 @@ def _under_lock(
     result.snapshot = saved.key
     result.generation = held.marker.generation if released else saved.generation
     result.device = held.lock.device
-    result.objects = _objects(folder)
+    result.objects = _objects(folder, bucket)
     return result
 
 
@@ -421,32 +431,34 @@ def _save(s3: Any, bucket: str, folder: Path | None, generation_after: int) -> s
         with catalog.open_read_only(folder) as local:
             return snapshot.save(s3, bucket, local, generation_after=generation_after)
     except (catalog.CatalogError, snapshot.SnapshotError) as error:
-        raise SyncError(f"the catalog snapshot was not saved: {error}") from None
+        raise SyncError(f"{SNAPSHOT_NOT_SAVED}{error}") from None
 
 
 def _merge(s3: Any, bucket: str, folder: Path | None, clock: Clock) -> SyncResult:
-    """Rebuild from the local catalog plus the bucket, keep a copy, replace the local one."""
+    """Rebuild from the local part for ``bucket`` plus the bucket, keep a copy of the local
+    catalog, then replace the local records of ``bucket`` with the result."""
     try:
         with catalog.open_read_only(folder) as local:
-            before = catalog_digest(local)
-            base = catalog.from_image(local.image(), "the local catalog")
-            count_before = local.object_count()
+            before = catalog_digest(local, bucket)
+            base = local.bucket_copy(bucket)
+            count_before = local.object_count(bucket)
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
     try:
         rebuilt = rebuild.rebuild(s3, bucket, base=base, base_name="the local catalog")
     except rebuild.RebuildError as error:
+        base.close()
         raise SyncError(f"{error} The local catalog was not changed") from None
     with rebuilt.catalog as merged:
         try:
             with catalog.open_catalog(folder) as local:
-                if catalog_digest(local) != before:
+                if catalog_digest(local, bucket) != before:
                     raise SyncError(
                         "the local catalog changed while syncing; it was not replaced. Sync again"
                     )
                 kept = _keep_copy(local, clock)
-                local.load_from(merged)
-                objects = local.object_count()
+                local.replace_bucket(merged, bucket)
+                objects = local.object_count(bucket)
         except catalog.CatalogError as error:
             raise SyncError(str(error)) from None
     result = SyncResult(Action.MERGED, bucket, kept=kept, objects=objects)
@@ -470,3 +482,88 @@ def _keep_copy(local: catalog.Catalog, clock: Clock) -> Path | None:
         number += 1
     local.copy_to(keep)
     return keep
+
+
+# Snapshots saved by a run that holds the lock
+
+
+LOCK_LOST = (
+    "the archive lock was taken over by another run while this one worked, so no catalog "
+    "snapshot was saved. The next sync brings the catalogs together"
+)
+
+
+@dataclass
+class Settled:
+    """What ``save_under_lock`` did: the snapshot, and the merge done first, if any."""
+
+    saved: snapshot.Saved
+    merged: SyncResult | None = None
+
+
+def save_under_lock(
+    s3: Any,
+    bucket: str,
+    held: marker.Held,
+    *,
+    folder: Path | None = None,
+    clock: Clock = _utc_now,
+) -> Settled:
+    """Save the catalog snapshot of a run that holds the archive lock. Raises SyncError.
+
+    When the bucket's catalog is not the one this computer last matched (another computer
+    saved one since), merge first, as a sync does when both sides changed, so the snapshot
+    keeps that computer's batches. Raises LockLost, saving nothing, when the lock is no longer
+    this run's. The caller releases the lock and records the snapshot (``catalog_info``,
+    ``note_released``).
+    """
+    found = _still_held(s3, bucket, held)
+    info = bucket_catalog(s3, bucket, marker.Found(found, None))
+    merged: SyncResult | None = None
+    if info is not None and not _same(load_records(folder).get(bucket), info):
+        merged = _merge(s3, bucket, folder, clock)
+        found = _still_held(s3, bucket, held)  # a merge reads the whole bucket: look again
+    saved = _save(s3, bucket, folder, max(found.generation, held.marker.generation))
+    return Settled(saved, merged)
+
+
+def _still_held(s3: Any, bucket: str, held: marker.Held) -> marker.Marker:
+    """The marker in the bucket, after checking the lock in it is still this run's."""
+    if held.lost:
+        raise LockLost(LOCK_LOST)
+    try:
+        found = marker.load(s3, bucket)
+    except marker.MarkerError as error:
+        raise SyncError(f"{SNAPSHOT_NOT_SAVED}{error}") from None
+    current = found.marker.lock
+    if current is None or current.id != held.lock.id:
+        raise LockLost(LOCK_LOST)
+    return found.marker
+
+
+SNAPSHOT_NOT_SAVED = "the catalog snapshot was not saved: "
+
+
+def snapshot_problem(error: SyncError) -> str:
+    """Why a snapshot was not saved, without repeating that it was not saved."""
+    text = str(error)
+    return text.removeprefix(SNAPSHOT_NOT_SAVED)
+
+
+def merge_lines(result: SyncResult) -> list[str]:
+    """Plain lines on a merge done before a snapshot, for the terminal or the page."""
+    lines = [
+        "Another computer saved a newer catalog in the bucket since this one last synced: "
+        f"merged it first ({_count(result.added)} added from the bucket, "
+        f"{_count(result.objects)} in all)."
+    ]
+    if result.kept is not None:
+        lines.append(f"The previous local catalog is kept as {result.kept}.")
+    if result.missing:
+        lines.append(
+            "Recorded as archived but no longer in the bucket, marked missing: "
+            + ", ".join(result.missing)
+            + "."
+        )
+    lines += [f"{line}." for line in result.warnings]
+    return lines

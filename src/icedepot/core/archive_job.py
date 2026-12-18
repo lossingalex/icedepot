@@ -140,6 +140,8 @@ class State:
     problems: list[health.Result] = field(default_factory=list)
     lock_device: str = ""
     warnings: list[str] = field(default_factory=list)
+    # What happened to the catalog: the sync before the plan, a merge before the snapshot.
+    catalog_notes: list[str] = field(default_factory=list)
     stop_requested: bool = False
     # Progress.
     to_hash: int = 0
@@ -234,6 +236,7 @@ class ArchiveJob:
         with self._lock:
             copy = State(**self._state.__dict__)
             copy.warnings = list(self._state.warnings)
+            copy.catalog_notes = list(self._state.catalog_notes)
             copy.problems = list(self._state.problems)
             return copy
 
@@ -304,7 +307,9 @@ class ArchiveJob:
             raise Stopped
         with self._awake():
             hashes = scanner.hash_files(listing, progress=hashed_one, disk_usage=self._disk_usage)
-        region, bucket, ready = self._where(overview)
+        region, bucket, ready, connection = self._where(overview)
+        if connection is not None and bucket is not None:
+            self._sync_first(connection, bucket)
         with catalog.open_read_only() as archive_catalog:
             planned_for = (
                 bucket if bucket is not None else local_bucket(archive_catalog.last_bucket())
@@ -326,15 +331,42 @@ class ArchiveJob:
         )
 
     @staticmethod
-    def _where(overview: OverviewProvider | None) -> tuple[str, str | None, bool]:
-        """(region, bucket, ready to upload) as far as can be known before the upload."""
+    def _where(
+        overview: OverviewProvider | None,
+    ) -> tuple[str, str | None, bool, auth.Connection | None]:
+        """(region, bucket, ready to upload, the signed-in connection) as far as can be known
+        before the upload."""
         if overview is not None:
             result = overview()
             connection = result.connection
             if connection.state is auth.SignIn.READY and connection.bucket is not None:
                 ready = not health.has_problem(result.results)
-                return connection.region, connection.bucket, ready
-        return local_region(), None, False
+                return connection.region, connection.bucket, ready, connection
+        return local_region(), None, False, None
+
+    def _sync_first(self, connection: auth.Connection, bucket: str) -> None:
+        """Sync the catalog before planning, as `icedepot archive` does. Never raises."""
+        try:
+            result = sync.sync(connection.client("s3"), bucket)
+        except (sync.SyncError, BotoCoreError) as error:
+            self._warn(
+                f"The catalog was not synced with the bucket: {error}. "
+                "The plan uses this computer's catalog."
+            )
+            return
+        if result.action is sync.Action.BUSY:
+            self._warn(result.summary())
+            return
+        if result.action in (sync.Action.UP_TO_DATE, sync.Action.NOTHING):
+            return  # nothing changed: nothing to say
+        with self._lock:
+            self._state.catalog_notes.append(result.summary())
+            if result.kept is not None:
+                self._state.catalog_notes.append(
+                    f"The previous local catalog is kept as {result.kept}."
+                )
+        for line in result.warnings:
+            self._warn(f"{line}.")
 
     # Upload.
 
@@ -443,7 +475,7 @@ class ArchiveJob:
                     self._warn(line)
                 self._set(result=result, phase=Phase.FINISHING)
                 self._report(hashes, bucket)
-                saved = self._snapshot(s3, bucket, held.marker.generation)
+                saved = self._snapshot(s3, bucket, held)
         finally:
             self._release(held, saved, bucket)
         self._set(phase=Phase.STOPPED if interrupted else Phase.DONE)
@@ -472,15 +504,21 @@ class ArchiveJob:
             return
         self._set(report=result)
 
-    def _snapshot(self, s3: Any, bucket: str, generation_after: int) -> snapshot.Saved | None:
+    def _snapshot(self, s3: Any, bucket: str, held: marker.Held) -> snapshot.Saved | None:
+        """Save the snapshot under the lock, merging first when another computer saved one."""
         try:
-            with catalog.open_read_only() as archive_catalog:
-                saved = snapshot.save(
-                    s3, bucket, archive_catalog, generation_after=generation_after
-                )
-        except (catalog.CatalogError, snapshot.SnapshotError) as error:
-            self._warn(f"Catalog snapshot not saved: {error}. Run `icedepot snapshot` later.")
+            settled = sync.save_under_lock(s3, bucket, held)
+        except sync.LockLost as error:
+            self._warn(f"{str(error)[:1].upper()}{str(error)[1:]}.")
             return None
+        except (sync.SyncError, BotoCoreError) as error:
+            problem = sync.snapshot_problem(error) if isinstance(error, sync.SyncError) else error
+            self._warn(f"Catalog snapshot not saved: {problem}. Run `icedepot snapshot` later.")
+            return None
+        if settled.merged is not None:
+            with self._lock:
+                self._state.catalog_notes.extend(sync.merge_lines(settled.merged))
+        saved = settled.saved
         if saved.removal_error:
             self._warn(f"Older snapshots not all removed: {saved.removal_error}.")
         self._set(saved=saved)
