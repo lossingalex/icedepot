@@ -183,11 +183,15 @@ A manual run and a push run of the same workflow on the same branch SHALL NOT ca
 - **THEN** neither run is cancelled
 
 ### Requirement: No code path deletes local files
-A test SHALL fail if the source code calls a function that deletes, moves, renames or trashes a file (for example `os.remove`, `os.unlink`, `os.rename`, `os.replace`, `shutil.rmtree`, `shutil.move`, `Path.unlink`, `Path.rename`, `Path.replace`, or anything from `send2trash`). The only exception is IceDepot's own settings file in the app data folder, which is replaced in one step when saved; every exception SHALL be named in the test.
+A test SHALL fail if the source code calls a function that deletes, moves, renames or trashes a file (such as `os.remove`, `os.replace`, `shutil.rmtree`, `shutil.move`, `Path.unlink`, `Path.rename`, or anything from `send2trash`). The only exceptions are IceDepot's own settings file, replaced in one step when saved, and its own LaunchAgent file, removed on uninstall; each SHALL be named in the test.
 
 #### Scenario: A delete call is added
 - **WHEN** code under `src/icedepot` calls `os.remove` or `Path.unlink`
 - **THEN** the test fails and names the file and line, also when the module is imported under another name (`import shutil as sh`)
+
+#### Scenario: The named exceptions
+- **WHEN** the test reads `core/config.py` and `core/service.py`
+- **THEN** each holds exactly one allowed call: `config.py` replaces the settings file and `service.py` removes the LaunchAgent file
 
 ### Requirement: No code path overwrites archived objects
 A test SHALL fail if the source code writes an S3 object (`put_object`, `complete_multipart_upload` or `copy_object`) without the condition `IfNoneMatch="*"`, so S3 refuses to overwrite an existing object. Calls to writes that cannot carry that condition here (`upload_file`, `upload_fileobj`, `copy`, and the resource API's `put`) SHALL also fail the test. Every exception SHALL be named in the test.
