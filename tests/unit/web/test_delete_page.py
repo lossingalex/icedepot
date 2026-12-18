@@ -199,9 +199,50 @@ def test_a_refused_delete_is_reported(s3: Any) -> None:
 
     response = Page(connect=moto_connect, admin=lambda _connection: Refusing()).post(object_id)
     assert response.status_code == 500
-    assert delete_page.STOPPED in response.text
+    assert delete_page.REFUSED_KEPT in response.text
     assert "AccessDenied" not in response.text
     assert present(s3, KEY) and in_catalog()
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None and found.status == catalog.STATUS_VERIFIED
+
+
+def test_a_partly_deleted_file_is_reported(s3: Any) -> None:
+    object_id = add_file()
+
+    class DeletesThenRefuses:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **kwargs: Any) -> dict[str, Any]:
+            s3.delete_objects(**kwargs)
+            return {"Errors": [{"Code": "InternalError", "Key": KEY}]}
+
+    response = Page(connect=moto_connect, admin=lambda _c: DeletesThenRefuses()).post(object_id)
+    assert response.status_code == 500
+    assert delete_page.STOPPED in response.text
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None and found.status == catalog.STATUS_MISSING
+
+
+def test_a_leftover_thumbnail_is_reported(s3: Any) -> None:
+    object_id = add_file()
+
+    class RefusingThumbs:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **kwargs: Any) -> dict[str, Any]:
+            if kwargs["Delete"]["Objects"][0]["Key"] == THUMB:
+                return {"Errors": [{"Code": "AccessDenied", "Key": THUMB}]}
+            return dict(s3.delete_objects(**kwargs))
+
+    response = Page(connect=moto_connect, admin=lambda _c: RefusingThumbs()).post(object_id)
+    assert response.status_code == 200
+    assert "was deleted from the archive" in response.text
+    assert delete_page.LEFTOVERS in response.text
+    assert not present(s3, KEY) and present(s3, THUMB) and not in_catalog()
 
 
 def test_lightbox_links_to_the_delete_page() -> None:
