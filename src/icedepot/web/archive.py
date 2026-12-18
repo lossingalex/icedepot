@@ -37,6 +37,7 @@ JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 log = logging.getLogger(__name__)
 
 MACOS = "darwin"
+WINDOWS = "win32"
 UNEXPECTED = (
     "IceDepot stopped on an unexpected error. The details are in the terminal window where "
     "IceDepot runs. Archiving the folder again carries on where it stopped."
@@ -44,6 +45,24 @@ UNEXPECTED = (
 OSASCRIPT = "/usr/bin/osascript"
 PICK_SCRIPT = 'POSIX path of (choose folder with prompt "Choose a folder to archive")'
 PICK_TIMEOUT = 15 * 60
+POWERSHELL = "powershell.exe"
+# Windows' folder dialog, in front of other windows; prints the chosen folder in UTF-8
+# (without a byte order mark, which Windows PowerShell adds otherwise).
+WINDOWS_PICK_SCRIPT = "; ".join(
+    [
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
+        "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; "
+        "ShowInTaskbar = $false}",
+        "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
+        "$dialog.Description = 'Choose a folder to archive'",
+        "$dialog.ShowNewFolderButton = $false",
+        "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) "
+        "{ $dialog.SelectedPath }",
+        "$owner.Dispose()",
+    ]
+)
+PICK_LABELS = {MACOS: "Choose in Finder", WINDOWS: "Choose a folder"}
 NOTE_NAME = "where-did-my-files-go.txt"
 REFRESH_SECONDS = 2
 
@@ -72,6 +91,43 @@ def pick_with_finder() -> str | None:
         return None
     chosen = done.stdout.strip()
     return chosen if done.returncode == 0 and chosen else None
+
+
+def pick_with_windows_dialog() -> str | None:
+    """Open Windows' folder dialog. The chosen folder, or None when cancelled or failed."""
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-STA", "-Command", WINDOWS_PICK_SCRIPT],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PICK_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    chosen = (done.stdout or "").strip().lstrip("\ufeff").strip()
+    return chosen if done.returncode == 0 and chosen else None
+
+
+def system_picker(system: str) -> FolderPicker | None:
+    """The native folder dialog of ``system``, or None when it has none."""
+    return {MACOS: pick_with_finder, WINDOWS: pick_with_windows_dialog}.get(system)
+
+
+def _logical_drives() -> int:
+    """Windows' bit mask of drive letters in use (bit 0 is A:); 0 elsewhere."""
+    if sys.platform == "win32":  # a literal, so type checkers on other systems skip it
+        import ctypes
+
+        return int(ctypes.windll.kernel32.GetLogicalDrives())
+    return 0
+
+
+def windows_drives(mask: int) -> list[str]:
+    """The drive roots of a ``GetLogicalDrives`` mask: ``C:\\``, ``D:\\``..."""
+    return [f"{chr(ord('A') + bit)}:\\" for bit in range(26) if mask >> bit & 1]
 
 
 class ArchiveRunner:
@@ -304,10 +360,14 @@ def add_archive_routes(
     runner: ArchiveRunner,
     *,
     system: str = sys.platform,
-    pick_folder: FolderPicker = pick_with_finder,
+    pick_folder: FolderPicker | None = None,
+    drive_mask: Callable[[], int] | None = None,
 ) -> None:
     csrf = csrf_token(settings.token)
-    is_mac = system == MACOS
+    picker = pick_folder if pick_folder is not None else system_picker(system)
+    pick_label = PICK_LABELS.get(system)
+    is_windows = system == WINDOWS
+    drives_in_use = drive_mask if drive_mask is not None else _logical_drives
 
     def render(
         request: Request, name: str, context: dict[str, object], status_code: int = 200
@@ -336,7 +396,7 @@ def add_archive_routes(
                 "collection": collection,
                 "previews": previews,
                 "error": error,
-                "is_mac": is_mac,
+                "pick_label": pick_label,
                 "last_run": runner.job is not None,
             },
             code,
@@ -354,6 +414,12 @@ def add_archive_routes(
         here = Path(os.path.abspath(here))
         names, error = browse(here)
         parent = here.parent if here.parent != here else None
+        drives: list[str] = []
+        if is_windows:
+            try:
+                drives = windows_drives(drives_in_use())
+            except (OSError, AttributeError):
+                drives = []
         return render(
             request,
             "browse.html",
@@ -362,16 +428,17 @@ def add_archive_routes(
                 "parent": str(parent) if parent is not None else "",
                 "folders": [(name, str(here / name)) for name in names],
                 "error": error,
+                "drives": drives,
             },
         )
 
     @app.post("/archive/pick")
     async def pick(request: Request) -> Response:
-        if not is_mac:
-            return PlainTextResponse("The Finder folder dialog is only on macOS.\n", 404)
+        if pick_label is None or picker is None:
+            return PlainTextResponse("This system has no folder dialog for IceDepot.\n", 404)
         if await form_fields(request, settings.token) is None:
             return REFUSED
-        chosen = await run_in_threadpool(pick_folder)
+        chosen = await run_in_threadpool(picker)
         if not chosen:
             return to("/archive")
         return to("/archive?" + urlencode({"folder": chosen}))

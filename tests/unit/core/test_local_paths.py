@@ -110,6 +110,34 @@ def test_in_use_is_told_in_plain_words() -> None:
     assert local_paths.read_problem(plain_error) == "Permission denied"
 
 
+def test_plain_permission_denied_on_windows_asks_windows_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+
+    def answer(code: int) -> None:
+        monkeypatch.setattr(local_paths, "windows_open_error", lambda p: asked.append(p) or code)
+
+    denied = PermissionError(13, "Permission denied", "C:\\mail\\box.pst")
+    answer(local_paths.SHARING_VIOLATION)
+    assert local_paths.in_use(denied, WIN)
+    assert asked[0] == "C:\\mail\\box.pst"
+    answer(local_paths.LOCK_VIOLATION)
+    assert local_paths.in_use(denied, WIN)
+    answer(5)  # access denied: a real permission problem
+    assert not local_paths.in_use(denied, WIN)
+    asked.clear()
+    assert not local_paths.in_use(denied, "darwin")
+    assert not local_paths.in_use(PermissionError(13, "Permission denied"), WIN)
+    assert not local_paths.in_use(FileNotFoundError(2, "No such file", "x"), WIN)
+    assert asked == []
+
+
+def test_windows_open_error_is_zero_elsewhere(tmp_path: Path) -> None:
+    (tmp_path / "a.jpg").write_bytes(b"abc")
+    assert local_paths.windows_open_error(str(tmp_path / "a.jpg")) == 0
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="real long paths: Windows only")
 def test_real_long_path_on_windows(tmp_path: Path) -> None:
     deep = tmp_path.joinpath(*["a folder with a long name"] * 12)

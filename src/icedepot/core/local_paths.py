@@ -82,9 +82,52 @@ def resolved(path: Path, system: str = sys.platform) -> Path:
     return Path(plain(os.path.realpath(extended(str(path), system))))
 
 
-def in_use(error: OSError) -> bool:
-    """True when Windows refused a file because another program holds it."""
-    return getattr(error, "winerror", None) in (SHARING_VIOLATION, LOCK_VIOLATION)
+def windows_open_error(path: str) -> int:
+    """Windows' error number when ``path`` cannot be opened for reading by anyone else's
+    rules (every kind of sharing allowed on our side); 0 when it opens, and off Windows.
+
+    Python's ``open`` reports a file another program holds closed to others as a plain
+    "Permission denied", without Windows' own number, so this asks Windows directly.
+    The handle is closed at once and nothing is read.
+    """
+    if sys.platform == "win32":  # a literal, so type checkers on other systems skip it
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel32.CreateFileW
+        create.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        create.restype = wintypes.HANDLE
+        generic_read, share_all, open_existing = 0x80000000, 0x7, 3
+        handle = create(extended(path), generic_read, share_all, None, open_existing, 0, None)
+        if handle is None or handle == wintypes.HANDLE(-1).value:
+            return int(ctypes.get_last_error())
+        kernel32.CloseHandle(handle)
+    return 0
+
+
+def in_use(error: OSError, system: str | None = None) -> bool:
+    """True when Windows refused a file because another program holds it.
+
+    Windows' number is on the error when the call kept it; when Python's ``open`` turned
+    it into a plain "Permission denied", Windows is asked again for the file named on the
+    error.
+    """
+    if getattr(error, "winerror", None) in (SHARING_VIOLATION, LOCK_VIOLATION):
+        return True
+    if (system or sys.platform) != WINDOWS or not isinstance(error, PermissionError):
+        return False
+    if getattr(error, "winerror", None) is not None or not error.filename:
+        return False
+    return windows_open_error(os.fsdecode(error.filename)) in (SHARING_VIOLATION, LOCK_VIOLATION)
 
 
 def read_problem(error: OSError) -> str:
