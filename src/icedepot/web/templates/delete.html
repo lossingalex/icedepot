@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Delete from the archive: IceDepot{% endblock %}
+{% block content %}
+    <h2>Delete from the archive</h2>
+    {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+    {% if done %}
+      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {{ thumbs_removed }} thumbnail{{ "" if thumbs_removed == 1 else "s" }} or preview{{ "" if thumbs_removed == 1 else "s" }} and its catalog records.</p>
+      {% if warning %}<p class="banner">{{ warning }}</p>{% endif %}
+    {% elif item %}
+      <p><strong>{{ name }}</strong> ({{ item.size|size }})<br><code>{{ item.key }}</code></p>
+      <ul>
+        {% for line in lines %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+      <p>{{ charge_text }}</p>
+      <p>Every version of this file and of its thumbnails and previews is removed from the bucket, and its catalog records too. This cannot be undone. Your local files are not touched.</p>
+      <p class="hint">Deleting works through the IceDepotAdmin role, which needs a sign-in with MFA in the last 12 hours.</p>
+      <form method="post" action="/delete" class="stack">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <input type="hidden" name="id" value="{{ id }}">
+        <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
+        <input type="text" id="confirm" name="confirm" autocomplete="off" required>
+        <button type="submit" class="button">Delete for good</button>
+      </form>
+    {% endif %}
+    <p><a href="/gallery">Back to the gallery</a></p>
+{% endblock %}

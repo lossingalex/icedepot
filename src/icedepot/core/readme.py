@@ -58,6 +58,9 @@ _catalog/
     Copies of IceDepot's catalog (an SQLite database, gzip).
 _restores/
     Lists of files asked to be restored together, used to send one email when they are ready.
+_deletions/
+    One record (JSON) each time files were deleted from the archive on purpose: their keys,
+    sizes and SHA-256, and when. Rebuilding the catalog leaves these files out.
 icedepot.json
     Marks this bucket for IceDepot: bucket layout version, newest catalog copy, write lock.
 README.txt

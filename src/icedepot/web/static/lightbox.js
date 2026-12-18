@@ -59,6 +59,10 @@
       if (share && link.dataset.share) {
         share.href = link.dataset.share;
       }
+      var remove = dialog.querySelector("[data-delete-link]");
+      if (remove && link.dataset.delete) {
+        remove.href = link.dataset.delete;
+      }
       dialog.querySelector('[data-action="previous"]').disabled = index === 0;
       dialog.querySelector('[data-action="next"]').disabled = index === links.length - 1;
       if (!dialog.open) {

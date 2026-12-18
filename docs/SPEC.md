@@ -288,8 +288,10 @@ s3://icedepot-123456789012-us-east-1/
 │   └── <batch-id>.jsonl.gz                 one line per file: key, size, sha256, mtime, media metadata
 ├── _catalog/                               STANDARD
 │   └── catalog-<UTC timestamp>-<6 hex>.sqlite.gz   last 30 snapshots kept
-└── _restores/                              STANDARD
-    └── <basket-id>.json                    keys of a restore basket, read by the email function
+├── _restores/                              STANDARD
+│   └── <basket-id>.json                    keys of a restore basket, read by the email function
+└── _deletions/                             STANDARD
+    └── <UTC timestamp>-<6 hex>.json        keys, sizes and SHA-256 of files deleted from the archive
 ```
 
 **Conventions**
@@ -303,6 +305,7 @@ s3://icedepot-123456789012-us-east-1/
 - **Storage classes:** originals in `DEEP_ARCHIVE`, everything else in `STANDARD`. Standard-IA is avoided for thumbnails because of its 128 KB minimum billable object size.
 - **Packs (after 1.0):** `_packs/` is reserved for bundling very small files into standard ZIP files. Not built in 1.0: every file is its own object.
 - **Manifests make the catalog rebuildable:** list the bucket, read the manifests, match thumbnails by hash. Objects missing from every manifest (a crash between upload and manifest) are recovered from their object metadata.
+- **Deletion records.** Manifests are never replaced, so they still list a file deleted from the archive. Before deleting, the app writes `_deletions/<UTC timestamp>-<6 hex>.json` (with `If-None-Match: *`, by the everyday role): the keys, sizes and SHA-256 of the files. A rebuild or merge leaves out a key that a record names and `data/` no longer holds, instead of marking it missing.
 - **README.txt** explains in plain language: what the bucket is, how to restore a file in the AWS console (Restore, Bulk, wait up to 48 hours, then download), and where the manifests are.
 
 ---
@@ -588,6 +591,7 @@ None of these block the build: each has a build default to follow until decided 
 | No GPL code in the default install; ffmpeg opt-in (2026-12-17) | IceDepot is Apache-2.0 and a packaged app must not take on GPL duties. `pillow-heif` ships x265 and `imageio-ffmpeg` ships a GPL build of ffmpeg, so neither is required. Media metadata is read from the files in pure Python; macOS Quick Look makes HEIC and video thumbnails; on Windows and Linux, HEIC photos get no thumbnail for now and video thumbnails need an ffmpeg the user installs (system-wide or the `video` extra, never in a bundled installer) |
 | One summary email per restore basket | S3 sends one event per object: 40 photos would mean 40 raw emails |
 | Restore baskets in their own local file, at most 1,000 files each (2026-12-17) | Catalog sync compares the catalog's content and may replace it, so restore state is kept apart in `restores.sqlite`. The cap keeps the restore email function, which checks each file of a basket, within its time limit; a bigger restore is several baskets |
+| Delete from the archive removes every version, and writes a deletion record first (2026-12-18) | Versioning would keep a deleted original 180 more days at full price, so the delete removes all versions and delete markers through the MFA-guarded admin role; the everyday role still cannot delete. A record under `_deletions/` lets a rebuild or another computer's merge leave the file out instead of calling it missing. Thumbnails stay while another file has the same content. The person types `delete` after seeing the list and the early-deletion charge (the storage of the days left of the 180-day minimum); there is no skip option. No template change: the admin role already had these rights |
 | Downloads go straight to their final file name, created only where no file exists (2026-12-17) | Safety rule 2 forbids renaming a temporary file, so a download is written with an exclusive create, resumed with a `Range` request when it stopped, and a copy whose SHA-256 differs is reported and left for the user to delete. The free download allowance is counted from IceDepot's own downloads on each computer, since the app cannot see the account's other transfers |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |

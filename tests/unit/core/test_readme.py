@@ -41,6 +41,7 @@ def test_text_explains_recovery_without_icedepot() -> None:
         "_manifests/",
         "_catalog/",
         "_restores/",
+        "_deletions/",
         "icedepot.json",
         "Initiate restore",
         "Bulk retrieval",

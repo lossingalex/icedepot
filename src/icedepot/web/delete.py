@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The delete page: delete one archived file from the archive (specs/archive-delete).
+
+``GET /delete?id=<object id>`` reads the catalog only and shows what will be deleted and the
+early-deletion charge, with a form. ``POST /delete`` deletes only when the form carries the
+CSRF token and the word ``delete`` typed in its box. The page gets fixed texts only: an
+error's own text (keys, AWS details) goes to the server's log, never into a response.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from importlib.metadata import version
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+
+from icedepot.core import archive_delete, auth, catalog, cost, marker
+from icedepot.web.archive import REFUSED, form_fields
+from icedepot.web.security import CSRF_FIELD, csrf_token
+from icedepot.web.settings import ServerSettings
+
+log = logging.getLogger(__name__)
+
+Connect = Callable[[], auth.Connection]
+OpenCatalog = Callable[[], catalog.Catalog]
+AdminClient = Callable[[auth.Connection], Any]
+
+NO_FILE = "This file is not in the catalog as a file of your archive bucket."
+NOT_SIGNED_IN = "Not signed in. Sign in with aws login, then try again."
+OTHER_BUCKET = "This file is not in the bucket you are signed in to."
+NOT_CONFIRMED = f"Nothing was deleted: type {archive_delete.CONFIRM_WORD} in the box to confirm."
+NO_ADMIN = (
+    "Nothing was deleted: the IceDepotAdmin role cannot be used now. "
+    "The details are in the terminal window where IceDepot runs."
+)
+BUSY = (
+    "Nothing was deleted: an archive run holds the bucket's lock (on this computer or "
+    "another one). Try again when it is done."
+)
+NOT_DONE = (
+    "Nothing was deleted: the deletion record could not be written. "
+    "The details are in the terminal window where IceDepot runs."
+)
+STOPPED = (
+    "The delete stopped before the end: this file may not be fully deleted. "
+    "The details are in the terminal window where IceDepot runs."
+)
+NO_CATALOG = (
+    "The catalog cannot be read right now. "
+    "The details are in the terminal window where IceDepot runs."
+)
+WARNINGS = (
+    "Deleted. The catalog snapshot or the bucket's lock had a problem afterwards: "
+    "the details are in the terminal window where IceDepot runs."
+)
+
+
+def _object_id(text: str | None) -> int | None:
+    try:
+        return int(text or "")
+    except ValueError:
+        return None
+
+
+def add_delete_routes(
+    app: FastAPI,
+    templates: Jinja2Templates,
+    settings: ServerSettings,
+    *,
+    connect: Connect = auth.connect,
+    admin: AdminClient = auth.admin_client,
+    open_catalog: OpenCatalog = catalog.open_read_only,
+    open_writable: OpenCatalog = catalog.open_catalog,
+) -> None:
+    csrf = csrf_token(settings.token)
+
+    def render(request: Request, context: dict[str, Any], code: int = 200) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request,
+            "delete.html",
+            {
+                "version": version("icedepot"),
+                "csrf": csrf,
+                "csrf_field": CSRF_FIELD,
+                "confirm_word": archive_delete.CONFIRM_WORD,
+                **context,
+            },
+            code,
+        )
+
+    def planned(object_id: int | None, bucket: str | None = None) -> dict[str, Any] | None:
+        """The plan for one file, or None when it cannot be deleted. Raises CatalogError."""
+        if object_id is None:
+            return None
+        with open_catalog() as cat:
+            found = cat.object_by_id(object_id)
+            if found is None or found.bucket is None:
+                return None
+            if bucket is not None and found.bucket != bucket:
+                return None
+            try:
+                deletion = archive_delete.plan(cat, found.bucket, [found.key])
+            except (archive_delete.DeleteError, cost.PriceError) as error:
+                log.warning("Delete page: %s", error)
+                return None
+        item = deletion.items[0]
+        return {
+            "id": object_id,
+            "name": found.rel_path.rsplit("/", 1)[-1],
+            "deletion": deletion,
+            "item": item,
+            "lines": archive_delete.summary_lines(deletion),
+            "charge_text": deletion.charge_text(),
+        }
+
+    @app.get("/delete", response_class=HTMLResponse)
+    def delete_page(request: Request, id: str = "") -> HTMLResponse:
+        try:
+            context = planned(_object_id(id))
+        except catalog.CatalogError as error:
+            log.warning("Delete page: catalog not read: %s", error)
+            return render(request, {"error": NO_CATALOG}, 503)
+        if context is None:
+            return render(request, {"error": NO_FILE}, 404)
+        return render(request, context)
+
+    def remove(context: dict[str, Any]) -> tuple[archive_delete.Outcome | None, str]:
+        """Sign in, take the admin role and delete. The outcome, or None and the text to show."""
+        connection = connect()
+        if connection.state is not auth.SignIn.READY or connection.bucket is None:
+            return None, NOT_SIGNED_IN
+        deletion: archive_delete.DeletePlan = context["deletion"]
+        if deletion.bucket != connection.bucket:
+            return None, OTHER_BUCKET
+        try:
+            admin_s3 = admin(connection)
+        except auth.AdminUnavailable as error:
+            log.warning("Delete: %s", error)
+            return None, NO_ADMIN if str(error) != auth.ADMIN_NEEDS_MFA else auth.ADMIN_NEEDS_MFA
+        try:
+            outcome = archive_delete.run(
+                deletion,
+                s3=connection.client("s3"),
+                admin_s3=admin_s3,
+                open_catalog=open_writable,
+                confirmed=True,
+            )
+        except marker.MarkerError as error:
+            log.warning("Delete: lock not taken: %s", error)
+            return None, BUSY
+        except archive_delete.DeleteError as error:
+            log.warning("Delete: %s", error)
+            return None, NOT_DONE
+        if outcome.result.failed:
+            log.warning("Delete stopped: %s", outcome.result.failed)
+        for warning in outcome.warnings:
+            log.warning("Delete: %s", warning)
+        return outcome, ""
+
+    @app.post("/delete", response_class=HTMLResponse)
+    async def delete_file(request: Request) -> Response:
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return REFUSED
+        try:
+            context = await run_in_threadpool(planned, _object_id(fields.get("id")))
+        except catalog.CatalogError as error:
+            log.warning("Delete page: catalog not read: %s", error)
+            return render(request, {"error": NO_CATALOG}, 503)
+        if context is None:
+            return render(request, {"error": NO_FILE}, 404)
+        if (fields.get("confirm") or "").strip() != archive_delete.CONFIRM_WORD:
+            return render(request, {**context, "error": NOT_CONFIRMED}, 400)
+        outcome, problem = await run_in_threadpool(remove, context)
+        if outcome is None:
+            return render(request, {**context, "error": problem}, 409)
+        if outcome.result.failed:
+            return render(request, {**context, "error": STOPPED}, 500)
+        return render(
+            request,
+            {
+                "name": context["name"],
+                "done": True,
+                "thumbs_removed": outcome.result.thumbs_removed,
+                "warning": WARNINGS if outcome.warnings else "",
+            },
+        )

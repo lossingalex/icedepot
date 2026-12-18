@@ -5,9 +5,10 @@ The new catalog is built in memory: from the newest usable snapshot (or none), t
 manifest whose batch it does not hold yet, then objects under ``data/`` that are in no
 manifest, recovered from their object metadata. Everything found is recorded in the bucket
 being read. Objects of that bucket recorded as verified that it no longer holds become
-``missing``; objects of other buckets that a snapshot holds keep their own bucket and status.
-Thumbnails are matched by content. The bucket is only listed and read: nothing in it is
-written or deleted.
+``missing``, except those named in a deletion record under ``_deletions/`` (deleted from the
+archive on purpose), whose records are removed. Objects of other buckets that a snapshot holds
+keep their own bucket and status. Thumbnails are matched by content. The bucket is only listed
+and read: nothing in it is written or deleted.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, media, snapshot, storage
+from icedepot.core import catalog, deletions, media, snapshot, storage
 from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, Catalog
 
 DATA_PREFIX = "data/"
@@ -61,6 +62,7 @@ class RebuildResult:
     problems: list[str] = field(default_factory=list)
     unrecoverable: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)  # left out: deleted from the archive
 
     @property
     def clean(self) -> bool:
@@ -136,7 +138,9 @@ def rebuild(
         data = {item.key: item for item in _list(s3, bucket, DATA_PREFIX)}
         manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda m: m.key)
         thumbs = list(_list(s3, bucket, storage.THUMBS_PREFIX))
-        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs)
+        deleted, problems = deletions.deleted_keys(s3, bucket)
+        result.problems += problems
+        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, deleted)
     except BaseException:
         cat.close()
         raise
@@ -151,7 +155,13 @@ class _Builder:
         self.result = result
         self.batches = cat.batch_ids()
 
-    def run(self, data: dict[str, Listed], manifests: list[Listed], thumbs: list[Listed]) -> None:
+    def run(
+        self,
+        data: dict[str, Listed],
+        manifests: list[Listed],
+        thumbs: list[Listed],
+        deleted: set[str] | None = None,
+    ) -> None:
         aliases: list[dict[str, Any]] = []
         for manifest in manifests:
             aliases += self._manifest(manifest)
@@ -161,7 +171,12 @@ class _Builder:
             if self.cat.object_by_key(item.key, self.bucket) is None:
                 self._recover(item)
         for obj in self.cat.all_objects():
-            if obj.bucket == self.bucket and obj.status == STATUS_VERIFIED and obj.key not in data:
+            if obj.bucket != self.bucket or obj.key in data:
+                continue
+            if obj.key in (deleted or set()):
+                self.cat.remove_object(obj.id)
+                self.result.deleted.append(obj.key)
+            elif obj.status == STATUS_VERIFIED:
                 self.cat.set_status(obj.id, STATUS_MISSING)
                 self.result.missing.append(obj.key)
         self._thumbnails(thumbs)
