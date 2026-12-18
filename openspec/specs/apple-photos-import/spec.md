@@ -99,9 +99,35 @@ After adding items to the album, the import SHALL say that the user deletes the 
 - **WHEN** items were added to the album
 - **THEN** the command says how many, and that deleting them in Photos is up to the user
 
-### Requirement: Staging copies are left to the user
-The import SHALL delete, move or trash no file, the exported copies included. At the end it SHALL name the chunk folder, say that it only holds copies of Photos items that are verified in the archive (or list the ones that are not), that the user can delete it to free space, and that running the command again exports the next chunk.
+### Requirement: Verified staging copies are removed
+After the album step, unless `--keep-staging` is given, the import SHALL remove from the chunk folder of this run the files it exported for the items whose every file is verified and unchanged in the archive (both files of a Live Photo), then the folders this leaves empty, and the chunk folder once empty. It SHALL keep every other file, list the kept copies with the reason, and say the originals stay in Photos.
 
-#### Scenario: End of a run
-- **WHEN** a chunk is archived and its items are added to the album
-- **THEN** the chunk folder and its files are still there, and the command says the user can delete it
+#### Scenario: Whole chunk verified
+- **WHEN** every exported item is verified
+- **THEN** its copies and the empty chunk folder are removed, and the command says how many files it removed
+
+#### Scenario: Half a Live Photo
+- **WHEN** the still of a Live Photo is verified but its video is not
+- **THEN** both files stay in the chunk folder and the command lists them as not verified
+
+#### Scenario: Keep the copies
+- **WHEN** the user runs the import with `--keep-staging`
+- **THEN** every copy stays and the command says the user can delete the chunk folder
+
+### Requirement: The cleanup stays in its own chunk folder
+The cleanup SHALL remove nothing outside the chunk folder created by this run: not other chunk folders, not other files in the staging folder, not a file reached through a link or a path that leads outside the chunk folder. It SHALL refuse to remove anything in a folder inside a Photos library.
+
+#### Scenario: Older chunk folder
+- **WHEN** the staging folder holds an older chunk folder and a file of the user's
+- **THEN** both are left as they are
+
+#### Scenario: Link to another file
+- **WHEN** an exported path in the chunk folder is a link to a file elsewhere
+- **THEN** neither the link nor the file it points to is removed
+
+### Requirement: Originals in Photos are never touched
+The import SHALL never delete, move or change an item of the Photos library or its files. The only change it makes in Photos is adding archived items to the album "IceDepot: archived"; deleting them in Photos stays the user's step. The library interface the import uses SHALL offer no way to delete an item.
+
+#### Scenario: After a cleanup
+- **WHEN** a run removed the staging copies of its items
+- **THEN** every item is still in the Photos library, and the archived ones are in the album
