@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Archive audit · IceDepot{% endblock %}
+{% block head %}{% if audit.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+    <h2>Archive audit</h2>
+    <p>Checks that the files in your bucket, your local catalog and the bucket's manifests agree, and lists anything missing, extra or different. It only reads: nothing in the bucket or the catalog is changed, and nothing is restored.</p>
+    {% if connection.state != SignIn.READY or not connection.bucket %}
+      <p class="banner">Sign in to AWS to audit your archive. See <a href="/">the home page</a>.</p>
+    {% else %}
+      <p>Bucket: <code>{{ connection.bucket }}</code>.</p>
+      {% if busy %}<p class="banner" role="status">Another run (an archive or a catalog sync) is under way. Try again when it ends.</p>{% endif %}
+      {% if audit.running %}
+        <p class="notice" role="status">Auditing the archive… This page refreshes by itself.</p>
+      {% else %}
+        <form method="post" action="/audit" class="stack">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <label><input type="checkbox" name="check_objects"> Also read each file's details in the bucket (one request per file, slower; nothing is restored)</label>
+          <button type="submit">Run the audit</button>
+        </form>
+      {% endif %}
+      {% if audit.error %}<p class="banner problem">{{ audit.error }}</p>{% endif %}
+      {% set r = audit.result %}
+      {% if r and not audit.running %}
+        <h3>Last result</h3>
+        <p class="audit-summary{% if not r.clean %} problem{% endif %}">{{ r.summary() }}</p>
+        <ul class="audit-counts">
+          <li>Files under data/ in the bucket: {{ r.bucket_objects }}</li>
+          <li>Files recorded as archived in the catalog: {{ r.catalog_objects }}</li>
+          <li>Manifests: {{ r.manifests }}, listing {{ r.manifest_objects|plural("file") }}</li>
+          <li>Thumbnails and previews: {{ r.thumbnails }}</li>
+          {% if r.checked_objects %}<li>Files whose details were read: {{ r.objects_checked }}</li>{% endif %}
+        </ul>
+        {% for hint in r.hints %}<p class="advice">{{ hint }}</p>{% endfor %}
+        {% for group in r.groups(True) %}
+          <h4 class="problem">{{ group.kind.title }} ({{ group.findings|length }})</h4>
+          <ul class="audit-findings">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
+        {% endfor %}
+        {% for group in r.groups(False) %}
+          <h4>Note: {{ group.kind.title }} ({{ group.findings|length }})</h4>
+          <ul class="audit-findings">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
+        {% endfor %}
+      {% endif %}
+    {% endif %}
+    <p><a href="/">Back to the home page</a></p>
+{% endblock %}

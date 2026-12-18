@@ -33,6 +33,7 @@
           <button type="submit">Sync now</button>
         </form>
         {% endif %}
+        <p><a href="/audit">Audit the archive</a>: check that the bucket, the catalog and the manifests agree.</p>
       {% elif c.state == SignIn.ROOT %}
         <p class="banner">You are signed in as the root user of account {{ c.identity.account_id }}. IceDepot never uses the root user for your archive. Sign in as your everyday IceDepot user instead: see <a href="/setup">the setup steps</a>.</p>
       {% elif c.state == SignIn.SETUP_MISSING %}
