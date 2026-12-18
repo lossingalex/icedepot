@@ -23,6 +23,7 @@ from icedepot import setup_guide
 from icedepot.core import (
     archive,
     archive_job,
+    audit,
     auth,
     awake,
     browse,
@@ -2192,6 +2193,75 @@ def rebuild_catalog_command(
     """Rebuild the local catalog from the bucket: the newest snapshot, then the manifests and
     object metadata. Only reads the bucket. The current catalog is kept as a copy."""
     code = run_rebuild(from_manifests, snapshot_key, yes, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _print_audit(result: audit.AuditResult) -> None:
+    typer.echo(f"Objects under data/ in the bucket: {result.bucket_objects}.")
+    typer.echo(f"Objects recorded as archived in the local catalog: {result.catalog_objects}.")
+    typer.echo(
+        f"Manifests: {result.manifests}, listing {plural(result.manifest_objects, 'object')}."
+    )
+    typer.echo(f"Thumbnails and previews: {result.thumbnails}.")
+    if result.checked_objects:
+        typer.echo(f"Objects whose details were read: {result.objects_checked}.")
+    for group in result.groups(problems=True):
+        _print_list(f"Problem: {group.kind.title}", [f.line() for f in group.findings])
+    for group in result.groups(problems=False):
+        _print_list(f"Note: {group.kind.title}", [f.line() for f in group.findings])
+    typer.echo("")
+    typer.echo(result.summary())
+    for hint in result.hints:
+        typer.echo(hint)
+
+
+def run_audit(
+    check_objects: bool,
+    as_json: bool,
+    overview: OverviewProvider = status.overview,
+) -> int:
+    """Compare the bucket, the local catalog and the manifests. Returns the exit code."""
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    if not as_json:
+        typer.echo(f"Auditing the bucket {bucket}. Nothing in it or in the catalog is changed.")
+        if check_objects:
+            typer.echo("Reading each object's details: one request per file, nothing restored.")
+    try:
+        with catalog.open_read_only() as local:
+            result = audit.audit(
+                ready.connection.client("s3"), bucket, local, check_objects=check_objects
+            )
+    except (audit.AuditError, catalog.CatalogError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
+    else:
+        _print_audit(result)
+    return 0 if result.clean else 1
+
+
+@app.command("audit")
+def audit_command(
+    check_objects: Annotated[
+        bool,
+        typer.Option(
+            "--check-objects",
+            help="Also read each archived object's details (one request per file) to compare "
+            "its stored SHA-256 and checksum. Reads metadata only: nothing is restored.",
+        ),
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print the report as JSON instead of text.")
+    ] = False,
+) -> None:
+    """Check that the bucket, the local catalog and the manifests agree, and report missing,
+    extra or mismatched items. Only reads: nothing is changed. Exits with 1 on a problem."""
+    code = run_audit(check_objects, as_json, status.overview)
     if code:
         raise typer.Exit(code=code)
 
