@@ -41,6 +41,7 @@ from icedepot.core import (
     report,
     scanner,
     search,
+    service,
     share,
     snapshot,
     status,
@@ -62,6 +63,12 @@ setup_app = typer.Typer(
     help="Set up IceDepot in your AWS account (once).", add_completion=False, no_args_is_help=True
 )
 app.add_typer(setup_app, name="setup")
+service_app = typer.Typer(
+    help="Run IceDepot in the background on macOS, so uploads go on after the terminal closes.",
+    add_completion=False,
+    no_args_is_help=True,
+)
+app.add_typer(service_app, name="service")
 
 
 def bind_socket(port: int) -> socket.socket:
@@ -175,7 +182,7 @@ def main(
 ) -> None:
     """Start IceDepot. With no command, does the same as `icedepot serve`."""
     if ctx.invoked_subcommand is None:
-        serve(no_browser=False, port=0)
+        serve(no_browser=False, port=0, background=False)
 
 
 @app.command()
@@ -189,6 +196,14 @@ def serve(
             "--port", min=0, max=65535, help="Port on 127.0.0.1 (default: a random free port)."
         ),
     ] = 0,
+    background: Annotated[
+        bool,
+        typer.Option(
+            "--background",
+            help="Run as the background service: no browser, and the link is saved for "
+            "`icedepot service open` instead of printed.",
+        ),
+    ] = False,
 ) -> None:
     """Start the local web interface on 127.0.0.1 and open it in the browser."""
     try:
@@ -203,19 +218,101 @@ def serve(
     settings = ServerSettings(port=sock.getsockname()[1])
     runner = make_runner()
     server = make_server(settings, runner=runner)
-    typer.echo(f"IceDepot {version('icedepot')} is running. Open this link in your browser:")
-    typer.echo(f"  {settings.launch_url}")
-    typer.echo("The link works only for this run. Press Ctrl+C to stop.")
-    if not no_browser:
-        open_browser_when_started(server, settings.launch_url)
+    if background:
+        saved = _save_link(settings.launch_url)
+        typer.echo(f"IceDepot {version('icedepot')} is running in the background.")
+        if saved:
+            typer.echo("Open it with `icedepot service open`.")
+    else:
+        typer.echo(f"IceDepot {version('icedepot')} is running. Open this link in your browser:")
+        typer.echo(f"  {settings.launch_url}")
+        typer.echo("The link works only for this run. Press Ctrl+C to stop.")
+        if not no_browser:
+            open_browser_when_started(server, settings.launch_url)
     try:
         run_server(server, sock)
     except KeyboardInterrupt:
         pass  # Ctrl+C is how the server is stopped; Uvicorn raises it again once stopped
     finally:
         sock.close()
+        if background:
+            _save_link("")
     end_page_run(runner)
     typer.echo("IceDepot stopped.")
+
+
+def _save_link(url: str) -> bool:
+    try:
+        service.save_link(url)
+    except OSError as error:
+        typer.echo(f"Error: cannot save the link: {error.strerror or error}", err=True)
+        return False
+    return True
+
+
+def _macos_only() -> None:
+    if not service.supported():
+        typer.echo(f"Error: {service.NOT_MAC}", err=True)
+        raise typer.Exit(code=1)
+
+
+@service_app.command("install")
+def service_install() -> None:
+    """Start IceDepot now and at each login, in the background (macOS)."""
+    _macos_only()
+    try:
+        path = service.install()
+    except service.ServiceError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"IceDepot now runs in the background, now and at each login ({path}).")
+    typer.echo("Open it with `icedepot service open`. Uploads started there go on after")
+    typer.echo("you close the terminal. `icedepot service uninstall` stops it.")
+
+
+@service_app.command("uninstall")
+def service_uninstall() -> None:
+    """Stop the background service and remove its LaunchAgent (macOS)."""
+    _macos_only()
+    try:
+        removed = service.uninstall()
+    except service.ServiceError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    _save_link("")
+    if removed:
+        typer.echo("The background service is stopped and removed.")
+    else:
+        typer.echo("The background service was not installed.")
+
+
+@service_app.command("status")
+def service_status() -> None:
+    """Say whether the background service is installed and running (macOS)."""
+    _macos_only()
+    state = service.status()
+    if not state.installed:
+        typer.echo("The background service is not installed (`icedepot service install`).")
+    elif state.running:
+        typer.echo("The background service is installed and running.")
+    else:
+        typer.echo("The background service is installed but not running.")
+        typer.echo(f"See {service.log_path()}, or run `icedepot service install` again.")
+
+
+@service_app.command("open")
+def service_open() -> None:
+    """Open the page of the background service in the browser (macOS)."""
+    _macos_only()
+    url = service.saved_link()
+    if url is None:
+        typer.echo(
+            "Error: the background service is not running. Run `icedepot service install` first.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    webbrowser.open(url)
+    typer.echo("Opened IceDepot in your browser.")
 
 
 def _print_steps(steps: list[setup_guide.Step]) -> None:
