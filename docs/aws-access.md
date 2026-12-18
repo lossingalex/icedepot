@@ -56,7 +56,7 @@ If AWS refuses the switch to IceDepotAdmin, first check the account ID and the r
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
-IceDepot has no delete screen yet (it comes in a later version). Unless it is urgent, wait for it. If you must delete now, use the AWS console with the IceDepotAdmin role, as below, and read [Deleting in the console](#deleting-in-the-console) first.
+To delete archived files, use `icedepot delete <key>` or the Delete button in the gallery's large view: IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of the file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
 
 ## What the setup creates, and why
 
@@ -142,7 +142,7 @@ With IceDepotUser in the console, only look. Do not upload, rename or delete any
 
 ## Deleting in the console
 
-- **IceDepot is not told.** Its records still list the file until its own delete screen exists.
+- **IceDepot is not told.** Its records still list the file, and a catalog rebuild shows it as missing. `icedepot delete` avoids this.
 - **A plain Delete only hides the file.** The bucket keeps older versions, so the file can be brought back: turn on **Show versions** (only IceDepotAdmin sees them) and delete the "delete marker". After 180 days a lifecycle rule removes the hidden version for good.
 - **Deleting a file's version (not its delete marker) with Show versions on cannot be undone.** It removes that version at once and for good; the console asks you to type "permanently delete" first. Only do this if you are sure.
 - **It does not save money right away.** Deep Archive bills every file for at least 180 days, even if you delete it sooner.

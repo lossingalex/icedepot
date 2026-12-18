@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.core import restore as restore_core
-from icedepot.web import archive, browse, gallery, previews, restore, share
+from icedepot.web import archive, browse, delete, gallery, previews, restore, share
 from icedepot.web.audit import Auditor, add_audit_routes
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
@@ -91,6 +91,7 @@ def create_app(
     preview_source: previews.PreviewSource | None = None,
     syncer: CatalogSyncer | None = None,
     connect: Callable[[], auth.Connection] = auth.connect,
+    admin_client: delete.AdminClient = auth.admin_client,
     auditor: Auditor | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
@@ -99,8 +100,10 @@ def create_app(
     AWS calls in its thread pool and the server stays responsive. Archive work runs in its
     own worker thread (`runner`); tests pass one that runs it at once. `preview_source`
     reaches the catalog, the preview cache and, on a cache miss, AWS; tests pass their own.
-    `connect` signs in for share links; tests pass one backed by moto. `auditor` runs the
-    integrity audit as the server's one run; tests pass one with their own audit function.
+    `connect` signs in for share links and deletes; tests pass one backed by moto.
+    `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
+    `auditor` runs the integrity audit as the server's one run; tests pass one with their
+    own audit function.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -176,6 +179,14 @@ def create_app(
     restore.add_restore_routes(app, templates, settings, overview, source.open_catalog)
     share.add_share_routes(
         app, templates, settings, connect=connect, open_catalog=source.open_catalog
+    )
+    delete.add_delete_routes(
+        app,
+        templates,
+        settings,
+        connect=connect,
+        admin=admin_client,
+        open_catalog=source.open_catalog,
     )
 
     add_audit_routes(app, templates, settings, overview, auditor, app_version)

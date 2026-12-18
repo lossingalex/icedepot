@@ -203,3 +203,46 @@ def connect(
             return Connection(SignIn.SETUP_MISSING, region, identity)
         return Connection(SignIn.SETUP_MISSING, region, identity, detail=_error_code(error))
     return Connection(SignIn.READY, region, identity, session=session, sign_in_session=base)
+
+
+ADMIN_NEEDS_MFA = (
+    "Deleting from the archive works through the IceDepotAdmin role, which needs a sign-in "
+    "with MFA in the last 12 hours. Sign in again with `aws login` and your MFA code, then "
+    "try again."
+)
+
+
+class AdminUnavailable(Exception):
+    """The IceDepotAdmin role cannot be used now. The text says why; nothing was done."""
+
+
+def admin_client(connection: Connection, service: str = "s3") -> Any:
+    """A client with IceDepotAdmin credentials, for deleting from the archive only.
+
+    Assumed from the person's own sign-in for one hour. AWS allows it only for a sign-in
+    made with MFA in the last 12 hours. S3 calls name the expected bucket owner.
+    Raises AdminUnavailable.
+    """
+    if connection.sign_in_session is None or connection.identity is None:
+        raise AdminUnavailable("Not signed in. Sign in with `aws login`, then try again.")
+    arn = role_arn(connection.identity.account_id, ADMIN_ROLE)
+    try:
+        session = _role_session(connection.sign_in_session, arn, connection.region)
+    except (NoCredentialsError, TokenRetrievalError):
+        raise AdminUnavailable(
+            "Your AWS sign-in has ended. Sign in again with `aws login`."
+        ) from None
+    except BotoConnectionError:
+        raise AdminUnavailable("AWS cannot be reached.") from None
+    except ClientError as error:
+        if _error_code(error) in _NO_ROLE_CODES:
+            raise AdminUnavailable(ADMIN_NEEDS_MFA) from None
+        raise AdminUnavailable(
+            f"AWS refused the IceDepotAdmin role: {_error_code(error)}."
+        ) from None
+    except BotoCoreError as error:
+        raise AdminUnavailable(f"The IceDepotAdmin role cannot be used: {error}.") from None
+    client = session.client(service, region_name=connection.region, config=CLIENT_CONFIG)
+    if service == "s3":
+        expect_bucket_owner(client, connection.identity.account_id)
+    return client
