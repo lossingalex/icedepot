@@ -15,7 +15,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, scanner, storage
+from icedepot.core import archive, catalog, media, pacing, plan, scanner, storage
 from icedepot.core.archive import Outcome
 from tests.media_fixtures import photo, video
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
@@ -602,6 +602,58 @@ def test_stop_check_ends_the_run_before_the_next_file(
     assert archive_plan.count(plan.Action.ALREADY_ARCHIVED) == 1
     assert [r.rel_path for r in second.results] == ["b.jpg", "c.jpg"]
     assert second.ok
+
+
+def test_paused_run_sends_nothing_until_resumed(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    """specs/archive-upload, "Pause and resume a run": paused after the first file."""
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    write(folder / "c.jpg", b"three")
+    pacer = pacing.Pacer()
+    sent: list[str] = []
+    s3.meta.events.register(
+        "provide-client-params.s3.PutObject", lambda params, **_: sent.append(params["Key"])
+    )
+    seen_while_paused: list[list[str]] = []
+
+    def wait() -> None:
+        if pacer.paused:
+            seen_while_paused.append(list(sent))
+            pacer.resume()
+
+    pacer.wait = wait  # type: ignore[method-assign]
+    _, result = run(folder, s3, cat, pacer=pacer, progress=lambda r: pacer.pause())
+    assert result.ok
+    assert [r.rel_path for r in result.results] == ["a.jpg", "b.jpg", "c.jpg"]
+    # Each pause came after one more file, and nothing was sent while paused.
+    data_keys = [[k for k in keys if k.startswith("data/")] for keys in seen_while_paused]
+    assert [len(keys) for keys in data_keys] == [1, 2]
+
+
+def test_stop_while_paused_ends_as_a_stopped_run(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    """Stopping a paused run resumes it first, then the stop check ends it."""
+    folder = tmp_path / "photos"
+    write(folder / "a.jpg", b"one")
+    write(folder / "b.jpg", b"two")
+    pacer = pacing.Pacer()
+    stopped: list[bool] = []
+
+    def wait() -> None:
+        if pacer.paused:
+            stopped.append(True)  # the caller's stop: resume, then the stop check is true
+            pacer.resume()
+
+    pacer.wait = wait  # type: ignore[method-assign]
+    _, result = run(
+        folder, s3, cat, pacer=pacer, progress=lambda r: pacer.pause(), stop=lambda: bool(stopped)
+    )
+    assert result.interrupted
+    assert [r.rel_path for r in result.results] == ["a.jpg"]
 
 
 # --- Thumbnails and media (specs/thumbnails, archive-upload) ----------------------

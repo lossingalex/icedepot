@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import media, storage
+from icedepot.core import media, pacing, storage
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.plan import Action, ArchivePlan, PlanEntry, free_key, key_for, too_long
 
@@ -297,8 +297,10 @@ class _Run:
         part_size: int,
         prepare: Callable[..., media.Prepared] = media.prepare,
         previews: media.Previews = media.ALL_PREVIEWS,
+        pacer: pacing.Pacer | None = None,
     ) -> None:
         self.plan = plan
+        self.pacer = pacer
         self.previews = previews
         self.s3 = s3
         self.bucket = bucket
@@ -355,6 +357,7 @@ class _Run:
                     batch_id=self.batch_id,
                     part_size=self.part_size,
                     captured=captured,
+                    pacer=self.pacer,
                 )
             except storage.KeyTaken as taken:
                 found = self._head(entry, key)
@@ -583,6 +586,7 @@ def carry_out(
     prepare: Callable[..., media.Prepared] = media.prepare,
     stop: Callable[[], bool] | None = None,
     previews: media.Previews = media.ALL_PREVIEWS,
+    pacer: pacing.Pacer | None = None,
 ) -> ArchiveResult:
     """Upload, verify and record every file of the plan that needs it.
 
@@ -593,7 +597,9 @@ def carry_out(
     the batch is finished, and the result says ``interrupted``. Running the same archive
     again carries on. ``stop`` is checked before each file; when it returns True the run ends
     the same way. An unexpected error ends it the same way too, then is raised again.
-    ``previews`` says which previews to make besides the thumbnails.
+    ``previews`` says which previews to make besides the thumbnails. A ``pacer`` holds the
+    uploads to its speed limit, and while it is paused the run waits before the next file
+    (or the next part of a large file); a caller that stops a paused run resumes it first.
     """
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
@@ -602,10 +608,12 @@ def carry_out(
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()
     catalog.start_batch(batch_id, str(source), plan.collection, bucket)
-    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews)
+    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews, pacer)
     result = ArchiveResult(batch_id=batch_id, recovered=recovered)
     try:
         for entry in plan.entries:
+            if pacer is not None:
+                pacer.wait()
             if stop is not None and stop():
                 result.interrupted = True
                 break

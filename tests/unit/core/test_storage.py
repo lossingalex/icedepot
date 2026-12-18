@@ -14,7 +14,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import storage
+from icedepot.core import pacing, storage
 from tests.s3_checksums import (
     BUCKET,
     REGION,
@@ -469,3 +469,45 @@ def test_thumbnail_taken_but_not_shown(s3: Any, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(s3, "put_object", taken)
     with pytest.raises(storage.StorageError, match="does not show it"):
         storage.put_thumbnail(s3, BUCKET, SHA, "s256", b"x")
+
+
+def test_paced_uploads_store_the_same_bytes(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore
+) -> None:
+    pacer = pacing.Pacer(10_000)
+    small = write(tmp_path / "a.jpg", b"photo bytes")
+    sent = upload(s3, small, pacer=pacer)
+    assert sent.crc64nvme == crc_b64(b"photo bytes")
+    content = os.urandom(2 * SMALL_PART + 123)
+    big = write(tmp_path / "video.mov", content)
+    sent = upload(s3, big, key="data/photos/copy.mov", storage_class="STANDARD", pacer=pacer)
+    assert sent.crc64nvme == crc_b64(content)
+    assert s3.get_object(Bucket=BUCKET, Key="data/photos/copy.mov")["Body"].read() == content
+
+
+def test_pause_waits_between_parts(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paused after the first part: no other part is sent until it is resumed."""
+    pacer = pacing.Pacer()
+    parts: list[int] = []
+    waits: list[tuple[int, bool]] = []
+
+    def count_part(params: dict[str, Any], **_: Any) -> None:
+        parts.append(params["PartNumber"])
+        if params["PartNumber"] == 1:
+            pacer.pause()
+
+    def wait() -> None:
+        waits.append((len(parts), pacer.paused))
+        pacer.resume()
+
+    s3.meta.events.register("provide-client-params.s3.UploadPart", count_part)
+    monkeypatch.setattr(pacer, "wait", wait)
+    content = os.urandom(2 * SMALL_PART + 123)
+    path = write(tmp_path / "video.mov", content)
+    sent = upload(s3, path, key="data/photos/video.mov", pacer=pacer)
+    assert parts == [1, 2, 3]
+    # Between parts and before completing, never before the first; paused only once.
+    assert waits == [(1, True), (2, False), (3, False)]
+    assert sent.crc64nvme == crc_b64(content)

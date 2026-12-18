@@ -36,6 +36,7 @@ from icedepot.core import (
     health,
     marker,
     media,
+    pacing,
     plan,
     readme,
     report,
@@ -143,6 +144,9 @@ class State:
     # What happened to the catalog: the sync before the plan, a merge before the snapshot.
     catalog_notes: list[str] = field(default_factory=list)
     stop_requested: bool = False
+    # Pause and speed limit of the upload (Mbit/s, None for no limit).
+    paused: bool = False
+    speed_limit: float | None = None
     # Progress.
     to_hash: int = 0
     hashed: int = 0
@@ -222,6 +226,7 @@ class ArchiveJob:
         self._lock = threading.Lock()
         self.previews = previews
         self._stop = threading.Event()
+        self.pacer = pacing.Pacer()
         self._ignore = list(ignore or [])
         self._disk_usage = disk_usage
         self._part_size = part_size
@@ -241,10 +246,31 @@ class ArchiveJob:
             return copy
 
     def stop(self) -> None:
-        """Ask the running step to end: hashing at once, uploading after the current file."""
+        """Ask the running step to end: hashing at once, uploading after the current file.
+
+        A paused upload is resumed first, so it ends after the current file.
+        """
         self._stop.set()
         with self._lock:
             self._state.stop_requested = True
+        self.resume()
+
+    def pause(self) -> None:
+        """Pause the upload before its next file or part. Nothing changes when none runs."""
+        with self._lock:
+            if self._state.phase is not Phase.UPLOADING or self._state.stop_requested:
+                return
+            self.pacer.pause()
+            self._state.paused = True
+
+    def resume(self) -> None:
+        self.pacer.resume()
+        self._set(paused=False)
+
+    def set_speed_limit(self, mbit: float | None) -> None:
+        """Limit the upload speed in Mbit/s (None: no limit). ValueError when out of range."""
+        self.pacer.set_mbit(mbit)
+        self._set(speed_limit=mbit)
 
     def fail(self, text: str) -> None:
         """End the job with an error the caller caught, so it never looks still running."""
@@ -391,6 +417,8 @@ class ArchiveJob:
             self._upload(overview, state.plan, state.hashes)
         except (catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
+        finally:
+            self.resume()
 
     def _checks(self, overview: OverviewProvider) -> tuple[Any, str, str] | None:
         """Sign-in, bucket health and the lock, as the command line checks them.
@@ -469,6 +497,7 @@ class ArchiveJob:
                         progress=progress,
                         stop=self._stop.is_set,
                         previews=self.previews,
+                        pacer=self.pacer,
                     )
                 interrupted = result.interrupted
                 for line in archive.recovered_lines(result.recovered):
