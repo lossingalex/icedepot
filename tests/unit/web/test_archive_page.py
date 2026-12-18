@@ -8,6 +8,7 @@ folders. One test uses the real worker thread.
 from __future__ import annotations
 
 import re
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -224,9 +225,106 @@ def test_finder_dialog_cancelled() -> None:
     assert response.headers["location"] == "/archive"
 
 
-def test_finder_dialog_not_on_other_systems() -> None:
+def test_no_folder_dialog_on_linux() -> None:
     page = Page(fakes.overview(), pick_folder=lambda: pytest.fail("opened"))
     assert page.post("/archive/pick").status_code == 404
+
+
+def test_windows_folder_dialog() -> None:
+    page = Page(fakes.overview(), system="win32", pick_folder=lambda: "D:\\Fotos\\été 2019")
+    html = page.get("/archive").text
+    assert "Choose a folder" in html
+    assert "Choose in Finder" not in html
+    response = page.post("/archive/pick")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/archive?folder=D%3A%5CFotos%5C%C3%A9t%C3%A9+2019"
+
+
+def test_each_system_gets_its_own_dialog() -> None:
+    assert web_archive.system_picker("darwin") is web_archive.pick_with_finder
+    assert web_archive.system_picker("win32") is web_archive.pick_with_windows_dialog
+    assert web_archive.system_picker("linux") is None
+
+
+def test_pick_with_windows_dialog_runs_powershell(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    class Done:
+        def __init__(self, code: int, out: str) -> None:
+            self.returncode, self.stdout = code, out
+
+    def run(command: list[str], **kwargs: Any) -> Done:
+        calls.append((command, kwargs))
+        return Done(0, "C:\\Users\\me\\Pictures\r\n")
+
+    monkeypatch.setattr(web_archive.subprocess, "run", run)
+    assert web_archive.pick_with_windows_dialog() == "C:\\Users\\me\\Pictures"
+    command, kwargs = calls[0]
+    assert command == [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+        web_archive.WINDOWS_PICK_SCRIPT,
+    ]
+    assert "shell" not in kwargs
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["timeout"] == web_archive.PICK_TIMEOUT
+    assert "FolderBrowserDialog" in web_archive.WINDOWS_PICK_SCRIPT
+    assert "UTF8Encoding $false" in web_archive.WINDOWS_PICK_SCRIPT
+    monkeypatch.setattr(web_archive.subprocess, "run", lambda *a, **k: Done(0, "\ufeffD:\\été\n"))
+    assert web_archive.pick_with_windows_dialog() == "D:\\été"
+    for code, out in ((0, ""), (0, "  \r\n"), (1, "C:\\x")):
+        monkeypatch.setattr(
+            web_archive.subprocess, "run", lambda *a, c=code, o=out, **k: Done(c, o)
+        )
+        assert web_archive.pick_with_windows_dialog() is None
+
+    def slow(*_: object, **__: object) -> None:
+        raise web_archive.subprocess.TimeoutExpired("powershell.exe", 1)
+
+    monkeypatch.setattr(web_archive.subprocess, "run", slow)
+    assert web_archive.pick_with_windows_dialog() is None
+
+
+def test_windows_drives_from_mask() -> None:
+    assert web_archive.windows_drives(0) == []
+    assert web_archive.windows_drives(0b1100) == ["C:\\", "D:\\"]
+    assert web_archive.windows_drives(1 << 25 | 1) == ["A:\\", "Z:\\"]
+
+
+def test_logical_drives_is_zero_off_windows() -> None:
+    if sys.platform != "win32":
+        assert web_archive._logical_drives() == 0
+    else:
+        assert web_archive._logical_drives() & 0x3FFFFFF
+
+
+def test_folder_browser_lists_drives_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web_archive, "_logical_drives", lambda: 0b10100)
+    html = Page(fakes.overview(), system="win32").get(f"/archive/browse?path={tmp_path}").text
+    assert "Drives:" in html
+    assert 'href="/archive/browse?path=C%3A%5C"' in html
+    assert 'href="/archive/browse?path=E%3A%5C"' in html
+
+
+def test_folder_browser_drive_list_failure_is_quiet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> int:
+        raise OSError("no drives")
+
+    monkeypatch.setattr(web_archive, "_logical_drives", broken)
+    html = Page(fakes.overview(), system="win32").text(f"/archive/browse?path={tmp_path}")
+    assert "Drives:" not in html
+    assert "Archive this folder" in html
+
+
+def test_folder_browser_lists_no_drives_elsewhere(tmp_path: Path) -> None:
+    assert "Drives:" not in Page(fakes.overview()).text(f"/archive/browse?path={tmp_path}")
 
 
 def test_pick_with_finder_runs_osascript(monkeypatch: pytest.MonkeyPatch) -> None:

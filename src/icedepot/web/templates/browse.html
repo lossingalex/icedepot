@@ -7,6 +7,9 @@
       <a class="button" href="/archive?folder={{ here|urlencode }}">Archive this folder</a>
       {% if parent %}<a href="/archive/browse?path={{ parent|urlencode }}">Up one folder</a>{% endif %}
     </p>
+    {% if drives %}
+    <p class="choices">Drives:{% for drive in drives %} <a href="/archive/browse?path={{ drive|urlencode }}">{{ drive }}</a>{% endfor %}</p>
+    {% endif %}
     {% if error %}
       <p class="banner">{{ error }}</p>
     {% elif folders %}

@@ -87,7 +87,7 @@ def create_app(
     *,
     runner: archive.ArchiveRunner | None = None,
     system: str = sys.platform,
-    pick_folder: archive.FolderPicker = archive.pick_with_finder,
+    pick_folder: archive.FolderPicker | None = None,
     preview_source: previews.PreviewSource | None = None,
     syncer: CatalogSyncer | None = None,
     connect: Callable[[], auth.Connection] = auth.connect,

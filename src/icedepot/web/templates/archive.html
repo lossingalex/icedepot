@@ -19,10 +19,10 @@
     <p class="choices">
       <a href="/archive/browse{% if folder %}?path={{ folder|urlencode }}{% endif %}">Browse folders</a>
     </p>
-    {% if is_mac %}
+    {% if pick_label %}
     <form method="post" action="/archive/pick">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <button type="submit" class="button secondary">Choose in Finder</button>
+      <button type="submit" class="button secondary">{{ pick_label }}</button>
     </form>
     {% endif %}
     {% if last_run %}<p><a href="/archive/run">See the last run</a></p>{% endif %}
