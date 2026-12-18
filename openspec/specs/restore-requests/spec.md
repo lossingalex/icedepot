@@ -124,3 +124,10 @@ When the open basket is requested and a basket file with its id is already in th
 #### Scenario: Request stopped after the basket file
 - **WHEN** a request wrote the basket file of the open basket and stopped, then a file is added and the basket is requested again
 - **THEN** the basket is requested under a new id whose basket file lists every file of the basket
+
+### Requirement: Live Photo parts restored together
+Adding a file to the restore basket SHALL also add the other part of its Live Photo, as defined in archive-browsing, when that part is verified in the same bucket.
+
+#### Scenario: Add the still
+- **WHEN** the user adds `IMG_0001.HEIC` and its Live Photo video `IMG_0001.MOV` is archived
+- **THEN** both files are in the basket

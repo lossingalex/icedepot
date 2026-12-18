@@ -81,3 +81,18 @@ def test_source_never_needs_a_gpl_package() -> None:
         if any(name.startswith("imageio_ffmpeg") for name in _top_level_imports(path)):
             offenders.append(f"{path.name}: imageio_ffmpeg at module level")
     assert not offenders, f"the default install must work without GPL packages: {offenders}"
+
+
+def test_osxphotos_is_an_optional_macos_extra_imported_lazily() -> None:
+    import tomllib
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert "osxphotos" not in " ".join(project["dependencies"])
+    [requirement] = project["optional-dependencies"]["apple-photos"]
+    assert requirement.startswith("osxphotos") and "sys_platform == 'darwin'" in requirement
+    offenders = [
+        path.name
+        for path in sorted((ROOT / "src" / "icedepot").rglob("*.py"))
+        if any(name.startswith("osxphotos") for name in _top_level_imports(path))
+    ]
+    assert not offenders, f"osxphotos must only be imported inside functions: {offenders}"

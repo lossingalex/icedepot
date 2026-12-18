@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // IceDepot lightbox (specs/archive-browsing): opens a grid tile in a dialog over the page.
 // A photo shows its largest stored still; a video plays its preview clip, else its poster.
+// A Live Photo shows its still with the clip of its video ready to play from it.
 // Without this script each tile is a plain link to the preview, so the page works anyway.
 (function () {
   "use strict";
@@ -40,6 +41,13 @@
         element.controls = true;
         element.autoplay = true;
         element.playsInline = true;
+      } else if (link.dataset.motion) {
+        element = document.createElement("video");
+        element.src = link.dataset.motion;
+        element.poster = link.dataset.still;
+        element.controls = true;
+        element.playsInline = true;
+        element.preload = "none";
       } else {
         element = document.createElement("img");
         element.src = link.dataset.still;

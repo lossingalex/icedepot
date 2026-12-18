@@ -34,6 +34,7 @@ def add(
     mtime: str = "2020-01-15T12:00:00",
     variants: tuple[str, ...] = (),
     status: str = catalog.STATUS_VERIFIED,
+    duration_s: float | None = None,
 ) -> str:
     """Record one archived file; its SHA-256."""
     digest = sha(f"{bucket}/{collection}/{rel_path}")
@@ -47,10 +48,14 @@ def add(
         mtime_ns=local_ns(mtime),
         status=status,
     )
-    if kind or captured_at:
+    if kind or captured_at or duration_s is not None:
         cat.set_media(
             found.id,
-            media.Media(kind=kind or media.kind_of(rel_path), captured_at=captured_at),
+            media.Media(
+                kind=kind or media.kind_of(rel_path),
+                captured_at=captured_at,
+                duration_s=duration_s,
+            ),
         )
     for variant in variants:
         cat.add_thumb(found.id, variant, f"_thumbs/{digest[:2]}/{digest}/{variant}", 10)

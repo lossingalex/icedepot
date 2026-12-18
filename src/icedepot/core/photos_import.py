@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Apple Photos import: choose items, export a chunk, decide which go to the album (SPEC 5.4).
+
+The Photos library sits behind the small ``PhotosLibrary`` interface; the osxphotos adapter is
+``icedepot.integrations.apple_photos`` (macOS, optional extra). This module never deletes,
+moves or trashes a file: the export writes new copies into a new chunk folder only, and the
+user deletes the chunk folder once its copies are archived. The only change made in Photos is
+adding archived items to the album ``ARCHIVED_ALBUM``, where the user deletes them.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path, PurePosixPath
+from typing import Protocol
+
+from icedepot.core import media
+
+ARCHIVED_ALBUM = "IceDepot: archived"
+DEFAULT_COLLECTION = "apple-photos"
+DEFAULT_CHUNK_GB = 5.0
+GB = 1_000_000_000
+# Room kept free on the staging disk beyond the chunk itself.
+FREE_MARGIN = GB
+STAGING_FOLDER = "photos-staging"
+EDITED_SUFFIX = "_edited"
+_LIBRARY_SUFFIXES = (".photoslibrary",)
+
+
+class PhotosError(Exception):
+    """The import cannot go on; the message says why. Nothing was changed."""
+
+
+class ExportError(PhotosError):
+    """One item could not be exported."""
+
+
+@dataclass(frozen=True)
+class PhotoItem:
+    """One item of the Photos library. A Live Photo is one item (still and video)."""
+
+    uuid: str
+    filename: str
+    taken: datetime
+    size: int
+    live: bool = False
+    edited: bool = False
+    cloud_only: bool = False
+    albums: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Album:
+    name: str
+    count: int
+
+
+class PhotosLibrary(Protocol):
+    """What the import needs from the Photos library."""
+
+    def albums(self) -> list[Album]:
+        """The albums, by name, with their number of items."""
+        ...
+
+    def items(self) -> list[PhotoItem]:
+        """Every photo and video of the library."""
+        ...
+
+    def export(self, item: PhotoItem, folder: Path, stem: str, *, edited: bool) -> list[Path]:
+        """Export ``item`` into ``folder`` as ``stem`` plus its extensions; the files written.
+
+        Writes the original (downloaded from iCloud when needed), an XMP sidecar, the video of
+        a Live Photo with the same stem, and with ``edited`` the edited version as
+        ``stem + EDITED_SUFFIX``. Never replaces a file. Raises ExportError.
+        """
+        ...
+
+    def add_to_album(self, uuids: Sequence[str], album: str) -> None:
+        """Add the items to ``album``, made when missing. Raises PhotosError."""
+        ...
+
+
+@dataclass(frozen=True)
+class Selection:
+    """The filters of `icedepot photos import`; they combine. None or empty: no filter."""
+
+    albums: tuple[str, ...] = ()
+    start: date | None = None
+    end: date | None = None
+    older_than: int | None = None
+
+
+def years_before(day: date, years: int) -> date:
+    """``day`` ``years`` years earlier; 29 February becomes 28 February."""
+    try:
+        return date(day.year - years, day.month, day.day)
+    except ValueError:
+        return date(day.year - years, day.month, 28)
+
+
+def select(
+    items: Iterable[PhotoItem], selection: Selection, albums: Iterable[Album], today: date
+) -> list[PhotoItem]:
+    """The items matching ``selection``, not yet in ``ARCHIVED_ALBUM``, oldest first.
+
+    Raises PhotosError for an album the library does not have, a negative number of years,
+    or a start after the end.
+    """
+    known = {album.name for album in albums}
+    missing = [name for name in selection.albums if name not in known]
+    if missing:
+        raise PhotosError(
+            "The Photos library has no album named "
+            + ", ".join(repr(name) for name in missing)
+            + ". `icedepot photos albums` lists them."
+        )
+    if selection.older_than is not None and selection.older_than < 0:
+        raise PhotosError("--older-than takes a number of years, 0 or more.")
+    if selection.start and selection.end and selection.start > selection.end:
+        raise PhotosError("--from is after --to: no item can match.")
+    cutoff = None
+    if selection.older_than is not None:
+        cutoff = years_before(today, selection.older_than)
+    wanted = set(selection.albums)
+    chosen = []
+    for item in items:
+        day = item.taken.date()
+        if ARCHIVED_ALBUM in item.albums:
+            continue
+        if wanted and not wanted.intersection(item.albums):
+            continue
+        if selection.start and day < selection.start:
+            continue
+        if selection.end and day > selection.end:
+            continue
+        if cutoff and day >= cutoff:
+            continue
+        chosen.append(item)
+    return sorted(chosen, key=lambda item: (_utc(item.taken), item.uuid))
+
+
+def _utc(moment: datetime) -> datetime:
+    """An aware time in UTC; a naive time is taken as UTC, only to sort."""
+    if moment.tzinfo is None:
+        return datetime.combine(moment.date(), moment.time(), tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def take_chunk(items: Sequence[PhotoItem], max_bytes: int) -> list[PhotoItem]:
+    """The first items up to ``max_bytes`` in all, and always at least one."""
+    chunk: list[PhotoItem] = []
+    total = 0
+    for item in items:
+        if chunk and total + item.size > max_bytes:
+            break
+        chunk.append(item)
+        total += item.size
+    return chunk
+
+
+@dataclass(frozen=True)
+class Summary:
+    items: int
+    size: int
+    live: int
+    cloud_only: int
+
+
+def summarize(items: Sequence[PhotoItem]) -> Summary:
+    return Summary(
+        items=len(items),
+        size=sum(item.size for item in items),
+        live=sum(1 for item in items if item.live),
+        cloud_only=sum(1 for item in items if item.cloud_only),
+    )
+
+
+@dataclass(frozen=True)
+class Staged:
+    """Where one item goes in the chunk folder: ``folder/stem.<extension>``."""
+
+    folder: str
+    stem: str
+
+
+def staged_names(items: Sequence[PhotoItem]) -> dict[str, Staged]:
+    """The folder and stem of each item, by uuid: ``YYYY/YYYY-MM-DD`` and the original name.
+
+    A second item with the same stem the same day, ignoring case, gets " (2)", then " (3)".
+    """
+    taken: set[tuple[str, str]] = set()
+    result: dict[str, Staged] = {}
+    for item in items:
+        day = item.taken.date()
+        folder = f"{day.year:04d}/{day.isoformat()}"
+        name = PurePosixPath(item.filename.replace("/", "_").replace("\\", "_")).name
+        base = PurePosixPath(name).stem or "photo"
+        stem = base
+        number = 1
+        while (folder, stem.casefold()) in taken:
+            number += 1
+            stem = f"{base} ({number})"
+        taken.add((folder, stem.casefold()))
+        result[item.uuid] = Staged(folder=folder, stem=stem)
+    return result
+
+
+def check_staging(staging: Path) -> None:
+    """Refuse a staging folder inside a Photos library package."""
+    parts = Path(os.path.abspath(staging)).parts
+    if any(part.casefold().endswith(_LIBRARY_SUFFIXES) for part in parts):
+        raise PhotosError(
+            f"{staging} is inside a Photos library. Choose a staging folder outside it."
+        )
+
+
+def check_space(free: int, chunk_bytes: int) -> None:
+    """Raise PhotosError when ``free`` bytes cannot hold the chunk plus ``FREE_MARGIN``."""
+    needed = chunk_bytes + FREE_MARGIN
+    if free < needed:
+        raise PhotosError(
+            f"The staging disk has {_gb(free)} free and this chunk needs {_gb(needed)} "
+            "(the chunk plus 1 GB). Free some space, choose a smaller --chunk-gb, or another "
+            "--staging folder."
+        )
+
+
+def _gb(size: int) -> str:
+    return f"{size / GB:.1f} GB"
+
+
+def new_chunk_folder(staging: Path, now: datetime) -> Path:
+    """Make a new, empty chunk folder in ``staging``: never an existing one."""
+    staging.mkdir(parents=True, exist_ok=True)
+    base = f"chunk-{now.strftime('%Y%m%d-%H%M%S')}"
+    for number in range(1, 1000):
+        folder = staging / (base if number == 1 else f"{base}-{number}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+    raise PhotosError(f"Could not make a new chunk folder in {staging}.")
+
+
+@dataclass
+class Exported:
+    """One item after the export: its files (paths in the chunk folder) or the problem."""
+
+    item: PhotoItem
+    files: list[str] = field(default_factory=list)
+    problem: str | None = None
+
+
+def export_chunk(
+    library: PhotosLibrary,
+    items: Sequence[PhotoItem],
+    chunk: Path,
+    *,
+    edited: bool,
+    progress: Callable[[int, Exported], None] | None = None,
+) -> list[Exported]:
+    """Export each item into ``chunk``. Never raises for one item: its problem is recorded.
+
+    A Live Photo whose video was not written is recorded with a problem, so it is never put
+    in the album with only its still archived.
+    """
+    names = staged_names(items)
+    root = Path(os.path.abspath(chunk))
+    results = []
+    for number, item in enumerate(items, start=1):
+        staged = names[item.uuid]
+        folder = root / staged.folder
+        exported = Exported(item)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            written = library.export(item, folder, staged.stem, edited=edited)
+        except (ExportError, OSError) as error:
+            exported.problem = str(error) or type(error).__name__
+        else:
+            for path in written:
+                absolute = Path(os.path.abspath(path))
+                if absolute.parent != folder:
+                    exported.problem = f"a file was written outside its folder: {path}"
+                    break
+                exported.files.append(f"{staged.folder}/{absolute.name}")
+            if exported.problem is None:
+                exported.problem = _missing_part(item, staged.stem, exported.files)
+        results.append(exported)
+        if progress is not None:
+            progress(number, exported)
+    return results
+
+
+def _missing_part(item: PhotoItem, stem: str, files: list[str]) -> str | None:
+    kinds = {
+        media.kind_of(path)
+        for path in files
+        if PurePosixPath(path).stem == stem and not path.casefold().endswith(".xmp")
+    }
+    if not files:
+        return "nothing was exported"
+    if item.live and media.VIDEO not in kinds:
+        return "the video of this Live Photo was not exported"
+    if item.live and media.PHOTO not in kinds:
+        return "the still of this Live Photo was not exported"
+    return None
+
+
+@dataclass
+class AlbumDecision:
+    add: list[Exported] = field(default_factory=list)
+    left_out: list[tuple[Exported, str]] = field(default_factory=list)
+
+
+def album_decision(exported: Iterable[Exported], safe: set[str]) -> AlbumDecision:
+    """Which items go to the album: those whose every exported file is in ``safe``.
+
+    ``safe`` holds the paths, in the chunk folder, that the safe-to-delete report lists.
+    """
+    decision = AlbumDecision()
+    for one in exported:
+        if one.problem is not None:
+            decision.left_out.append((one, one.problem))
+            continue
+        missing = [path for path in one.files if path not in safe]
+        if missing:
+            names = ", ".join(PurePosixPath(path).name for path in missing)
+            decision.left_out.append((one, f"not verified in the archive: {names}"))
+            continue
+        decision.add.append(one)
+    return decision

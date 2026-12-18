@@ -36,7 +36,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import browse, config, cost, search
+from icedepot.core import browse, config, cost, live_photos, search
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 
 log = logging.getLogger(__name__)
@@ -412,7 +412,11 @@ class Store:
     def add(
         self, cat: Catalog, bucket: str, object_ids: Iterable[int], clock: Clock = _utc_now
     ) -> Added:
-        """Add catalog objects by id. Only verified objects of ``bucket`` are added."""
+        """Add catalog objects by id. Only verified objects of ``bucket`` are added.
+
+        The other part of a Live Photo is added with each part (core.live_photos).
+        """
+        object_ids = live_photos.with_partners(cat, object_ids)
         basket = self.open_basket(bucket, clock)
         inside = {item.key for item in basket.items}
         result = Added()

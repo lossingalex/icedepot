@@ -2334,3 +2334,7 @@ def timeline_command(
 from icedepot.cli.restore import restore_app  # noqa: E402 - needs the helpers above
 
 app.add_typer(restore_app, name="restore")
+
+from icedepot.cli.photos import photos_app  # noqa: E402 - uses the helpers above
+
+app.add_typer(photos_app, name="photos")

@@ -159,3 +159,25 @@ def test_unreadable_catalog_shows_fixed_words(
         assert "terminal window" in response.text
         assert str(path) not in unescape(response.text)
     assert str(path) in caplog.text
+
+
+def test_live_photo_is_one_tile(authed: TestClient) -> None:
+    from icedepot.core import media
+
+    with catalog.open_catalog() as cat:
+        still = add(cat, "day/IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID, media.PREVIEW))
+        motion = add(
+            cat,
+            "day/IMG_9.MOV",
+            kind=media.VIDEO,
+            duration_s=2.8,
+            variants=(media.GRID, media.POSTER, media.CLIP),
+        )
+    text = unescape(authed.get(f"/browse?collection={COLLECTION}&path=day").text)
+    assert f'data-motion="/previews/{motion}/clip480"' in text
+    assert f'data-still="/previews/{still}/p1600"' in text
+    assert '<span class="badge">Live</span>' in text
+    assert f'data-still="/previews/{motion}/' not in text
+    assert "IMG_9.MOV" not in text
+    script = authed.get("/static/lightbox.js").text
+    assert "dataset.motion" in script

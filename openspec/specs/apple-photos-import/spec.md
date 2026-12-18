@@ -1,0 +1,107 @@
+# apple-photos-import Specification
+
+## Purpose
+
+Import items from the Apple Photos library on macOS: export them a chunk at a time into a staging folder, archive them with the normal flow, and mark the verified ones in Photos so the user can delete them there. Live Photos stay together.
+
+## Requirements
+
+### Requirement: Photos commands only on macOS with the extra
+`icedepot photos albums` and `icedepot photos import` SHALL run only on macOS with the `apple-photos` extra installed. On Windows and Linux they SHALL exit with a non-zero status and say that the Apple Photos import is for macOS. On macOS without the extra they SHALL exit with a non-zero status and say how to install it. In both cases they SHALL change nothing.
+
+#### Scenario: Linux
+- **WHEN** the user runs `icedepot photos import` on Linux
+- **THEN** it exits with a non-zero status, says the import is for macOS, and writes nothing
+
+#### Scenario: Extra missing
+- **WHEN** the user runs `icedepot photos albums` on macOS without osxphotos
+- **THEN** it exits with a non-zero status and names the `apple-photos` extra
+
+### Requirement: List albums
+`icedepot photos albums` SHALL list the albums of the Photos library, by name, with the number of items in each.
+
+#### Scenario: Albums
+- **WHEN** the library has the albums "Trips" (3 items) and "Family" (2 items)
+- **THEN** the command prints both names with their counts
+
+### Requirement: Select items to import
+`icedepot photos import` SHALL select the items of the Photos library that are in any album given with `--album`, taken on or after `--from` and on or before `--to`, or taken more than `--older-than` years ago, combining the filters given, and SHALL leave out items already in the album "IceDepot: archived". Without any filter it SHALL select every item. A Live Photo SHALL count as one item. An unknown album or a wrong date SHALL stop the command before anything is exported.
+
+#### Scenario: Already archived
+- **WHEN** an item matching the filters is in the album "IceDepot: archived"
+- **THEN** it is not selected
+
+#### Scenario: Unknown album
+- **WHEN** the user gives `--album Nowhere` and no album has that name
+- **THEN** the command exits with a non-zero status, names the album, and exports nothing
+
+### Requirement: Import dry run
+`icedepot photos import --dry-run` SHALL print how many items are selected, their total size, how many are Live Photos and how many have their original only in iCloud, and how many items the next chunk takes. It SHALL export nothing, archive nothing and change nothing in Photos.
+
+#### Scenario: Dry run
+- **WHEN** the user runs `icedepot photos import --older-than 5 --dry-run`
+- **THEN** the counts are printed, no folder is created and the library is not changed
+
+### Requirement: Export a chunk to the staging folder
+The import SHALL export the selected items, oldest first, until their size reaches `--chunk-gb` gigabytes (default 5), and at least one item. It SHALL first check that the staging disk has more free space than the chunk size plus 1 GB, and stop before exporting otherwise.
+
+#### Scenario: Disk too full
+- **WHEN** the staging disk has less free space than the chunk plus 1 GB
+- **THEN** the command exits with a non-zero status, says how much space is needed, and exports nothing
+
+#### Scenario: Chunk size
+- **WHEN** 12 GB of items are selected and `--chunk-gb 5` is given
+- **THEN** only the oldest items up to 5 GB are exported, and the command says to run again for the rest
+
+### Requirement: Chunk folder
+The import SHALL export into a new chunk folder inside the staging folder (`photos-staging` in the app data folder, or `--staging`), never into an existing folder and never over a file, and SHALL refuse a staging folder inside a Photos library.
+
+#### Scenario: Staging inside the library
+- **WHEN** the user gives `--staging` inside a `.photoslibrary` package
+- **THEN** the command exits with a non-zero status and exports nothing
+
+### Requirement: Staged file names
+Each item SHALL be exported to `YYYY/YYYY-MM-DD/` of the chunk folder by its capture date, with its original file name. A second item with the same name before the extension on the same day, ignoring case, SHALL get ` (2)` (then ` (3)`) before the extension, for all its files.
+
+#### Scenario: Same name the same day
+- **WHEN** two items named `IMG_0001.JPG` were taken on the same day
+- **THEN** the second is exported as `IMG_0001 (2).JPG`
+
+### Requirement: What an export holds
+Each export SHALL hold the original (downloaded from iCloud when needed), an XMP sidecar with the Photos metadata, the Live Photo video beside its still with the same name before the extension, and with `--edited` the edited version of edited items as `<name>_edited`. An item that cannot be exported SHALL be listed with the reason and left out of the album.
+
+#### Scenario: Live Photo export
+- **WHEN** a Live Photo `IMG_0001.HEIC` taken on 2019-07-14 is exported
+- **THEN** the chunk folder holds `2019/2019-07-14/IMG_0001.HEIC`, `2019/2019-07-14/IMG_0001.mov` and the sidecar
+
+### Requirement: Archive the chunk
+The import SHALL archive the chunk folder with the archive flow of `icedepot archive` (sign-in and bucket checks, estimate, confirmation unless `--yes`, upload, verification, report), into the collection `apple-photos` or the one given with `--collection`, so the keys are `data/<collection>/YYYY/YYYY-MM-DD/<name>`.
+
+#### Scenario: Keys
+- **WHEN** a chunk holding `2019/2019-07-14/IMG_0001.HEIC` is archived
+- **THEN** the file is at `data/apple-photos/2019/2019-07-14/IMG_0001.HEIC`
+
+### Requirement: Album of archived items
+After the archive, the import SHALL add to the Photos album "IceDepot: archived" (made when missing) each exported item whose every exported file the safe-to-delete report lists as safe. A Live Photo SHALL be added only when its still and its video were both exported and are both safe. Items not added SHALL be listed with the reason.
+
+#### Scenario: Both parts verified
+- **WHEN** the still and the video of a Live Photo are verified
+- **THEN** the Live Photo is added to the album once
+
+#### Scenario: Video not verified
+- **WHEN** the still of a Live Photo is verified and its video failed to upload
+- **THEN** the Live Photo is not added to the album and is listed
+
+### Requirement: Deleting in Photos is the user's step
+After adding items to the album, the import SHALL say that the user deletes the items of the album in Photos, which also removes them from iCloud on every device, and that IceDepot never deletes them.
+
+#### Scenario: Album message
+- **WHEN** items were added to the album
+- **THEN** the command says how many, and that deleting them in Photos is up to the user
+
+### Requirement: Staging copies are left to the user
+The import SHALL delete, move or trash no file, the exported copies included. At the end it SHALL name the chunk folder, say that it only holds copies of Photos items that are verified in the archive (or list the ones that are not), that the user can delete it to free space, and that running the command again exports the next chunk.
+
+#### Scenario: End of a run
+- **WHEN** a chunk is archived and its items are added to the album
+- **THEN** the chunk folder and its files are still there, and the command says the user can delete it
