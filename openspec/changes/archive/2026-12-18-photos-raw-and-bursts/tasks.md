@@ -7,8 +7,8 @@
 ## 2. Adapter and command
 
 - [x] 2.1 `integrations/apple_photos.py`: `raw_photo=True` for the original, `has_raw` and `burst` from osxphotos; adapter tests with the fake (options passed, flags read, hidden frames)
-- [x] 2.3 Review round 1: item size counts the RAW file (on disk, or 6 times the JPEG when in iCloud); `album_decision` leaves out bursts; burst pick type 0 counts as shown. Tests
 - [x] 2.2 `cli/photos.py`: leave bursts out with a message, RAW count in the summary; tests for the dry run and an import with a burst and a pair whose RAW is not written
+- [x] 2.3 Review round 1: item size counts the RAW file (on disk, or 6 times the JPEG when in iCloud); `album_decision` leaves out bursts; burst pick type 0 counts as shown. Tests
 
 ## 3. Docs and checks
 
