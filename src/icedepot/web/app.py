@@ -17,6 +17,7 @@ from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.core import restore as restore_core
 from icedepot.web import archive, browse, delete, gallery, previews, restore, share
+from icedepot.web.audit import Auditor, add_audit_routes
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -91,6 +92,7 @@ def create_app(
     syncer: CatalogSyncer | None = None,
     connect: Callable[[], auth.Connection] = auth.connect,
     admin_client: delete.AdminClient = auth.admin_client,
+    auditor: Auditor | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -100,11 +102,14 @@ def create_app(
     reaches the catalog, the preview cache and, on a cache miss, AWS; tests pass their own.
     `connect` signs in for share links and deletes; tests pass one backed by moto.
     `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
+    `auditor` runs the integrity audit as the server's one run; tests pass one with their
+    own audit function.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     runner = runner or archive.ArchiveRunner(overview)
     syncer = syncer or CatalogSyncer(runner)
+    auditor = auditor or Auditor(runner)
     csrf = csrf_token(settings.token)
 
     @app.get("/", response_class=HTMLResponse)
@@ -183,6 +188,8 @@ def create_app(
         admin=admin_client,
         open_catalog=source.open_catalog,
     )
+
+    add_audit_routes(app, templates, settings, overview, auditor, app_version)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

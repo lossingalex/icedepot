@@ -134,6 +134,10 @@ At the end of every run that changed the catalog, `archive` saves a copy of it t
 
 `uv run icedepot rebuild-catalog` builds the catalog again from the bucket alone, for example on a new computer: it starts from the newest copy, adds every archive run listed under `_manifests/` that the copy does not hold yet, recovers files that are in `data/` but in no list from their own metadata, and marks files that are no longer in the bucket as missing (files deleted with `icedepot delete` are left out). It only reads the bucket. Before it replaces a catalog you already have, it asks, and keeps the old one as `catalog-before-rebuild-<time>.sqlite` next to it. `--from-manifests` ignores the copies; `--snapshot <key>` starts from a copy you choose.
 
+### Checking the archive
+
+`uv run icedepot audit` checks that the files in the bucket, your local catalog and the lists under `_manifests/` agree. It reports files recorded as archived that are gone from the bucket, files in the bucket the catalog does not know, files in no list, sizes, hashes, checksums or paths that differ, damaged lists, and missing thumbnails. Notes, such as uploads of a run that did not finish, do not count as problems. It only reads: nothing in the bucket or the catalog changes, and it exits with 1 when it finds a problem. `--check-objects` also reads each file's details in the bucket (one request per file, nothing is restored) to compare its stored SHA-256 and checksum. `--json` prints the report as JSON. The home page links to the same audit at `/audit`.
+
 ### Getting files back without IceDepot
 
 Before the first upload, `archive` writes `README.txt` at the root of the bucket. It explains in plain words, for your family or a future you, what each folder holds and how to get a file back with the AWS console or the AWS command line, without IceDepot. A README you replaced with your own is left as it is.
