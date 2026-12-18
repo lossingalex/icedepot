@@ -10,7 +10,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -66,7 +66,8 @@ setup_app = typer.Typer(
 )
 app.add_typer(setup_app, name="setup")
 service_app = typer.Typer(
-    help="Run IceDepot in the background on macOS, so uploads go on after the terminal closes.",
+    help="Run IceDepot in the background on macOS or Windows, so uploads go on after the "
+    "terminal closes.",
     add_completion=False,
     no_args_is_help=True,
 )
@@ -206,8 +207,23 @@ def serve(
             "`icedepot service open` instead of printed.",
         ),
     ] = False,
+    data_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--data-dir",
+            hidden=True,
+            help="The app data folder, for the Windows scheduled task (which cannot set "
+            "environment variables).",
+        ),
+    ] = None,
 ) -> None:
     """Start the local web interface on 127.0.0.1 and open it in the browser."""
+    if data_dir:
+        os.environ[config.DATA_DIR_VARIABLE] = data_dir
+    if background and (sys.stdout is None or sys.stderr is None):
+        # pythonw (the Windows scheduled task) has no console: write to the log file.
+        with suppress(OSError):
+            sys.stdout = sys.stderr = service.background_output()
     try:
         sock = bind_socket(port)
     except OSError as error:
@@ -252,30 +268,30 @@ def _save_link(url: str) -> bool:
     return True
 
 
-def _macos_only() -> None:
+def _supported_only() -> None:
     if not service.supported():
-        typer.echo(f"Error: {service.NOT_MAC}", err=True)
+        typer.echo(f"Error: {service.NOT_SUPPORTED}", err=True)
         raise typer.Exit(code=1)
 
 
 @service_app.command("install")
 def service_install() -> None:
-    """Start IceDepot now and at each login, in the background (macOS)."""
-    _macos_only()
+    """Start IceDepot now and at each login, in the background (macOS and Windows)."""
+    _supported_only()
     try:
-        path = service.install()
+        where = service.install()
     except service.ServiceError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from None
-    typer.echo(f"IceDepot now runs in the background, now and at each login ({path}).")
+    typer.echo(f"IceDepot now runs in the background, now and at each login ({where}).")
     typer.echo("Open it with `icedepot service open`. Uploads started there go on after")
     typer.echo("you close the terminal. `icedepot service uninstall` stops it.")
 
 
 @service_app.command("uninstall")
 def service_uninstall() -> None:
-    """Stop the background service and remove its LaunchAgent (macOS)."""
-    _macos_only()
+    """Stop the background service and remove it (its LaunchAgent or scheduled task)."""
+    _supported_only()
     try:
         removed = service.uninstall()
     except service.ServiceError as error:
@@ -290,8 +306,8 @@ def service_uninstall() -> None:
 
 @service_app.command("status")
 def service_status() -> None:
-    """Say whether the background service is installed and running (macOS)."""
-    _macos_only()
+    """Say whether the background service is installed and running."""
+    _supported_only()
     state = service.status()
     if not state.installed:
         typer.echo("The background service is not installed (`icedepot service install`).")
@@ -304,8 +320,8 @@ def service_status() -> None:
 
 @service_app.command("open")
 def service_open() -> None:
-    """Open the page of the background service in the browser (macOS)."""
-    _macos_only()
+    """Open the page of the background service in the browser."""
+    _supported_only()
     url = service.saved_link()
     if url is None:
         typer.echo(
