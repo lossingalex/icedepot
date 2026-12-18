@@ -27,7 +27,7 @@ from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, Catalog
 
 DATA_PREFIX = "data/"
 REBUILT_SOURCE = "(rebuilt from the bucket)"
-THUMB_VARIANTS = ("s256", "p1600", "poster", "clip480")
+THUMB_VARIANTS = storage.STORED_VARIANTS
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _BATCH_TIME = re.compile(r"^(\d{8}T\d{6}Z)-")
@@ -249,13 +249,22 @@ class _Builder:
         if found is not None:
             self.cat.set_media(added.id, found)
         for thumb in line.get("thumbs") or []:
-            if (
+            if not (
                 isinstance(thumb, dict)
                 and isinstance(thumb.get("variant"), str)
                 and isinstance(thumb.get("key"), str)
                 and _is_int(thumb.get("bytes"))
             ):
-                self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
+                continue
+            # A manifest is data a stolen everyday sign-in can write: only the standard key
+            # of the object's own content is recorded (archive delete removes these keys).
+            if not storage.is_thumbnail_key(line["sha256"], thumb["variant"], thumb["key"]):
+                self.result.problems.append(
+                    f"{line['key']}: thumbnail record with an unexpected key, not kept: "
+                    f"{thumb['variant']} {thumb['key']}"
+                )
+                continue
+            self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
 
     def _alias(self, line: dict[str, Any]) -> None:
         target = self.cat.object_by_key(line["key"], self.bucket)
@@ -343,7 +352,9 @@ class _Builder:
         by_sha: dict[str, list[tuple[str, Listed]]] = {}
         for item in thumbs:
             match = _THUMB.match(item.key)
-            if match is not None:
+            if match is not None and storage.is_thumbnail_key(
+                match.group(1), match.group(2), item.key
+            ):
                 by_sha.setdefault(match.group(1), []).append((match.group(2), item))
         for obj in self.cat.objects_without_thumbs(self.bucket):
             for variant, item in by_sha.get(obj.sha256, []):

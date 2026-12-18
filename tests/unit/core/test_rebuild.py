@@ -342,7 +342,13 @@ def test_manifest_with_media_values(s3: Any) -> None:
                     "lat": "north",
                     "lon": 2.5,
                 },
-                "thumbs": [{"variant": "poster", "key": "_thumbs/bb/x/poster.webp", "bytes": 9}],
+                "thumbs": [
+                    {
+                        "variant": "poster",
+                        "key": storage.thumbnail_key("b" * 64, "poster"),
+                        "bytes": 9,
+                    }
+                ],
             }
         ],
     )
@@ -428,3 +434,59 @@ def test_bad_key_shapes_are_unrecoverable(s3: Any) -> None:
         datetime.fromtimestamp(0, UTC).astimezone().isoformat(),
         "file",
     )
+
+
+def test_manifest_thumbnail_with_another_key_is_not_kept(s3: Any) -> None:
+    """A manifest is data a stolen everyday sign-in can write (M5/M6 audit, H1)."""
+    sha = "c" * 64
+    s3.put_object(Bucket=BUCKET, Key="data/p/a.jpg", Body=b"x")
+    put_manifest(
+        s3,
+        "0-x",  # read first: its line wins for the key
+        [
+            {
+                "type": "object",
+                "key": "data/p/a.jpg",
+                "collection": "p",
+                "rel_path": "a.jpg",
+                "size": 1,
+                "sha256": sha,
+                "mtime_ns": 5,
+                "thumbs": [
+                    {"variant": "s256", "key": "data/p/b.jpg", "bytes": 1},
+                    {"variant": "poster", "key": storage.thumbnail_key(sha, "poster"), "bytes": 2},
+                ],
+            }
+        ],
+    )
+    result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
+    rebuilt = result.catalog
+    found = rebuilt.object_by_key("data/p/a.jpg", bucket=BUCKET)
+    assert found is not None
+    assert [(t.variant, t.key) for t in rebuilt.thumbs_for(found.id)] == [
+        ("poster", storage.thumbnail_key(sha, "poster"))
+    ]
+    assert result.problems == [
+        "data/p/a.jpg: thumbnail record with an unexpected key, not kept: s256 data/p/b.jpg"
+    ]
+    assert not result.clean
+
+
+def test_thumbnails_are_matched_only_at_their_standard_key(s3: Any) -> None:
+    sha = "d" * 64
+    s3.put_object(
+        Bucket=BUCKET,
+        Key="data/p/a.jpg",
+        Body=b"x",
+        Metadata={"icedepot-sha256": sha, "icedepot-mtime": "5"},
+    )
+    s3.put_object(Bucket=BUCKET, Key=f"_thumbs/00/{sha}/s256.webp", Body=b"wrong prefix")
+    s3.put_object(Bucket=BUCKET, Key=f"_thumbs/dd/{sha}/poster.mp4", Body=b"wrong extension")
+    s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "p1600"), Body=b"right")
+    result = rebuild.rebuild(s3, BUCKET)
+    rebuilt = result.catalog
+    found = rebuilt.object_by_key("data/p/a.jpg", bucket=BUCKET)
+    assert found is not None
+    assert [(t.variant, t.key) for t in rebuilt.thumbs_for(found.id)] == [
+        ("p1600", storage.thumbnail_key(sha, "p1600"))
+    ]

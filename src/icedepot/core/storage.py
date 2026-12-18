@@ -484,7 +484,30 @@ def thumbnail_type(variant: str) -> str:
 
 def thumbnail_key(sha256: str, variant: str) -> str:
     """``_thumbs/<sha[0:2]>/<sha>/<variant>.<ext>``: shared by every file with that content."""
-    return f"{THUMBS_PREFIX}{sha256[:2]}/{sha256}/{variant}.{thumbnail_extension(variant)}"
+    return f"{thumbnail_folder(sha256)}{variant}.{thumbnail_extension(variant)}"
+
+
+# Every variant IceDepot stores under _thumbs/ (media.VARIANTS; a test keeps the two in step).
+STORED_VARIANTS = ("s256", "poster", "p1600", "clip480")
+
+
+def thumbnail_folder(sha256: str) -> str:
+    """``_thumbs/<sha[0:2]>/<sha>/``: the folder of a content's thumbnails and previews."""
+    return f"{THUMBS_PREFIX}{sha256[:2]}/{sha256}/"
+
+
+def is_thumbnail_key(sha256: str, variant: str, key: str) -> bool:
+    """Whether ``key`` is the standard key of ``variant`` for content ``sha256``.
+
+    A catalog row can come from the bucket (a snapshot or a manifest), so a key is trusted
+    only when it is exactly the one IceDepot would write for that content and variant.
+    """
+    return (
+        variant in STORED_VARIANTS
+        and len(sha256) == 64
+        and all(char in "0123456789abcdef" for char in sha256)
+        and key == thumbnail_key(sha256, variant)
+    )
 
 
 def put_thumbnail(s3: Any, bucket: str, sha256: str, variant: str, data: bytes) -> tuple[str, int]:

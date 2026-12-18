@@ -59,7 +59,7 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
     )
     if outcome.merged is not None:
         for line in sync.merge_lines(outcome.merged):
-            typer.echo(line)
+            typer.echo(printable(line))
     if outcome.saved is not None:
         _print_saved(outcome.saved)
     for warning in outcome.warnings:

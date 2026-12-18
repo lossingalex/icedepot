@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import pytest
 
-from icedepot.core import catalog, media
+from icedepot.core import catalog, media, storage
 
 A = "icedepot-123456789012-eu-west-1"
 X = "icedepot-123456789012-us-east-1"
+
+
+def _sha(name: str) -> str:
+    return (name.encode().hex() * 64)[:64]
 
 
 def put(cat: catalog.Catalog, bucket: str, name: str, *, batch: str | None = None) -> int:
@@ -21,14 +25,14 @@ def put(cat: catalog.Catalog, bucket: str, name: str, *, batch: str | None = Non
         collection="p",
         rel_path=name,
         size=3,
-        sha256=(name.encode().hex() * 64)[:64],
+        sha256=_sha(name),
         mtime_ns=1,
         status=catalog.STATUS_VERIFIED,
         batch_id=batch,
     )
     cat.add_alias(found.id, "q", name, batch_id=batch, mtime_ns=2)
     cat.set_media(found.id, media.Media(media.PHOTO, captured_at="2019-05-01T10:00:00"))
-    cat.add_thumb(found.id, "s256", f"_thumbs/{name}/s256.webp", 10)
+    cat.add_thumb(found.id, "s256", storage.thumbnail_key(_sha(name), "s256"), 10)
     return found.id
 
 
@@ -134,3 +138,28 @@ def test_replace_bucket_rolls_back_on_error(monkeypatch: pytest.MonkeyPatch) -> 
             local.replace_bucket(other, A)
         assert keys(local) == ["data/p/a.jpg"]
         assert local.image() == before
+
+
+def test_replace_bucket_leaves_out_non_standard_thumbnail_keys() -> None:
+    """A snapshot is data a stolen everyday sign-in can write (M5/M6 audit, H1)."""
+    with catalog.open_in_memory() as local, catalog.open_in_memory() as incoming:
+        put(local, A, "a.jpg")
+        a = put(incoming, A, "a.jpg")
+        put(incoming, A, "b.jpg")
+        incoming.add_thumb(a, "p1600", "data/p/b.jpg", 1)  # another file's original
+        incoming.add_thumb(a, "clip480", storage.thumbnail_key(_sha("a.jpg"), "p1600"), 1)
+        incoming.add_thumb(a, "huge", storage.thumbnail_folder(_sha("a.jpg")) + "huge.webp", 1)
+        dropped = local.replace_bucket(incoming, A)
+        assert sorted(dropped) == sorted(
+            [
+                "data/p/a.jpg: p1600 data/p/b.jpg",
+                f"data/p/a.jpg: clip480 {storage.thumbnail_key(_sha('a.jpg'), 'p1600')}",
+                f"data/p/a.jpg: huge {storage.thumbnail_folder(_sha('a.jpg'))}huge.webp",
+            ]
+        )
+        found = local.object_by_key("data/p/a.jpg", A)
+        assert found is not None
+        assert [(t.variant, t.key) for t in local.thumbs_for(found.id)] == [
+            ("s256", storage.thumbnail_key(_sha("a.jpg"), "s256"))
+        ]
+        assert local.replace_bucket(incoming, X) == []

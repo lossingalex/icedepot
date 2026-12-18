@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from icedepot.core import config
+from icedepot.core import config, storage
 
 if TYPE_CHECKING:
     from icedepot.core.media import Media
@@ -268,6 +268,30 @@ _DROP_BUCKET: tuple[str, ...] = (
     "AND id NOT IN (SELECT batch_id FROM objects WHERE batch_id IS NOT NULL) "
     "AND id NOT IN (SELECT batch_id FROM aliases WHERE batch_id IS NOT NULL)",
 )
+
+
+def _drop_unexpected_thumbs(
+    incoming: dict[str, tuple[list[str], list[tuple[Any, ...]]]],
+) -> list[str]:
+    """Leave out of ``incoming`` the thumbnail rows with a non-standard key; describe them."""
+    columns, rows = incoming["objects"]
+    at_id, at_key, at_sha = (columns.index(name) for name in ("id", "key", "sha256"))
+    objects = {int(row[at_id]): (str(row[at_key]), str(row[at_sha])) for row in rows}
+    columns, rows = incoming["thumbs"]
+    at_object, at_variant, at_thumb = (
+        columns.index(name) for name in ("object_id", "variant", "key")
+    )
+    kept: list[tuple[Any, ...]] = []
+    dropped: list[str] = []
+    for row in rows:
+        key, sha256 = objects.get(int(row[at_object]), ("", ""))
+        variant, thumb = str(row[at_variant]), str(row[at_thumb])
+        if storage.is_thumbnail_key(sha256, variant, thumb):
+            kept.append(row)
+        else:
+            dropped.append(f"{key}: {variant} {thumb}")
+    incoming["thumbs"] = (columns, kept)
+    return dropped
 
 
 def _insert_sql(table: str, columns: list[str], verb: str = "INSERT") -> str:
@@ -768,16 +792,22 @@ class Catalog:
         with self.bucket_copy(bucket) as copy:
             return copy.image()
 
-    def replace_bucket(self, other: Catalog, bucket: str) -> None:
+    def replace_bucket(self, other: Catalog, bucket: str) -> list[str]:
         """Replace this catalog's records of ``bucket`` with ``other``'s, in one transaction.
 
         Records of other buckets, and objects with no bucket, are kept. A replaced object
         keeps its id when it is free here, else it gets a new one. No file is moved, renamed
         or deleted.
+
+        ``other`` may come from the bucket (a snapshot, or a merge or rebuild of manifests),
+        which a stolen everyday sign-in can write. So a thumbnail record whose key is not the
+        standard one for its object's content and variant is left out. Returns those left
+        out, as ``<object key>: <variant> <recorded key>``.
         """
         if self.read_only:
             raise CatalogError("The catalog was opened read-only; nothing was written.")
         incoming = {table: (columns, rows) for table, columns, rows in other._bucket_rows(bucket)}
+        dropped = _drop_unexpected_thumbs(incoming)
         db = self._db
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -802,6 +832,7 @@ class Catalog:
             ) from None
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
+        return dropped
 
     def _insert_bucket(self, incoming: dict[str, tuple[list[str], list[tuple[Any, ...]]]]) -> None:
         """Insert one bucket's rows, inside the caller's transaction."""

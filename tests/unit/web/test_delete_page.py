@@ -53,7 +53,13 @@ def s3() -> Iterator[Any]:
             Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
         )
         client.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
-        client.put_object(Bucket=BUCKET, Key=KEY, Body=b"photo", StorageClass="DEEP_ARCHIVE")
+        client.put_object(
+            Bucket=BUCKET,
+            Key=KEY,
+            Body=b"photo",
+            StorageClass="DEEP_ARCHIVE",
+            Metadata={storage.META_SHA256: SHA},
+        )
         client.put_object(Bucket=BUCKET, Key=THUMB, Body=b"webp")
         yield client
 

@@ -8,9 +8,16 @@ is done in three steps, so nothing is removed by mistake:
    recorded for its content, its thumbnails and previews, and the early-deletion charge for
    files stored less than the 180-day minimum of Deep Archive.
 2. The person confirms, by typing ``delete`` (command line) or on the delete page.
-3. ``delete`` refuses to run without that confirmation. It writes a deletion record under
-   ``_deletions/`` first, then, through the ``IceDepotAdmin`` role, removes every version of
-   each file and of its thumbnails and previews, and then its catalog records.
+3. ``delete`` refuses to run without that confirmation. It checks every file against the
+   bucket, writes a deletion record under ``_deletions/``, then, through the ``IceDepotAdmin``
+   role, removes every version of each file and of its thumbnails and previews, and then its
+   catalog records.
+
+Catalog rows can come from the bucket (a snapshot or a manifest), which a stolen everyday
+sign-in can write. So the keys deleted are never taken from a row as they are: thumbnail and
+preview keys are worked out from the file's SHA-256 (``storage.thumbnail_key``), any other
+recorded key is only named in the plan, and before anything is written each file's key must
+be under ``data/`` and its object must have the catalog's SHA-256 and size.
 
 Every version is removed, so storage stops: a deleted file cannot be brought back. Thumbnails
 and previews are named by content, so they stay when another file of the bucket has the same
@@ -30,10 +37,11 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, cost, deletions, marker, snapshot, sync
+from icedepot.core import catalog, cost, deletions, marker, snapshot, storage, sync
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, Catalog
 
 CONFIRM_WORD = "delete"
+DATA_PREFIX = "data/"
 DELETIONS_PREFIX = deletions.PREFIX
 RECORD_KIND = deletions.KIND
 RECORD_VERSION = 1
@@ -75,6 +83,7 @@ class Planned:
     aliases: tuple[str, ...] = ()
     thumbs: tuple[str, ...] = ()  # thumbnail and preview keys removed with it
     thumbs_kept: bool = False  # another file of the bucket has the same content
+    refused: tuple[str, ...] = ()  # recorded keys that are not its standard ones: kept
 
 
 @dataclass(frozen=True)
@@ -132,6 +141,11 @@ class DeleteResult:
 
 def _count(number: int, word: str) -> str:
     return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+def _things(number: int) -> str:
+    """``1 thumbnail or preview``, ``3 thumbnails or previews``."""
+    return f"{number} thumbnail or preview" if number == 1 else f"{number} thumbnails or previews"
 
 
 def _parse_time(text: str | None) -> datetime | None:
@@ -192,9 +206,20 @@ def plan(
         remaining = 0 if not in_bucket else max(0, minimum - (days or 0))
         charge = early_charge(obj.size, remaining, prices) if prices else None
         kept = cat.content_kept_elsewhere(obj.sha256, bucket, ids)
+        recorded = cat.thumbs_for(obj.id)
+        standard = [
+            storage.thumbnail_key(obj.sha256, thumb.variant)
+            for thumb in recorded
+            if storage.is_thumbnail_key(obj.sha256, thumb.variant, thumb.key)
+        ]
+        refused = tuple(
+            thumb.key
+            for thumb in recorded
+            if not storage.is_thumbnail_key(obj.sha256, thumb.variant, thumb.key)
+        )
         thumbs: tuple[str, ...] = ()
         if not kept:
-            thumbs = tuple(thumb.key for thumb in cat.thumbs_for(obj.id) if thumb.key not in taken)
+            thumbs = tuple(key for key in standard if key not in taken)
             taken.update(thumbs)
         items.append(
             Planned(
@@ -209,7 +234,8 @@ def plan(
                 charge=charge,
                 aliases=tuple(cat.alias_paths(obj.id)),
                 thumbs=thumbs,
-                thumbs_kept=kept and bool(cat.thumbs_for(obj.id)),
+                thumbs_kept=kept and bool(standard),
+                refused=refused,
             )
         )
     return DeletePlan(bucket, tuple(items), minimum, prices is not None)
@@ -299,6 +325,35 @@ def remove_every_version(admin_s3: Any, bucket: str, key: str) -> int:
     return len(versions)
 
 
+def check(deletion: DeletePlan, s3: Any) -> None:
+    """Check every planned file against the bucket. Raises DeleteError at the first problem.
+
+    Each key must be under ``data/`` and each thumbnail or preview key in the file's own
+    ``_thumbs/<sha[0:2]>/<sha>/`` folder; the object at the key, when there is one, must have
+    the catalog's SHA-256 and size. Only reads (HeadObject, with the everyday role).
+    """
+    for item in deletion.items:
+        if not item.key.startswith(DATA_PREFIX) or len(item.key) == len(DATA_PREFIX):
+            raise DeleteError(f"{item.key} is not an archived file under {DATA_PREFIX}.")
+        folder = storage.thumbnail_folder(item.sha256)
+        for thumb in item.thumbs:
+            if not thumb.startswith(folder) or "/" in thumb[len(folder) :]:
+                raise DeleteError(
+                    f"{thumb} is not a thumbnail or preview of {item.key} ({folder})."
+                )
+        try:
+            stored = storage.head(s3, deletion.bucket, item.key)
+        except storage.StorageError as error:
+            raise DeleteError(f"{item.key} could not be checked in the bucket ({error}).") from None
+        if stored is None:
+            continue  # nothing current at the key: only versions left, if any, and records
+        if stored.sha256 != item.sha256 or stored.size != item.size:
+            raise DeleteError(
+                f"{item.key} in the bucket does not match the catalog (other content or size). "
+                "Sync the catalog, or rebuild it with `icedepot rebuild-catalog`, and try again."
+            )
+
+
 def delete(
     deletion: DeletePlan,
     *,
@@ -311,13 +366,19 @@ def delete(
 ) -> DeleteResult:
     """Delete the planned files. Raises NotConfirmed, without any call, unless ``confirmed``.
 
-    ``s3`` (the everyday role) writes the deletion record first; ``admin_s3`` (IceDepotAdmin)
-    removes every version of each file and of its thumbnails, then its catalog records go.
+    ``s3`` (the everyday role) checks every file (``check``) and writes the deletion record
+    first; ``admin_s3`` (IceDepotAdmin) removes every version of each file and of its
+    thumbnails, then its catalog records go.
     The run stops at the first file that cannot be removed and says which ones were not done.
-    Raises DeleteError, with nothing deleted, when the record cannot be written.
+    Raises DeleteError, with nothing written or deleted, when a check fails, and with nothing
+    deleted when the record cannot be written.
     """
     if not confirmed:
         raise NotConfirmed("The delete was not confirmed, so nothing was deleted.")
+    try:
+        check(deletion, s3)
+    except DeleteError as error:
+        raise DeleteError(f"{error} Nothing was deleted.") from None
     key = _write_record(s3, deletion, clock(), device or marker.device_name())
     result = DeleteResult(key)
     for number, item in enumerate(deletion.items):
@@ -429,7 +490,11 @@ def summary_lines(deletion: DeletePlan) -> list[str]:
         lines.append(detail)
         lines.extend(f"  also recorded at {alias}" for alias in item.aliases)
         if item.thumbs:
-            lines.append(f"  with its {_count(len(item.thumbs), 'thumbnail or preview')}")
+            lines.append(f"  with its {_things(len(item.thumbs))}")
         elif item.thumbs_kept:
             lines.append("  its thumbnails stay: another archived file has the same content")
+        lines.extend(
+            f"  not deleted: {key} is recorded as its thumbnail but is not one"
+            for key in item.refused
+        )
     return lines

@@ -959,7 +959,7 @@ def _settle(s3: object, bucket: str, held: marker.Held) -> sync.Settled:
     settled = sync.save_under_lock(s3, bucket, held)
     if settled.merged is not None:
         for line in sync.merge_lines(settled.merged):
-            typer.echo(line)
+            typer.echo(report.printable(line))
     return settled
 
 
@@ -1179,8 +1179,8 @@ def _print_sync(result: sync.SyncResult) -> None:
             err=True,
         )
     _print_list("Recorded as archived but no longer in the bucket, marked missing", result.missing)
-    for line in result.warnings:
-        typer.echo(f"Warning: {line}.", err=True)
+    for line in result.warnings:  # they can name keys and paths from the bucket
+        typer.echo(f"Warning: {report.printable(line)}.", err=True)
 
 
 def _sync_before_archive(s3: object, bucket: str) -> None:
@@ -1270,8 +1270,10 @@ def _replace_catalog(rebuilt: catalog.Catalog, bucket: str, yes: bool) -> bool:
                     return False
             local.copy_to(keep)
             typer.echo(f"The previous catalog is kept as {keep}.")
-        local.replace_bucket(rebuilt, bucket)
+        dropped = local.replace_bucket(rebuilt, bucket)
         typer.echo(f"Catalog rebuilt: {catalog.catalog_path()}.")
+    for line in sync.dropped_warnings(dropped):
+        typer.echo(f"Warning: {report.printable(line)}", err=True)
     return True
 
 
