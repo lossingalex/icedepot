@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TextIO
 
 import typer
 import uvicorn
@@ -33,6 +33,7 @@ from icedepot.core import (
     health,
     marker,
     media,
+    pacing,
     plan,
     previews,
     readme,
@@ -1244,6 +1245,32 @@ def _save_under_lock(s3: object, bucket: str, region: str) -> None:
         _release(held, saved, bucket)
 
 
+def _pause_on_enter(pacer: pacing.Pacer, lines: TextIO, finished: threading.Event) -> None:
+    """Each line typed (Enter) pauses or resumes the uploads, until the run is finished."""
+    for _ in lines:
+        if finished.is_set():
+            return
+        if pacer.paused:
+            pacer.resume()
+            typer.echo("Carrying on.")
+        else:
+            pacer.pause()
+            typer.echo(
+                "Paused after the current file or part. Press Enter to carry on, Ctrl+C to stop."
+            )
+
+
+def _start_pause_keys(pacer: pacing.Pacer, lines: TextIO | None) -> threading.Event:
+    """Listen for Enter in a terminal. Returns the event that ends the listening."""
+    finished = threading.Event()
+    if lines is None and sys.stdin is not None and sys.stdin.isatty():
+        lines = sys.stdin
+    if lines is not None:
+        typer.echo("Press Enter to pause the uploads and Enter again to carry on.")
+        threading.Thread(target=_pause_on_enter, args=(pacer, lines, finished), daemon=True).start()
+    return finished
+
+
 def run_archive(
     folder: Path,
     dry_run: bool,
@@ -1255,10 +1282,14 @@ def run_archive(
     part_size: int = storage.PART_SIZE,
     note: Path | None = None,
     previews: media.Previews = media.ALL_PREVIEWS,
+    speed_limit: float | None = None,
+    pause_keys: TextIO | None = None,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
 
-    Returns the exit code. Kept separate for tests.
+    ``speed_limit`` is in Mbit/s. ``pause_keys`` are the lines that pause and resume the
+    uploads; by default the terminal's, when there is one. Returns the exit code. Kept
+    separate for tests.
     """
     if dry_run and note is not None:
         typer.echo(
@@ -1319,6 +1350,10 @@ def run_archive(
             if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
         )
         saved: snapshot.Saved | None = None
+        pacer = pacing.Pacer(speed_limit)
+        if speed_limit is not None:
+            typer.echo(f"Upload speed limited to {pacing.format_mbit(speed_limit)}.")
+        listening = _start_pause_keys(pacer, pause_keys)
         try:
             with _staying_awake(announce=False), held.keep_alive():
                 _ensure_readme(s3, bucket, region)
@@ -1332,11 +1367,14 @@ def run_archive(
                         part_size=part_size,
                         progress=_print_progress(todo),
                         previews=previews,
+                        pacer=pacer,
                     )
+                listening.set()
                 code = _print_summary(result, archive_plan, hashes)
                 written = _report(folder, name, ignore, note, hashes, bucket)
                 saved = _save_snapshot(s3, bucket, held)
         finally:
+            listening.set()
             _release(held, saved, bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
@@ -1391,6 +1429,16 @@ def archive_command(
             "(needs macOS, or ffmpeg on Windows and Linux).",
         ),
     ] = True,
+    speed_limit: Annotated[
+        float | None,
+        typer.Option(
+            "--speed-limit",
+            min=pacing.MIN_MBIT,
+            max=pacing.MAX_MBIT,
+            help="Upload speed limit in megabits per second (Mbit/s), such as 10. "
+            "In a terminal, Enter pauses and resumes the uploads.",
+        ),
+    ] = None,
 ) -> None:
     """Archive a folder to Deep Archive, verifying every file, then say which files are safe
     to delete. Never deletes local files."""
@@ -1403,6 +1451,7 @@ def archive_command(
         overview=status.overview,
         note=note,
         previews=media.Previews(photos=photo_previews, clips=clips),
+        speed_limit=speed_limit,
     )
     if code:
         raise typer.Exit(code=code)

@@ -23,6 +23,8 @@ from typing import Any, BinaryIO
 from awscrt import checksums
 from botocore.exceptions import BotoCoreError, ClientError
 
+from icedepot.core import pacing
+
 MIB = 1024 * 1024
 PART_SIZE = 64 * MIB
 MIN_PART_SIZE = 5 * MIB  # S3's smallest part, except the last one
@@ -163,12 +165,15 @@ def upload(
     part_size: int = PART_SIZE,
     storage_class: str = DEEP_ARCHIVE,
     captured: str | None = None,
+    pacer: pacing.Pacer | None = None,
 ) -> Uploaded:
     """Upload one file, never overwriting. Raises FileChanged, KeyTaken or StorageError.
 
     ``sha256``, ``size`` and ``mtime_ns`` are the values from hashing: the upload is finished
     only if the bytes sent have that SHA-256 and the file still has that size and time.
     ``captured`` is the file's own capture date, kept in ``icedepot-captured``.
+    With a ``pacer``, request bodies are sent at its speed limit, and a large file waits
+    while it is paused before each part, so no request is left half sent.
     """
     part = part_size_for(size, part_size)
     meta = metadata(sha256, mtime_ns, batch_id, captured)
@@ -178,7 +183,17 @@ def upload(
                 raise FileChanged(f"{path.name} changed since it was hashed; nothing was stored.")
             if size <= part:
                 return _put(
-                    s3, bucket, key, handle, path, sha256, size, mtime_ns, meta, storage_class
+                    s3,
+                    bucket,
+                    key,
+                    handle,
+                    path,
+                    sha256,
+                    size,
+                    mtime_ns,
+                    meta,
+                    storage_class,
+                    pacer,
                 )
             return _multipart(
                 s3,
@@ -192,6 +207,7 @@ def upload(
                 meta,
                 storage_class,
                 part,
+                pacer,
             )
     except FileNotFoundError:
         raise FileChanged(f"{path.name} is no longer there; nothing was stored.") from None
@@ -199,6 +215,11 @@ def upload(
         raise StorageError(
             f"{path.name} cannot be read: {error.strerror or error}; nothing was stored."
         ) from None
+
+
+def _body(data: bytes, pacer: pacing.Pacer | None) -> bytes | pacing.PacedBody:
+    """The request body: the bytes, paced when a speed limit may apply."""
+    return data if pacer is None else pacing.PacedBody(data, pacer)
 
 
 def _put(
@@ -212,6 +233,7 @@ def _put(
     mtime_ns: int,
     meta: dict[str, str],
     storage_class: str,
+    pacer: pacing.Pacer | None = None,
 ) -> Uploaded:
     data = handle.read(size + 1)
     if (
@@ -225,7 +247,7 @@ def _put(
         answer = s3.put_object(
             Bucket=bucket,
             Key=key,
-            Body=data,
+            Body=_body(data, pacer),
             StorageClass=storage_class,
             Metadata=meta,
             ChecksumCRC64NVME=crc,
@@ -252,6 +274,7 @@ def _multipart(
     meta: dict[str, str],
     storage_class: str,
     part_size: int,
+    pacer: pacing.Pacer | None = None,
 ) -> Uploaded:
     """Upload in parts; complete only if the bytes sent are the hashed ones.
 
@@ -272,6 +295,8 @@ def _multipart(
         sent = 0
         parts: list[dict[str, Any]] = []
         while True:
+            if pacer is not None and parts:
+                pacer.wait()  # paused between parts: the upload stays open until resumed
             data = handle.read(part_size)
             if not data:
                 break
@@ -287,7 +312,7 @@ def _multipart(
                 Key=key,
                 UploadId=upload_id,
                 PartNumber=number,
-                Body=data,
+                Body=_body(data, pacer),
                 ChecksumCRC64NVME=part_crc,
             )
             parts.append(

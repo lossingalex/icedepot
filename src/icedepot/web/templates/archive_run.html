@@ -26,6 +26,25 @@
     </form>
     {% endif %}
 {% endmacro %}
+{% macro pause_button() %}
+    {% if not s.stop_requested %}
+    <form method="post" action="/archive/{{ 'resume' if s.paused else 'pause' }}" class="inline">
+      {{ hidden() }}
+      <button type="submit" class="button secondary">{{ 'Resume' if s.paused else 'Pause' }}</button>
+    </form>
+    {% endif %}
+{% endmacro %}
+{% macro speed_form() %}
+    <form method="post" action="/archive/speed" class="inline">
+      {{ hidden() }}
+      <label>Upload speed limit (Mbit/s, empty for none)
+        <input type="text" name="speed_limit" inputmode="decimal" size="6" value="{{ '%g'|format(s.speed_limit) if s.speed_limit else '' }}">
+      </label>
+      <button type="submit" class="button secondary">Set limit</button>
+    </form>
+    {% if speed_refused %}<p class="banner">The speed limit must be {{ speed_range }}. The limit was not changed.</p>{% endif %}
+    <p class="next">{% if s.speed_limit %}Uploads are limited to {{ '%g'|format(s.speed_limit) }} Mbit/s.{% else %}No speed limit.{% endif %}</p>
+{% endmacro %}
 {% block content %}
     <h2>Archive <code>{{ s.folder }}</code></h2>
     {% if s.collection %}<p>Collection: <strong>{{ s.collection }}</strong></p>{% endif %}
@@ -123,13 +142,20 @@
       </form>
       {{ start_over() }}
       <p class="next">Nothing has been uploaded yet.</p>
+      {% if plan_counts.upload %}{{ speed_form() }}{% endif %}
 
     {% elif s.phase in (Phase.UPLOADING, Phase.FINISHING) %}
       {% if s.phase == Phase.UPLOADING %}
+        {% if s.paused %}
+        <p class="status">Paused: {{ s.done }} of {{ s.to_do }} files done. Nothing more is sent until you press Resume.</p>
+        {% else %}
         <p class="status">Uploading and verifying: {{ s.done }} of {{ s.to_do }} files, {{ s.done_bytes|size }} of {{ s.to_do_bytes|size }}.</p>
+        {% endif %}
         <progress max="{{ s.to_do or 1 }}" value="{{ s.done }}"></progress>
         {% if s.last_file %}<p class="next">Last file: {{ s.last_file }}</p>{% endif %}
+        {{ pause_button() }}
         {{ stop_button() }}
+        {{ speed_form() }}
       {% else %}
         <p class="status">Making the safe-to-delete report and saving a catalog snapshot.</p>
       {% endif %}

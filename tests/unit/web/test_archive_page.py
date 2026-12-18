@@ -156,7 +156,16 @@ def test_csrf_token() -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["/archive/plan", "/archive/upload", "/archive/stop", "/archive/reset"]
+    "url",
+    [
+        "/archive/plan",
+        "/archive/upload",
+        "/archive/stop",
+        "/archive/reset",
+        "/archive/pause",
+        "/archive/resume",
+        "/archive/speed",
+    ],
 )
 def test_post_without_csrf_is_refused(url: str, folder: Path) -> None:
     page = Page(fakes.overview())
@@ -468,6 +477,63 @@ def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     text = page.text("/archive/run")
     assert "Stopped before the end. Archive the same folder again to carry on" in text
     assert data_keys(session) == ["data/2019/a.jpg"]
+
+
+def test_pause_resume_and_speed_limit(folder: Path, session: boto3.Session) -> None:
+    """specs/archive-page, "Pause and speed limit on the page"."""
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    confirm = page.text("/archive/run")
+    assert "Upload speed limit (Mbit/s, empty for none)" in confirm
+    assert "No speed limit." in confirm
+    assert page.post("/archive/speed", speed_limit="fast").headers["location"] == (
+        "/archive/run?speed=invalid"
+    )
+    refused = page.text("/archive/run?speed=invalid")
+    assert "The speed limit must be a number of Mbit/s from 0.1 to 10,000." in refused
+    assert "No speed limit." in refused
+    page.post("/archive/speed", speed_limit="5")
+    assert "Uploads are limited to 5 Mbit/s." in page.text("/archive/run")
+    job = page.runner.job
+    assert job is not None
+    assert job.pacer.mbit == 5
+    seen: list[str] = []
+    original = archive_job.archive.carry_out
+
+    def watch(*args: Any, **kwargs: Any) -> Any:
+        progress = kwargs["progress"]
+        pacer = kwargs["pacer"]
+
+        def first_then_pause(done: Any) -> None:
+            progress(done)
+            page.post("/archive/pause")
+            seen.append(page.text("/archive/run"))
+            page.post("/archive/speed", speed_limit="")
+
+        def wait() -> None:
+            if pacer.paused:
+                seen.append(page.text("/archive/run"))
+                page.post("/archive/resume")
+                seen.append(page.text("/archive/run"))
+
+        kwargs["progress"] = first_then_pause
+        pacer.wait = wait
+        return original(*args, **kwargs)
+
+    held = Held()
+    page.runner._start = held
+    page.post("/archive/upload")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(archive_job.archive, "carry_out", watch)
+        held.run()
+    assert "Paused: 1 of 3 files done." in seen[0]
+    assert "Resume" in seen[0] and "Pause" not in seen[0].replace("Paused", "")
+    assert "No speed limit." in seen[1]
+    assert "Uploading and verifying" in seen[2]
+    assert "Pause" in seen[2]
+    assert job.pacer.mbit is None
+    assert not job.view().paused
+    assert "Archived and verified: 2 files" in page.text("/archive/run")
 
 
 def test_unexpected_error_ends_the_run(

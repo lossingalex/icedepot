@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import builtins
+import io
 import os
 import pathlib
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -17,7 +19,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, cost, health, scanner, status, storage
+from icedepot.core import auth, catalog, cost, health, pacing, scanner, status, storage
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -618,3 +620,63 @@ def test_nothing_to_do_still_finishes_a_closed_run(
     s3.head_object(Bucket=BUCKET, Key=storage.manifest_key(batch_id))
     with catalog.open_read_only() as cat:
         assert cat.unfinished_batches(BUCKET) == []
+
+
+def test_speed_limit_option(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """specs/command-line, "Speed limit and pause on the command line"."""
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    limits: list[float | None] = []
+    real = cli.archive.carry_out
+
+    def watch(*args: Any, **kwargs: Any) -> Any:
+        limits.append(kwargs["pacer"].mbit)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli.archive, "carry_out", watch)
+    result = archive(folder, "--yes", "--speed-limit", "2.5")
+    assert result.exit_code == 0, result.output
+    assert "Upload speed limited to 2.5 Mbit/s." in result.output
+    assert "[1/1] a.jpg: uploaded and verified" in result.output
+    assert limits == [2.5]
+    # Not a terminal: no Enter hint.
+    assert "Press Enter to pause" not in result.output
+
+
+@pytest.mark.parametrize("value", ["0", "20000", "fast"])
+def test_speed_limit_out_of_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"one")
+    no_reads(monkeypatch)
+    result = archive(folder, "--yes", "--speed-limit", value)
+    assert result.exit_code != 0
+    assert "--speed-limit" in result.output
+
+
+def test_enter_pauses_and_resumes(capsys: pytest.CaptureFixture[str]) -> None:
+    pacer = pacing.Pacer()
+    finished = threading.Event()
+    cli._pause_on_enter(pacer, io.StringIO("\n"), finished)
+    assert pacer.paused
+    cli._pause_on_enter(pacer, io.StringIO("\n"), finished)
+    assert not pacer.paused
+    finished.set()
+    cli._pause_on_enter(pacer, io.StringIO("\n"), finished)
+    assert not pacer.paused  # the run is over: Enter does nothing
+    out = capsys.readouterr().out
+    assert "Paused after the current file or part. Press Enter to carry on" in out
+    assert "Carrying on." in out
+
+
+def test_enter_hint_when_listening(capsys: pytest.CaptureFixture[str]) -> None:
+    pacer = pacing.Pacer()
+    finished = cli._start_pause_keys(pacer, io.StringIO(""))
+    finished.set()
+    assert "Press Enter to pause the uploads and Enter again to carry on." in (
+        capsys.readouterr().out
+    )

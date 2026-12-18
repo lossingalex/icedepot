@@ -244,6 +244,60 @@ def test_stop_during_upload_keeps_what_is_verified(
     assert marker.load(session.client("s3"), BUCKET).marker.lock is None
 
 
+def test_pause_then_stop_during_upload(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paused after the first file, then stopped: the run ends as a stopped run."""
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    job.pause()  # no upload yet: nothing changes
+    assert not job.view().paused
+    job.set_speed_limit(10_000)
+    original = archive_job.archive.carry_out
+    seen: list[bool] = []
+
+    def pause_after_first(*args: Any, **kwargs: Any) -> Any:
+        progress = kwargs["progress"]
+        pacer = kwargs["pacer"]
+        assert pacer is job.pacer
+        assert pacer.mbit == 10_000
+
+        def first_then_pause(done: Any) -> None:
+            progress(done)
+            job.pause()
+
+        def wait() -> None:
+            seen.append(job.view().paused)
+            if pacer.paused:
+                job.stop()  # resumes first
+                assert not pacer.paused
+
+        kwargs["progress"] = first_then_pause
+        monkeypatch.setattr(pacer, "wait", wait)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(archive_job.archive, "carry_out", pause_after_first)
+    job.upload(ready(session))
+    state = job.view()
+    assert seen[0] is False and True in seen
+    assert state.phase is Phase.STOPPED
+    assert state.result is not None
+    assert [r.rel_path for r in state.result.results] == ["a.jpg"]
+    assert not state.paused
+    assert state.speed_limit == 10_000
+
+
+def test_speed_limit_out_of_range(folder: Path) -> None:
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    with pytest.raises(ValueError, match=r"0\.1 to 10,000"):
+        job.set_speed_limit(0)
+    assert job.view().speed_limit is None
+    job.set_speed_limit(5)
+    job.set_speed_limit(None)
+    assert job.view().speed_limit is None
+    assert job.pacer.mbit is None
+
+
 def test_fail_ends_a_job(folder: Path) -> None:
     job = ArchiveJob(folder, keep_awake=AwakeCounter())
     job.fail("boom")

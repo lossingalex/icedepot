@@ -25,7 +25,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
-from icedepot.core import archive, archive_job, media, plan, report, status
+from icedepot.core import archive, archive_job, media, pacing, plan, report, status
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -165,6 +165,24 @@ class ArchiveRunner:
     def stop(self) -> None:
         if self.job is not None and self.busy:
             self.job.stop()
+
+    def pause(self) -> None:
+        if self.job is not None and self.busy:
+            self.job.pause()
+
+    def resume(self) -> None:
+        if self.job is not None:
+            self.job.resume()
+
+    def set_speed_limit(self, text: str) -> str:
+        """Set the speed limit of the current job from a form. Returns why it was refused."""
+        if self.job is None:
+            return ""
+        try:
+            self.job.set_speed_limit(pacing.parse_mbit(text))
+        except ValueError as error:
+            return f"{error} The limit was not changed."
+        return ""
 
     def wait(self, timeout: float | None = None) -> bool:
         """Wait until no run is under way, at most ``timeout`` seconds. True when none is."""
@@ -380,7 +398,7 @@ def add_archive_routes(
         return to("/archive/run")
 
     @app.get("/archive/run", response_class=HTMLResponse)
-    def run_page(request: Request) -> Response:
+    def run_page(request: Request, speed: str = "") -> Response:
         job = runner.job
         if job is None:
             return to("/archive")
@@ -393,6 +411,8 @@ def add_archive_routes(
                 "Phase": archive_job.Phase,
                 "refresh": REFRESH_SECONDS if state.running or runner.busy else None,
                 "sign_in_steps": setup_guide.sign_in_steps(),
+                "speed_refused": speed == "invalid",
+                "speed_range": pacing.RANGE_TEXT,
                 **details(state),
             },
         )
@@ -410,6 +430,30 @@ def add_archive_routes(
         if await form_fields(request, settings.token) is None:
             return REFUSED
         runner.stop()
+        return to("/archive/run")
+
+    @app.post("/archive/pause")
+    async def pause(request: Request) -> Response:
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
+        runner.pause()
+        return to("/archive/run")
+
+    @app.post("/archive/resume")
+    async def resume(request: Request) -> Response:
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
+        runner.resume()
+        return to("/archive/run")
+
+    @app.post("/archive/speed")
+    async def speed(request: Request) -> Response:
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return REFUSED
+        refused = runner.set_speed_limit(fields.get("speed_limit", ""))
+        if refused:
+            return to("/archive/run?speed=invalid")
         return to("/archive/run")
 
     @app.post("/archive/reset")
