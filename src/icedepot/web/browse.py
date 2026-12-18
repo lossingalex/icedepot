@@ -6,6 +6,7 @@ They only read the local catalog; thumbnails and previews come through ``/previe
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from importlib.metadata import version
 from typing import Any
@@ -19,6 +20,21 @@ from icedepot.core import browse, catalog
 from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
+
+log = logging.getLogger(__name__)
+
+NO_CATALOG = (
+    "The catalog cannot be read right now. "
+    "The details are in the terminal window where IceDepot runs."
+)
+
+
+def catalog_failed(error: catalog.CatalogError, page: str) -> str:
+    """The fixed text a page shows when the catalog cannot be read. The error's own text can
+    hold a path or a database detail: it goes to the log only."""
+    log.warning("%s: the catalog cannot be read: %s", page, error)
+    return NO_CATALOG
+
 
 MONTH_NAMES = (
     "January",
@@ -100,7 +116,8 @@ def add_browse_routes(
         except browse.NotFound as error:
             return render(request, "folders.html", {"error": str(error), "view": None}, 404)
         except catalog.CatalogError as error:
-            return render(request, "folders.html", {"error": str(error), "view": None}, 503)
+            text = catalog_failed(error, "Folder view")
+            return render(request, "folders.html", {"error": text, "view": None}, 503)
         base = {"collection": collection, "path": view.path}
         return render(
             request,
@@ -130,7 +147,8 @@ def add_browse_routes(
         except browse.BrowseError as error:
             return render(request, "timeline.html", {"error": str(error), "files": None}, 400)
         except catalog.CatalogError as error:
-            return render(request, "timeline.html", {"error": str(error), "files": None}, 503)
+            text = catalog_failed(error, "Timeline")
+            return render(request, "timeline.html", {"error": text, "files": None}, 503)
         title = month_name(browse.Month(year, number, files.total))
         return render(
             request,

@@ -135,6 +135,18 @@ def test_video_without_a_picture_track(tmp_path: Path) -> None:
     assert movie.duration_s == pytest.approx(4)
 
 
+def test_header_date_past_the_year_9999_is_unknown(tmp_path: Path) -> None:
+    path = tmp_path / "x.mov"
+    times = struct.pack(">QQIQ", 2**63, 2**63, 1000, 4000)
+    header = boxes.full(b"mvhd", times + bytes(80), version=1)
+    moov = boxes.box(b"moov", header + boxes.track(b"vide", 640, 480))
+    path.write_bytes(boxes.box(b"ftyp", b"qt  ") + moov)
+    movie = bmff.read_movie(path)
+    assert movie.created is None
+    assert movie.duration_s == pytest.approx(4)
+    assert (movie.width, movie.height) == (640, 480)
+
+
 def test_file_with_no_movie_header(tmp_path: Path) -> None:
     path = tmp_path / "x.mov"
     path.write_bytes(boxes.box(b"ftyp", b"qt  ") + boxes.box(b"mdat", b"data"))

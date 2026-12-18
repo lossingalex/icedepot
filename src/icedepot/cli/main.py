@@ -347,7 +347,7 @@ def _print_list(title: str, lines: list[str]) -> None:
     typer.echo("")
     typer.echo(f"{title} ({len(lines)}):")
     for line in lines:
-        typer.echo(f"  {line}")
+        typer.echo(f"  {report.printable(line)}")
 
 
 def _print_scan(result: scanner.ScanResult) -> None:
@@ -1431,7 +1431,7 @@ def _print_results(results: search.Results) -> None:
     for hit in results.items:
         typer.echo(
             f"  {hit.date or '----------'}  {hit.kind:<5}  {format_size(hit.size):>11}  "
-            f"{hit.collection}/{hit.path}"
+            f"{report.printable(f'{hit.collection}/{hit.path}')}"
         )
     if shown < results.total and results.offset + shown < results.total:
         typer.echo("Use --offset to see more, or add words and filters to narrow the search.")
@@ -1628,7 +1628,7 @@ def run_share(
         typer.echo(f"Error: {error}", err=True)
         return 1
     what = "the restored file" if link.is_original else f"the {link.what} preview of"
-    typer.echo(f"Share link to {what} {link.name} ({key}):")
+    typer.echo(f"Share link to {what} {report.printable(link.name)} ({report.printable(key)}):")
     typer.echo(link.url)
     typer.echo(share.end_text(link))
     shortened = share.shortened_text(link)
@@ -1774,7 +1774,10 @@ def run_folders(collection: str | None, path: str) -> int:
         typer.echo(f"Error: {error}", err=True)
         return 1
     place = f"{collection}/{view.path}" if view.path else collection
-    typer.echo(f"{place}: {plural(len(view.folders), 'folder')}, {plural(len(files), 'file')}.")
+    typer.echo(
+        f"{report.printable(place)}: {plural(len(view.folders), 'folder')}, "
+        f"{plural(len(files), 'file')}."
+    )
     if view.folders:
         _print_list(
             "Folders",

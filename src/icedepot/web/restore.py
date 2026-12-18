@@ -312,7 +312,11 @@ def add_restore_routes(
                 if bucket is not None:
                     store.remove(bucket, fields.get("key", []))
 
-        await run_in_threadpool(work)
+        try:
+            await run_in_threadpool(work)
+        except (restore.RestoreError, catalog.CatalogError) as problem:
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
         return to("/restore")
 
     @app.post("/restore/clear")
@@ -326,7 +330,11 @@ def add_restore_routes(
                 if bucket is not None:
                     store.clear(bucket)
 
-        await run_in_threadpool(work)
+        try:
+            await run_in_threadpool(work)
+        except (restore.RestoreError, catalog.CatalogError) as problem:
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
         return to("/restore")
 
     def signed_in() -> tuple[auth.Connection | None, str | None]:

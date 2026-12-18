@@ -33,6 +33,7 @@ If your setup is older than this feature, or **SignInDuration** says "Not set", 
 Think about the trade-off before you choose 90 days:
 
 - The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose fewer days, or 0 for AWS's default of 12 hours.
+- A copy of the sign-in cannot replace or delete your archived files (`data/`) or the manifests (`_manifests/`): the bucket refuses that for everyone. It can still save a new catalog snapshot and point `icedepot.json` at it, so your computers download a wrong catalog at their next sync, and it can replace thumbnails and previews (`_thumbs/`), so the gallery and preview share links show other pictures. Nothing archived is lost, and a wrong catalog alone cannot make a file look safe to delete: the report also checks each file's size and modified time on your computer. If you think this happened, rebuild the catalog from the manifests (`icedepot rebuild-catalog --from-manifests`).
 - Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
 - Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, AWS's [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) page explains how an account administrator ends it.
 

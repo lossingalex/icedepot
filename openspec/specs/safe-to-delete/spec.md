@@ -114,6 +114,10 @@ On request, IceDepot SHALL write a plain UTF-8 text note to a path the user choo
 - **WHEN** the only safe file is recorded as an alias of `data/other/a.jpg`
 - **THEN** the note gives `data/other/` as the key prefix
 
+#### Scenario: Restore steps with IceDepot
+- **WHEN** the note is written
+- **THEN** its "How to get files back" section names `icedepot restore add`, `icedepot restore request`, `icedepot restore status` and `icedepot restore download`, the restore page, and `icedepot sync` for a computer without the catalog, and does not say that restoring is planned
+
 ### Requirement: The note never replaces a file
 IceDepot SHALL create the note only as a new file. When a file, folder or link already exists at the chosen path, it SHALL say so and exit with a non-zero status before reading any file. When the path is taken during the run, or the note cannot be written, it SHALL write nothing there, say why, and exit with a non-zero status, while still printing the report.
 

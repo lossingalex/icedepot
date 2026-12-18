@@ -63,7 +63,9 @@ def test_damaged_catalog(authed: TestClient) -> None:
     path.write_bytes(b"not a database" * 100)
     response = authed.get("/api/search")
     assert response.status_code == 500
-    assert "not an IceDepot catalog" in response.json()["error"]
+    error = response.json()["error"]
+    assert "terminal window" in error
+    assert str(path) not in error
 
 
 def test_no_launch_token(client: TestClient) -> None:

@@ -416,6 +416,9 @@ def test_note_text(folder: Path, cat: catalog.Catalog) -> None:
     assert "Initiate restore" in text
     assert "Bulk retrieval" in text
     assert "48 hours" in text
+    assert "planned" not in text
+    assert "icedepot restore request" in text
+    assert "icedepot restore download" in text
     assert "IceDepot 0.1.0" in text
     assert text.endswith("Koh Samui/IMG_4821.HEIC -> data/photos/Koh Samui/IMG_4821.HEIC\n")
     assert "new.jpg" not in text

@@ -76,7 +76,7 @@ def find(request: Request) -> tuple[dict[str, object], int]:
     except search.SearchError as error:
         return {"error": str(error)}, 400
     except catalog.CatalogError as error:
-        return {"error": str(error)}, 500
+        return {"error": browse.catalog_failed(error, "Search")}, 500
     return results.as_dict(), 200
 
 

@@ -52,6 +52,12 @@ def csrf_token(token: str) -> str:
     return hmac.new(token.encode(), _CSRF_LABEL, hashlib.sha256).hexdigest()
 
 
+def _same(given: str, token: str) -> bool:
+    """``given`` is ``token``, compared in constant time. Compared as bytes: a text with
+    characters outside ASCII (any value a browser may send) is then just a wrong token."""
+    return secrets.compare_digest(given.encode("utf-8", "replace"), token.encode("utf-8"))
+
+
 def csrf_ok(token: str, given: str) -> bool:
     """True when ``given`` is this run's CSRF token."""
     return bool(given) and secrets.compare_digest(given.encode(), csrf_token(token).encode())
@@ -76,14 +82,14 @@ class SecurityMiddleware:
         if scope["path"] == "/" and method == "GET":
             url_token = parse_qs(scope.get("query_string", b"").decode()).get("token", [""])[0]
             if url_token:
-                if secrets.compare_digest(url_token, self.settings.token):
+                if _same(url_token, self.settings.token):
                     await _launch_redirect(send, self.settings.token)
                 else:
                     await _plain(send, 403, FORBIDDEN_TEXT)
                 return
 
         cookie_token = _cookie(headers.get("cookie", ""), TOKEN_COOKIE)
-        if not cookie_token or not secrets.compare_digest(cookie_token, self.settings.token):
+        if not cookie_token or not _same(cookie_token, self.settings.token):
             await _plain(send, 403, FORBIDDEN_TEXT)
             return
 
