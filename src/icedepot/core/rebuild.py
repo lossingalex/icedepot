@@ -27,7 +27,7 @@ from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, Catalog
 
 DATA_PREFIX = "data/"
 REBUILT_SOURCE = "(rebuilt from the bucket)"
-THUMB_VARIANTS = storage.THUMBNAIL_VARIANTS
+THUMB_VARIANTS = storage.STORED_VARIANTS
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _BATCH_TIME = re.compile(r"^(\d{8}T\d{6}Z)-")

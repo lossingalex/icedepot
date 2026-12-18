@@ -487,8 +487,8 @@ def thumbnail_key(sha256: str, variant: str) -> str:
     return f"{thumbnail_folder(sha256)}{variant}.{thumbnail_extension(variant)}"
 
 
-# The variants IceDepot makes (media.VARIANTS; a test keeps the two in step).
-THUMBNAIL_VARIANTS = ("s256", "poster", "p1600", "clip480")
+# Every variant IceDepot stores under _thumbs/ (media.VARIANTS; a test keeps the two in step).
+STORED_VARIANTS = ("s256", "poster", "p1600", "clip480")
 
 
 def thumbnail_folder(sha256: str) -> str:
@@ -503,7 +503,7 @@ def is_thumbnail_key(sha256: str, variant: str, key: str) -> bool:
     only when it is exactly the one IceDepot would write for that content and variant.
     """
     return (
-        variant in THUMBNAIL_VARIANTS
+        variant in STORED_VARIANTS
         and len(sha256) == 64
         and all(char in "0123456789abcdef" for char in sha256)
         and key == thumbnail_key(sha256, variant)

@@ -762,3 +762,18 @@ def test_planted_key_through_a_manifest(tmp_path: Path, s3: Any, cat: catalog.Ca
     deletion = archive_delete.plan(cat, BUCKET, [a.key])
     archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
     assert keys(s3, "data/photos/b.jpg") == b_versions
+
+
+def test_object_without_its_sha256_is_refused(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    body = (tmp_path / "photos" / "a.jpg").read_bytes()
+    # Same bytes and size, but no icedepot-sha256: IceDepot cannot tell it is its file.
+    s3.put_object(Bucket=BUCKET, Key=a.key, Body=body)
+    before = keys(s3)
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    with pytest.raises(archive_delete.DeleteError, match="does not match the catalog"):
+        archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before

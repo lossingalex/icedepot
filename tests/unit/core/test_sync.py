@@ -428,3 +428,51 @@ def test_older_snapshot_with_two_buckets(tmp_path: Path, s3: Any) -> None:
     result = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
     assert result.action is sync.Action.DOWNLOADED
     assert keys(laptop) == ["data/p/a.jpg", "data/p/z.jpg"]
+
+
+def test_merge_leaves_out_planted_thumbnail_keys(tmp_path: Path, s3: Any) -> None:
+    """M5/M6 audit, H1: rows naming another file's key, from a manifest or already in the
+    local catalog, are not kept by a merge and are listed as warnings."""
+    desktop, laptop = tmp_path / "desktop", tmp_path / "laptop"
+    add(desktop, "a.jpg")
+    sync.sync(s3, BUCKET, folder=desktop, device="desktop")
+    sync.sync(s3, BUCKET, folder=laptop, device="laptop")
+    put_data(s3, "a.jpg", SHA)
+    put_data(s3, "b.jpg", "cd" * 32)
+    line = {
+        "type": "object",
+        "key": "data/p/b.jpg",
+        "collection": "p",
+        "rel_path": "b.jpg",
+        "size": 3,
+        "sha256": "cd" * 32,
+        "mtime_ns": 1,
+        "thumbs": [{"variant": "s256", "key": "data/p/a.jpg", "bytes": 1}],
+    }
+    s3.put_object(
+        Bucket=BUCKET,
+        Key="_manifests/20261217T100000Z-aaaaaa.jsonl.gz",
+        Body=gzip.compress((json.dumps(line) + "\n").encode()),
+        IfNoneMatch="*",
+    )
+    add(desktop, "b.jpg", "cd" * 32)
+    assert sync.sync(s3, BUCKET, folder=desktop, device="desktop").action is sync.Action.UPLOADED
+    put_data(s3, "c.jpg", "ef" * 32)
+    manifest(s3, "20261217T110000Z-bbbbbb", "c.jpg", "ef" * 32)
+    add(laptop, "c.jpg", "ef" * 32)
+    with catalog.open_catalog(laptop) as cat:
+        c = cat.object_by_key("data/p/c.jpg", BUCKET)
+        assert c is not None
+        cat.add_thumb(c.id, "p1600", "data/p/a.jpg", 1)  # planted before this fix
+
+    result = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
+    assert result.action is sync.Action.MERGED
+    warnings = "\n".join(result.warnings)
+    assert "data/p/b.jpg: thumbnail record with an unexpected key, not kept: s256" in warnings
+    assert (
+        "Thumbnail record with an unexpected key, not kept: data/p/c.jpg: p1600 data/p/a.jpg"
+        in result.warnings
+    )
+    with catalog.open_read_only(laptop) as cat:
+        for obj in cat.all_objects():
+            assert all(t.key.startswith("_thumbs/") for t in cat.thumbs_for(obj.id))
