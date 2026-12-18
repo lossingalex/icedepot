@@ -328,8 +328,80 @@ def test_everyday_user(template: dict[str, Any]) -> None:
     assert ':iam::aws:policy/SignInLocalDevelopmentAccess"' in resource_text(
         props["ManagedPolicyArns"]
     )
-    [mfa] = [s for s in statements(user) if "iam:CreateVirtualMFADevice" in as_list(s["Action"])]
+    [mfa] = [
+        s
+        for s in statements(user)
+        if s["Effect"] == "Allow" and "iam:CreateVirtualMFADevice" in as_list(s["Action"])
+    ]
     assert resource_text(mfa["Resource"]).endswith(':mfa/*"}')  # any device name
+
+
+MFA_CHANGES = {
+    "iam:CreateVirtualMFADevice",
+    "iam:DeleteVirtualMFADevice",
+    "iam:EnableMFADevice",
+    "iam:DeactivateMFADevice",
+    "iam:ResyncMFADevice",
+}
+RECENT_MFA = {
+    "Bool": {"aws:MultiFactorAuthPresent": "true"},
+    "NumericLessThan": {"aws:MultiFactorAuthAge": "900"},
+}
+
+
+def _user_statements(template: dict[str, Any]) -> list[dict[str, Any]]:
+    [user] = resources(template, "AWS::IAM::User").values()
+    return list(statements(user))
+
+
+def test_mfa_changes_need_a_recent_mfa_sign_in(template: dict[str, Any]) -> None:
+    # A copied `aws login` sign-in must not add its own MFA device and then reach IceDepotAdmin.
+    allows = [
+        s
+        for s in _user_statements(template)
+        if s["Effect"] == "Allow" and MFA_CHANGES & set(as_list(s["Action"]))
+    ]
+    assert {a for s in allows for a in as_list(s["Action"])} == MFA_CHANGES
+    for statement in allows:
+        assert statement["Condition"] == RECENT_MFA, statement["Sid"]
+
+
+def test_mfa_changes_are_denied_without_a_recent_mfa_sign_in(template: dict[str, Any]) -> None:
+    denies = {s["Sid"]: s for s in _user_statements(template) if s["Effect"] == "Deny"}
+    assert set(denies) == {"NoMfaChangesWithoutMfa", "NoMfaChangesWithOldMfa"}
+    for statement in denies.values():
+        assert set(as_list(statement["Action"])) == MFA_CHANGES
+        assert statement["Resource"] == "*"
+    # IfExists: a session without the key (no MFA at all) is denied too.
+    assert denies["NoMfaChangesWithoutMfa"]["Condition"] == {
+        "BoolIfExists": {"aws:MultiFactorAuthPresent": "false"}
+    }
+    assert denies["NoMfaChangesWithOldMfa"]["Condition"] == {
+        "NumericGreaterThanEqualsIfExists": {"aws:MultiFactorAuthAge": "900"}
+    }
+
+
+def test_listing_mfa_devices_needs_no_mfa(template: dict[str, Any]) -> None:
+    listing = {
+        a: s
+        for s in _user_statements(template)
+        if s["Effect"] == "Allow"
+        for a in as_list(s["Action"])
+        if a in {"iam:ListMFADevices", "iam:ListVirtualMFADevices"}
+    }
+    assert set(listing) == {"iam:ListMFADevices", "iam:ListVirtualMFADevices"}
+    for statement in listing.values():
+        assert "Condition" not in statement
+        assert not MFA_CHANGES & set(as_list(statement["Action"]))
+    assert resource_text(listing["iam:ListMFADevices"]["Resource"]).endswith(
+        ':user/${!aws:username}"}'
+    )
+
+
+def test_mfa_change_age_matches_the_setup_steps(template: dict[str, Any]) -> None:
+    assert int(RECENT_MFA["NumericLessThan"]["aws:MultiFactorAuthAge"]) == (
+        setup_guide.MFA_CHANGE_MAX_AGE_MINUTES * 60
+    )
 
 
 def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> None:
