@@ -4,8 +4,8 @@
     <h2>Delete from the archive</h2>
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
     {% if done %}
-      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {{ thumbs_removed }} thumbnail{{ "" if thumbs_removed == 1 else "s" }} or preview{{ "" if thumbs_removed == 1 else "s" }} and its catalog records.</p>
-      {% if warning %}<p class="banner">{{ warning }}</p>{% endif %}
+      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {{ thumbs_removed }} thumbnail{{ "" if thumbs_removed == 1 else "s" }} or preview{{ "" if thumbs_removed == 1 else "s" }}.</p>
+      {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
     {% elif item %}
       <p><strong>{{ name }}</strong> ({{ item.size|size }})<br><code>{{ item.key }}</code></p>
       <ul>

@@ -62,6 +62,12 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
             typer.echo(printable(line))
     if outcome.saved is not None:
         _print_saved(outcome.saved)
+    for leftover in result.leftovers:
+        typer.echo(
+            f"Left in the bucket (a thumbnail or preview of a deleted file; delete it in the "
+            f"S3 console when you like): {printable(leftover)}",
+            err=True,
+        )
     for warning in outcome.warnings:
         typer.echo(f"Warning: {warning}", err=True)
     if result.failed:

@@ -145,3 +145,41 @@ def test_help_mentions_mfa_and_local_files() -> None:
     result = runner.invoke(cli.app, ["delete", "--help"])
     assert result.exit_code == 0
     assert "MFA" in result.output and "local files are not touched" in result.output
+
+
+def test_leftover_thumbnail_and_partly_deleted_are_said(
+    s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class RefusingThumbs:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **kwargs: Any) -> Any:
+            if kwargs["Delete"]["Objects"][0]["Key"] == THUMB:
+                return {"Errors": [{"Code": "AccessDenied", "Key": THUMB}]}
+            return s3.delete_objects(**kwargs)
+
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: RefusingThumbs())
+    result = delete(KEY, answer="delete")
+    assert result.exit_code == 0, result.output
+    assert f"Deleted: {KEY}" in result.output
+    assert "Left in the bucket" in result.output and THUMB in result.output
+    assert present(s3, THUMB) and not present(s3, KEY)
+
+
+def test_partly_deleted_is_said(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    class DeletesThenRefuses:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **kwargs: Any) -> Any:
+            s3.delete_objects(**kwargs)
+            return {"Errors": [{"Code": "InternalError", "Key": KEY}]}
+
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: DeletesThenRefuses())
+    result = delete(KEY, answer="delete")
+    assert result.exit_code == 1
+    assert "may be partly deleted, and stays recorded as missing" in result.output
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None and found.status == catalog.STATUS_MISSING

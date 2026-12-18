@@ -47,8 +47,21 @@ NOT_DONE = (
     "The details are in the terminal window where IceDepot runs."
 )
 STOPPED = (
-    "The delete stopped before the end: this file may not be fully deleted. "
+    "The delete stopped before the end: this file may be partly deleted. The catalog now "
+    "records it as missing, so it is not listed as safe to delete. "
     "The details are in the terminal window where IceDepot runs."
+)
+REFUSED_KEPT = (
+    "Nothing was deleted: the bucket refused to delete this file, and it is still archived. "
+    "The details are in the terminal window where IceDepot runs."
+)
+RECORDS_KEPT = (
+    "This file was deleted from the bucket, but its catalog records could not be removed: "
+    "they stay, marked missing. The details are in the terminal window where IceDepot runs."
+)
+LEFTOVERS = (
+    "Some thumbnails or previews of this file could not be removed and are still in the "
+    "bucket. The details are in the terminal window where IceDepot runs."
 )
 NO_CATALOG = (
     "The catalog cannot be read right now. "
@@ -158,6 +171,8 @@ def add_delete_routes(
             return None, NOT_DONE
         if outcome.result.failed:
             log.warning("Delete stopped: %s", outcome.result.failed)
+        for leftover in outcome.result.leftovers:
+            log.warning("Delete: left in the bucket: %s", leftover)
         for warning in outcome.warnings:
             log.warning("Delete: %s", warning)
         return outcome, ""
@@ -179,14 +194,20 @@ def add_delete_routes(
         outcome, problem = await run_in_threadpool(remove, context)
         if outcome is None:
             return render(request, {**context, "error": problem}, 409)
-        if outcome.result.failed:
-            return render(request, {**context, "error": STOPPED}, 500)
+        result = outcome.result
+        if result.failed and not result.deleted:
+            problem = STOPPED if result.partly else REFUSED_KEPT
+            return render(request, {**context, "error": problem}, 500)
+        warnings = [RECORDS_KEPT] if result.failed else []
+        warnings += [LEFTOVERS] if result.leftovers else []
+        warnings += [WARNINGS] if outcome.warnings else []
         return render(
             request,
             {
                 "name": context["name"],
                 "done": True,
-                "thumbs_removed": outcome.result.thumbs_removed,
-                "warning": WARNINGS if outcome.warnings else "",
+                "thumbs_removed": result.thumbs_removed,
+                "warnings": warnings,
             },
+            500 if result.failed else 200,
         )

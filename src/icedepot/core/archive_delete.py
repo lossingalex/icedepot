@@ -133,10 +133,13 @@ class DeletePlan:
 @dataclass
 class DeleteResult:
     record_key: str
-    deleted: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)  # originals removed from the bucket
     thumbs_removed: int = 0
     failed: str | None = None  # the key and why the run stopped there
     not_done: list[str] = field(default_factory=list)
+    leftovers: list[str] = field(default_factory=list)  # thumbnails not removed: "key: why"
+    changed: bool = False  # the catalog was written: a snapshot is due
+    partly: list[str] = field(default_factory=list)  # may be partly deleted, recorded missing
 
 
 def _count(number: int, word: str) -> str:
@@ -367,9 +370,12 @@ def delete(
     """Delete the planned files. Raises NotConfirmed, without any call, unless ``confirmed``.
 
     ``s3`` (the everyday role) checks every file (``check``) and writes the deletion record
-    first; ``admin_s3`` (IceDepotAdmin) removes every version of each file and of its
-    thumbnails, then its catalog records go.
-    The run stops at the first file that cannot be removed and says which ones were not done.
+    first. Then, for each file: its record is marked missing, ``admin_s3`` (IceDepotAdmin)
+    removes every version of the original, its catalog records go, and then its thumbnails
+    and previews. So whatever stops the run (an error or Ctrl+C), an original that may be gone
+    is never recorded as verified. A thumbnail that cannot be removed is listed in
+    ``leftovers`` and the run goes on. The run stops at the first original that cannot be
+    removed, or the first catalog write that fails, and says which files were not done.
     Raises DeleteError, with nothing written or deleted, when a check fails, and with nothing
     deleted when the record cannot be written.
     """
@@ -382,18 +388,74 @@ def delete(
     key = _write_record(s3, deletion, clock(), device or marker.device_name())
     result = DeleteResult(key)
     for number, item in enumerate(deletion.items):
-        try:
-            remove_every_version(admin_s3, deletion.bucket, item.key)
-            for thumb in item.thumbs:
-                remove_every_version(admin_s3, deletion.bucket, thumb)
-                result.thumbs_removed += 1
-            cat.remove_object(item.object_id)
-        except (DeleteError, catalog.CatalogError) as error:
-            result.failed = f"{item.key}: {error}"
+        if not _delete_one(item, deletion.bucket, s3, admin_s3, cat, result):
             result.not_done = [later.key for later in deletion.items[number + 1 :]]
             break
-        result.deleted.append(item.key)
     return result
+
+
+def _delete_one(
+    item: Planned, bucket: str, s3: Any, admin_s3: Any, cat: Catalog, result: DeleteResult
+) -> bool:
+    """Delete one planned file. Returns False when the run must stop (``result.failed``)."""
+    obj = cat.object_by_key(item.key, bucket)
+    before = obj.status if obj is not None else STATUS_MISSING
+    try:
+        if before != STATUS_MISSING:
+            cat.set_status(item.object_id, STATUS_MISSING)
+            result.changed = True
+    except catalog.CatalogError as error:
+        result.failed = f"{item.key}: the catalog could not be updated ({error}); not deleted"
+        return False
+    try:
+        remove_every_version(admin_s3, bucket, item.key)
+    except DeleteError as error:
+        if _restored(item, bucket, s3, cat, before):
+            result.failed = f"{item.key}: {error}; it is still archived"
+        else:
+            result.partly.append(item.key)
+            result.failed = (
+                f"{item.key}: {error}; it may be partly deleted, and stays recorded as missing"
+            )
+        return False
+    result.deleted.append(item.key)
+    result.changed = True
+    try:
+        cat.remove_object(item.object_id)
+    except catalog.CatalogError as error:
+        result.failed = (
+            f"{item.key}: deleted from the bucket, but its catalog records could not be removed "
+            f"({error}); they stay, marked missing"
+        )
+        return False
+    for thumb in item.thumbs:
+        try:
+            remove_every_version(admin_s3, bucket, thumb)
+        except DeleteError as error:
+            result.leftovers.append(f"{thumb}: {error}")
+            continue
+        result.thumbs_removed += 1
+    return True
+
+
+def _restored(item: Planned, bucket: str, s3: Any, cat: Catalog, before: str) -> bool:
+    """Put the earlier status back when the original is still in the bucket, unchanged.
+
+    Returns whether the file is still archived and recorded so. A file recorded missing
+    before the delete stays missing."""
+    if before == STATUS_MISSING:
+        return False
+    try:
+        stored = storage.head(s3, bucket, item.key)
+    except storage.StorageError:
+        return False
+    if stored is None or stored.sha256 != item.sha256 or stored.size != item.size:
+        return False
+    try:
+        cat.set_status(item.object_id, before)
+    except catalog.CatalogError:
+        return False
+    return True
 
 
 # The whole run: lock, delete, snapshot
@@ -445,7 +507,7 @@ def _delete_and_save(
 ) -> Outcome:
     with open_catalog() as cat:
         outcome = Outcome(delete(deletion, s3=s3, admin_s3=admin_s3, cat=cat, confirmed=True))
-    if not outcome.result.deleted:
+    if not outcome.result.changed:
         return outcome
     try:
         settled = sync.save_under_lock(s3, deletion.bucket, held)
