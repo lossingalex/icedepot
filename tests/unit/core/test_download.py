@@ -273,7 +273,45 @@ def test_unsafe_paths_are_refused(tmp_path: Path) -> None:
         ("trip", ""),
         ("trip", "a/./b"),
     ):
-        assert download.target_path(tmp_path, item(collection, path)) is None
+        assert download.target_path(tmp_path, item(collection, path), "linux") is None
+        assert download.target_path(tmp_path, item(collection, path), "darwin") is None
+    for collection, path in (
+        ("trip", "../outside.jpg"),
+        ("..", "a.jpg"),
+        ("trip", "/etc/x"),
+        ("trip", ""),
+        ("trip", "a/./b"),
+        ("trip", "a/b\x00c"),
+    ):
+        assert download.target_path(tmp_path, item(collection, path), "win32") is None
+
+
+def test_windows_names_are_replaced_at_restore_only(tmp_path: Path) -> None:
+    def item(collection: str, path: str) -> restore.Item:
+        return restore.Item(path, collection, path, 1, "0" * 64, restore.READY)
+
+    odd = item("trip: day 1", "a\\..\\b/CON.jpg")
+    assert download.target_path(tmp_path, odd, "win32") == tmp_path / "trip_ day 1/a_.._b/CON_.jpg"
+    assert download.renamed_for_system(odd, "win32")
+    assert download.target_path(tmp_path, item("trip", "who?.jpg"), "darwin") == (
+        tmp_path / "trip/who?.jpg"
+    )
+    assert not download.renamed_for_system(item("trip", "who?.jpg"), "darwin")
+    assert not download.renamed_for_system(item("trip", "a/b.jpg"), "win32")
+
+
+def test_restore_to_windows_lists_renamed_files(
+    cat: catalog.Catalog, store: restore.Store, s3: Any, tmp_path: Path
+) -> None:
+    add(cat, s3, "notes: june.txt", b"colon")
+    add(cat, s3, "fine.txt", b"fine")
+    basket = requested(cat, store, s3, "notes: june.txt", "fine.txt")
+    result = run(store, s3, basket, tmp_path / "out", system="win32")
+    assert result.ok
+    assert len(result.verified) == 2
+    written = tmp_path / "out" / "trip" / "notes_ june.txt"
+    assert written.read_bytes() == b"colon"
+    assert result.renamed == [("data/trip/notes: june.txt", str(written))]
 
 
 def test_unsafe_item_is_recorded_as_failed(

@@ -23,7 +23,7 @@ from typing import Any, BinaryIO
 from awscrt import checksums
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import pacing
+from icedepot.core import local_paths, pacing
 
 MIB = 1024 * 1024
 PART_SIZE = 64 * MIB
@@ -213,7 +213,7 @@ def upload(
         raise FileChanged(f"{path.name} is no longer there; nothing was stored.") from None
     except OSError as error:
         raise StorageError(
-            f"{path.name} cannot be read: {error.strerror or error}; nothing was stored."
+            f"{path.name} cannot be read: {local_paths.read_problem(error)}; nothing was stored."
         ) from None
 
 
@@ -404,7 +404,9 @@ def file_crc64nvme(path: Path, *, sha256: str, size: int, mtime_ns: int) -> str:
     except FileNotFoundError:
         raise FileChanged(f"{path.name} is no longer there.") from None
     except OSError as error:
-        raise StorageError(f"{path.name} cannot be read: {error.strerror or error}.") from None
+        raise StorageError(
+            f"{path.name} cannot be read: {local_paths.read_problem(error)}."
+        ) from None
     return crc64nvme_b64(crc)
 
 

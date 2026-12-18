@@ -464,6 +464,14 @@ def _print_download(result: download.Result) -> None:
         )
     if result.damaged:
         typer.echo("Damaged copies are left where they are: delete them yourself.")
+    if result.renamed:
+        typer.echo(
+            f"{plural(len(result.renamed), 'file')} got a new name, because Windows does not "
+            "allow some characters in names (each became _). The archive keeps the original "
+            "names:"
+        )
+        for key, path in result.renamed:
+            typer.echo(f"  {printable(key)} -> {printable(path)}")
     if result.waiting:
         typer.echo(
             f"Free-download mode: {plural(len(result.waiting), 'file')} kept for next month's "

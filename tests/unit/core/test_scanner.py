@@ -436,3 +436,91 @@ def test_file_deleted_before_hashing(tmp_path: Path) -> None:
     hashes = scanner.hash_files(result)
     assert [p.rel_path for p in hashes.unreadable] == ["a.jpg"]
     assert hashes.hashed == []
+
+
+# Windows: files in use and long paths
+
+
+def _in_use() -> OSError:
+    error = PermissionError(13, "Permission denied")
+    error.winerror = 32  # type: ignore[attr-defined]
+    return error
+
+
+def test_file_in_use_is_tried_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "a.jpg", b"abc")
+    result = scanner.scan(tmp_path)
+    real = scanner.sha256_of
+    calls: list[Path] = []
+
+    def busy_once(target: Path) -> str:
+        calls.append(target)
+        if len(calls) == 1:
+            raise _in_use()
+        return real(target)
+
+    waits: list[float] = []
+    monkeypatch.setattr(scanner, "sha256_of", busy_once)
+    hashes = scanner.hash_files(result, wait=waits.append)
+    assert [h.sha256 for h in hashes.hashed] == [ABC_SHA256]
+    assert waits == [scanner.READ_RETRY_SECONDS]
+    assert hashes.unreadable == []
+
+
+def test_file_kept_in_use_is_reported_in_plain_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "a.jpg", b"abc")
+    write(tmp_path / "b.jpg", b"abc")
+    result = scanner.scan(tmp_path)
+    real = scanner.sha256_of
+
+    def a_always_busy(target: Path) -> str:
+        if target.name == "a.jpg":
+            raise _in_use()
+        return real(target)
+
+    waits: list[float] = []
+    monkeypatch.setattr(scanner, "sha256_of", a_always_busy)
+    hashes = scanner.hash_files(result, wait=waits.append)
+    assert [(p.rel_path, p.reason) for p in hashes.unreadable] == [
+        ("a.jpg", scanner.local_paths.IN_USE)
+    ]
+    assert len(waits) == scanner.READ_TRIES - 1
+    assert [h.file.rel_path for h in hashes.hashed] == ["b.jpg"]
+
+
+def test_other_read_errors_are_not_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "a.jpg", b"abc")
+    result = scanner.scan(tmp_path)
+
+    def denied(target: Path) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    waits: list[float] = []
+    monkeypatch.setattr(scanner, "sha256_of", denied)
+    hashes = scanner.hash_files(result, wait=waits.append)
+    assert [p.reason for p in hashes.unreadable] == ["Permission denied"]
+    assert waits == []
+
+
+def test_scanned_paths_have_no_long_path_prefix(tmp_path: Path) -> None:
+    write(tmp_path / "sub" / "a.jpg")
+    result = scanner.scan(tmp_path)
+    assert [f.path for f in result.files] == [tmp_path / "sub" / "a.jpg"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real long paths: Windows only")
+def test_long_paths_are_scanned_and_hashed_on_windows(tmp_path: Path) -> None:
+    deep = tmp_path.joinpath(*["a folder with a long name"] * 12)
+    assert len(str(deep)) > 260
+    scanner.local_paths.long_path(deep).mkdir(parents=True)
+    scanner.local_paths.long_path(deep / "a.jpg").write_bytes(b"abc")
+    result = scanner.scan(tmp_path)
+    assert result.unreadable == []
+    assert [f.path for f in result.files] == [deep / "a.jpg"]
+    assert not str(result.files[0].path).startswith("\\\\?\\")
+    hashes = scanner.hash_files(result)
+    assert [h.sha256 for h in hashes.hashed] == [ABC_SHA256]

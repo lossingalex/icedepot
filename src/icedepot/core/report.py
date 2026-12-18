@@ -145,7 +145,7 @@ def _unchanged(item: ScannedFile, size: int, mtime_ns: int) -> bool:
     file that is open for writing. Any doubt (gone, no longer a regular file) means changed.
     """
     try:
-        now = os.stat(item.path, follow_symlinks=False)
+        now = os.stat(item.io_path, follow_symlinks=False)
     except OSError:
         return False
     return stat.S_ISREG(now.st_mode) and (now.st_size, now.st_mtime_ns) == (size, mtime_ns)

@@ -145,7 +145,7 @@ def refresh(chunk: Chunk) -> Chunk:
     files: list[scanner.ScannedFile] = []
     for item in chunk.files:
         try:
-            now = os.stat(item.path, follow_symlinks=False)
+            now = os.stat(item.io_path, follow_symlinks=False)
         except OSError:
             files.append(item)
             continue

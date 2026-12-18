@@ -223,11 +223,11 @@ def test_files_not_hashed_make_the_run_fail(
     write(folder / "b.jpg", b"two")
     real_one = scanner._hash_one
 
-    def unreadable_b(item: scanner.ScannedFile, hashes: scanner.HashResult) -> None:
+    def unreadable_b(item: scanner.ScannedFile, hashes: scanner.HashResult, wait: Any) -> None:
         if item.rel_path == "b.jpg":
             hashes.unreadable.append(scanner.Problem("b.jpg", "Permission denied"))
             return
-        real_one(item, hashes)
+        real_one(item, hashes, wait)
 
     monkeypatch.setattr(scanner, "_hash_one", unreadable_b)
     result = archive(folder, "--yes")
