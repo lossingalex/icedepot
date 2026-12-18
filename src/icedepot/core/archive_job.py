@@ -311,7 +311,9 @@ class ArchiveJob:
             self._fail(
                 "Not enough free space to read the cloud-only files. They need "
                 f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
-                f"has {format_size(error.free)} free. Nothing was read."
+                f"has {format_size(error.free)} free. Nothing was read. To archive this "
+                "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
+                "terminal: it waits between chunks while you free space."
             )
         except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))

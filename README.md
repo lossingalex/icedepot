@@ -56,7 +56,7 @@ The page IceDepot opens has **Archive a folder**. Type the folder's path, pick i
 
 ### See what a folder holds
 
-`uv run icedepot scan <folder>` lists the files IceDepot would archive from a folder, with their total size. It skips system files such as `.DS_Store`, links, Google Docs pointer files (`.gdoc`, `.gsheet`: export those documents first) and photo libraries, and it shows files that are only in iCloud or Google Drive and not yet on this computer. Add `--hash` to read every file, compute its SHA-256 and find duplicates inside the folder; this downloads cloud-only files, so IceDepot first checks that they fit on the disk. The scan only reads: it never changes, moves or deletes a file, and it makes no AWS call.
+`uv run icedepot scan <folder>` lists the files IceDepot would archive from a folder, with their total size. It skips system files such as `.DS_Store`, links, Google Docs pointer files (`.gdoc`, `.gsheet`: export those documents first) and photo libraries, and it shows files that are only in iCloud or Google Drive and not yet on this computer. Add `--hash` to read every file, compute its SHA-256 and find duplicates inside the folder; this downloads cloud-only files, so IceDepot first checks that they fit on the disk (for a folder larger than the free space, see [chunked mode](#archive-a-large-icloud-drive-or-google-drive-folder)). The scan only reads: it never changes, moves or deletes a file, and it makes no AWS call.
 
 ### See what an archive would do
 
@@ -71,6 +71,10 @@ While it hashes and uploads, `archive` keeps the computer from going to sleep on
 ### Pause and limit the upload speed
 
 `--speed-limit 10` holds the uploads to 10 megabits per second (0.1 to 10,000), so the archive does not fill your internet line; IceDepot sends each file in small blocks at that pace. In a terminal, press Enter to pause the uploads and Enter again to carry on: the pause starts after the current file, or after the current 64 MiB part of a large file, so nothing is left half sent. Ctrl+C still stops the run, and the same command carries on later. On the archive page, **Pause** and **Resume** sit next to **Stop** while the upload runs, and the speed limit can be set before the upload or changed while it runs. The limit applies to the originals, not to the small thumbnails and previews, and is not saved for the next run. While paused, IceDepot still keeps the computer awake. A large file paused for more than 7 days is sent again by the next run.
+
+### Archive a large iCloud Drive or Google Drive folder
+
+A synced folder can hold more than your disk has room for, when most of its files are only in the cloud. `uv run icedepot archive <folder> --chunked` archives it a few GB at a time: it splits the files still to archive into chunks of at most 5 GB to download (`--chunk-size 20` for 20 GB, from 1 to 1,000), then for each chunk downloads and hashes its files, uploads and verifies them, and lists which local copies are now safe to delete. When the next chunk does not fit on the disk, IceDepot waits: it shows the space it needs, the files that are safe to delete so far, and how to free space (delete those files and empty the Trash, or make files online-only again, for example with **Remove Download** in the Finder). It checks the free space every 15 seconds and carries on by itself. IceDepot never removes a file itself. Ctrl+C stops the run, and the same command carries on later: files already archived, with the same size and modified time, are not read or downloaded again. With `--dry-run`, it shows the chunks and an upper-bound cost (every file counted as uploaded) without reading any file. The archive page does not have a chunked mode yet: when a folder does not fit, it points to this command.
 
 ### Keep IceDepot running in the background (macOS)
 
