@@ -16,6 +16,7 @@ AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
 SIGN_IN_DAYS = 90  # the template's SignInDays default
 ADMIN_MFA_MAX_AGE_HOURS = 12  # the IceDepotAdmin trust policy's aws:MultiFactorAuthAge limit
+MFA_CHANGE_MAX_AGE_MINUTES = 15  # the everyday user's limit for changing its MFA devices
 
 
 def template_bytes() -> bytes:
@@ -75,18 +76,24 @@ def steps() -> list[Step]:
             '"Confirm subscription", so you get an email when restored files are ready.',
         ),
         Step(
-            "Sign out of root and sign in as your IceDepot user",
-            'In the stack\'s "Outputs" tab, open the SignInPage address. Sign in with your '
-            "IceDepot user name and first password. AWS asks you to choose a new password.",
-        ),
-        Step(
-            "Turn on MFA",
-            'Choose your user name at the top right, then "Security credentials", then '
-            '"Assign MFA device", and follow the steps with an authenticator app. '
+            "Turn on MFA for your IceDepot user",
+            'Still signed in as the root user, open IAM, choose "Users", then your IceDepot '
+            'user, then the "Security credentials" tab. Choose "Assign MFA device" and follow '
+            "the steps with an authenticator app on your phone. Root adds the first device "
+            "because your IceDepot user can change its own MFA devices only within "
+            "15 minutes of a sign-in with MFA, so a stolen sign-in cannot add a device of its "
+            "own. "
             "MFA is needed to delete from the archive and to change bucket settings. "
-            'Everyday work does not need it. If you turn it on later, run "aws login" again. '
+            "Everyday work does not need it. If you turn it on later, sign in as root and "
+            'assign it the same way, then run "aws login" again. '
             "Deleting and bucket settings need a sign-in with MFA in the last 12 hours, "
             'so run "aws login" again before using them.',
+        ),
+        Step(
+            "Sign out of root and sign in as your IceDepot user",
+            'In the stack\'s "Outputs" tab, open the SignInPage address. Sign in with your '
+            "IceDepot user name and first password. AWS asks for the code from your "
+            "authenticator app and for a new password.",
         ),
         Step(
             "Sign in for IceDepot",

@@ -31,6 +31,27 @@ def test_mfa_step_says_what_needs_it() -> None:
     assert f"MFA in the last {setup_guide.ADMIN_MFA_MAX_AGE_HOURS} hours" in step.detail
 
 
+def test_root_assigns_the_first_mfa_device() -> None:
+    # The IceDepot user can only change MFA devices with a recent MFA sign-in, so root adds the
+    # first one, in the same root sign-in that creates the stack.
+    titles = [s.title for s in setup_guide.steps()]
+    mfa = _index("MFA")
+    assert _index("Create the stack") < mfa < _index("Sign out of root")
+    [step] = [s for s in setup_guide.steps() if s.title == titles[mfa]]
+    for words in ("root user", "IAM", '"Users"', '"Security credentials"', '"Assign MFA device"'):
+        assert words in step.detail
+    assert f"within {setup_guide.MFA_CHANGE_MAX_AGE_MINUTES} minutes of a sign-in with MFA" in (
+        step.detail
+    )
+    assert "sign in as root and assign it the same way" in step.detail
+
+
+def test_first_sign_in_asks_for_the_mfa_code() -> None:
+    [step] = [s for s in setup_guide.steps() if "Sign out of root" in s.title]
+    assert "code from your authenticator app" in step.detail
+    assert "new password" in step.detail
+
+
 def _index(word: str) -> int:
     [index] = [i for i, s in enumerate(setup_guide.steps()) if word in s.title]
     return index
