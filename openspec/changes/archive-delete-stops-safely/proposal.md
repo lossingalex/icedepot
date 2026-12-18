@@ -9,7 +9,8 @@ The M5/M6 audit (`reviews/m5-m6-audit.md`, finding M2) found that archive delete
 - As soon as every version of the original is gone, its catalog records are removed, before the thumbnails and previews.
 - A thumbnail or preview that cannot be removed no longer stops the run: the file counts as deleted, and the leftover key is listed (it holds no original, only a small picture of a deleted file).
 - When the catalog records cannot be removed after the original is gone, the file counts as deleted, the message says its original was removed and its records are marked missing, and the run stops.
-- A catalog snapshot is saved whenever the catalog changed, also when the run stopped part way.
+- A catalog snapshot is saved whenever the catalog changed, also when the run stopped on an error part way (after Ctrl+C the next sync uploads the change).
+- Inside the lock, each planned file is looked up again by key and must still have the planned SHA-256 and size, so a sync while the person confirms (which can change catalog ids) cannot make the delete update another file's records.
 - The command line and the delete page say which originals were removed, which were not, and which thumbnails are left.
 
 ## Capabilities

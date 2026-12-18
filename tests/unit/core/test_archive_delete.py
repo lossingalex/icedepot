@@ -638,6 +638,30 @@ def _forged(deletion: archive_delete.DeletePlan, **changes: Any) -> archive_dele
 
 
 @pytest.mark.parametrize(
+    "changes",
+    [
+        {"key": "data/photos/b.jpg"},
+        {"key": "_manifests/x.jsonl.gz"},
+        {"key": "data/"},
+        {"size": 1},
+        {"sha256": "0" * 64},
+    ],
+)
+def test_a_catalog_changed_since_the_plan_stops_before_anything_is_written(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog, changes: dict[str, Any]
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    before = keys(s3)
+    deletion = _forged(archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]), **changes)
+    with pytest.raises(
+        archive_delete.DeleteError, match=r"the catalog changed since the plan.*Nothing was deleted"
+    ):
+        archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert keys(s3) == before  # no deletion record either
+    assert cat.object_by_key(found["a.jpg"].key, BUCKET) == found["a.jpg"]
+
+
+@pytest.mark.parametrize(
     ("changes", "message"),
     [
         ({"key": "data/photos/b.jpg"}, "does not match the catalog"),
@@ -649,7 +673,7 @@ def _forged(deletion: archive_delete.DeletePlan, **changes: Any) -> archive_dele
         ({"sha256": "0" * 64}, "is not a thumbnail or preview"),
     ],
 )
-def test_checks_before_anything_is_written(
+def test_checks(
     tmp_path: Path,
     s3: Any,
     cat: catalog.Catalog,
@@ -657,9 +681,19 @@ def test_checks_before_anything_is_written(
     message: str,
 ) -> None:
     found = archived(tmp_path, s3, cat)
-    before = keys(s3)
     deletion = _forged(archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]), **changes)
-    with pytest.raises(archive_delete.DeleteError, match=f"{message}.*Nothing was deleted"):
+    with pytest.raises(archive_delete.DeleteError, match=message):
+        archive_delete.check(deletion, s3)
+
+
+@pytest.mark.parametrize("thumbs", [("data/photos/b.jpg",), ("_thumbs/aa/other/s256.webp",)])
+def test_checks_before_anything_is_written(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog, thumbs: tuple[str, ...]
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    before = keys(s3)
+    deletion = _forged(archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]), thumbs=thumbs)
+    with pytest.raises(archive_delete.DeleteError, match=r"not a thumbnail.*Nothing was deleted"):
         archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
     assert keys(s3) == before  # no deletion record either
     assert cat.object_by_key(found["a.jpg"].key, BUCKET) is not None
@@ -669,16 +703,82 @@ def test_object_with_other_content_is_refused(
     tmp_path: Path, s3: Any, cat: catalog.Catalog
 ) -> None:
     found = archived(tmp_path, s3, cat)
-    b = found["b.jpg"]
-    deletion = _forged(
-        archive_delete.plan(cat, BUCKET, [found["a.jpg"].key]),
-        sha256=b.sha256,
-        thumbs=(),
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=found["a.jpg"].key,
+        Body=b"other",
+        Metadata={storage.META_SHA256: "1" * 64},
     )
+    deletion = archive_delete.plan(cat, BUCKET, [found["a.jpg"].key])
     before = keys(s3)
     with pytest.raises(archive_delete.DeleteError, match="does not match the catalog"):
         archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
     assert keys(s3) == before
+
+
+def _swapped_ids(cat: catalog.Catalog, one: int, two: int) -> catalog.Catalog:
+    """The bucket's records as another computer may hold them: ``one`` and ``two`` swap ids."""
+    copy = cat.bucket_copy(BUCKET)
+    db = copy._db
+    db.execute("PRAGMA foreign_keys = OFF")
+    tables = [
+        name
+        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        if "object_id" in [row[1] for row in db.execute(f"PRAGMA table_info({name})")]
+    ]
+    for old, new in ((one, -1), (two, one), (-1, two)):
+        db.execute("UPDATE objects SET id = ? WHERE id = ?", (new, old))
+        for table in tables:
+            db.execute(f"UPDATE {table} SET object_id = ? WHERE object_id = ?", (new, old))  # noqa: S608
+    db.commit()
+    db.execute("PRAGMA foreign_keys = ON")
+    return copy
+
+
+def test_a_sync_after_the_plan_changes_the_ids(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    """A sync while the person confirms brings another computer's records, with other ids."""
+    found = archived(tmp_path, s3, cat)
+    a, b = found["a.jpg"], found["b.jpg"]
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    with _swapped_ids(cat, a.id, b.id) as other:
+        cat.replace_bucket(other, BUCKET)
+    moved = cat.object_by_key(a.key, BUCKET)
+    assert moved is not None and moved.id == b.id
+    b_versions = keys(s3, b.key)
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == [a.key] and result.failed is None
+    assert cat.object_by_key(a.key, BUCKET) is None
+    kept = cat.object_by_key(b.key, BUCKET)
+    assert kept is not None and kept.status == STATUS_VERIFIED
+    assert kept.sha256 == b.sha256
+    assert keys(s3, b.key) == b_versions
+    assert "a.jpg" not in safe_names(tmp_path, cat)
+
+
+def test_thumbnails_shared_since_the_plan_stay(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    thumbs = deletion.items[0].thumbs
+    assert thumbs
+    cat.add_object(  # recorded by a sync while the person confirms
+        bucket=BUCKET,
+        key="data/other/a.jpg",
+        collection="other",
+        rel_path="a.jpg",
+        size=a.size,
+        sha256=a.sha256,
+        mtime_ns=1,
+        status=STATUS_VERIFIED,
+    )
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == [a.key] and result.thumbs_removed == 0
+    for key in thumbs:
+        assert keys(s3, key) != []
 
 
 def test_object_that_cannot_be_checked(tmp_path: Path, s3: Any, cat: catalog.Catalog) -> None:
@@ -841,6 +941,12 @@ def test_catalog_failure_after_the_original_is_gone(
     assert "deleted from the bucket, but its catalog records could not be removed" in result.failed
     assert result.not_done == ["data/photos/b.jpg"]
     assert result.changed
+    a_thumbs = deletion.items[0].thumbs
+    assert a_thumbs
+    assert result.leftovers == [
+        f"{thumb}: not deleted, because the records of data/photos/a.jpg could not be removed"
+        for thumb in a_thumbs
+    ]
     a = cat.object_by_key("data/photos/a.jpg", BUCKET)
     assert a is not None and a.status == STATUS_MISSING
     assert keys(s3, "data/photos/a.jpg") == []
