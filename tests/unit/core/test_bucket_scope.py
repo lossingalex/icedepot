@@ -4,6 +4,7 @@ archive-upload, safe-to-delete and catalog-snapshots. moto and temporary folders
 
 from __future__ import annotations
 
+import gzip
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -364,11 +365,27 @@ def test_rebuild_keeps_other_buckets_out(folder: Path, s3: Any, cat: catalog.Cat
     rebuilt.close()
 
 
-def test_snapshot_base_keeps_other_buckets_untouched(folder: Path, s3: Any, tmp_path: Path) -> None:
-    cat = catalog.open_catalog(tmp_path / "app")
-    archive_in(folder, s3, cat, OTHER)
-    archive_in(folder, s3, cat, BUCKET)
-    snapshot.save(s3, BUCKET, cat)  # closes cat
+def test_snapshot_holds_only_its_bucket(folder: Path, s3: Any, tmp_path: Path) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        archive_in(folder, s3, cat, OTHER)
+        archive_in(folder, s3, cat, BUCKET)
+        saved = snapshot.save(s3, BUCKET, cat)
+    with snapshot.read(s3, BUCKET, saved.key) as held:
+        assert {o.bucket for o in held.all_objects()} == {BUCKET}
+        assert held.object_count() == 2
+    meta = s3.head_object(Bucket=BUCKET, Key=saved.key)["Metadata"]
+    assert meta[snapshot.META_OBJECTS] == "2"
+
+
+def test_older_snapshot_base_keeps_other_buckets_untouched(
+    folder: Path, s3: Any, tmp_path: Path
+) -> None:
+    # A snapshot saved by an older IceDepot holds every bucket's records.
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        archive_in(folder, s3, cat, OTHER)
+        archive_in(folder, s3, cat, BUCKET)
+        whole = cat.image()
+    s3.put_object(Bucket=BUCKET, Key=snapshot.snapshot_key(), Body=gzip.compress(whole))
     result = rebuild.rebuild(s3, BUCKET)
     others = [o for o in result.catalog.all_objects() if o.bucket == OTHER]
     assert len(others) == 2

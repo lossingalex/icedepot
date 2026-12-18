@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Catalog snapshots in the bucket (SPEC 7 and 8).
 
-A snapshot is a gzip copy of the whole catalog file under ``_catalog/``, in STANDARD, written
+A snapshot is a gzip copy of the catalog's part for one bucket (``Catalog.bucket_copy``: that
+bucket's records only) under ``_catalog/`` of that bucket, in STANDARD, written
 only where no object exists (safety rule 3). The newest 30 are kept. Only keys that match the
 snapshot name are ever removed, and only under ``_catalog/``: nothing under ``data/`` is
 written or deleted here.
@@ -115,14 +116,14 @@ def save(
     now: datetime | None = None,
     generation_after: int = 0,
 ) -> Saved:
-    """Save a snapshot of the catalog, unless the newest one already holds it.
+    """Save a snapshot of the catalog's part for ``bucket``, unless the newest one holds it.
 
     A new snapshot gets the generation one above the highest of ``generation_after`` (the
     generation in ``icedepot.json``) and the newest snapshot's. Then the snapshots older than
     the newest ``keep`` are removed. Raises SnapshotError when the snapshot cannot be saved;
     a failed removal is only reported in the result.
     """
-    image = cat.image()
+    image = cat.bucket_image(bucket)
     digest = hashlib.sha256(image).hexdigest()
     existing = list_snapshots(s3, bucket)
     newest_sha, newest_generation = (
@@ -144,7 +145,7 @@ def save(
                 Metadata={
                     storage.META_SHA256: digest,
                     META_CATALOG_VERSION: str(catalog.SCHEMA_VERSION),
-                    META_OBJECTS: str(cat.object_count()),
+                    META_OBJECTS: str(cat.object_count(bucket)),
                     META_GENERATION: str(generation),
                     storage.META_SCHEMA: storage.LAYOUT_VERSION,
                 },

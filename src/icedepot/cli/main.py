@@ -827,15 +827,28 @@ def _print_saved(saved: snapshot.Saved) -> None:
         typer.echo(f"Older snapshots not all removed: {saved.removal_error}.", err=True)
 
 
-def _save_snapshot(s3: object, bucket: str, generation_after: int = 0) -> snapshot.Saved | None:
+def _settle(s3: object, bucket: str, held: marker.Held) -> sync.Settled:
+    """Save the snapshot under the lock, merging first when another computer saved one, and
+    print the merge. Raises SyncError (LockLost when the lock is no longer this run's)."""
+    settled = sync.save_under_lock(s3, bucket, held)
+    if settled.merged is not None:
+        for line in sync.merge_lines(settled.merged):
+            typer.echo(line)
+    return settled
+
+
+def _save_snapshot(s3: object, bucket: str, held: marker.Held) -> snapshot.Saved | None:
     """Save a catalog snapshot after a run that wrote to the catalog. Never raises."""
     typer.echo("")
     try:
-        with catalog.open_read_only() as archive_catalog:
-            saved = snapshot.save(s3, bucket, archive_catalog, generation_after=generation_after)
-    except (catalog.CatalogError, snapshot.SnapshotError) as error:
+        saved = _settle(s3, bucket, held).saved
+    except sync.LockLost as error:
+        typer.echo(f"Warning: {error}.", err=True)
+        return None
+    except sync.SyncError as error:
         typer.echo(
-            f"Catalog snapshot not saved: {error}. Run `icedepot snapshot` to save one.",
+            f"Catalog snapshot not saved: {sync.snapshot_problem(error)}. "
+            "Run `icedepot snapshot` to save one.",
             err=True,
         )
         return None
@@ -957,12 +970,15 @@ def run_snapshot(overview: OverviewProvider = status.overview) -> int:
     try:
         with held.keep_alive():
             try:
-                with catalog.open_read_only() as archive_catalog:
-                    saved = snapshot.save(
-                        s3, bucket, archive_catalog, generation_after=held.marker.generation
-                    )
-            except (catalog.CatalogError, snapshot.SnapshotError) as error:
-                typer.echo(f"Error: the catalog snapshot was not saved: {error}.", err=True)
+                saved = _settle(s3, bucket, held).saved
+            except sync.LockLost as error:
+                typer.echo(f"Error: {error}.", err=True)
+                return 1
+            except sync.SyncError as error:
+                typer.echo(
+                    f"Error: the catalog snapshot was not saved: {sync.snapshot_problem(error)}.",
+                    err=True,
+                )
                 return 1
     finally:
         _release(held, saved, bucket)
@@ -1089,7 +1105,7 @@ def _print_rebuild(result: rebuild.RebuildResult, bucket: str) -> None:
     typer.echo(f"Other paths (aliases) added: {result.aliases}.")
     typer.echo(f"Objects recovered from their metadata: {result.recovered}.")
     typer.echo(f"Thumbnails matched by content: {result.thumbnails_matched}.")
-    typer.echo(f"Objects in the rebuilt catalog: {result.catalog.object_count()}.")
+    typer.echo(f"Objects in the rebuilt catalog: {result.catalog.object_count(bucket)}.")
     _print_list("Snapshots that could not be used", result.unusable_snapshots)
     _print_list("Could not be read, skipped", result.problems)
     _print_list(
@@ -1102,8 +1118,9 @@ def _print_rebuild(result: rebuild.RebuildResult, bucket: str) -> None:
     )
 
 
-def _replace_catalog(rebuilt: catalog.Catalog, yes: bool) -> bool:
-    """Write the rebuilt catalog into the local one, keeping a copy of the old content.
+def _replace_catalog(rebuilt: catalog.Catalog, bucket: str, yes: bool) -> bool:
+    """Write the rebuilt records of ``bucket`` into the local catalog, keeping a copy of the
+    old content. Records of other buckets stay as they are.
 
     Returns False when the user said no.
     """
@@ -1115,9 +1132,10 @@ def _replace_catalog(rebuilt: catalog.Catalog, yes: bool) -> bool:
             keep = catalog.catalog_path().parent / name
             if not yes:
                 question = (
-                    f"Replace the local catalog ({plural(count, 'object')}) with the rebuilt "
-                    f"one ({plural(rebuilt.object_count(), 'object')})? The current one is "
-                    f"kept as {keep}."
+                    f"Replace the local catalog's records of {bucket} "
+                    f"({plural(local.object_count(bucket), 'object')}) with the rebuilt ones "
+                    f"({plural(rebuilt.object_count(bucket), 'object')})? Records of other "
+                    f"buckets are kept. The current catalog is kept as {keep}."
                 )
                 try:
                     if not typer.confirm(question, default=False):
@@ -1126,7 +1144,7 @@ def _replace_catalog(rebuilt: catalog.Catalog, yes: bool) -> bool:
                     return False
             local.copy_to(keep)
             typer.echo(f"The previous catalog is kept as {keep}.")
-        local.load_from(rebuilt)
+        local.replace_bucket(rebuilt, bucket)
         typer.echo(f"Catalog rebuilt: {catalog.catalog_path()}.")
     return True
 
@@ -1161,7 +1179,7 @@ def run_rebuild(
         _print_rebuild(result, bucket)
         typer.echo("")
         try:
-            if not _replace_catalog(result.catalog, yes):
+            if not _replace_catalog(result.catalog, bucket, yes):
                 typer.echo("The local catalog was not changed.")
                 return 1
         except catalog.CatalogError as error:
@@ -1210,7 +1228,7 @@ def _finish_unfinished(s3: object, bucket: str) -> None:
     _print_recovered(recovered)
 
 
-def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
+def _save_under_lock(s3: object, bucket: str, region: str) -> None:
     """Take the lock, make sure of the README, save a snapshot, release. Never raises."""
     typer.echo("")
     held = _take_lock(s3, bucket, "No catalog snapshot was saved; run `icedepot snapshot` later.")
@@ -1221,7 +1239,7 @@ def _snapshot_under_lock(s3: object, bucket: str, region: str) -> None:
         with held.keep_alive():
             _ensure_readme(s3, bucket, region)
             _finish_unfinished(s3, bucket)
-            saved = _save_snapshot(s3, bucket, held.marker.generation)
+            saved = _save_snapshot(s3, bucket, held)
     finally:
         _release(held, saved, bucket)
 
@@ -1284,7 +1302,7 @@ def run_archive(
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
             written = _report(folder, name, ignore, note, hashes, bucket)
-            _snapshot_under_lock(s3, bucket, region)
+            _save_under_lock(s3, bucket, region)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
@@ -1317,7 +1335,7 @@ def run_archive(
                     )
                 code = _print_summary(result, archive_plan, hashes)
                 written = _report(folder, name, ignore, note, hashes, bucket)
-                saved = _save_snapshot(s3, bucket, held.marker.generation)
+                saved = _save_snapshot(s3, bucket, held)
         finally:
             _release(held, saved, bucket)
         typer.echo("")

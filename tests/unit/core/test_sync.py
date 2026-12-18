@@ -297,3 +297,134 @@ def test_record_that_cannot_be_written(tmp_path: Path) -> None:
     good = sync.Record(1, snapshot.snapshot_key(), SHA, "2026-12-17T00:00:00Z")
     with pytest.raises(sync.SyncError, match="cannot be written"):
         sync.save_record(BUCKET, good, blocker)
+
+
+# Snapshots under the lock (specs/catalog-sync: snapshots under the lock merge first)
+
+
+def archive_on(s3: Any, folder: Path, name: str, sha: str, batch: str, device: str) -> Any:
+    """What an archive run does: under the lock, upload a file and its manifest, record it,
+    save the snapshot (merging first when needed), release and record it."""
+    held = marker.acquire(s3, BUCKET, device=device)
+    with held.keep_alive():
+        put_data(s3, name, sha)
+        manifest(s3, batch, name, sha)
+        add(folder, name, sha)
+        settled = sync.save_under_lock(s3, BUCKET, held, folder=folder)
+    assert held.release(sync.catalog_info(held, settled.saved))
+    assert sync.note_released(BUCKET, held, settled.saved, folder=folder)
+    return settled
+
+
+def snapshot_keys(s3: Any, key: str) -> list[str]:
+    with snapshot.read(s3, BUCKET, key) as held:
+        return sorted(obj.key for obj in held.all_objects())
+
+
+def test_two_computers_archive_in_turn(tmp_path: Path, s3: Any) -> None:
+    """The audit's scenario: no computer's batch is dropped from either catalog."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    archive_on(s3, one, "seed.jpg", SHA, "20261217T090000Z-000000", "one")
+    assert sync.sync(s3, BUCKET, folder=two, device="two").action is sync.Action.DOWNLOADED
+    assert sync.sync(s3, BUCKET, folder=one, device="one").action is sync.Action.UP_TO_DATE
+
+    first = archive_on(s3, one, "b1.jpg", "cd" * 32, "20261217T100000Z-111111", "one")
+    assert first.merged is None  # nothing newer in the bucket: saved as it is
+    data_before = dict(listing(s3, "data/"))
+    second = archive_on(s3, two, "b2.jpg", "ef" * 32, "20261217T110000Z-222222", "two")
+    assert second.merged is not None  # one saved a newer catalog: merged first
+    assert second.merged.added == 1
+    assert second.merged.kept is not None
+    assert any("merged it first" in line for line in sync.merge_lines(second.merged))
+    data_after = dict(listing(s3, "data/"))
+    data_after.pop("data/p/b2.jpg")  # the one file this run archived
+    assert data_after == data_before  # the merge wrote nothing under data/
+
+    everything = ["data/p/b1.jpg", "data/p/b2.jpg", "data/p/seed.jpg"]
+    named = marker.load(s3, BUCKET).marker.catalog
+    assert named is not None and named.snapshot == second.saved.key
+    assert snapshot_keys(s3, second.saved.key) == everything
+    assert keys(two) == everything
+    assert sync.sync(s3, BUCKET, folder=one, device="one").action is sync.Action.DOWNLOADED
+    assert sync.sync(s3, BUCKET, folder=two, device="two").action is sync.Action.UP_TO_DATE
+    assert keys(one) == everything
+
+
+def test_snapshot_under_the_lock_without_record_merges(tmp_path: Path, s3: Any) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    archive_on(s3, one, "seed.jpg", SHA, "20261217T090000Z-000000", "one")
+    # Two never synced: its first archive keeps the bucket's catalog too.
+    second = archive_on(s3, two, "b2.jpg", "ef" * 32, "20261217T110000Z-222222", "two")
+    assert second.merged is not None
+    assert keys(two) == ["data/p/b2.jpg", "data/p/seed.jpg"]
+
+
+def test_lost_lock_saves_no_snapshot(tmp_path: Path, s3: Any) -> None:
+    add(tmp_path, "a.jpg")
+    held = marker.acquire(s3, BUCKET, device="one")
+    marker.remove_lock(s3, BUCKET, marker.load(s3, BUCKET))
+    marker.acquire(s3, BUCKET, device="two")  # another run took the lock over
+    with pytest.raises(sync.LockLost, match="no catalog snapshot was saved"):
+        sync.save_under_lock(s3, BUCKET, held, folder=tmp_path)
+    assert snapshot.list_snapshots(s3, BUCKET) == []
+    held.lost = True
+    with pytest.raises(sync.LockLost):
+        sync.save_under_lock(s3, BUCKET, held, folder=tmp_path)
+
+
+def test_snapshot_failure_names_the_reason(tmp_path: Path, s3: Any) -> None:
+    error = sync.SyncError(f"{sync.SNAPSHOT_NOT_SAVED}S3 refused")
+    assert sync.snapshot_problem(error) == "S3 refused"
+    assert sync.snapshot_problem(sync.SyncError("other")) == "other"
+
+
+OTHER = "icedepot-123456789012-eu-west-1"
+
+
+def add_other(folder: Path, name: str) -> None:
+    with catalog.open_catalog(folder) as cat:
+        cat.add_object(
+            bucket=OTHER,
+            key=f"data/p/{name}",
+            collection="p",
+            rel_path=name,
+            size=3,
+            sha256="99" * 32,
+            mtime_ns=1,
+            status=catalog.STATUS_VERIFIED,
+        )
+
+
+def test_two_buckets_on_one_computer(tmp_path: Path, s3: Any) -> None:
+    desktop, laptop = tmp_path / "desktop", tmp_path / "laptop"
+    add(desktop, "a.jpg")
+    add_other(desktop, "x.jpg")
+    up = sync.sync(s3, BUCKET, folder=desktop, device="desktop")
+    assert up.action is sync.Action.UPLOADED
+    assert up.objects == 1
+    assert snapshot_keys(s3, str(up.snapshot)) == ["data/p/a.jpg"]  # x.jpg stays home
+    # A change in the other bucket is not a change in this one.
+    add_other(desktop, "y.jpg")
+    assert sync.sync(s3, BUCKET, folder=desktop).action is sync.Action.UP_TO_DATE
+    # The laptop holds its own record in the other bucket, then downloads this bucket.
+    add_other(laptop, "z.jpg")
+    down = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
+    assert down.action is sync.Action.DOWNLOADED
+    assert keys(laptop) == ["data/p/a.jpg", "data/p/z.jpg"]
+    with catalog.open_read_only(laptop) as cat:
+        assert cat.object_by_key("data/p/z.jpg", OTHER) is not None
+        assert cat.object_by_key("data/p/a.jpg", BUCKET) is not None
+
+
+def test_older_snapshot_with_two_buckets(tmp_path: Path, s3: Any) -> None:
+    """A snapshot from an older IceDepot holds every bucket: only this bucket's rows are used."""
+    desktop, laptop = tmp_path / "desktop", tmp_path / "laptop"
+    add(desktop, "a.jpg")
+    add_other(desktop, "x.jpg")
+    with catalog.open_read_only(desktop) as cat:
+        whole = cat.image()
+    s3.put_object(Bucket=BUCKET, Key=snapshot.snapshot_key(), Body=gzip.compress(whole))
+    add_other(laptop, "z.jpg")
+    result = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
+    assert result.action is sync.Action.DOWNLOADED
+    assert keys(laptop) == ["data/p/a.jpg", "data/p/z.jpg"]
