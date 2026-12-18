@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -26,7 +27,7 @@ from typing import IO, Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import restore
+from icedepot.core import local_paths, restore
 from icedepot.core.restore import Basket, Download, Item, Store
 
 CHUNK = 1024 * 1024
@@ -67,6 +68,7 @@ class Result:
     next_month: date | None = None
     fetched: int = 0
     earlier_damaged: list[str] = field(default_factory=list)
+    renamed: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -79,26 +81,41 @@ def default_folder(basket_id: str) -> Path:
 
 
 def _disk_free(path: Path) -> int:
-    return shutil.disk_usage(path).free
+    return shutil.disk_usage(local_paths.long_path(path)).free
 
 
-def _unsafe_part(part: str) -> bool:
-    if part in ("", ".", "..") or "\\" in part or "\x00" in part:
+def _unsafe_part(part: str, system: str) -> bool:
+    if part in ("", ".", "..") or "\x00" in part:
         return True
-    return os.name == "nt" and ":" in part
+    # A backslash is a separator on Windows, where it is replaced; elsewhere it is refused.
+    return system != local_paths.WINDOWS and "\\" in part
 
 
-def target_path(folder: Path, item: Item) -> Path | None:
-    """Where an item goes in ``folder``, or None when its name would leave the folder."""
+def local_parts(item: Item, system: str = sys.platform) -> list[str] | None:
+    """The folder and file names of an item on this system, or None when one is unsafe.
+
+    On Windows, characters Windows does not allow are replaced (``local_paths.windows_name``);
+    the key in the archive keeps them.
+    """
     parts = [item.collection, *item.path.split("/")]
-    if not item.path or any(_unsafe_part(part) for part in parts):
+    if not item.path or any(_unsafe_part(part, system) for part in parts):
+        return None
+    return [local_paths.local_name(part, system) for part in parts]
+
+
+def target_path(folder: Path, item: Item, system: str = sys.platform) -> Path | None:
+    """Where an item goes in ``folder``, or None when its name would leave the folder."""
+    parts = local_parts(item, system)
+    if parts is None:
         return None
     target = folder.joinpath(*parts)
-    try:
-        inside = target.resolve().is_relative_to(folder.resolve())
-    except (OSError, RuntimeError):
-        return None
-    return target if inside else None
+    return target if _inside(target, folder) else None
+
+
+def renamed_for_system(item: Item, system: str = sys.platform) -> bool:
+    """True when the item gets another name on this system than in the archive."""
+    parts = local_parts(item, system)
+    return parts is not None and parts != [item.collection, *item.path.split("/")]
 
 
 def file_id(found: os.stat_result) -> str:
@@ -119,7 +136,7 @@ def file_sha256(path: Path, limit: int | None = None) -> tuple[str, int]:
     """The SHA-256 of a local file (its first ``limit`` bytes when given) and the bytes read."""
     digest = hashlib.sha256()
     read = 0
-    with path.open("rb") as handle:
+    with local_paths.long_path(path).open("rb") as handle:
         while limit is None or read < limit:
             want = CHUNK if limit is None else min(CHUNK, limit - read)
             block = handle.read(want)
@@ -132,7 +149,8 @@ def file_sha256(path: Path, limit: int | None = None) -> tuple[str, int]:
 
 def _same_file(path: Path, item: Item) -> bool:
     try:
-        if not path.is_file() or path.stat().st_size != item.size:
+        opened = local_paths.long_path(path)
+        if not opened.is_file() or opened.stat().st_size != item.size:
             return False
         return file_sha256(path)[0] == item.sha256
     except OSError:
@@ -141,8 +159,8 @@ def _same_file(path: Path, item: Item) -> bool:
 
 def _inside(path: Path, folder: Path) -> bool:
     try:
-        return path.resolve().is_relative_to(folder.resolve())
-    except (OSError, RuntimeError):
+        return local_paths.resolved(path).is_relative_to(local_paths.resolved(folder))
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -179,6 +197,7 @@ class _Downloader:
         clock: restore.Clock,
         progress: Callable[[Progress], None] | None,
         state: Progress,
+        system: str = sys.platform,
     ) -> None:
         self.store = store
         self.s3 = s3
@@ -187,6 +206,7 @@ class _Downloader:
         self.clock = clock
         self.progress = progress
         self.state = state
+        self.system = system
 
     def _tell(self) -> None:
         if self.progress is not None:
@@ -197,11 +217,11 @@ class _Downloader:
         self.result.fetched += size
 
     def _open_new(self, target: Path) -> tuple[Path, IO[bytes]]:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        local_paths.long_path(target.parent).mkdir(parents=True, exist_ok=True)
         for attempt in range(FREE_NAME_TRIES):
             path = free_name(target, attempt)
             try:
-                return path, path.open("xb")
+                return path, local_paths.long_path(path).open("xb")
             except FileExistsError:
                 continue
         raise FileExistsError(f"no free name for {target.name}")
@@ -248,7 +268,8 @@ class _Downloader:
         handle: IO[bytes]
         try:
             if plan.resume is not None:
-                path, handle = plan.resume, plan.resume.open("ab")
+                path = plan.resume
+                handle = local_paths.long_path(path).open("ab")
             else:
                 path, handle = self._open_new(plan.target)
         except OSError as error:
@@ -284,6 +305,8 @@ class _Downloader:
         if total == item.size and digest.hexdigest() == item.sha256:
             self.store._download_ended(basket_id, item.key, restore.VERIFIED, self.clock())
             self.result.verified.append((item.key, str(path)))
+            if renamed_for_system(item, self.system):
+                self.result.renamed.append((item.key, str(path)))
             return
         reason = (
             f"SHA-256 differs from the archive ({total:,} of {item.size:,} bytes received)"
@@ -307,10 +330,11 @@ class _Downloader:
 def _hash_prefix(path: Path, expected: int, digest: Any) -> tuple[bool, int]:
     """Feed the bytes already in ``path`` to ``digest``; False when they cannot be used."""
     try:
-        size = path.stat().st_size
+        opened = local_paths.long_path(path)
+        size = opened.stat().st_size
         if size != expected:
             return False, 0
-        with path.open("rb") as handle:
+        with opened.open("rb") as handle:
             while block := handle.read(CHUNK):
                 digest.update(block)
     except OSError:
@@ -318,25 +342,29 @@ def _hash_prefix(path: Path, expected: int, digest: Any) -> tuple[bool, int]:
     return True, size
 
 
-def _plan(folder: Path, item: Item, record: Download | None, result: Result) -> _Plan | None:
+def _plan(
+    folder: Path, item: Item, record: Download | None, result: Result, system: str
+) -> _Plan | None:
     """What to do for one ready item; None when it is already done or cannot be done."""
     earlier = list(record.earlier) if record else []
     if record is not None:
         recorded = Path(record.path)
-        if record.state == restore.VERIFIED and recorded.is_file() and _inside(recorded, folder):
+        found_file = local_paths.long_path(recorded).is_file()
+        if record.state == restore.VERIFIED and found_file and _inside(recorded, folder):
             result.done_before += 1
             return None
-        if record.state == restore.DAMAGED and recorded.exists():
+        if record.state == restore.DAMAGED and local_paths.long_path(recorded).exists():
             earlier.append(record.path)
             result.earlier_damaged.append(record.path)
-    target = target_path(folder, item)
+    target = target_path(folder, item, system)
     if target is None:
         result.failed.append((item.key, "unsafe path: it would leave the chosen folder"))
         return None
     if record is not None and record.state == restore.DOWNLOADING and record.file_id:
         recorded = Path(record.path)
+        opened = local_paths.long_path(recorded)
         try:
-            found = recorded.stat() if recorded.is_file() else None
+            found = opened.stat() if opened.is_file() else None
         except OSError:
             found = None
         # Resume only in the very file this download wrote: another file put at the same
@@ -364,8 +392,12 @@ def download(
     clock: restore.Clock = restore._utc_now,
     disk_free: DiskFree = _disk_free,
     progress: Callable[[Progress], None] | None = None,
+    system: str = sys.platform,
 ) -> Result:
     """Download the ready files of a requested basket into ``folder`` and check them.
+
+    ``system`` is ``sys.platform``: on Windows, names Windows does not allow are changed
+    (``local_paths.windows_name``) and listed in ``Result.renamed``.
 
     Raises DownloadError when the basket is unknown, not requested, or the disk has no room.
     Each file's outcome is recorded in ``restores.sqlite`` and listed in the result.
@@ -394,7 +426,7 @@ def download(
         if item.state != restore.READY:
             result.not_ready += 1
             continue
-        plan = _plan(folder, item, records.get(item.key), result)
+        plan = _plan(folder, item, records.get(item.key), result, system)
         if plan is None:
             continue
         if plan.offset < 0:
@@ -425,7 +457,7 @@ def download(
             f"{restore.gigabytes(room)} free."
         )
     state = Progress(files_total=len(plans), bytes_total=needed)
-    worker = _Downloader(store, s3, basket, result, clock, progress, state)
+    worker = _Downloader(store, s3, basket, result, clock, progress, state, system)
     for plan in plans:
         worker.run(plan)
     updated = store.basket(basket.id)

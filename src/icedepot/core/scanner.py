@@ -14,11 +14,14 @@ import hashlib
 import os
 import shutil
 import stat
+import time
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from icedepot.core import local_paths
 
 DEFAULT_IGNORE = (
     ".DS_Store",
@@ -74,6 +77,10 @@ _WINDOWS_CLOUD_ONLY = (
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 
 CHUNK_SIZE = 1024 * 1024
+# Windows: a file another program holds open for itself is tried again, a few seconds apart
+# (an antivirus scan or a sync app often lets go quickly).
+READ_TRIES = 3
+READ_RETRY_SECONDS = 2.0
 FREE_SPACE_HEADROOM = 10**9  # 1 GB kept free after downloading cloud-only files
 
 
@@ -105,6 +112,11 @@ class ScannedFile:
     size: int
     mtime_ns: int
     cloud_only: bool = False
+
+    @property
+    def io_path(self) -> Path:
+        """The path to open: on Windows, with the long path prefix when it is long."""
+        return local_paths.long_path(self.path)
 
 
 @dataclass(frozen=True)
@@ -209,7 +221,7 @@ def _valid_unicode(name: str) -> bool:
 
 
 def _reason(error: OSError) -> str:
-    return error.strerror or str(error)
+    return local_paths.read_problem(error)
 
 
 def scan(folder: Path, extra_ignore: Sequence[str] = ()) -> ScanResult:
@@ -253,7 +265,7 @@ def _scan_folder(
 
     Files of a folder are listed before its subfolders' files; both in name order.
     """
-    with os.scandir(folder) as iterator:
+    with os.scandir(local_paths.long_path(folder)) as iterator:
         entries = sorted(iterator, key=lambda entry: entry.name)
     subfolders: list[tuple[Path, str]] = []
     for entry in entries:
@@ -279,7 +291,7 @@ def _scan_folder(
             if _is_bundle(entry.name):
                 result.skipped.append(Skipped(rel, SkipReason.LIBRARY_BUNDLE))
             else:
-                subfolders.append((Path(entry.path), rel))
+                subfolders.append((folder / entry.name, rel))
         elif not is_file:
             result.skipped.append(Skipped(rel, SkipReason.NOT_A_FILE))
         elif name_matches(entry.name, patterns):
@@ -297,7 +309,7 @@ def _scan_folder(
             result.files.append(
                 ScannedFile(
                     rel_path=rel,
-                    path=Path(entry.path),
+                    path=folder / entry.name,
                     size=st.st_size,
                     mtime_ns=st.st_mtime_ns,
                     cloud_only=is_cloud_only(st),
@@ -329,17 +341,23 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _hash_one(item: ScannedFile, hashes: HashResult) -> None:
-    try:
-        before = os.stat(item.path, follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode):
-            hashes.unreadable.append(Problem(item.rel_path, "no longer a regular file"))
+def _hash_one(item: ScannedFile, hashes: HashResult, wait: Callable[[float], None]) -> None:
+    path = item.io_path
+    for attempt in range(1, READ_TRIES + 1):
+        try:
+            before = os.stat(path, follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode):
+                hashes.unreadable.append(Problem(item.rel_path, "no longer a regular file"))
+                return
+            digest = sha256_of(path)
+            after = os.stat(path, follow_symlinks=False)
+            break
+        except OSError as error:
+            if local_paths.in_use(error) and attempt < READ_TRIES:
+                wait(READ_RETRY_SECONDS)
+                continue
+            hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
             return
-        digest = sha256_of(item.path)
-        after = os.stat(item.path, follow_symlinks=False)
-    except OSError as error:
-        hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
-        return
     if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
         hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
     else:
@@ -350,16 +368,18 @@ def hash_files(
     result: ScanResult,
     progress: Callable[[ScannedFile], None] | None = None,
     disk_usage: Callable[[Path], int] | None = None,
+    wait: Callable[[float], None] = time.sleep,
 ) -> HashResult:
     """SHA-256 of every scanned file. Checks free space first, before reading anything.
 
     A file whose size or modified time changes while it is read gets no hash and is
-    reported as changed.
+    reported as changed. A file another program holds closed to others (Windows) is tried
+    again ``READ_TRIES`` times in all, ``wait`` seconds apart, then reported as in use.
     """
     check_free_space(result, disk_usage)
     hashes = HashResult()
     for item in result.files:
-        _hash_one(item, hashes)
+        _hash_one(item, hashes, wait)
         if progress is not None:
             progress(item)
     return hashes

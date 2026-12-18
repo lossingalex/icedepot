@@ -326,7 +326,7 @@ class _Run:
         key = entry.key
         try:
             self.prepared = self.prepare(
-                item.file.path, size=item.size, mtime_ns=item.mtime_ns, previews=self.previews
+                item.file.io_path, size=item.size, mtime_ns=item.mtime_ns, previews=self.previews
             )
         except Exception as error:  # a thumbnail never stops an archive
             self.prepared = media.Prepared(media=None, problem=f"media not read: {error}")
@@ -350,7 +350,7 @@ class _Run:
                     self.s3,
                     self.bucket,
                     key,
-                    item.file.path,
+                    item.file.io_path,
                     sha256=item.sha256,
                     size=item.size,
                     mtime_ns=item.mtime_ns,
@@ -390,7 +390,10 @@ class _Run:
             if crc is None:
                 try:
                     crc = storage.file_crc64nvme(
-                        item.file.path, sha256=item.sha256, size=item.size, mtime_ns=item.mtime_ns
+                        item.file.io_path,
+                        sha256=item.sha256,
+                        size=item.size,
+                        mtime_ns=item.mtime_ns,
                     )
                 except storage.FileChanged as error:
                     return self._result(entry, Outcome.CHANGED, key, str(error))

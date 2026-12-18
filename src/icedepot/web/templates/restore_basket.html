@@ -29,6 +29,8 @@
       <div class="notice" role="status">
         <p>{{ r.verified|length|plural("file") }} downloaded and verified, {{ r.already|length + r.done_before }} already there, {{ r.damaged|length }} damaged, {{ r.failed|length }} failed, {{ r.not_ready }} not ready, {{ r.waiting|length }} kept for next month. {{ r.fetched|size }} downloaded into {{ r.folder }}.</p>
         {% if r.damaged %}<p>Damaged copies (SHA-256 differs from the archive) are left where they are: delete them yourself.</p>{% endif %}
+        {% if r.renamed %}<p>{{ r.renamed|length|plural("file") }} got a new name, because Windows does not allow some characters in names (each became _). The archive keeps the original names.</p>
+        <ul>{% for key, path in r.renamed %}<li>{{ key }}: {{ path }}</li>{% endfor %}</ul>{% endif %}
         {% if r.waiting %}<p>Free-download mode: the other files wait for next month's free downloads, from {{ r.next_month }}. The restored copies may expire before then.</p>{% endif %}
       </div>
       {% endif %}
