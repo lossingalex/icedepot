@@ -98,7 +98,7 @@ After the files of a batch are processed, IceDepot SHALL write `_manifests/<batc
 - **THEN** the objects stay verified in the catalog and the report says the manifest was not written
 
 ### Requirement: Manifest lines
-An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. The object line of a photo or video SHALL also hold its media metadata and the key and size of each thumbnail stored for it. An alias line SHALL hold the object's key, the collection, the relative path, the modified time of the file found there and the batch ID.
+An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. The object line of a photo, video or PDF SHALL also hold its media metadata and the key and size of each thumbnail stored for it. An alias line SHALL hold the object's key, the collection, the relative path, the modified time of the file found there and the batch ID.
 
 #### Scenario: Object line
 - **WHEN** `a.jpg` is uploaded and verified in batch `B`
