@@ -84,13 +84,27 @@ def _print_summary(summary: photos_import.Summary, chunk: list[photos_import.Pho
     typer.echo(
         f"Selected: {cli.plural(summary.items, 'item')}, about "
         f"{cli.format_size(summary.size)}, of which {cli.plural(summary.live, 'Live Photo')} "
-        f"(still and video kept together) and {summary.cloud_only} only in iCloud "
+        f"(still and video kept together), {cli.plural(summary.raw, 'RAW+JPEG pair')} "
+        f"(both files kept together) and {summary.cloud_only} only in iCloud "
         "(downloaded during the export)."
     )
     size = sum(item.size for item in chunk)
     typer.echo(f"This chunk: {cli.plural(len(chunk), 'item')}, about {cli.format_size(size)}.")
     if len(chunk) < summary.items:
         typer.echo(f"{cli.plural(summary.items - len(chunk), 'item')} will wait for the next run.")
+
+
+def _print_bursts(bursts: list[photos_import.PhotoItem]) -> None:
+    from icedepot.cli import main as cli
+
+    if not bursts:
+        return
+    typer.echo(
+        f"Left out: {cli.plural(len(bursts), 'burst')}. Photos keeps the other frames of a "
+        "burst hidden and IceDepot cannot export them, so bursts stay in Photos and are never "
+        "put in the album. To archive them, export them from Photos yourself and archive "
+        "that folder with `icedepot archive`."
+    )
 
 
 def run_import(
@@ -127,6 +141,8 @@ def run_import(
         typer.echo(f"Error: {error}", err=True)
         typer.echo("Nothing was exported and nothing was changed.", err=True)
         return 1
+    chosen, bursts = photos_import.split_bursts(chosen)
+    _print_bursts(bursts)
     if not chosen:
         typer.echo(
             f"No item to import: nothing matches, or every match is already in the album "

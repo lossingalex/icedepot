@@ -41,7 +41,9 @@ class ExportError(PhotosError):
 
 @dataclass(frozen=True)
 class PhotoItem:
-    """One item of the Photos library. A Live Photo is one item (still and video)."""
+    """One item of the Photos library. A Live Photo is one item (still and video), and so is
+    a RAW+JPEG pair (``has_raw``). ``burst`` marks a burst whose other frames Photos keeps
+    hidden: those frames cannot be exported with it, so the item is never imported."""
 
     uuid: str
     filename: str
@@ -51,6 +53,8 @@ class PhotoItem:
     edited: bool = False
     cloud_only: bool = False
     albums: tuple[str, ...] = ()
+    has_raw: bool = False
+    burst: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,8 @@ class PhotosLibrary(Protocol):
         """Export ``item`` into ``folder`` as ``stem`` plus its extensions; the files written.
 
         Writes the original (downloaded from iCloud when needed), an XMP sidecar, the video of
-        a Live Photo with the same stem, and with ``edited`` the edited version as
+        a Live Photo and the RAW file of a RAW+JPEG pair with the same stem, and with
+        ``edited`` the edited version as
         ``stem + EDITED_SUFFIX``. Never replaces a file. Raises ExportError.
         """
         ...
@@ -143,6 +148,20 @@ def select(
     return sorted(chosen, key=lambda item: (_utc(item.taken), item.uuid))
 
 
+BURST_LEFT_OUT = "a burst with frames Photos keeps hidden, which the import cannot export"
+
+
+def split_bursts(items: Sequence[PhotoItem]) -> tuple[list[PhotoItem], list[PhotoItem]]:
+    """``items`` without the bursts whose other frames are hidden, and those bursts.
+
+    Deleting a burst in Photos may remove its hidden frames, which the import cannot export,
+    so a burst is never put in the album: it is not imported at all (else every later run
+    would export it again first)."""
+    kept = [item for item in items if not item.burst]
+    bursts = [item for item in items if item.burst]
+    return kept, bursts
+
+
 def _utc(moment: datetime) -> datetime:
     """An aware time in UTC; a naive time is taken as UTC, only to sort."""
     if moment.tzinfo is None:
@@ -168,6 +187,7 @@ class Summary:
     size: int
     live: int
     cloud_only: int
+    raw: int = 0  # RAW+JPEG pairs
 
 
 def summarize(items: Sequence[PhotoItem]) -> Summary:
@@ -176,6 +196,7 @@ def summarize(items: Sequence[PhotoItem]) -> Summary:
         size=sum(item.size for item in items),
         live=sum(1 for item in items if item.live),
         cloud_only=sum(1 for item in items if item.cloud_only),
+        raw=sum(1 for item in items if item.has_raw),
     )
 
 
@@ -266,8 +287,8 @@ def export_chunk(
 ) -> list[Exported]:
     """Export each item into ``chunk``. Never raises for one item: its problem is recorded.
 
-    A Live Photo whose video was not written is recorded with a problem, so it is never put
-    in the album with only its still archived.
+    A Live Photo whose video was not written, or a RAW+JPEG pair whose RAW file was not, is
+    recorded with a problem, so it is never put in the album with only part of it archived.
     """
     names = staged_names(items)
     root = Path(os.path.abspath(chunk))
@@ -297,17 +318,22 @@ def export_chunk(
 
 
 def _missing_part(item: PhotoItem, stem: str, files: list[str]) -> str | None:
-    kinds = {
-        media.kind_of(path)
+    own = [
+        path
         for path in files
         if PurePosixPath(path).stem == stem and not path.casefold().endswith(".xmp")
-    }
+    ]
+    kinds = {media.kind_of(path) for path in own}
     if not files:
         return "nothing was exported"
     if item.live and media.VIDEO not in kinds:
         return "the video of this Live Photo was not exported"
     if item.live and media.PHOTO not in kinds:
         return "the still of this Live Photo was not exported"
+    # The JPEG and the RAW file of a pair: two pictures with the item's name (any RAW
+    # format, either one used as the original in Photos).
+    if item.has_raw and sum(1 for path in own if media.kind_of(path) != media.VIDEO) < 2:
+        return "the RAW file of this RAW+JPEG pair was not exported"
     return None
 
 
@@ -320,12 +346,17 @@ class AlbumDecision:
 def album_decision(exported: Iterable[Exported], safe: set[str]) -> AlbumDecision:
     """Which items go to the album: those whose every exported file is in ``safe``.
 
+    A burst with hidden frames never goes, even when it was exported (``split_bursts``).
+
     ``safe`` holds the paths, in the chunk folder, that the safe-to-delete report lists.
     """
     decision = AlbumDecision()
     for one in exported:
         if one.problem is not None:
             decision.left_out.append((one, one.problem))
+            continue
+        if one.item.burst:  # its hidden frames were not exported (see split_bursts)
+            decision.left_out.append((one, BURST_LEFT_OUT))
             continue
         missing = [path for path in one.files if path not in safe]
         if missing:

@@ -35,12 +35,20 @@ Import items from the Apple Photos library on macOS: export them a chunk at a ti
 - **WHEN** the user gives `--album Nowhere` and no album has that name
 - **THEN** the command exits with a non-zero status, names the album, and exports nothing
 
+#### Scenario: Burst with hidden frames
+- **WHEN** an item matching the filters is a burst whose other frames Photos keeps hidden
+- **THEN** it is not selected, and the command says how many bursts were left out and that they stay in Photos
+
 ### Requirement: Import dry run
-`icedepot photos import --dry-run` SHALL print how many items are selected, their total size, how many are Live Photos and how many have their original only in iCloud, and how many items the next chunk takes. It SHALL export nothing, archive nothing and change nothing in Photos.
+`icedepot photos import --dry-run` SHALL print how many items are selected, their total size, how many are Live Photos, how many are RAW+JPEG pairs and how many have their original only in iCloud, how many bursts were left out, and how many items the next chunk takes. The size of a RAW+JPEG pair SHALL count its RAW file: its size on the Mac, or a high estimate when it is only in iCloud. It SHALL export nothing, archive nothing and change nothing in Photos.
 
 #### Scenario: Dry run
 - **WHEN** the user runs `icedepot photos import --older-than 5 --dry-run`
 - **THEN** the counts are printed, no folder is created and the library is not changed
+
+#### Scenario: RAW pair only in iCloud
+- **WHEN** a selected RAW+JPEG pair has its RAW file only in iCloud
+- **THEN** its size counts the RAW file as several times the JPEG, so the chunk leaves room for it
 
 ### Requirement: Export a chunk to the staging folder
 The import SHALL export the selected items, oldest first, until their size reaches `--chunk-gb` gigabytes (default 5), and at least one item. It SHALL first check that the staging disk has more free space than the chunk size plus 1 GB, and stop before exporting otherwise.
@@ -68,11 +76,19 @@ Each item SHALL be exported to `YYYY/YYYY-MM-DD/` of the chunk folder by its cap
 - **THEN** the second is exported as `IMG_0001 (2).JPG`
 
 ### Requirement: What an export holds
-Each export SHALL hold the original (downloaded from iCloud when needed), an XMP sidecar with the Photos metadata, the Live Photo video beside its still with the same name before the extension, and with `--edited` the edited version of edited items as `<name>_edited`. An item that cannot be exported SHALL be listed with the reason and left out of the album.
+Each export SHALL hold the original (downloaded from iCloud when needed), an XMP sidecar with the Photos metadata, the Live Photo video beside its still with the same name before the extension, the RAW file of a RAW+JPEG pair beside its JPEG with the same name before the extension, and with `--edited` the edited version of edited items as `<name>_edited`. An item that cannot be exported, or whose video or RAW file was not written, SHALL be listed with the reason and left out of the album.
 
 #### Scenario: Live Photo export
 - **WHEN** a Live Photo `IMG_0001.HEIC` taken on 2019-07-14 is exported
 - **THEN** the chunk folder holds `2019/2019-07-14/IMG_0001.HEIC`, `2019/2019-07-14/IMG_0001.mov` and the sidecar
+
+#### Scenario: RAW+JPEG pair
+- **WHEN** a RAW+JPEG pair `IMG_0002.JPG` taken on 2019-07-14 is exported
+- **THEN** the chunk folder holds `2019/2019-07-14/IMG_0002.JPG`, its RAW file such as `2019/2019-07-14/IMG_0002.CR2` and the sidecar
+
+#### Scenario: RAW file not written
+- **WHEN** the JPEG of a RAW+JPEG pair is exported and its RAW file is not
+- **THEN** the item is listed as not exported in full and is not added to the album
 
 ### Requirement: Archive the chunk
 The import SHALL archive the chunk folder with the archive flow of `icedepot archive` (sign-in and bucket checks, estimate, confirmation unless `--yes`, upload, verification, report), into the collection `apple-photos` or the one given with `--collection`, so the keys are `data/<collection>/YYYY/YYYY-MM-DD/<name>`.
@@ -82,7 +98,7 @@ The import SHALL archive the chunk folder with the archive flow of `icedepot arc
 - **THEN** the file is at `data/apple-photos/2019/2019-07-14/IMG_0001.HEIC`
 
 ### Requirement: Album of archived items
-After the archive, the import SHALL add to the Photos album "IceDepot: archived" (made when missing) each exported item whose every exported file the safe-to-delete report lists as safe. A Live Photo SHALL be added only when its still and its video were both exported and are both safe. Items not added SHALL be listed with the reason.
+After the archive, the import SHALL add to the Photos album "IceDepot: archived" (made when missing) each exported item whose every exported file the safe-to-delete report lists as safe. A Live Photo SHALL be added only when its still and its video were both exported and are both safe, and a RAW+JPEG pair only when both files were. A burst whose other frames Photos keeps hidden SHALL never be added. Items not added SHALL be listed with the reason.
 
 #### Scenario: Both parts verified
 - **WHEN** the still and the video of a Live Photo are verified
@@ -91,6 +107,14 @@ After the archive, the import SHALL add to the Photos album "IceDepot: archived"
 #### Scenario: Video not verified
 - **WHEN** the still of a Live Photo is verified and its video failed to upload
 - **THEN** the Live Photo is not added to the album and is listed
+
+#### Scenario: RAW not verified
+- **WHEN** the JPEG of a RAW+JPEG pair is verified and its RAW file is not
+- **THEN** the item is not added to the album and is listed
+
+#### Scenario: Burst exported anyway
+- **WHEN** a burst with hidden frames was exported and every exported file is verified
+- **THEN** it is not added to the album and is listed with the reason
 
 ### Requirement: Deleting in Photos is the user's step
 After adding items to the album, the import SHALL say that the user deletes the items of the album in Photos, which also removes them from iCloud on every device, and that IceDepot never deletes them.
