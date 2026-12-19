@@ -11,8 +11,18 @@
       <input id="folder" name="folder" type="text" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" required>
       <label for="collection">Collection name (optional, default: the folder's name)</label>
       <input id="collection" name="collection" type="text" value="{{ collection }}">
-      <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a 1600 px preview of each photo</label>
-      <label class="option"><input type="checkbox" name="clips" value="1"{% if previews.clips %} checked{% endif %}> Make a 10-second preview clip of each video (needs macOS, or ffmpeg on Windows and Linux)</label>
+      <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
+      <fieldset class="choices-inline">
+        <legend>Photo preview size</legend>
+        {% for size in photo_sizes %}<label class="option"><input type="radio" name="preview_size" value="{{ size }}"{% if previews.photo_size == size %} checked{% endif %}> {{ size }} px{% if loop.first %} (smaller, the default){% endif %}</label>
+        {% endfor %}
+      </fieldset>
+      <label class="option"><input type="checkbox" name="clips" value="1"{% if previews.clips %} checked{% endif %}> Make a 480p preview clip of each video (needs macOS, or ffmpeg on Windows and Linux)</label>
+      <fieldset class="choices-inline">
+        <legend>Preview clip length</legend>
+        {% for seconds in clip_lengths %}<label class="option"><input type="radio" name="clip_length" value="{{ seconds }}"{% if previews.clip_seconds == seconds %} checked{% endif %}> {{ seconds }} seconds{% if loop.first %} (smaller, the default){% endif %}</label>
+        {% endfor %}
+      </fieldset>
       <p class="hint">Previews let you look at photos and play videos without a restore. They stay in S3 Standard and are counted in the cost estimate.</p>
       <button type="submit" class="button">See what will be archived</button>
     </form>

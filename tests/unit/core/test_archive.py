@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ import boto3
 import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
+from PIL import Image
 
 from icedepot.core import archive, catalog, media, pacing, plan, scanner, storage
 from icedepot.core.archive import Outcome
@@ -688,7 +690,7 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     thumb = s3.head_object(Bucket=BUCKET, Key=jpg_key)
     assert thumb.get("StorageClass", "STANDARD") == "STANDARD"
     assert thumb["ContentType"] == "image/webp"
-    for variant in (media.GRID, media.POSTER, media.CLIP):
+    for variant in (media.GRID, media.POSTER, media.CLIP_5S):
         s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), variant))
     # Catalog
     obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
@@ -700,14 +702,14 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
         "2019-07-14T16:12:33+07:00",
         "exif",
     )
-    preview_key = storage.thumbnail_key(sha_of(jpg), media.PREVIEW)
+    preview_key = storage.thumbnail_key(sha_of(jpg), media.P512)
     assert [(t.variant, t.key) for t in cat.thumbs_for(obj.id)] == [
-        ("p1600", preview_key),
+        ("p512", preview_key),
         ("s256", jpg_key),
     ]
     film = cat.object_by_key("data/photos/clip.mp4", bucket=BUCKET)
     assert film is not None
-    assert [t.variant for t in cat.thumbs_for(film.id)] == ["clip480", "poster", "s256"]
+    assert [t.variant for t in cat.thumbs_for(film.id)] == ["clip480-5s", "poster", "s256"]
     text = cat.object_by_key("data/photos/notes.txt", bucket=BUCKET)
     assert text is not None
     assert cat.media_for(text.id) is None
@@ -718,10 +720,10 @@ def test_photo_and_video_get_thumbnails_media_and_capture_date(
     preview = s3.head_object(Bucket=BUCKET, Key=preview_key)
     assert preview["ContentType"] == "image/webp"
     assert sorted(lines["a.jpg"]["thumbs"], key=lambda t: t["variant"]) == [
-        {"variant": "p1600", "key": preview_key, "bytes": preview["ContentLength"]},
+        {"variant": "p512", "key": preview_key, "bytes": preview["ContentLength"]},
         {"variant": "s256", "key": jpg_key, "bytes": thumb["ContentLength"]},
     ]
-    clip = s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP))
+    clip = s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP_5S))
     assert clip["ContentType"] == "video/mp4"
     assert clip["ContentLength"] > 0
     assert lines["clip.mp4"]["media"]["duration_s"] == pytest.approx(3.0)
@@ -879,13 +881,80 @@ def test_previews_can_be_turned_off(
     _, result = run(folder, s3, cat, previews=media.Previews(photos=True, clips=False))
     assert result.previews_made == 1
     assert result.without_preview == []
-    s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(jpg), media.PREVIEW))
+    s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(jpg), media.P512))
     with pytest.raises(ClientError):
-        s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP))
+        s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(mp4), media.CLIP_5S))
     batch = cat.batch(result.batch_id or "")
     assert batch is not None
     assert batch.report is not None
     assert '"previews": 1' in batch.report
+
+
+def test_runs_with_other_preview_choices_mix_in_one_archive(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    first = tmp_path / "first"
+    small = photo(first / "a.jpg", (1200, 900))
+    short = video(first / "a.mp4", (320, 240), 1)
+    _, result = run(first, s3, cat)
+    assert result.previews_made == 2
+    kept = s3.get_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(small), media.P512))
+    kept_bytes = kept["Body"].read()
+
+    second = tmp_path / "second"
+    large = photo(second / "b.jpg", (1200, 900), taken="2020:01:02 03:04:05")
+    long = video(second / "b.mp4", (320, 240), 2)
+    write(second / "copy of a.jpg", small.read_bytes())
+    larger = media.Previews(photo_size=1024, clip_seconds=10)
+    _, result = run(second, s3, cat, previews=larger)
+    assert result.ok
+    assert result.previews_made == 2
+
+    def variants(key: str) -> list[str]:
+        found = cat.object_by_key(key, bucket=BUCKET)
+        assert found is not None
+        return [t.variant for t in cat.thumbs_for(found.id)]
+
+    assert variants("data/photos/a.jpg") == ["p512", "s256"]
+    assert variants("data/photos/a.mp4") == ["clip480-5s", "poster", "s256"]
+    assert variants("data/photos/b.jpg") == ["p1024", "s256"]
+    assert variants("data/photos/b.mp4") == ["clip480", "poster", "s256"]
+    # The copy is recorded as another path of a.jpg: its preview is neither remade nor replaced.
+    with pytest.raises(ClientError):
+        s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(small), media.P1024))
+    again = s3.get_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(small), media.P512))
+    assert again["Body"].read() == kept_bytes
+    assert Image.open(io.BytesIO(kept_bytes)).size == (512, 384)
+    s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(large), media.P1024))
+    s3.head_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(long), media.CLIP_10S))
+    assert storage.thumbnail_key(sha_of(short), media.CLIP_5S).endswith("/clip480-5s.mp4")
+
+
+def test_pdf_gets_a_thumbnail_and_preview_of_its_first_page(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "papers"
+    folder.mkdir()
+    page = folder / "letter.pdf"
+    Image.new("RGB", (600, 800), "white").save(page, "PDF", resolution=72)
+    write(folder / "notes.docx", b"not a picture")
+    before = snapshot(folder)
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert (result.thumbnails_made, result.previews_made) == (1, 1)
+    found = cat.object_by_key("data/photos/letter.pdf", bucket=BUCKET)
+    assert found is not None
+    assert [t.variant for t in cat.thumbs_for(found.id)] == ["p512", "s256"]
+    record = cat.media_for(found.id)
+    assert record is not None
+    assert record.kind == media.OTHER
+    preview = s3.get_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(page), media.P512))
+    assert preview["ContentType"] == "image/webp"
+    assert Image.open(io.BytesIO(preview["Body"].read())).size == (384, 512)
+    docx = cat.object_by_key("data/photos/notes.docx", bucket=BUCKET)
+    assert docx is not None
+    assert cat.thumbs_for(docx.id) == []
+    assert snapshot(folder) == before
 
 
 def test_s3_refuses_a_preview_but_keeps_the_thumbnail(

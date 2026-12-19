@@ -25,6 +25,7 @@ from icedepot.core import (
     cost,
     deletions,
     marker,
+    media,
     plan,
     rebuild,
     report,
@@ -1024,3 +1025,40 @@ def test_a_run_stopped_part_way_saves_a_snapshot(tmp_path: Path, s3: Any) -> Non
     with snapshot.read(s3, BUCKET, outcome.saved.key) as saved:
         found = saved.object_by_key("data/photos/a.jpg", BUCKET)
         assert found is not None and found.status == STATUS_MISSING
+
+
+def test_previews_of_every_size_sync_and_are_deleted(
+    tmp_path: Path, s3: Any, cat: catalog.Catalog
+) -> None:
+    """An archive with a 1600 px preview of an earlier version beside the 512 px one made
+    now, and a 10-second clip beside a 5-second one: a sync keeps them all, and a delete
+    removes every one of them."""
+    one, two = tmp_path / "app", tmp_path / "two"
+    found = archived(tmp_path, s3, cat)
+    a = found["a.jpg"]
+    assert media.P512 in [t.variant for t in cat.thumbs_for(a.id)]
+    for variant in (media.P1600, media.CLIP_5S, media.CLIP_10S):
+        key = storage.thumbnail_key(a.sha256, variant)
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"earlier", IfNoneMatch="*")
+        cat.add_thumb(a.id, variant, key, 7)
+    assert sync.sync(s3, BUCKET, folder=one, device="one").action is sync.Action.UPLOADED
+    downloaded = sync.sync(s3, BUCKET, folder=two, device="two")
+    assert downloaded.action is sync.Action.DOWNLOADED
+    assert downloaded.warnings == []
+    with catalog.open_read_only(two) as other:
+        there = other.object_by_key(a.key, BUCKET)
+        assert there is not None
+        assert {t.variant for t in other.thumbs_for(there.id)} == {
+            media.GRID,
+            media.P512,
+            media.P1600,
+            media.CLIP_5S,
+            media.CLIP_10S,
+        }
+    thumbs = [t.key for t in cat.thumbs_for(a.id)]
+    deletion = archive_delete.plan(cat, BUCKET, [a.key])
+    assert deletion.items[0].refused == ()
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.thumbs_removed == len(thumbs) == 5
+    for thumb in thumbs:
+        assert keys(s3, thumb) == []

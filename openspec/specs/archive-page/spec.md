@@ -135,11 +135,15 @@ The server SHALL run at most one plan or upload at a time. A new plan or upload 
 - **THEN** the server refuses it and the upload goes on
 
 ### Requirement: Preview choices on the archive form
-The archive form SHALL have two boxes, ticked by default: make photo previews, and make video preview clips. The plan's cost estimate and the upload SHALL follow them.
+The archive form SHALL have two boxes, ticked by default: make previews of photos and PDFs, and make video preview clips. Under the first it SHALL offer two sizes, 512 pixels (selected by default) and 1024 pixels, and under the second two lengths at 480p, 5 seconds (selected by default) and 10 seconds. The plan's cost estimate and the upload SHALL follow them. A size or length the form does not offer SHALL be refused with the form shown again.
 
 #### Scenario: Clips unticked
 - **WHEN** the user unticks video preview clips and archives a folder with a video
 - **THEN** the estimate counts no clip and the video gets no clip
+
+#### Scenario: Larger previews chosen
+- **WHEN** the user chooses 1024 pixels and 10 seconds and archives a folder with a photo and a video
+- **THEN** the estimate names 1024 px photos and 10-second clips, the photo gets `p1024` and the video `clip480`
 
 ### Requirement: Pause and speed limit on the page
 While an upload runs, the page SHALL offer a "Pause" button next to "Stop", and once paused SHALL say the upload is paused and offer "Resume" instead. The confirmation step and the running upload SHALL offer a speed limit field in Mbit/s (empty for no limit). A valid value SHALL apply to the run at once; a value that is not a number from 0.1 to 10,000 SHALL leave the limit unchanged and the page SHALL say why. The page SHALL show the limit in force.

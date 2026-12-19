@@ -58,8 +58,12 @@ def test_folder_page(authed: TestClient, shas: dict[str, str]) -> None:
     assert f'src="/previews/{clip}/s256"' in text
     assert f'href="/previews/{clip}/poster"' in text
     assert f'data-clip="/previews/{clip}/clip480"' in text
-    # A file with no preview stored is a plain tile with its name.
-    assert '<span class="placeholder" title="No preview stored">notes.txt</span>' in text
+    # A file with no preview stored shows the icon of its type, with its name.
+    assert (
+        '<span class="placeholder icon" title="No preview stored">'
+        '<img src="/static/icons/text.svg" alt="notes.txt" width="64" height="64"></span>'
+    ) in text
+    assert authed.get("/static/icons/text.svg").headers["content-type"] == "image/svg+xml"
     assert '<script src="/static/lightbox.js" defer></script>' in text
 
 
@@ -165,17 +169,17 @@ def test_live_photo_is_one_tile(authed: TestClient) -> None:
     from icedepot.core import media
 
     with catalog.open_catalog() as cat:
-        still = add(cat, "day/IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID, media.PREVIEW))
+        still = add(cat, "day/IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID, media.P512))
         motion = add(
             cat,
             "day/IMG_9.MOV",
             kind=media.VIDEO,
             duration_s=2.8,
-            variants=(media.GRID, media.POSTER, media.CLIP),
+            variants=(media.GRID, media.POSTER, media.CLIP_5S),
         )
     text = unescape(authed.get(f"/browse?collection={COLLECTION}&path=day").text)
-    assert f'data-motion="/previews/{motion}/clip480"' in text
-    assert f'data-still="/previews/{still}/p1600"' in text
+    assert f'data-motion="/previews/{motion}/clip480-5s"' in text
+    assert f'data-still="/previews/{still}/p512"' in text
     assert '<span class="badge">Live</span>' in text
     assert f'data-still="/previews/{motion}/' not in text
     assert "IMG_9.MOV" not in text

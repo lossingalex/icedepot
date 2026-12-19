@@ -83,11 +83,11 @@ def test_clip_is_served_with_byte_ranges_then_from_the_cache(
     sha = archived(tmp_path, session)["clip.mp4"]
     connect = Connector(signed_in(session))
     client = browser(web_previews.PreviewSource(connect=connect, root=tmp_path / "cache"))
-    whole = client.get(f"/previews/{sha}/clip480")
+    whole = client.get(f"/previews/{sha}/clip480-5s")
     assert whole.status_code == 200
     assert whole.headers["content-type"] == "video/mp4"
     assert whole.content[4:8] == b"ftyp"
-    part = client.get(f"/previews/{sha}/clip480", headers={"Range": "bytes=0-99"})
+    part = client.get(f"/previews/{sha}/clip480-5s", headers={"Range": "bytes=0-99"})
     assert part.status_code == 206
     assert part.content == whole.content[:100]
     assert part.headers["content-range"].startswith("bytes 0-99/")
@@ -95,14 +95,14 @@ def test_clip_is_served_with_byte_ranges_then_from_the_cache(
     # A new server run: the cached copy is served without signing in.
     offline = Connector(auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))
     again = browser(web_previews.PreviewSource(connect=offline, root=tmp_path / "cache"))
-    assert again.get(f"/previews/{sha}/clip480").content == whole.content
+    assert again.get(f"/previews/{sha}/clip480-5s").content == whole.content
     assert offline.calls == 0
 
 
 def test_photo_preview_is_webp(tmp_path: Path, session: boto3.Session) -> None:
     sha = archived(tmp_path, session)["a.jpg"]
     source = web_previews.PreviewSource(connect=Connector(signed_in(session)), root=tmp_path / "c")
-    response = browser(source).get(f"/previews/{sha}/p1600")
+    response = browser(source).get(f"/previews/{sha}/p512")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
 
@@ -156,6 +156,12 @@ def test_form_offers_both_previews_ticked(authed: TestClient) -> None:
     html = authed.get("/archive").text
     assert 'name="previews" value="1" checked' in html
     assert 'name="clips" value="1" checked' in html
+    # Two sizes and two lengths, the smaller one chosen.
+    assert 'name="preview_size" value="512" checked' in html
+    assert 'name="preview_size" value="1024">' in html
+    assert 'name="clip_length" value="5" checked' in html
+    assert 'name="clip_length" value="10">' in html
+    assert "1600" not in html
 
 
 def form_page(tmp_path: Path, **fields: Any) -> tuple[Any, Any]:
@@ -192,6 +198,34 @@ def test_ticked_boxes_choose_the_previews(tmp_path: Path) -> None:
 def test_unticked_clips_box(tmp_path: Path) -> None:
     _, jobs = form_page(tmp_path, previews="1")
     assert jobs[0].previews == media.Previews(photos=True, clips=False)
+
+
+def test_larger_previews_chosen(tmp_path: Path) -> None:
+    response, jobs = form_page(
+        tmp_path, previews="1", clips="1", preview_size="1024", clip_length="10"
+    )
+    assert response.status_code == 303
+    assert jobs[0].previews == media.Previews(photo_size=1024, clip_seconds=10)
+
+
+@pytest.mark.parametrize(
+    "fields", [{"preview_size": "1600"}, {"clip_length": "30"}, {"preview_size": "big"}]
+)
+def test_sizes_not_offered_are_refused(tmp_path: Path, fields: dict[str, str]) -> None:
+    response, jobs = form_page(tmp_path, previews="1", clips="1", **fields)
+    assert response.status_code == 400
+    assert "Choose one of the preview sizes offered." in response.text
+    assert jobs == []
+
+
+def test_every_variant_is_a_valid_route() -> None:
+    from icedepot.core import previews
+
+    for variant in media.VARIANTS:
+        assert previews.valid("a" * 64, variant)
+    assert not previews.valid("a" * 64, "p2048")
+    assert previews.content_type(media.CLIP_5S) == "video/mp4"
+    assert previews.content_type(media.P1024) == "image/webp"
 
 
 def test_s3_error_text_stays_out_of_the_page(

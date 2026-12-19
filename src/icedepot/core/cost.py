@@ -62,9 +62,19 @@ MAX_DAYS = 30
 # Thumbnails per kind of file: (S3 Standard uploads, bytes). Above what they usually weigh
 # (about 20 KB for s256 and 30 KB for a poster, SPEC 7), so the estimate errs high.
 THUMBNAILS = {media.PHOTO: (1, 50 * 1024), media.VIDEO: (2, 200 * 1024)}
-# Previews per kind of file, when the archive makes them: a 1600 px photo preview (usually
-# about 200 KB) and a 10-second 480p clip (usually about 2 MB), counted high in the same way.
-PREVIEWS = {media.PHOTO: (1, 400 * 1024), media.VIDEO: (1, 3 * 1024 * 1024)}
+# Previews, when the archive makes them, by size: a photo preview (usually about 30 KB at
+# 512 px, 90 KB at 1024 px) and a 480p clip (usually about 1 MB for 5 seconds, 2 MB for 10),
+# counted high in the same way. Each is one S3 Standard upload.
+PHOTO_PREVIEW_BYTES = {512: 100 * 1024, 1024: 250 * 1024}
+PDFS = "pdf"
+CLIP_BYTES = {5: 1536 * 1024, 10: 3 * 1024 * 1024}
+
+
+def _pictures(counted: set[str]) -> str:
+    """What the photo previews of a plan are of: photos, PDFs, or both."""
+    if PDFS not in counted:
+        return "photos"
+    return "photos and PDFs" if media.PHOTO in counted else "PDFs"
 
 
 class PriceError(Exception):
@@ -181,6 +191,8 @@ class Estimate:
     thumbnail_bytes: int = 0
     previews: int = 0
     preview_bytes: int = 0
+    # The previews counted, in words, such as "512 px photos, 5-second video clips".
+    preview_kinds: str = ""
 
     @property
     def upload_requests(self) -> int:
@@ -226,18 +238,25 @@ def estimate(
     thumbnails = 0
     thumbnail_bytes = 0
     for entry in uploads:
-        count, size = THUMBNAILS.get(media.kind_of(entry.rel_path), (0, 0))
+        # A PDF's first page gets the same thumbnail and preview as a photo.
+        kind = media.PHOTO if media.is_pdf(entry.rel_path) else media.kind_of(entry.rel_path)
+        count, size = THUMBNAILS.get(kind, (0, 0))
         thumbnails += count
         thumbnail_bytes += size
     preview_count = 0
     preview_bytes = 0
+    counted: set[str] = set()
     for entry in uploads:
         kind = media.kind_of(entry.rel_path)
-        wanted = previews.photos if kind == media.PHOTO else previews.clips
-        if kind != media.OTHER and wanted:
-            count, size = PREVIEWS[kind]
-            preview_count += count
-            preview_bytes += size
+        pdf = media.is_pdf(entry.rel_path)
+        if (kind == media.PHOTO or pdf) and previews.photos:
+            preview_count += 1
+            preview_bytes += PHOTO_PREVIEW_BYTES[previews.photo_size]
+            counted.add(PDFS if pdf else media.PHOTO)
+        elif kind == media.VIDEO and previews.clips:
+            preview_count += 1
+            preview_bytes += CLIP_BYTES[previews.clip_seconds]
+            counted.add(media.VIDEO)
     put_requests = 0
     part_requests = 0
     check_requests = 0
@@ -284,6 +303,12 @@ def estimate(
         thumbnail_bytes=thumbnail_bytes,
         previews=preview_count,
         preview_bytes=preview_bytes,
+        preview_kinds=media.Previews(
+            photos=bool(counted & {media.PHOTO, PDFS}),
+            clips=media.VIDEO in counted,
+            photo_size=previews.photo_size,
+            clip_seconds=previews.clip_seconds,
+        ).describe(_pictures(counted)),
     )
 
 

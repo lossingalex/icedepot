@@ -518,7 +518,7 @@ def test_previews_in_the_estimate_and_summary(
 ) -> None:
     result = archive_photo_and_video(tmp_path, session, monkeypatch)
     assert result.exit_code == 0, result.output
-    assert "Includes 2 previews (1600 px photos, 10-second video clips)" in result.output
+    assert "Includes 2 previews (512 px photos, 5-second video clips)" in result.output
     assert "Previews made: 2." in result.output
     assert "Archived without a preview" not in result.output
 
@@ -532,12 +532,33 @@ def test_no_clips_option(
     assert "Previews made: 1." in result.output
 
 
+def test_larger_preview_options(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = archive_photo_and_video(
+        tmp_path, session, monkeypatch, "--preview-size", "1024", "--clip-length", "10"
+    )
+    assert result.exit_code == 0, result.output
+    assert "Includes 2 previews (1024 px photos, 10-second video clips)" in result.output
+    assert "Previews made: 2." in result.output
+
+
+@pytest.mark.parametrize("args", [("--preview-size", "1600"), ("--clip-length", "30")])
+def test_sizes_not_offered_are_refused(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    result = archive_photo_and_video(tmp_path, session, monkeypatch, *args)
+    assert result.exit_code == 2
+    assert "Cost estimate" not in result.output
+
+
 def test_no_previews_option(
     tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = archive_photo_and_video(tmp_path, session, monkeypatch, "--no-previews", "--no-clips")
     assert result.exit_code == 0, result.output
-    assert "previews (1600 px" not in result.output
+    assert "Includes 0 previews" not in result.output
+    assert " px photos" not in result.output
     assert "Previews made: 0." in result.output
 
 
@@ -551,7 +572,7 @@ def test_preview_command_fetches_the_clip_then_uses_the_cache(
     assert archive_photo_and_video(tmp_path, session, monkeypatch).exit_code == 0
     result = preview("data/2019/clip.mp4")
     assert result.exit_code == 0, result.output
-    assert result.output.startswith("Preview (clip480) of data/2019/clip.mp4: ")
+    assert result.output.startswith("Preview (clip480-5s) of data/2019/clip.mp4: ")
     local = Path(result.output.split(": ", 1)[1].strip())
     assert local.suffix == ".mp4"
     assert local.read_bytes()[4:8] == b"ftyp"

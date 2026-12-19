@@ -712,6 +712,21 @@ class Catalog:
     def all_objects(self) -> list[ArchivedObject]:
         return self._objects(f"SELECT {_OBJECT} ORDER BY id", ())
 
+    def recorded_variants(self, bucket: str | None) -> dict[int, set[str]]:
+        """The variants recorded for each object in ``bucket``, by object id; every object of
+        the bucket is a key, with an empty set when it has none."""
+        found: dict[int, set[str]] = {}
+        rows = self._rows(
+            "SELECT o.id, t.variant FROM objects o LEFT JOIN thumbs t ON t.object_id = o.id "
+            "WHERE o.bucket = ? ORDER BY o.id",
+            (bucket,),
+        )
+        for object_id, variant in rows:
+            variants = found.setdefault(object_id, set())
+            if variant is not None:
+                variants.add(variant)
+        return found
+
     def objects_without_thumbs(self, bucket: str | None) -> list[ArchivedObject]:
         """Objects in ``bucket`` with no thumbnail recorded."""
         return self._objects(

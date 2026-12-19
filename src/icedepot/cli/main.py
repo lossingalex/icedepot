@@ -12,6 +12,7 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
+from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any, TextIO
@@ -72,6 +73,20 @@ service_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(service_app, name="service")
+
+
+class PreviewSize(StrEnum):
+    """The photo preview sizes ``archive --preview-size`` offers (media.PHOTO_PREVIEW_SIZES)."""
+
+    SMALL = "512"
+    LARGE = "1024"
+
+
+class ClipLength(StrEnum):
+    """The clip lengths ``archive --clip-length`` offers (media.CLIP_LENGTHS)."""
+
+    SHORT = "5"
+    LONG = "10"
 
 
 def bind_socket(port: int) -> socket.socket:
@@ -701,8 +716,8 @@ def _print_estimate(
         )
     if estimate.previews:
         typer.echo(
-            f"  Includes {plural(estimate.previews, 'preview')} (1600 px photos, 10-second "
-            "video clips), kept in S3 Standard. Turn them off with --no-previews or --no-clips."
+            f"  Includes {plural(estimate.previews, 'preview')} ({estimate.preview_kinds}), "
+            "kept in S3 Standard. Turn them off with --no-previews or --no-clips."
         )
     return estimate
 
@@ -1822,17 +1837,32 @@ def archive_command(
         bool,
         typer.Option(
             "--previews/--no-previews",
-            help="Make a 1600 px preview of each photo, kept in S3 Standard.",
+            help="Make a preview of each photo and of the first page of each PDF, kept in S3 "
+            "Standard.",
         ),
     ] = True,
+    preview_size: Annotated[
+        PreviewSize,
+        typer.Option(
+            "--preview-size",
+            help="Longer side of the photo and PDF previews, in pixels.",
+        ),
+    ] = PreviewSize.SMALL,
     clips: Annotated[
         bool,
         typer.Option(
             "--clips/--no-clips",
-            help="Make a 10-second preview clip of each video, kept in S3 Standard "
+            help="Make a 480p preview clip of each video, kept in S3 Standard "
             "(needs macOS, or ffmpeg on Windows and Linux).",
         ),
     ] = True,
+    clip_length: Annotated[
+        ClipLength,
+        typer.Option(
+            "--clip-length",
+            help="Length of the video preview clips, in seconds.",
+        ),
+    ] = ClipLength.SHORT,
     speed_limit: Annotated[
         float | None,
         typer.Option(
@@ -1873,7 +1903,12 @@ def archive_command(
         yes=yes,
         overview=status.overview,
         note=note,
-        previews=media.Previews(photos=photo_previews, clips=clips),
+        previews=media.Previews(
+            photos=photo_previews,
+            clips=clips,
+            photo_size=int(preview_size.value),
+            clip_seconds=int(clip_length.value),
+        ),
         speed_limit=speed_limit,
         chunk_gb=chunk_size
         if chunk_size is not None

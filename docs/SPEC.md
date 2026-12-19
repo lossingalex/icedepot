@@ -109,12 +109,13 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Feature | Priority | Notes |
 |---|---|---|
 | Photo grid thumbnail (256 px WebP) for JPEG, PNG, HEIC, WebP, TIFF | Must | Pillow for JPEG, PNG, WebP, TIFF. HEIC through macOS Quick Look, on macOS only (no GPL code: see 6). |
-| Photo preview (1600 px WebP) for the lightbox | Must | Configurable: thumbnails only, or thumbnails plus previews. |
+| Photo preview (512 px WebP, or 1024 px when chosen) for the lightbox | Must | Configurable per archive: thumbnails only, or thumbnails plus previews of either size (512 px by default). Archives from before 2026-12-19 hold 1600 px previews, still shown. |
 | Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | macOS Quick Look on macOS; on Windows and Linux an ffmpeg the user installed (or the opt-in `video` extra), run as a separate process. |
-| Video preview clip (480p, about 10 s, H.264 MP4) playable without restore | Should | About 2 MB per video. Off or on per batch. |
+| Video preview clip (480p, H.264 MP4, the first 5 s, or 10 s when chosen) playable without restore | Should | About 1 MB per video (2 MB for 10 s). Off or on per batch. |
 | RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Backlog (14). |
 | Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
-| PDFs and documents: first-page thumbnail | Could | |
+| PDFs: first-page thumbnail, and a preview at the photo preview size | Should | Drawn by pypdfium2 (PDFium) in a separate process. Done 2026-12-19 (25). |
+| Icons by file type for files with no thumbnail, one for unknown types | Should | IceDepot's own SVGs. Done 2026-12-19 (25). |
 
 ### 4.3 Browse and search
 | Feature | Priority | Notes |
@@ -258,6 +259,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | Gallery | A small vendored MIT-licensed lightbox library | Works offline; no CDN calls. |
 | Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
 | Images | Pillow; rawpy (optional extra) | HEIC thumbnails through macOS Quick Look only; none on Windows and Linux for now. No GPL code in the default install (`pillow-heif` ships x265, GPL). |
+| PDFs | pypdfium2 (PDFium) | First page only, drawn in a separate `python -I` process with a time limit. Apache-2.0 or BSD-3-Clause, no GPL code. |
 | Video | macOS Quick Look; elsewhere an ffmpeg the user installed, or the opt-in `video` extra (imageio-ffmpeg) | Posters, including iPhone HEVC. Duration, dimensions, capture date and GPS are read from the MP4/MOV boxes in pure Python, with no outside program. ffmpeg is never bundled (common builds are GPL); a bundled installer must not include the `video` extra. |
 | Apple Photos | osxphotos (optional extra `icedepot[apple-photos]`, macOS only) | Keeps metadata that Photos' own export drops; can download missing originals from iCloud. |
 | Paths | platformdirs | `~/Library/Application Support/IceDepot` on Mac, `%LOCALAPPDATA%\IceDepot` on Windows. |
@@ -282,9 +284,12 @@ s3://icedepot-123456789012-us-east-1/
 ├── _thumbs/                                STANDARD
 │   └── <sha256[0:2]>/<sha256>/
 │       ├── s256.webp                       grid thumbnail (~20 KB)
-│       ├── p1600.webp                      photo preview (~200 KB, optional)
+│       ├── p512.webp                       photo preview (~30 KB, optional, the default)
+│       ├── p1024.webp                      photo preview (~90 KB, optional, when chosen)
+│       ├── p1600.webp                      photo preview of earlier versions (~200 KB, no longer made)
 │       ├── poster.webp                     video poster (~30 KB)
-│       └── clip480.mp4                     video preview (~2 MB, optional)
+│       ├── clip480-5s.mp4                  5-second video preview (~1 MB, optional, the default)
+│       └── clip480.mp4                     10-second video preview (~2 MB, optional, when chosen)
 ├── _manifests/                             STANDARD
 │   └── <batch-id>.jsonl.gz                 one line per file: key, size, sha256, mtime, media metadata
 ├── _catalog/                               STANDARD
@@ -318,7 +323,7 @@ s3://icedepot-123456789012-us-east-1/
 | `objects` | id, key, collection, rel_path, size, sha256, mtime, storage_class, s3_checksum, version_id, mime, batch_id, source_path, uploaded_at, status (uploading, verified, missing) |
 | `aliases` | object_id, collection, rel_path, batch_id (other paths where the same content was found) |
 | `media` | object_id, kind (photo, video, other), captured_at, width, height, duration_s, camera, lens, lat, lon, place |
-| `thumbs` | object_id, variant (s256, p1600, poster, clip480), key, bytes |
+| `thumbs` | object_id, variant (s256, poster, p512, p1024, p1600, clip480-5s, clip480), key, bytes |
 | `batches` | id, source, started_at, finished_at, files, bytes, report |
 | `jobs` | id, type (hash, thumb, upload, verify, restore, download), state, payload JSON, attempts, last_error |
 | `restores` / `restore_items` | Not in the catalog: kept in `restores.sqlite`, a separate local file (see below) |
@@ -425,7 +430,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 
 **Restore examples:** one 5 GB folder Bulk $0.06, Standard $0.23; 50 GB Standard $2.29; everything at year 5 (690 GB) Bulk about $62, of which $53 is download fees beyond the free 100 GB.
 
-**Previews example:** 20,000 photos (256 px plus 1600 px) and 1,000 videos (poster plus 2 MB clip) take about 6.2 GB in S3 Standard, about $0.14 per month ($1.71 per year). Thumbnails alone cost under $0.01 per month. Previews roughly double the monthly bill at this scale but stay in cents.
+**Previews example:** 20,000 photos (256 px plus the default 512 px preview) and 1,000 videos (poster plus the default 5-second clip, about 1 MB) take about 2 GB in S3 Standard, about $0.05 per month ($0.54 per year). With 1024 px previews and 10-second clips, about 4 GB, $0.09 per month. The 1600 px previews and 10-second clips made before 2026-12-19 took about 6.2 GB, $0.14 per month. Thumbnails alone cost under $0.01 per month.
 
 **Estimator formulas (core/cost.py)**
 - Storage per month = GB x 0.00099 + objects x (8 KB x 0.023 + 32 KB x 0.00099) / 1 GB + previews GB x 0.023
@@ -751,3 +756,18 @@ A person who is not technical can set up and use IceDepot: root approves the set
 | Dropped | In-app "Sign in with AWS" button (open question 11 closed); built-in Identity Center sign-in and device code; `keyring` and "remember me" refresh tokens (6, 10.2, 14) |
 | Admin | Sessions without MFA never reach `IceDepotAdmin`; with 90-day sessions, an MFA-age limit keeps admin behind a recent MFA sign-in (9, 10.1) |
 | Backlog | Rows for the 90-day sign-in and the access key (4.6) |
+
+---
+
+## 25. Smaller previews with a choice of size, PDF thumbnails and file icons (2026-12-19)
+
+Previews stay, smaller by default. The user picks the larger size per archive. Earlier previews keep working.
+
+| Area | Change |
+|---|---|
+| Photo previews | 512 px by default (`p512`), 1024 px when chosen (`p1024`); `p1600` no longer made but still shown, synced and deleted (4.2, 7) |
+| Video clips | 480p, the first 5 seconds by default (`clip480-5s`), 10 seconds when chosen (`clip480`, as before) (4.2, 7) |
+| Mixing | One archive holds any mix; viewers use the largest still and the longest clip each file has (7) |
+| PDFs | First page as `s256` and, with photo previews on, `p512` or `p1024`; drawn by pypdfium2 in a separate process; new dependency pypdfium2 (Apache-2.0 or BSD-3-Clause) (4.2, 6) |
+| Icons | Files with no thumbnail show an icon of their type, or the "unknown" icon (4.3) |
+| Cost | Previews example updated: about 2 GB and $0.05 a month for 20,000 photos and 1,000 videos with the defaults (11) |

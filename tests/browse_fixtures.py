@@ -63,7 +63,11 @@ def add(
 
 
 def sample(cat: catalog.Catalog) -> dict[str, str]:
-    """A batch in BUCKET with nested folders, photos, a video and a text file; SHA-256 by path."""
+    """A batch in BUCKET with nested folders, photos, a video and a text file; SHA-256 by path.
+
+    Its previews are those of earlier versions (``p1600`` and the 10-second ``clip480``): an
+    archive keeps them beside the smaller ones made now.
+    """
     cat.start_batch("b1", "Pictures/photos-2019", COLLECTION, bucket=BUCKET)
     return {
         "Koh Samui/IMG_1.jpg": add(
@@ -71,7 +75,7 @@ def sample(cat: catalog.Catalog) -> dict[str, str]:
             "Koh Samui/IMG_1.jpg",
             captured_at="2019-07-02T10:00:00",
             kind=media.PHOTO,
-            variants=(media.GRID, media.PREVIEW),
+            variants=(media.GRID, media.P1600),
         ),
         "Koh Samui/beach/IMG_2.jpg": add(
             cat,
@@ -87,7 +91,7 @@ def sample(cat: catalog.Catalog) -> dict[str, str]:
             size=5000,
             captured_at="2021-03-05T18:00:00",
             kind=media.VIDEO,
-            variants=(media.GRID, media.POSTER, media.CLIP),
+            variants=(media.GRID, media.POSTER, media.CLIP_10S),
         ),
         "notes.txt": add(cat, "notes.txt", size=10, mtime="2019-07-25T08:00:00"),
     }

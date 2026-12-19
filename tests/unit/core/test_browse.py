@@ -79,15 +79,36 @@ def test_items_carry_their_variants(cat: catalog.Catalog) -> None:
     assert video.kind == media.VIDEO
     assert video.thumb == media.GRID
     assert video.still == media.POSTER
-    assert video.clip == media.CLIP
+    assert video.clip == media.CLIP_10S
     text = items["notes.txt"]
     assert text.kind == media.OTHER
     assert (text.thumb, text.still, text.clip) == (None, None, None)
     assert text.day == "2019-07-25"
     photo = browse.folder(cat, BUCKET, COLLECTION, "Koh Samui").files.items[0]
-    assert photo.still == media.PREVIEW
+    assert photo.still == media.P1600
     beach = browse.folder(cat, BUCKET, COLLECTION, "Koh Samui/beach").files.items[0]
     assert beach.still == media.GRID
+
+
+@pytest.mark.parametrize(
+    ("variants", "still", "clip"),
+    [
+        ((media.GRID, media.P512), media.P512, None),
+        ((media.GRID, media.P1024), media.P1024, None),
+        ((media.GRID, media.P512, media.P1600), media.P1600, None),
+        ((media.GRID, media.P512, media.P1024), media.P1024, None),
+        ((media.GRID, media.POSTER, media.CLIP_5S), media.POSTER, media.CLIP_5S),
+        ((media.GRID, media.POSTER, media.CLIP_5S, media.CLIP_10S), media.POSTER, media.CLIP_10S),
+    ],
+)
+def test_largest_still_and_longest_clip_of_any_mix(
+    cat: catalog.Catalog, variants: tuple[str, ...], still: str, clip: str | None
+) -> None:
+    cat.start_batch("b1", "Pictures/x", "mix", bucket=BUCKET)
+    name = "a.mp4" if media.POSTER in variants else "a.jpg"
+    add(cat, name, collection="mix", variants=variants)
+    item = browse.folder(cat, BUCKET, "mix").files.items[0]
+    assert (item.still, item.clip) == (still, clip)
 
 
 def test_pages_of_files(cat: catalog.Catalog) -> None:
@@ -138,3 +159,16 @@ def test_clean_path() -> None:
     assert browse.clean_path("/a//b/./c/") == "a/b/c"
     assert browse.clean_path("a\\b") == "a/b"
     assert browse.clean_path("") == ""
+
+
+def test_pdf_shows_its_first_page_and_others_their_icon(cat: catalog.Catalog) -> None:
+    cat.start_batch("b1", "Papers", "papers", bucket=BUCKET)
+    add(cat, "letter.pdf", collection="papers", kind=media.OTHER, variants=(media.GRID, media.P512))
+    add(cat, "budget.xlsx", collection="papers")
+    add(cat, "thing.xyz", collection="papers")
+    items = {item.name: item for item in browse.folder(cat, BUCKET, "papers").files.items}
+    letter = items["letter.pdf"]
+    assert (letter.thumb, letter.still, letter.clip) == (media.GRID, media.P512, None)
+    assert items["budget.xlsx"].still is None
+    assert items["budget.xlsx"].icon == "spreadsheet"
+    assert items["thing.xyz"].icon == "unknown"

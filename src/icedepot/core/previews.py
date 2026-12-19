@@ -32,11 +32,10 @@ MAX_BYTES = 2 * media.CLIP_MAX_BYTES
 CACHE_COPIES = 3
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
-# The largest variant first: what a viewer shows when it can.
-LARGEST_FIRST = {
-    media.VIDEO: (media.CLIP, media.POSTER, media.GRID),
-    media.PHOTO: (media.PREVIEW, media.GRID),
-}
+# The largest variant first: what a viewer shows when it can. One order serves every kind
+# (a photo or PDF has no clip, a video no photo preview), so a file with no media record, as a
+# rebuild can leave one, still gets its largest variant.
+LARGEST_FIRST = (*media.CLIPS, *media.PHOTO_PREVIEWS, media.POSTER, media.GRID)
 
 S3ForBucket = Callable[[str], Any]
 
@@ -95,9 +94,7 @@ def content_type(variant: str) -> str:
 def best_variant(catalog: Catalog, object_id: int) -> str | None:
     """The largest variant recorded for an object, or None when it has none."""
     recorded = {thumb.variant for thumb in catalog.thumbs_for(object_id)}
-    found = catalog.media_for(object_id)
-    order = LARGEST_FIRST.get(found.kind if found else "", ()) + media.VARIANTS
-    return next((variant for variant in order if variant in recorded), None)
+    return next((variant for variant in LARGEST_FIRST if variant in recorded), None)
 
 
 def fetch(

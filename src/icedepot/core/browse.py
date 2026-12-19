@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
-from icedepot.core import live_photos, media
+from icedepot.core import file_icons, live_photos, media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.search import WHEN_SQL
 
@@ -60,15 +60,22 @@ class Item:
 
     @property
     def still(self) -> str | None:
-        """The largest stored still: photo preview, else poster, else grid thumbnail."""
-        for variant in (media.PREVIEW, media.POSTER, media.GRID):
+        """The largest stored still: photo preview (largest first), else poster, else grid
+        thumbnail. An archive can hold previews of any size IceDepot made."""
+        for variant in (*media.PHOTO_PREVIEWS, media.POSTER, media.GRID):
             if variant in self.variants:
                 return variant
         return None
 
     @property
+    def icon(self) -> str:
+        """The icon shown when the file has no thumbnail, by its type (core.file_icons)."""
+        return file_icons.icon_for(self.name)
+
+    @property
     def clip(self) -> str | None:
-        return media.CLIP if media.CLIP in self.variants else None
+        """The longest stored clip, when there is one."""
+        return next((clip for clip in media.CLIPS if clip in self.variants), None)
 
 
 @dataclass(frozen=True)

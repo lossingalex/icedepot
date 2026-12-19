@@ -6,12 +6,18 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Third-party components
 ----------------------
 
-No third-party components are bundled or vendored yet.
+No third-party components are bundled or vendored yet. The file type icons in
+src/icedepot/web/static/icons/ were drawn for IceDepot and are under its
+Apache-2.0 license.
 
 IceDepot installs these third-party packages as dependencies (they are not
 bundled in IceDepot's own files):
 
 - Pillow (MIT-CMU license), to read photos and write thumbnails.
+- pypdfium2 (Apache-2.0 or BSD-3-Clause), to draw the first page of PDFs for
+  their thumbnails. Its wheels include a PDFium build and the libraries it
+  bundles, all under permissive licenses (FreeType under the FreeType
+  License); their texts are in the wheel's licenses folder.
 
 IceDepot's default install includes no GPL code. On macOS, HEIC and video
 thumbnails are made by the system's own Quick Look. On Windows and Linux,

@@ -37,8 +37,8 @@ MANIFEST_PREFIX = "_manifests/"
 THUMBS_PREFIX = "_thumbs/"
 WEBP = "image/webp"
 MP4 = "video/mp4"
-# The variant stored as an MP4 clip (``media.CLIP``); every other variant is a WebP picture.
-CLIP_VARIANT = "clip480"
+# The variants stored as MP4 clips (``media.CLIPS``); every other variant is a WebP picture.
+CLIP_VARIANTS = frozenset({"clip480", "clip480-5s"})
 
 META_SHA256 = "icedepot-sha256"
 META_MTIME = "icedepot-mtime"
@@ -474,12 +474,12 @@ def put_manifest(s3: Any, bucket: str, batch_id: str, lines: Iterable[Mapping[st
 
 def thumbnail_extension(variant: str) -> str:
     """``mp4`` for the preview clip, ``webp`` for every picture variant."""
-    return "mp4" if variant == CLIP_VARIANT else "webp"
+    return "mp4" if variant in CLIP_VARIANTS else "webp"
 
 
 def thumbnail_type(variant: str) -> str:
     """The content type a variant is stored and served with."""
-    return MP4 if variant == CLIP_VARIANT else WEBP
+    return MP4 if variant in CLIP_VARIANTS else WEBP
 
 
 def thumbnail_key(sha256: str, variant: str) -> str:
@@ -488,7 +488,7 @@ def thumbnail_key(sha256: str, variant: str) -> str:
 
 
 # Every variant IceDepot stores under _thumbs/ (media.VARIANTS; a test keeps the two in step).
-STORED_VARIANTS = ("s256", "poster", "p1600", "clip480")
+STORED_VARIANTS = ("s256", "poster", "p1600", "p1024", "p512", "clip480", "clip480-5s")
 
 
 def thumbnail_folder(sha256: str) -> str:

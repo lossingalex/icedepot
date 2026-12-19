@@ -54,7 +54,7 @@ def record(
     key: str = KEY,
     bucket: str = BUCKET,
     kind: str = media.PHOTO,
-    variants: tuple[str, ...] = (media.GRID, media.PREVIEW),
+    variants: tuple[str, ...] = (media.GRID, media.P512),
     status: str = catalog.STATUS_VERIFIED,
 ) -> int:
     collection, rel_path = key.removeprefix("data/").split("/", 1)
@@ -78,7 +78,7 @@ def put_original(s3: Any, *, storage_class: str = "DEEP_ARCHIVE", key: str = KEY
     s3.put_object(Bucket=BUCKET, Key=key, Body=BODY, StorageClass=storage_class)
 
 
-def put_preview(s3: Any, variant: str = media.PREVIEW) -> None:
+def put_preview(s3: Any, variant: str = media.P512) -> None:
     s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(SHA, variant), Body=b"webp")
 
 
@@ -254,9 +254,9 @@ def test_preview_of_a_photo(s3: Any, connection: auth.Connection, cat: catalog.C
     record(cat)
     put_preview(s3)
     link = share.make_link(cat, connection, KEY, preview=True)
-    assert link.what == media.PREVIEW
-    assert link.name == "IMG_1 (p1600).webp"
-    assert unquote(urlparse(link.url).path) == "/" + storage.thumbnail_key(SHA, media.PREVIEW)
+    assert link.what == media.P512
+    assert link.name == "IMG_1 (p512).webp"
+    assert unquote(urlparse(link.url).path) == "/" + storage.thumbnail_key(SHA, media.P512)
     assert query(link.url)["response-content-disposition"].startswith("inline;")
     assert requests.get(link.url, timeout=10).content == b"webp"
 
@@ -265,11 +265,11 @@ def test_preview_of_a_video_is_its_clip(
     s3: Any, connection: auth.Connection, cat: catalog.Catalog
 ) -> None:
     key = "data/trips/clip.mov"
-    record(cat, key=key, kind=media.VIDEO, variants=(media.GRID, media.POSTER, media.CLIP))
-    put_preview(s3, media.CLIP)
+    record(cat, key=key, kind=media.VIDEO, variants=(media.GRID, media.POSTER, media.CLIP_5S))
+    put_preview(s3, media.CLIP_5S)
     link = share.make_link(cat, connection, key, preview=True)
-    assert link.what == media.CLIP
-    assert link.name == "clip (clip480).mp4"
+    assert link.what == media.CLIP_5S
+    assert link.name == "clip (clip480-5s).mp4"
 
 
 def test_preview_missing_from_the_bucket(
@@ -288,7 +288,7 @@ def test_no_preview(s3: Any, connection: auth.Connection, cat: catalog.Catalog) 
 
 def test_unexpected_preview_key(s3: Any, connection: auth.Connection, cat: catalog.Catalog) -> None:
     found = record(cat, variants=())
-    cat.add_thumb(found, media.PREVIEW, "_thumbs/elsewhere.webp", 10)
+    cat.add_thumb(found, media.P512, "_thumbs/elsewhere.webp", 10)
     with pytest.raises(share.NoPreview, match="unexpected key"):
         share.make_link(cat, connection, KEY, preview=True)
 
