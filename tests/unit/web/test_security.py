@@ -15,7 +15,7 @@ def assert_security_headers(response) -> None:
     assert "frame-ancestors 'none'" in csp
     assert "unsafe-inline" not in csp
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["referrer-policy"] == "same-origin"
     assert response.headers["cache-control"] == "no-store"
     assert not any(name.lower().startswith("access-control-") for name in response.headers)
 
@@ -94,8 +94,9 @@ def test_good_hosts_are_accepted(authed: TestClient, host: str) -> None:
     assert authed.get("/healthz", headers={"host": host}).status_code == 200
 
 
-def test_cross_site_post_is_refused(authed: TestClient) -> None:
-    response = authed.post("/healthz", headers={"origin": "https://evil.example"})
+@pytest.mark.parametrize("origin", ["https://evil.example", "null", f"http://127.0.0.1:{PORT + 1}"])
+def test_cross_site_post_is_refused(authed: TestClient, origin: str) -> None:
+    response = authed.post("/healthz", headers={"origin": origin})
     assert response.status_code == 403
     assert_security_headers(response)
 
