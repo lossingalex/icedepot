@@ -47,8 +47,10 @@ class Page:
         assert response.status_code == 200
         return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
 
-    def sync_now(self, csrf: str | None = None) -> Any:
-        return self.client.post("/catalog/sync", data={"csrf": self.csrf if csrf is None else csrf})
+    def sync_now(self, csrf: str | None = None, origin: str | None = None) -> Any:
+        headers = {} if origin is None else {"origin": origin}
+        data = {"csrf": self.csrf if csrf is None else csrf}
+        return self.client.post("/catalog/sync", data=data, headers=headers)
 
 
 class Calls:
@@ -98,6 +100,27 @@ def test_sync_now_without_csrf_is_refused() -> None:
     page.text()
     assert page.sync_now(csrf="wrong").status_code == 403
     assert page.client.post("/catalog/sync", data={}).status_code == 403
+    assert calls.count == 1
+
+
+@pytest.mark.parametrize("origin", [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"])
+def test_sync_now_from_the_page_with_its_origin_runs(origin: str) -> None:
+    # Browsers send the page's own origin on a form POST under Referrer-Policy: same-origin.
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
+    assert page.client.get("/").headers["referrer-policy"] == "same-origin"
+    response = page.sync_now(origin=origin)
+    assert response.status_code == 303
+    assert calls.count == 2
+
+
+def test_sync_now_with_an_opaque_origin_is_refused() -> None:
+    calls = Calls()
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
+    page.text()
+    response = page.sync_now(origin="null")
+    assert response.status_code == 403
+    assert response.text == "Cross-origin request refused.\n"
     assert calls.count == 1
 
 
