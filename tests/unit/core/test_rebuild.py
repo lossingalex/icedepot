@@ -6,7 +6,9 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,17 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, plan, rebuild, report, scanner, snapshot, storage
+from icedepot.core import (
+    archive,
+    catalog,
+    media,
+    plan,
+    rebuild,
+    report,
+    scanner,
+    snapshot,
+    storage,
+)
 from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
@@ -495,3 +507,54 @@ def test_thumbnails_are_matched_only_at_their_standard_key(s3: Any) -> None:
         ("p1600", storage.thumbnail_key(sha, "p1600")),
         ("p512", storage.thumbnail_key(sha, "p512")),
     ]
+
+
+def test_rebuild_adds_previews_a_snapshot_left_out(
+    archived: tuple[Path, catalog.Catalog], s3: Any
+) -> None:
+    """An older IceDepot that does not know ``p512`` dropped its record when it synced: the
+    snapshot has the photo's ``s256`` only, and the rebuild records the preview again."""
+    _, cat = archived
+    photo_obj = cat.object_by_key("data/photos/c.jpg", bucket=BUCKET)
+    assert photo_obj is not None
+    assert {t.variant for t in cat.thumbs_for(photo_obj.id)} == {"s256", "p512"}
+    with closing(sqlite3.connect(cat.path)) as db, db:
+        db.execute("DELETE FROM thumbs WHERE object_id = ? AND variant = 'p512'", (photo_obj.id,))
+    saved = snapshot.save(s3, BUCKET, cat, now=MOMENT)
+    result = rebuild.rebuild(s3, BUCKET)
+    assert result.base == saved.key
+    assert result.thumbnails_matched == 1
+    found = result.catalog.object_by_key("data/photos/c.jpg", bucket=BUCKET)
+    assert found is not None
+    assert [(t.variant, t.key) for t in result.catalog.thumbs_for(found.id)] == [
+        ("p512", storage.thumbnail_key(photo_obj.sha256, "p512")),
+        ("s256", storage.thumbnail_key(photo_obj.sha256, "s256")),
+    ]
+    cat.close()
+
+
+def test_pdf_recovered_from_object_metadata_keeps_its_record(tmp_path: Path, s3: Any) -> None:
+    from icedepot.core import previews
+
+    pdf = write(tmp_path / "in" / "letter.pdf", b"%PDF-1.7 page")
+    data = pdf.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    storage.upload(
+        s3,
+        BUCKET,
+        "data/papers/letter.pdf",
+        pdf,
+        sha256=sha,
+        size=len(data),
+        mtime_ns=pdf.stat().st_mtime_ns,
+        batch_id="20261219T064209Z-abcdef",
+    )
+    storage.put_thumbnail(s3, BUCKET, sha, "s256", b"thumb")
+    storage.put_thumbnail(s3, BUCKET, sha, "p512", b"preview")
+    rebuilt = rebuild.rebuild(s3, BUCKET).catalog
+    found = rebuilt.object_by_key("data/papers/letter.pdf", bucket=BUCKET)
+    assert found is not None
+    record = rebuilt.media_for(found.id)
+    assert record is not None
+    assert (record.kind, record.captured_from) == (media.OTHER, media.FROM_FILE)
+    assert previews.best_variant(rebuilt, found.id) == "p512"

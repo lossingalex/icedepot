@@ -27,7 +27,7 @@ The maintainer also asked (same day) that PDFs get a picture of their first page
 - PDFs: the first page becomes a grid thumbnail `s256` and, with photo previews on, a `p512` or `p1024` preview, like a photo. The page is drawn by IceDepot's own Python in a separate, isolated process (`python -I -m icedepot.core.pdf_page`) with the usual time limit, so a damaged or hostile PDF can at worst end that process, never the archive. The estimate counts a PDF's thumbnail and preview like a photo's.
 - Icons: a file with no thumbnail shows an SVG icon of its type (photo, video, PDF, document, spreadsheet, presentation, text, audio, compressed archive) or the "unknown" icon, instead of a plain tile with its name. The icons are IceDepot's own SVG files under `web/static/icons/`.
 
-Mixing older and newer versions: an IceDepot older than this change keeps only `s256`, `p1600`, `poster` and `clip480` records when it syncs a catalog (it drops the new variants with a warning). The objects stay in the bucket, and this version records them again on its next rebuild. This is the existing safety check against planted keys, not a new problem.
+Mixing older and newer versions: an IceDepot older than this change keeps only `s256`, `p1600`, `poster` and `clip480` records when it syncs a catalog (it drops the new variants with a warning). The objects stay in the bucket, and a rebuild with this version records them again: it now adds every standard variant found that is not recorded yet, not only for objects with no thumbnail at all. This is the existing safety check against planted keys, not a new problem.
 
 ## Capabilities
 
@@ -37,7 +37,7 @@ Mixing older and newer versions: an IceDepot older than this change keeps only `
 - `archive-browsing`: largest stored still and longest stored clip, with any mix.
 - `preview-viewing`: the route's variants.
 - `catalog`: the variants kept when records are replaced.
-- `catalog-snapshots`: the variants a rebuild records.
+- `catalog-snapshots`: the variants a rebuild records, also beside ones already recorded; a recovered PDF keeps its media record.
 - `archive-delete`: the variants deleted with a file.
 - `cost-estimate`: preview sizes per choice; PDF thumbnails and previews.
 - `command-line`: `--preview-size` and `--clip-length`; the estimate names the sizes.

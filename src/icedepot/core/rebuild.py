@@ -335,6 +335,12 @@ class _Builder:
         self.result.recovered += 1
         kind = media.kind_of(rel_path)
         if kind == media.OTHER:
+            if media.is_pdf(rel_path):
+                # A PDF keeps its record of kind other with the file date, as the archive gave it.
+                found_pdf = media.Media(
+                    kind, captured_at=media.file_date(int(mtime)), captured_from=media.FROM_FILE
+                )
+                self.cat.set_media(added.id, found_pdf)
             return
         captured = stored.captured
         if captured:
@@ -356,10 +362,16 @@ class _Builder:
                 match.group(1), match.group(2), item.key
             ):
                 by_sha.setdefault(match.group(1), []).append((match.group(2), item))
-        for obj in self.cat.objects_without_thumbs(self.bucket):
+        # Every variant found and not recorded yet, also for an object that has others: a
+        # catalog synced by an older IceDepot left out the variants it did not know.
+        recorded = self.cat.recorded_variants(self.bucket)
+        for obj in self.cat.all_objects():
+            if obj.id not in recorded:
+                continue
             for variant, item in by_sha.get(obj.sha256, []):
-                self.cat.add_thumb(obj.id, variant, item.key, item.size)
-                self.result.thumbnails_matched += 1
+                if variant not in recorded[obj.id]:
+                    self.cat.add_thumb(obj.id, variant, item.key, item.size)
+                    self.result.thumbnails_matched += 1
 
 
 def _is_int(value: object) -> bool:
