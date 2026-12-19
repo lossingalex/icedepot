@@ -60,15 +60,17 @@ class Item:
 
     @property
     def still(self) -> str | None:
-        """The largest stored still: photo preview, else poster, else grid thumbnail."""
-        for variant in (media.PREVIEW, media.POSTER, media.GRID):
+        """The largest stored still: photo preview (largest first), else poster, else grid
+        thumbnail. An archive can hold previews of any size IceDepot made."""
+        for variant in (*media.PHOTO_PREVIEWS, media.POSTER, media.GRID):
             if variant in self.variants:
                 return variant
         return None
 
     @property
     def clip(self) -> str | None:
-        return media.CLIP if media.CLIP in self.variants else None
+        """The longest stored clip, when there is one."""
+        return next((clip for clip in media.CLIPS if clip in self.variants), None)
 
 
 @dataclass(frozen=True)

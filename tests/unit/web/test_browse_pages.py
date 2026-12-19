@@ -165,17 +165,17 @@ def test_live_photo_is_one_tile(authed: TestClient) -> None:
     from icedepot.core import media
 
     with catalog.open_catalog() as cat:
-        still = add(cat, "day/IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID, media.PREVIEW))
+        still = add(cat, "day/IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID, media.P512))
         motion = add(
             cat,
             "day/IMG_9.MOV",
             kind=media.VIDEO,
             duration_s=2.8,
-            variants=(media.GRID, media.POSTER, media.CLIP),
+            variants=(media.GRID, media.POSTER, media.CLIP_5S),
         )
     text = unescape(authed.get(f"/browse?collection={COLLECTION}&path=day").text)
-    assert f'data-motion="/previews/{motion}/clip480"' in text
-    assert f'data-still="/previews/{still}/p1600"' in text
+    assert f'data-motion="/previews/{motion}/clip480-5s"' in text
+    assert f'data-still="/previews/{still}/p512"' in text
     assert '<span class="badge">Live</span>' in text
     assert f'data-still="/previews/{motion}/' not in text
     assert "IMG_9.MOV" not in text

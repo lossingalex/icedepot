@@ -649,21 +649,48 @@ def test_file_date_uses_the_computers_time_zone() -> None:
 # --- Previews: 1600 px photos and 10-second clips (SPEC 4.2) -------------------
 
 
-def test_photo_preview_is_1600_px_without_metadata(tmp_path: Path) -> None:
+def test_photo_preview_is_512_px_without_metadata_by_default(tmp_path: Path) -> None:
     path = photo(tmp_path / "big.jpg", (4000, 3000), taken="2019:07:14 16:12:33", orientation=6)
     prepared = prepare(path, tools=LINUX)
     assert prepared.problem == ""
     assert prepared.preview_problem == ""
-    preview = picture(prepared.thumbnails[media.PREVIEW])
+    assert set(prepared.thumbnails) == {media.GRID, media.P512}
+    preview = picture(prepared.thumbnails[media.P512])
     assert preview.format == "WEBP"
-    assert preview.size == (1200, 1600)  # turned upright like the grid thumbnail
+    assert preview.size == (384, 512)  # turned upright like the grid thumbnail
     assert not preview.getexif()
     assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
 
 
+def test_photo_preview_of_1024_px_when_chosen(tmp_path: Path) -> None:
+    path = photo(tmp_path / "big.jpg", (4032, 3024))
+    prepared = prepare(path, tools=LINUX, previews=media.Previews(photo_size=1024))
+    assert set(prepared.thumbnails) == {media.GRID, media.P1024}
+    assert picture(prepared.thumbnails[media.P1024]).size == (1024, 768)
+    assert picture(prepared.thumbnails[media.GRID]).size == (256, 192)
+
+
+@pytest.mark.parametrize(
+    ("choice", "problem"),
+    [({"photo_size": 1600}, "512 or 1024 pixels"), ({"clip_seconds": 30}, "5 or 10 seconds")],
+)
+def test_previews_refuse_sizes_not_offered(choice: dict[str, int], problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        media.Previews(**choice)
+
+
+def test_previews_describe_what_they_make() -> None:
+    assert media.Previews().describe() == "512 px photos, 5-second video clips"
+    larger = media.Previews(photo_size=1024, clip_seconds=10)
+    assert (larger.photo_variant, larger.clip_variant) == (media.P1024, media.CLIP_10S)
+    assert larger.describe() == "1024 px photos, 10-second video clips"
+    assert media.Previews(photos=False, clip_seconds=10).describe() == "10-second video clips"
+    assert media.NO_PREVIEWS.describe() == ""
+
+
 def test_small_photo_preview_is_not_enlarged(tmp_path: Path) -> None:
     prepared = prepare(photo(tmp_path / "small.png", (400, 300)), tools=LINUX)
-    assert picture(prepared.thumbnails[media.PREVIEW]).size == (400, 300)
+    assert picture(prepared.thumbnails[media.P512]).size == (400, 300)
 
 
 def test_photo_preview_can_be_turned_off(tmp_path: Path) -> None:
@@ -682,14 +709,21 @@ def test_photo_without_thumbnail_has_no_preview_either(tmp_path: Path) -> None:
     assert prepared.preview_problem == prepared.problem
 
 
-def test_heic_preview_on_macos_asks_quick_look_for_1600_px(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("size", "variant", "shown"), [(512, media.P512, (384, 512)), (1024, media.P1024, (768, 1024))]
+)
+def test_heic_preview_on_macos_asks_quick_look_for_the_chosen_size(
+    tmp_path: Path, size: int, variant: str, shown: tuple[int, int]
+) -> None:
     seen: list[list[str]] = []
     path = photo(tmp_path / "IMG_2.HEIC", (300, 400))
-    prepared = prepare(path, tools=quick_look((1200, 1600), seen=seen))
+    chosen = media.Previews(photo_size=size)
+    prepared = prepare(path, tools=quick_look(shown, seen=seen), previews=chosen)
     assert prepared.problem == ""
-    assert picture(prepared.thumbnails[media.PREVIEW]).size == (1200, 1600)
+    assert set(prepared.thumbnails) == {media.GRID, variant}
+    assert picture(prepared.thumbnails[variant]).size == shown
     assert picture(prepared.thumbnails[media.GRID]).size == (192, 256)
-    assert [command[command.index("-s") + 1] for command in seen] == ["1600"]
+    assert [command[command.index("-s") + 1] for command in seen] == [str(size)]
 
 
 def clip_facts(data: bytes, folder: Path) -> bmff.Movie:
@@ -702,24 +736,34 @@ def clip_facts(data: bytes, folder: Path) -> bmff.Movie:
     ("size", "expected"),
     [((1920, 1080), (854, 480)), ((1080, 1920), (480, 854)), ((320, 240), (320, 240))],
 )
-def test_video_clip_is_10_seconds_480p(
+def test_video_clip_is_5_seconds_480p_by_default(
     tmp_path: Path, size: tuple[int, int], expected: tuple[int, int]
 ) -> None:
     path = video(tmp_path / "in" / "film.mp4", size, 12, created="2019-07-14T09:12:33Z")
     prepared = prepare(path, tools=LINUX)
     assert prepared.preview_problem == ""
-    data = prepared.thumbnails[media.CLIP]
+    assert media.CLIP_10S not in prepared.thumbnails
+    data = prepared.thumbnails[media.CLIP_5S]
     assert data[4:8] == b"ftyp"
     assert data.index(b"moov") < data.index(b"mdat")  # starts playing before it is all read
     facts = clip_facts(data, tmp_path)
     assert (facts.width, facts.height) == expected
-    assert facts.duration_s == pytest.approx(10.0, abs=0.3)
+    assert facts.duration_s == pytest.approx(5.0, abs=0.3)
     assert facts.created is None  # no date, place or device copied into the clip
+
+
+def test_video_clip_of_10_seconds_when_chosen(tmp_path: Path) -> None:
+    path = video(tmp_path / "in" / "film.mp4", (640, 360), 12)
+    prepared = prepare(path, tools=LINUX, previews=media.Previews(clip_seconds=10))
+    assert prepared.preview_problem == ""
+    assert media.CLIP_5S not in prepared.thumbnails
+    facts = clip_facts(prepared.thumbnails[media.CLIP_10S], tmp_path)
+    assert facts.duration_s == pytest.approx(10.0, abs=0.3)
 
 
 def test_video_clip_keeps_the_sound_as_aac(tmp_path: Path) -> None:
     path = video(tmp_path / "in" / "film.mp4", (640, 360), 2, sound=True)
-    data = prepare(path, tools=LINUX).thumbnails[media.CLIP]
+    data = prepare(path, tools=LINUX).thumbnails[media.CLIP_5S]
     assert b"mp4a" in data
     assert clip_facts(data, tmp_path).duration_s == pytest.approx(2.0, abs=0.3)
 
@@ -755,7 +799,7 @@ def test_clips_can_be_turned_off(tmp_path: Path) -> None:
 def test_no_ffmpeg_means_no_clip(tmp_path: Path) -> None:
     path = video(tmp_path / "clip.mp4", (320, 240), 1)
     prepared = prepare(path, tools=NO_FFMPEG)
-    assert media.CLIP not in prepared.thumbnails
+    assert media.CLIP_5S not in prepared.thumbnails
     assert prepared.preview_problem == media.NO_FFMPEG_CLIP
     assert media.NO_FFMPEG_CLIP in media.LIMITATIONS
 
@@ -794,7 +838,7 @@ def test_clip_without_any_h264_encoder(tmp_path: Path) -> None:
     path.write_bytes(b"video")
     prepared = prepare(path, tools=encoders(set(), seen))
     assert seen == list(media.H264_ENCODERS)
-    assert media.CLIP not in prepared.thumbnails
+    assert media.CLIP_5S not in prepared.thumbnails
     assert prepared.preview_problem == media.NO_H264
 
 
@@ -870,13 +914,23 @@ def test_clip_on_macos_uses_avconvert_never_ffmpeg(tmp_path: Path) -> None:
     path = boxes.movie(tmp_path / "IMG_0001.MOV")
     prepared = prepare(path, tools=avconvert(seen))
     assert prepared.preview_problem == ""
-    assert prepared.thumbnails[media.CLIP][4:8] == b"ftyp"
+    assert prepared.thumbnails[media.CLIP_5S][4:8] == b"ftyp"
     assert [command[0] for command in seen] == [media.QUICK_LOOK, media.AVCONVERT]
     command = seen[1]
     assert command[command.index("--preset") + 1] == media.AVCONVERT_PRESET
     assert command[command.index("--source") + 1] == str(path.resolve())
-    assert command[command.index("--duration") + 1] == str(media.CLIP_SECONDS)
+    assert command[command.index("--duration") + 1] == "5"
     assert Path(command[command.index("--output") + 1]).parent != tmp_path
+
+
+def test_10_second_clip_on_macos(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    path = boxes.movie(tmp_path / "IMG_0001.MOV")
+    prepared = prepare(path, tools=avconvert(seen), previews=media.Previews(clip_seconds=10))
+    assert set(prepared.thumbnails) >= {media.CLIP_10S}
+    assert media.CLIP_5S not in prepared.thumbnails
+    command = seen[1]
+    assert command[command.index("--duration") + 1] == "10"
 
 
 @pytest.mark.parametrize(
@@ -892,7 +946,7 @@ def test_clip_on_macos_uses_avconvert_never_ffmpeg(tmp_path: Path) -> None:
 )
 def test_avconvert_failures(tmp_path: Path, tools: media.Tools, problem: str) -> None:
     prepared = prepare(boxes.movie(tmp_path / "b.mov"), tools=tools)
-    assert media.CLIP not in prepared.thumbnails
+    assert media.CLIP_5S not in prepared.thumbnails
     assert prepared.preview_problem.startswith(problem)
     assert prepared.problem == ""  # the poster is still made
 

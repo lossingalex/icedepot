@@ -51,9 +51,7 @@ def s3() -> Iterator[Any]:
             Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
         )
         client.put_object(Bucket=BUCKET, Key=KEY, Body=b"photo", StorageClass="DEEP_ARCHIVE")
-        client.put_object(
-            Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.PREVIEW), Body=b"webp"
-        )
+        client.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.P512), Body=b"webp")
         yield client
 
 
@@ -61,7 +59,7 @@ def moto_connect() -> auth.Connection:
     return auth.connect(settings=config.Settings(region=REGION))
 
 
-def add_file(variants: tuple[str, ...] = (media.PREVIEW,)) -> int:
+def add_file(variants: tuple[str, ...] = (media.P512,)) -> int:
     with catalog.open_catalog() as cat:
         found = cat.add_object(
             bucket=BUCKET,
@@ -134,7 +132,7 @@ def test_original_not_restored_gets_a_fixed_text(s3: Any, caplog: pytest.LogCapt
 
 def test_aws_details_stay_in_the_log(s3: Any, caplog: pytest.LogCaptureFixture) -> None:
     object_id = add_file()
-    s3.delete_object(Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.PREVIEW))
+    s3.delete_object(Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.P512))
     with caplog.at_level(logging.WARNING):
         response = Page(moto_connect).post(object_id, what="preview")
     assert response.status_code == 409
@@ -166,7 +164,7 @@ def test_without_csrf_is_refused() -> None:
 
 
 def test_lightbox_has_a_share_button() -> None:
-    object_id = add_file(variants=(media.GRID, media.PREVIEW))
+    object_id = add_file(variants=(media.GRID, media.P512))
     text = Page().client.get("/gallery").text
     assert f'data-share="/share?id={object_id}"' in text
     assert "data-share-link" in text

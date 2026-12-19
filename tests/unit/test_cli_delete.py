@@ -20,7 +20,7 @@ REGION = "eu-west-3"
 BUCKET = f"icedepot-123456789012-{REGION}"
 SHA = "cd" * 32
 KEY = "data/trips/IMG_1.jpg"
-THUMB = storage.thumbnail_key(SHA, media.PREVIEW)
+THUMB = storage.thumbnail_key(SHA, media.P512)
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
                 status=catalog.STATUS_VERIFIED,
             )
             cat.set_media(found.id, media.Media(kind=media.PHOTO))
-            cat.add_thumb(found.id, media.PREVIEW, THUMB, 4)
+            cat.add_thumb(found.id, media.P512, THUMB, 4)
         client.put_object(
             Bucket=BUCKET,
             Key=KEY,

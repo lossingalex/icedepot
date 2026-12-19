@@ -1,0 +1,23 @@
+# Design
+
+## One variant name per size
+
+A preview's variant name is part of its key (`_thumbs/<sha[0:2]>/<sha>/<variant>.<ext>`), and `put_thumbnail` never overwrites a key: it keeps what is there because "the key is the content's SHA-256, so it shows the same picture". Keeping the name `p1600` for a 512 px picture would break that promise (a key would no longer say its size) and would make the share file name `IMG_1 (p1600).webp` wrong. So each size or length gets its own name. `clip480` keeps its meaning (10 seconds, 480p), so the 10-second choice makes the same clips as before.
+
+## Readers take the best stored variant
+
+Readers never assume a variant: they pick from what the catalog records, in this order.
+
+- Still of a photo: `p1600`, `p1024`, `p512`, then `s256`.
+- Still of a video: `poster`, then `s256`.
+- Clip: `clip480`, then `clip480-5s`.
+
+If a content somehow has two sizes (the same content archived before and after the change), the larger is shown and both are deleted with it.
+
+## Choices
+
+`media.Previews` gains `photo_size` (512 or 1024) and `clip_seconds` (5 or 10), checked when made. `photos` and `clips` stay the on/off switches. The Apple Photos import uses the defaults.
+
+## Estimate sizes
+
+Measured sizes are about 30 KB for a 512 px WebP, 90 KB for 1024 px, 200 KB for 1600 px, 1 MB for a 5-second clip and 2 MB for a 10-second clip. The estimate counts them high, as before: 100 KB, 250 KB, 1.5 MB and 3 MB.

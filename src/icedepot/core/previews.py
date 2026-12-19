@@ -34,8 +34,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # The largest variant first: what a viewer shows when it can.
 LARGEST_FIRST = {
-    media.VIDEO: (media.CLIP, media.POSTER, media.GRID),
-    media.PHOTO: (media.PREVIEW, media.GRID),
+    media.VIDEO: (*media.CLIPS, media.POSTER, media.GRID),
+    media.PHOTO: (*media.PHOTO_PREVIEWS, media.GRID),
 }
 
 S3ForBucket = Callable[[str], Any]

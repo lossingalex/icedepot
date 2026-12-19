@@ -271,7 +271,7 @@ def test_thumbnails_of_photos_and_a_video(prices: cost.Prices) -> None:
 def test_thumbnails_are_kept_out_of_the_minimum(prices: cost.Prices) -> None:
     photo = cost.estimate(a_plan(entry("a.jpg", 10**9)), prices)
     other = cost.estimate(a_plan(entry("a.bin", 10**9)), prices)
-    extra = Decimal(50 * 1024 + 400 * 1024) / Decimal(10**9) * prices.standard_storage_gb_month
+    extra = Decimal(50 * 1024 + 100 * 1024) / Decimal(10**9) * prices.standard_storage_gb_month
     assert photo.per_month == other.per_month + extra
     assert photo.minimum == other.minimum
 
@@ -283,9 +283,10 @@ def test_previews_of_photos_and_a_video(prices: cost.Prices) -> None:
     files = a_plan(entry("a.jpg", 5), entry("b.jpg", 5), entry("clip.mp4", 5), entry("d.pdf", 5))
     result = cost.estimate(files, prices)
     assert result.previews == 3
-    assert result.preview_bytes == 2 * 400 * 1024 + 3 * 1024 * 1024
+    assert result.preview_bytes == 2 * 100 * 1024 + 1536 * 1024  # 512 px and 5 s: 1.7 MB
+    assert result.preview_kinds == "512 px photos, 5-second video clips"
     without = cost.estimate(files, prices, previews=media.NO_PREVIEWS)
-    assert (without.previews, without.preview_bytes) == (0, 0)
+    assert (without.previews, without.preview_bytes, without.preview_kinds) == (0, 0, "")
     assert result.upload == without.upload + 3 * prices.standard_put_per_1000 / 1000
     assert result.minimum == without.minimum
 
@@ -293,6 +294,23 @@ def test_previews_of_photos_and_a_video(prices: cost.Prices) -> None:
 def test_clips_can_be_left_out(prices: cost.Prices) -> None:
     files = a_plan(entry("a.jpg", 5), entry("clip.mp4", 5))
     photos_only = cost.estimate(files, prices, previews=media.Previews(photos=True, clips=False))
-    assert (photos_only.previews, photos_only.preview_bytes) == (1, 400 * 1024)
+    assert (photos_only.previews, photos_only.preview_bytes) == (1, 100 * 1024)
+    assert photos_only.preview_kinds == "512 px photos"
     clips_only = cost.estimate(files, prices, previews=media.Previews(photos=False, clips=True))
-    assert (clips_only.previews, clips_only.preview_bytes) == (1, 3 * 1024 * 1024)
+    assert (clips_only.previews, clips_only.preview_bytes) == (1, 1536 * 1024)
+    assert clips_only.preview_kinds == "5-second video clips"
+
+
+def test_larger_previews_are_counted_at_their_size(prices: cost.Prices) -> None:
+    files = a_plan(entry("a.jpg", 5), entry("b.jpg", 5), entry("clip.mp4", 5))
+    larger = media.Previews(photo_size=1024, clip_seconds=10)
+    result = cost.estimate(files, prices, previews=larger)
+    assert result.previews == 3
+    assert result.preview_bytes == 2 * 250 * 1024 + 3 * 1024 * 1024  # 3.5 MB
+    assert result.preview_kinds == "1024 px photos, 10-second video clips"
+    assert result.per_month > cost.estimate(files, prices).per_month
+
+
+def test_preview_kinds_name_only_what_the_plan_holds(prices: cost.Prices) -> None:
+    photos = cost.estimate(a_plan(entry("a.jpg", 5)), prices)
+    assert photos.preview_kinds == "512 px photos"

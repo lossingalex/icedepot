@@ -519,6 +519,12 @@ def test_thumbnail_key_check() -> None:
         assert storage.is_thumbnail_key(sha, variant, storage.thumbnail_key(sha, variant))
     assert storage.STORED_VARIANTS == media.VARIANTS
     assert storage.thumbnail_key(sha, "clip480").endswith("/clip480.mp4")
+    assert storage.thumbnail_key(sha, "clip480-5s").endswith("/clip480-5s.mp4")
+    for variant in ("p512", "p1024", "p1600"):
+        assert storage.thumbnail_key(sha, variant).endswith(f"/{variant}.webp")
+        assert storage.thumbnail_type(variant) == "image/webp"
+    assert storage.thumbnail_type("clip480-5s") == "video/mp4"
+    assert not storage.is_thumbnail_key(sha, "p2048", f"_thumbs/3f/{sha}/p2048.webp")
     assert not storage.is_thumbnail_key(sha, "s256", "data/photos/b.jpg")
     assert not storage.is_thumbnail_key(sha, "s256", f"_thumbs/00/{sha}/s256.webp")
     assert not storage.is_thumbnail_key(sha, "s256", f"_thumbs/3f/{sha}/s256.mp4")

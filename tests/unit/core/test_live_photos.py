@@ -32,7 +32,7 @@ def live_pair(
         f"{folder}/IMG_0001.HEIC",
         kind=media.PHOTO,
         captured_at="2019-07-14T10:00:00",
-        variants=(media.GRID, media.PREVIEW),
+        variants=(media.GRID, media.P512),
     )
     add(
         cat,
@@ -40,7 +40,7 @@ def live_pair(
         kind=media.VIDEO,
         captured_at="2019-07-14T10:00:00",
         duration_s=duration,
-        variants=(media.GRID, media.POSTER, media.CLIP),
+        variants=(media.GRID, media.POSTER, media.CLIP_5S),
     )
 
 
@@ -134,7 +134,7 @@ def test_folder_view_shows_one_live_item(cat: catalog.Catalog) -> None:
     live = view.files.items[0]
     assert live.motion is not None
     assert live.motion.name == "IMG_0001.mov"
-    assert live.motion.clip == media.CLIP
+    assert live.motion.clip == media.CLIP_5S
     assert view.files.items[1].motion is None
 
 

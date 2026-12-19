@@ -395,6 +395,8 @@ def add_archive_routes(
                 "folder": folder,
                 "collection": collection,
                 "previews": previews,
+                "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
+                "clip_lengths": tuple(media.CLIP_LENGTHS),
                 "error": error,
                 "pick_label": pick_label,
                 "last_run": runner.job is not None,
@@ -450,8 +452,18 @@ def add_archive_routes(
             return REFUSED
         folder = fields.get("folder", "").strip()
         collection = fields.get("collection", "").strip()
-        # A box left unticked is not sent at all.
-        chosen = media.Previews(photos="previews" in fields, clips="clips" in fields)
+        # A box left unticked is not sent at all. Sizes the form does not offer are refused.
+        try:
+            chosen = media.Previews(
+                photos="previews" in fields,
+                clips="clips" in fields,
+                photo_size=int(fields.get("preview_size", "") or media.DEFAULT_PHOTO_SIZE),
+                clip_seconds=int(fields.get("clip_length", "") or media.DEFAULT_CLIP_SECONDS),
+            )
+        except ValueError:
+            return form_page(
+                request, folder, collection, "Choose one of the preview sizes offered.", 400
+            )
         if not folder:
             return form_page(
                 request, folder, collection, "Choose a folder to archive.", 400, chosen

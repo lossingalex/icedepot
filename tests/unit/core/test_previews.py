@@ -70,16 +70,16 @@ def test_preview_is_downloaded_once_then_cached(
     sha = sha_of(jpg)
     root = tmp_path / "cache"
     s3_for = Counting(s3)
-    path = previews.fetch(cat, sha, media.PREVIEW, s3_for=s3_for, root=root)
-    key = storage.thumbnail_key(sha, media.PREVIEW)
-    assert path == root / sha[:2] / sha / "p1600.webp"
+    path = previews.fetch(cat, sha, media.P512, s3_for=s3_for, root=root)
+    key = storage.thumbnail_key(sha, media.P512)
+    assert path == root / sha[:2] / sha / "p512.webp"
     assert path.read_bytes() == s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
     assert s3_for.buckets == [BUCKET]
     # Second time: from the cache, without signing in or calling S3.
     s3_for.s3 = None
-    assert previews.fetch(cat, sha, media.PREVIEW, s3_for=s3_for, root=root) == path
+    assert previews.fetch(cat, sha, media.P512, s3_for=s3_for, root=root) == path
     assert s3_for.buckets == [BUCKET]
-    assert sorted(p.name for p in path.parent.iterdir()) == ["p1600.webp"]  # no leftovers
+    assert sorted(p.name for p in path.parent.iterdir()) == ["p512.webp"]  # no leftovers
 
 
 def test_a_cached_copy_of_the_wrong_size_is_left_and_fetched_again(
@@ -90,21 +90,21 @@ def test_a_cached_copy_of_the_wrong_size_is_left_and_fetched_again(
     archive_folder(folder, s3, cat)
     sha = sha_of(jpg)
     root = tmp_path / "cache"
-    half = previews.cache_path(root, sha, media.PREVIEW)
+    half = previews.cache_path(root, sha, media.P512)
     half.parent.mkdir(parents=True)
     half.write_bytes(b"half a picture")  # a copy that stopped part way
-    path = previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(s3), root=root)
-    assert path == root / sha[:2] / sha / "p1600.1.webp"
-    key = storage.thumbnail_key(sha, media.PREVIEW)
+    path = previews.fetch(cat, sha, media.P512, s3_for=Counting(s3), root=root)
+    assert path == root / sha[:2] / sha / "p512.1.webp"
+    key = storage.thumbnail_key(sha, media.P512)
     assert path.read_bytes() == s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
     assert half.read_bytes() == b"half a picture"  # left where it is, never replaced
     # Next time the good copy is used, without S3.
-    assert previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(None), root=root) == path
+    assert previews.fetch(cat, sha, media.P512, s3_for=Counting(None), root=root) == path
     # When every copy the cache may hold is damaged, it says so.
     path.write_bytes(b"damaged too")
-    previews.cache_path(root, sha, media.PREVIEW, 2).write_bytes(b"and this one")
+    previews.cache_path(root, sha, media.P512, 2).write_bytes(b"and this one")
     with pytest.raises(previews.PreviewError, match="damaged copies"):
-        previews.fetch(cat, sha, media.PREVIEW, s3_for=Counting(s3), root=root)
+        previews.fetch(cat, sha, media.P512, s3_for=Counting(s3), root=root)
 
 
 def test_an_object_of_another_size_than_recorded_is_refused(
@@ -134,9 +134,17 @@ def test_best_variant_is_the_largest(
     best = {
         obj.key.rsplit("/", 1)[-1]: previews.best_variant(cat, obj.id) for obj in cat.all_objects()
     }
-    assert best == {"a.jpg": media.PREVIEW, "clip.mp4": media.CLIP, "notes.txt": None}
-    assert previews.content_type(media.CLIP) == "video/mp4"
-    assert previews.content_type(media.PREVIEW) == "image/webp"
+    assert best == {"a.jpg": media.P512, "clip.mp4": media.CLIP_5S, "notes.txt": None}
+    assert previews.content_type(media.CLIP_5S) == "video/mp4"
+    assert previews.content_type(media.P512) == "image/webp"
+    # Previews of other sizes and lengths, from earlier versions or other choices.
+    by_name = {obj.key.rsplit("/", 1)[-1]: obj for obj in cat.all_objects()}
+    cat.add_thumb(by_name["a.jpg"].id, media.P1024, "k1", 1)
+    cat.add_thumb(by_name["clip.mp4"].id, media.CLIP_10S, "k2", 1)
+    assert previews.best_variant(cat, by_name["a.jpg"].id) == media.P1024
+    assert previews.best_variant(cat, by_name["clip.mp4"].id) == media.CLIP_10S
+    cat.add_thumb(by_name["a.jpg"].id, media.P1600, "k3", 1)
+    assert previews.best_variant(cat, by_name["a.jpg"].id) == media.P1600
 
 
 def test_clip_download(
@@ -145,7 +153,7 @@ def test_clip_download(
     folder = tmp_path / "photos"
     mp4 = video(folder / "clip.mp4", (320, 240), 1)
     archive_folder(folder, s3, cat)
-    path = previews.fetch(cat, sha_of(mp4), media.CLIP, s3_for=Counting(s3), root=tmp_path / "c")
+    path = previews.fetch(cat, sha_of(mp4), media.CLIP_5S, s3_for=Counting(s3), root=tmp_path / "c")
     assert path.suffix == ".mp4"
     assert path.read_bytes()[4:8] == b"ftyp"
 
@@ -225,7 +233,7 @@ def test_catalog_stored_thumb_needs_a_verified_object(
     bucket, thumb = found
     assert bucket == BUCKET
     assert thumb.key == storage.thumbnail_key(sha_of(jpg), media.GRID)
-    assert cat.stored_thumb(sha_of(jpg), media.CLIP) is None
+    assert cat.stored_thumb(sha_of(jpg), media.CLIP_5S) is None
     assert cat.stored_thumb("0" * 64, media.GRID) is None
 
 

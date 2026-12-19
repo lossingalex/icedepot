@@ -54,6 +54,8 @@ details { margin: 0.5rem 0; }
 .warnings { border-left: 4px solid #b7791f; padding-left: 1.5rem; }
 .stack .option { display: flex; gap: 0.5rem; align-items: baseline; font-weight: normal; }
 .stack .option input { width: auto; }
+.stack .choices-inline { border: 0; margin: 0 0 0 1.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.stack .choices-inline legend { padding: 0; font-size: 0.9rem; opacity: 0.8; width: 100%; }
 .hint { font-size: 0.9rem; opacity: 0.8; margin: 0; }
 main.wide { max-width: 72rem; }
 .browse-nav { display: flex; gap: 1rem; margin: 0.5rem 0 1rem; }

@@ -44,11 +44,9 @@ def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
                 status=catalog.STATUS_VERIFIED,
             )
             cat.set_media(found.id, media.Media(kind=media.PHOTO))
-            cat.add_thumb(found.id, media.PREVIEW, storage.thumbnail_key(SHA, media.PREVIEW), 4)
+            cat.add_thumb(found.id, media.P512, storage.thumbnail_key(SHA, media.P512), 4)
         client.put_object(Bucket=BUCKET, Key=KEY, Body=b"photo", StorageClass="DEEP_ARCHIVE")
-        client.put_object(
-            Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.PREVIEW), Body=b"webp"
-        )
+        client.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(SHA, media.P512), Body=b"webp")
         yield client
 
 
@@ -76,7 +74,7 @@ def test_share_a_file_not_restored(s3: Any) -> None:
 def test_share_the_preview(s3: Any) -> None:
     result = share(KEY, "--preview")
     assert result.exit_code == 0, result.output
-    assert "Share link to the p1600 preview of IMG_1 (p1600).webp" in result.output
+    assert "Share link to the p512 preview of IMG_1 (p512).webp" in result.output
     assert "about 12 hours from now." in result.output
 
 

@@ -483,10 +483,15 @@ def test_thumbnails_are_matched_only_at_their_standard_key(s3: Any) -> None:
     s3.put_object(Bucket=BUCKET, Key=f"_thumbs/00/{sha}/s256.webp", Body=b"wrong prefix")
     s3.put_object(Bucket=BUCKET, Key=f"_thumbs/dd/{sha}/poster.mp4", Body=b"wrong extension")
     s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "p1600"), Body=b"right")
+    s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "p512"), Body=b"right too")
+    s3.put_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha, "clip480-5s"), Body=b"clip")
+    s3.put_object(Bucket=BUCKET, Key=f"_thumbs/dd/{sha}/clip480-5s.webp", Body=b"wrong")
     result = rebuild.rebuild(s3, BUCKET)
     rebuilt = result.catalog
     found = rebuilt.object_by_key("data/p/a.jpg", bucket=BUCKET)
     assert found is not None
-    assert [(t.variant, t.key) for t in rebuilt.thumbs_for(found.id)] == [
-        ("p1600", storage.thumbnail_key(sha, "p1600"))
+    assert sorted((t.variant, t.key) for t in rebuilt.thumbs_for(found.id)) == [
+        ("clip480-5s", storage.thumbnail_key(sha, "clip480-5s")),
+        ("p1600", storage.thumbnail_key(sha, "p1600")),
+        ("p512", storage.thumbnail_key(sha, "p512")),
     ]
