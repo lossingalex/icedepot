@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
-from icedepot.core import live_photos, media
+from icedepot.core import file_icons, live_photos, media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.search import WHEN_SQL
 
@@ -66,6 +66,11 @@ class Item:
             if variant in self.variants:
                 return variant
         return None
+
+    @property
+    def icon(self) -> str:
+        """The icon shown when the file has no thumbnail, by its type (core.file_icons)."""
+        return file_icons.icon_for(self.name)
 
     @property
     def clip(self) -> str | None:

@@ -159,3 +159,16 @@ def test_clean_path() -> None:
     assert browse.clean_path("/a//b/./c/") == "a/b/c"
     assert browse.clean_path("a\\b") == "a/b"
     assert browse.clean_path("") == ""
+
+
+def test_pdf_shows_its_first_page_and_others_their_icon(cat: catalog.Catalog) -> None:
+    cat.start_batch("b1", "Papers", "papers", bucket=BUCKET)
+    add(cat, "letter.pdf", collection="papers", kind=media.OTHER, variants=(media.GRID, media.P512))
+    add(cat, "budget.xlsx", collection="papers")
+    add(cat, "thing.xyz", collection="papers")
+    items = {item.name: item for item in browse.folder(cat, BUCKET, "papers").files.items}
+    letter = items["letter.pdf"]
+    assert (letter.thumb, letter.still, letter.clip) == (media.GRID, media.P512, None)
+    assert items["budget.xlsx"].still is None
+    assert items["budget.xlsx"].icon == "spreadsheet"
+    assert items["thing.xyz"].icon == "unknown"

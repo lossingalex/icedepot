@@ -11,7 +11,7 @@
       <input id="folder" name="folder" type="text" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" required>
       <label for="collection">Collection name (optional, default: the folder's name)</label>
       <input id="collection" name="collection" type="text" value="{{ collection }}">
-      <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo</label>
+      <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
       <fieldset class="choices-inline">
         <legend>Photo preview size</legend>
         {% for size in photo_sizes %}<label class="option"><input type="radio" name="preview_size" value="{{ size }}"{% if previews.photo_size == size %} checked{% endif %}> {{ size }} px{% if loop.first %} (smaller, the default){% endif %}</label>

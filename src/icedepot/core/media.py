@@ -47,6 +47,9 @@ PHOTO_EXTENSIONS = frozenset(
 )
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v"})
 HEIF_EXTENSIONS = frozenset({".heic", ".heif"})
+# Files of kind ``other`` that get a thumbnail of their first page (and a preview with the
+# photo previews). The rest get an icon by type in the browse pages (core.file_icons).
+PDF_EXTENSIONS = frozenset({".pdf"})
 
 # Variants and their longer side in pixels (SPEC 7).
 GRID = "s256"
@@ -130,6 +133,8 @@ class Tools:
     system: str
     ffmpeg: str | None = None
     run: Callable[[list[str], float], subprocess.CompletedProcess[bytes]] = _run
+    # The Python that renders PDF pages in a separate process (core.pdf_page).
+    python: str = sys.executable
 
 
 def find_ffmpeg() -> str | None:
@@ -184,11 +189,14 @@ class Previews:
         """The variant of the video clips this archive makes."""
         return CLIP_LENGTHS[self.clip_seconds]
 
-    def describe(self) -> str:
-        """The previews made, in words: ``512 px photos, 5-second video clips``."""
+    def describe(self, pictures: str = "photos") -> str:
+        """The previews made, in words: ``512 px photos, 5-second video clips``.
+
+        ``pictures`` names what gets the photo previews, such as ``photos and PDFs``.
+        """
         parts = []
         if self.photos:
-            parts.append(f"{self.photo_size} px photos")
+            parts.append(f"{self.photo_size} px {pictures}")
         if self.clips:
             parts.append(f"{self.clip_seconds}-second video clips")
         return ", ".join(parts)
@@ -261,6 +269,16 @@ def kind_of(name: str) -> str:
     return OTHER
 
 
+def is_pdf(name: str) -> bool:
+    """Whether the file gets a thumbnail of its first page, by its extension."""
+    return Path(name).suffix.lower() in PDF_EXTENSIONS
+
+
+def has_thumbnail(name: str) -> bool:
+    """Whether the archive makes a thumbnail of the file: photos, videos and PDFs."""
+    return kind_of(name) != OTHER or is_pdf(name)
+
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _FIRST = datetime(1, 1, 1, tzinfo=UTC)
 _LAST = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
@@ -316,14 +334,16 @@ def prepare(
     make besides the thumbnails.
     """
     kind = kind_of(path.name)
-    if kind == OTHER:
+    if not has_thumbnail(path.name):
         return Prepared(media=None)
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed since it was hashed")
     tools = tools or default_tools()
     preview_problem = ""
     preview_size = previews.photo_size if previews.photos else None
-    if kind == PHOTO and path.suffix.lower() in HEIF_EXTENSIONS:
+    if kind == OTHER:
+        media, thumbnails, problem = _pdf(path, tools, preview_size)
+    elif kind == PHOTO and path.suffix.lower() in HEIF_EXTENSIONS:
         media, thumbnails, problem = _heif(path, tools, preview_size)
     elif kind == PHOTO:
         media, thumbnails, problem = _photo(path, preview_size)
@@ -333,7 +353,7 @@ def prepare(
             clip, preview_problem = make_clip(path, tools, previews.clip_seconds)
             if clip is not None:
                 thumbnails = {**thumbnails, previews.clip_variant: clip}
-    if kind == PHOTO and previews.photos and previews.photo_variant not in thumbnails:
+    if kind != VIDEO and previews.photos and previews.photo_variant not in thumbnails:
         preview_problem = problem
     if not _unchanged(path, size, mtime_ns):
         return Prepared(media=None, problem="the file changed while its thumbnail was made")
@@ -616,6 +636,42 @@ def _variants(
     elif preview_size:
         made[PHOTO_PREVIEW_SIZES[preview_size]] = _webp(image, preview_size, PREVIEW_QUALITY)
     return made
+
+
+# PDFs
+
+PDF_PROBLEMS = {
+    3: "the PDF cannot be read",
+    4: "the PDF is protected by a password",
+    5: "the PDF has no page",
+}
+
+
+def _pdf(
+    path: Path, tools: Tools, preview_size: int | None = DEFAULT_PHOTO_SIZE
+) -> tuple[Media, dict[str, bytes], str]:
+    """A PDF: the grid thumbnail and, with a ``preview_size``, the preview of its first page.
+
+    The page is drawn by ``core.pdf_page`` in a separate process with a time limit, so a
+    damaged PDF never stops the archive. Its media record has kind ``other`` and no size.
+    """
+    media = Media(kind=OTHER)
+    size = max(preview_size or 0, GRID_SIZE * 2)
+    command = [tools.python, "-I", "-m", "icedepot.core.pdf_page", str(path.resolve()), str(size)]
+    try:
+        done = tools.run(command, TOOL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return media, {}, f"the PDF page took longer than {TOOL_TIMEOUT_S} seconds to draw"
+    except OSError as error:
+        return media, {}, f"the PDF page could not be drawn ({_short(error)})"
+    if done.returncode != 0 or not done.stdout:
+        return media, {}, PDF_PROBLEMS.get(done.returncode, "the PDF page could not be drawn")
+    try:
+        with Image.open(io.BytesIO(done.stdout), formats=["PNG"]) as image:
+            image.load()
+            return media, _variants(image, PHOTO, preview_size), ""
+    except Exception as error:
+        return media, {}, f"the PDF page cannot be read ({_short(error)})"
 
 
 # Videos

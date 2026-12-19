@@ -262,9 +262,9 @@ def test_thumbnails_of_photos_and_a_video(prices: cost.Prices) -> None:
         prices,
         previews=media.NO_PREVIEWS,
     )
-    assert result.thumbnails == 4
-    assert result.thumbnail_bytes == 300 * 1024
-    uploads = 4 * Decimal("0.05") + 4 * Decimal("0.0004") + 4 * Decimal("0.005")
+    assert result.thumbnails == 5  # a PDF's first page gets a thumbnail like a photo
+    assert result.thumbnail_bytes == 350 * 1024
+    uploads = 4 * Decimal("0.05") + 4 * Decimal("0.0004") + 5 * Decimal("0.005")
     assert result.upload == uploads / 1000
 
 
@@ -280,7 +280,7 @@ def test_thumbnails_are_kept_out_of_the_minimum(prices: cost.Prices) -> None:
 
 
 def test_previews_of_photos_and_a_video(prices: cost.Prices) -> None:
-    files = a_plan(entry("a.jpg", 5), entry("b.jpg", 5), entry("clip.mp4", 5), entry("d.pdf", 5))
+    files = a_plan(entry("a.jpg", 5), entry("b.jpg", 5), entry("clip.mp4", 5), entry("d.txt", 5))
     result = cost.estimate(files, prices)
     assert result.previews == 3
     assert result.preview_bytes == 2 * 100 * 1024 + 1536 * 1024  # 512 px and 5 s: 1.7 MB

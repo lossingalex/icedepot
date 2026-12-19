@@ -114,7 +114,8 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Video preview clip (480p, H.264 MP4, the first 5 s, or 10 s when chosen) playable without restore | Should | About 1 MB per video (2 MB for 10 s). Off or on per batch. |
 | RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Backlog (14). |
 | Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
-| PDFs and documents: first-page thumbnail | Could | |
+| PDFs: first-page thumbnail, and a preview at the photo preview size | Should | Drawn by pypdfium2 (PDFium) in a separate process. Done 2026-12-19 (25). |
+| Icons by file type for files with no thumbnail, one for unknown types | Should | IceDepot's own SVGs. Done 2026-12-19 (25). |
 
 ### 4.3 Browse and search
 | Feature | Priority | Notes |
@@ -258,6 +259,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | Gallery | A small vendored MIT-licensed lightbox library | Works offline; no CDN calls. |
 | Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
 | Images | Pillow; rawpy (optional extra) | HEIC thumbnails through macOS Quick Look only; none on Windows and Linux for now. No GPL code in the default install (`pillow-heif` ships x265, GPL). |
+| PDFs | pypdfium2 (PDFium) | First page only, drawn in a separate `python -I` process with a time limit. Apache-2.0 or BSD-3-Clause, no GPL code. |
 | Video | macOS Quick Look; elsewhere an ffmpeg the user installed, or the opt-in `video` extra (imageio-ffmpeg) | Posters, including iPhone HEVC. Duration, dimensions, capture date and GPS are read from the MP4/MOV boxes in pure Python, with no outside program. ffmpeg is never bundled (common builds are GPL); a bundled installer must not include the `video` extra. |
 | Apple Photos | osxphotos (optional extra `icedepot[apple-photos]`, macOS only) | Keeps metadata that Photos' own export drops; can download missing originals from iCloud. |
 | Paths | platformdirs | `~/Library/Application Support/IceDepot` on Mac, `%LOCALAPPDATA%\IceDepot` on Windows. |
@@ -757,7 +759,7 @@ A person who is not technical can set up and use IceDepot: root approves the set
 
 ---
 
-## 25. Smaller previews with a choice of size (2026-12-19)
+## 25. Smaller previews with a choice of size, PDF thumbnails and file icons (2026-12-19)
 
 Previews stay, smaller by default. The user picks the larger size per archive. Earlier previews keep working.
 
@@ -766,4 +768,6 @@ Previews stay, smaller by default. The user picks the larger size per archive. E
 | Photo previews | 512 px by default (`p512`), 1024 px when chosen (`p1024`); `p1600` no longer made but still shown, synced and deleted (4.2, 7) |
 | Video clips | 480p, the first 5 seconds by default (`clip480-5s`), 10 seconds when chosen (`clip480`, as before) (4.2, 7) |
 | Mixing | One archive holds any mix; viewers use the largest still and the longest clip each file has (7) |
+| PDFs | First page as `s256` and, with photo previews on, `p512` or `p1024`; drawn by pypdfium2 in a separate process; new dependency pypdfium2 (Apache-2.0 or BSD-3-Clause) (4.2, 6) |
+| Icons | Files with no thumbnail show an icon of their type, or the "unknown" icon (4.3) |
 | Cost | Previews example updated: about 2 GB and $0.05 a month for 20,000 photos and 1,000 videos with the defaults (11) |

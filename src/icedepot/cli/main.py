@@ -1837,14 +1837,15 @@ def archive_command(
         bool,
         typer.Option(
             "--previews/--no-previews",
-            help="Make a preview of each photo, kept in S3 Standard.",
+            help="Make a preview of each photo and of the first page of each PDF, kept in S3 "
+            "Standard.",
         ),
     ] = True,
     preview_size: Annotated[
         PreviewSize,
         typer.Option(
             "--preview-size",
-            help="Longer side of the photo previews, in pixels.",
+            help="Longer side of the photo and PDF previews, in pixels.",
         ),
     ] = PreviewSize.SMALL,
     clips: Annotated[

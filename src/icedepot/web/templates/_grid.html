@@ -17,13 +17,13 @@
       {% if item.thumb %}
       <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
       {% else %}
-      <span class="placeholder">{{ item.name }}</span>
+      <span class="placeholder icon"><img src="/static/icons/{{ item.icon }}.svg" alt="" width="64" height="64"></span>
       {% endif %}
       {% if item.kind == "video" %}<span class="badge" aria-hidden="true">&#9654;</span>{% endif %}
       {% if item.motion %}<span class="badge">Live</span>{% endif %}
     </a>
     {% else %}
-    <span class="placeholder" title="No preview stored">{{ item.name }}</span>
+    <span class="placeholder icon" title="No preview stored"><img src="/static/icons/{{ item.icon }}.svg" alt="{{ item.name }}" width="64" height="64"></span>
     {% endif %}
     <span class="caption">{{ item.name }}</span>
     {% if csrf %}<label class="pick hint"><input type="checkbox" name="id" value="{{ item.id }}" form="restore-pick" aria-label="Tick {{ item.name }} for the restore basket"> Restore</label>{% endif %}

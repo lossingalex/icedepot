@@ -930,6 +930,33 @@ def test_runs_with_other_preview_choices_mix_in_one_archive(
     assert storage.thumbnail_key(sha_of(short), media.CLIP_5S).endswith("/clip480-5s.mp4")
 
 
+def test_pdf_gets_a_thumbnail_and_preview_of_its_first_page(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "papers"
+    folder.mkdir()
+    page = folder / "letter.pdf"
+    Image.new("RGB", (600, 800), "white").save(page, "PDF", resolution=72)
+    write(folder / "notes.docx", b"not a picture")
+    before = snapshot(folder)
+    _, result = run(folder, s3, cat)
+    assert result.ok
+    assert (result.thumbnails_made, result.previews_made) == (1, 1)
+    found = cat.object_by_key("data/photos/letter.pdf", bucket=BUCKET)
+    assert found is not None
+    assert [t.variant for t in cat.thumbs_for(found.id)] == ["p512", "s256"]
+    record = cat.media_for(found.id)
+    assert record is not None
+    assert record.kind == media.OTHER
+    preview = s3.get_object(Bucket=BUCKET, Key=storage.thumbnail_key(sha_of(page), media.P512))
+    assert preview["ContentType"] == "image/webp"
+    assert Image.open(io.BytesIO(preview["Body"].read())).size == (384, 512)
+    docx = cat.object_by_key("data/photos/notes.docx", bucket=BUCKET)
+    assert docx is not None
+    assert cat.thumbs_for(docx.id) == []
+    assert snapshot(folder) == before
+
+
 def test_s3_refuses_a_preview_but_keeps_the_thumbnail(
     tmp_path: Path,
     s3: Any,

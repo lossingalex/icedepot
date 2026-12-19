@@ -16,6 +16,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "pillow>=13.0.0",
     "platformdirs>=4.15.1",
+    "pypdfium2>=5.15.2",
     "typer>=0.29.3",
     "uvicorn>=0.58.0",
 ]
@@ -102,6 +103,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # imageio-ffmpeg ships no type information; only get_ffmpeg_exe() is used.
 module = ["imageio_ffmpeg"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# pypdfium2 ships no type information; only PdfDocument, its first page and PdfiumError are used.
+module = ["pypdfium2"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

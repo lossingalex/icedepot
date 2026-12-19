@@ -69,6 +69,7 @@ main.wide { max-width: 72rem; }
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tile .placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0.5rem; text-align: center; font-size: 0.85rem; overflow-wrap: anywhere; border-radius: 6px; background: rgba(127, 127, 127, 0.15); }
 .tile a .placeholder { height: 100%; }
+.tile .placeholder.icon img { width: 40%; height: auto; object-fit: contain; }
 .tile .badge { position: absolute; right: 0.4rem; bottom: 0.4rem; padding: 0.1rem 0.4rem; border-radius: 4px; color: #fff; background: rgba(0, 0, 0, 0.6); font-size: 0.8rem; }
 .tile .caption { font-size: 0.8rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }

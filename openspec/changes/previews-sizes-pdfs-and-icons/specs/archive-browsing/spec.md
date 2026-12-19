@@ -1,7 +1,20 @@
+## ADDED Requirements
+
+### Requirement: File type icons
+A file with no thumbnail SHALL show an icon of its type, by its extension: photo, video, PDF, document, spreadsheet, presentation, text, audio or compressed archive, and a separate icon for every other type. The icons SHALL be SVG files of IceDepot's own, served from the app's `static/` folder, with no script and no outside link.
+
+#### Scenario: Spreadsheet
+- **WHEN** a folder holds `budget.xlsx`
+- **THEN** its tile shows `/static/icons/spreadsheet.svg` and its name
+
+#### Scenario: Unknown type
+- **WHEN** a folder holds `thing.xyz`
+- **THEN** its tile shows `/static/icons/unknown.svg` and its name
+
 ## MODIFIED Requirements
 
 ### Requirement: Thumbnail grid
-Each file in a grid SHALL show its grid thumbnail from `/previews/<SHA-256>/s256` when the catalog records one, otherwise its name in a plain tile, with its name as the text alternative. Each tile SHALL link to the file's largest stored still: the photo preview `p1600`, else `p1024`, else `p512`, else the poster, else the thumbnail. A grid SHALL show at most 200 files per page with links to the previous and next pages.
+Each file in a grid SHALL show its grid thumbnail from `/previews/<SHA-256>/s256` when the catalog records one, otherwise the icon of its type, with its name as the text alternative. Each tile SHALL link to the file's largest stored still: the photo preview `p1600`, else `p1024`, else `p512`, else the poster, else the thumbnail. A grid SHALL show at most 200 files per page with links to the previous and next pages.
 
 #### Scenario: Photo without preview
 - **WHEN** a photo has a grid thumbnail and no photo preview

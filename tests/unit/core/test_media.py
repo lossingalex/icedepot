@@ -51,8 +51,8 @@ def test_kind_by_extension() -> None:
 
 
 def test_other_files_get_nothing(tmp_path: Path) -> None:
-    path = tmp_path / "notes.pdf"
-    path.write_bytes(b"%PDF-1.4")
+    path = tmp_path / "notes.docx"
+    path.write_bytes(b"PK")
     assert prepare(path) == media.Prepared(media=None)
 
 

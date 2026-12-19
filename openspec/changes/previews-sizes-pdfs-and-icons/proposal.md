@@ -9,6 +9,8 @@ Photo previews (1600 px) and video clips (10 seconds) are larger than most peopl
 
 Archives already hold 1600 px previews and 10-second clips, and later runs may use either choice, so one archive will hold a mix. Everything that shows or handles previews must work with any mix.
 
+The maintainer also asked (same day) that PDFs get a picture of their first page, at the size chosen for photo previews, and that every other file shows an icon of its type in the browse pages, with one icon for unknown types. Today such files show only their name.
+
 ## What Changes
 
 - Each preview size and clip length gets its own variant name, so a key always says what it holds and a stored preview is never mistaken for another size:
@@ -22,6 +24,8 @@ Archives already hold 1600 px previews and 10-second clips, and later runs may u
 - Readers take the largest stored still (`p1600`, then `p1024`, then `p512`, then the poster, then the thumbnail) and the longest stored clip (`clip480`, then `clip480-5s`): grid links, lightbox, Live Photos, `icedepot preview`, share links.
 - The route, catalog sync, rebuild and archive delete accept all five preview variants.
 - The cost estimate counts each choice at its own size (counted high): 512 px up to 100 KB, 1024 px up to 250 KB, a 5-second clip up to 1.5 MB, a 10-second clip up to 3 MB. The estimate line names the sizes chosen.
+- PDFs: the first page becomes a grid thumbnail `s256` and, with photo previews on, a `p512` or `p1024` preview, like a photo. The page is drawn by IceDepot's own Python in a separate, isolated process (`python -I -m icedepot.core.pdf_page`) with the usual time limit, so a damaged or hostile PDF can at worst end that process, never the archive. The estimate counts a PDF's thumbnail and preview like a photo's.
+- Icons: a file with no thumbnail shows an SVG icon of its type (photo, video, PDF, document, spreadsheet, presentation, text, audio, compressed archive) or the "unknown" icon, instead of a plain tile with its name. The icons are IceDepot's own SVG files under `web/static/icons/`.
 
 Mixing older and newer versions: an IceDepot older than this change keeps only `s256`, `p1600`, `poster` and `clip480` records when it syncs a catalog (it drops the new variants with a warning). The objects stay in the bucket, and this version records them again on its next rebuild. This is the existing safety check against planted keys, not a new problem.
 
@@ -35,12 +39,19 @@ Mixing older and newer versions: an IceDepot older than this change keeps only `
 - `catalog`: the variants kept when records are replaced.
 - `catalog-snapshots`: the variants a rebuild records.
 - `archive-delete`: the variants deleted with a file.
-- `cost-estimate`: preview sizes per choice.
-- `command-line`: `--preview-size` and `--clip-length`.
+- `cost-estimate`: preview sizes per choice; PDF thumbnails and previews.
+- `command-line`: `--preview-size` and `--clip-length`; the estimate names the sizes.
 - `archive-page`: size and length choices on the form.
+- `archive-upload`: manifest lines of PDFs carry their media and thumbnails.
+
+### New behaviour inside existing capabilities
+
+- `thumbnails`: PDF first-page thumbnails, drawn in a separate process; archives with mixed previews.
+- `archive-browsing`: file type icons.
 
 ## Impact
 
-- `core/media.py`, `core/storage.py`, `core/cost.py`, `core/browse.py`, `core/previews.py`, `cli/main.py`, `web/archive.py`, archive templates; their tests.
-- `docs/SPEC.md` (4.2, 7, the `thumbs` table, the previews cost example), README, CHANGELOG.
-- No new dependency. No change to the setup template. Safety rules unchanged: previews are still written only under `_thumbs/`, never overwriting.
+- `core/media.py`, `core/storage.py`, `core/cost.py`, `core/browse.py`, `core/previews.py`, new `core/pdf_page.py` and `core/file_icons.py`, `cli/main.py`, `web/archive.py`, the grid and archive templates, new `web/static/icons/*.svg`; their tests.
+- `docs/SPEC.md` (4.2, 7, the `thumbs` table, the previews cost example, decision 25), README, NOTICE, CHANGELOG.
+- **New dependency: pypdfium2** (Apache-2.0 or BSD-3-Clause; its wheels carry a PDFium build whose bundled libraries are under permissive licenses, FreeType under the FreeType License). Why: Pillow can write PDFs but cannot draw them, and the alternatives are worse: PyMuPDF is AGPL, poppler needs a separate install on Windows, and Quick Look exists on macOS only. PDFium is the PDF engine of Chrome, has no network code, and pypdfium2 ships wheels for macOS, Windows and Linux.
+- No change to the setup template. Safety rules unchanged: previews are still written only under `_thumbs/`, never overwriting; the PDF is only read; no network call.

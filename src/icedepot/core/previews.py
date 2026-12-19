@@ -36,6 +36,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 LARGEST_FIRST = {
     media.VIDEO: (*media.CLIPS, media.POSTER, media.GRID),
     media.PHOTO: (*media.PHOTO_PREVIEWS, media.GRID),
+    # A PDF's first page: its preview, else its grid thumbnail.
+    media.OTHER: (*media.PHOTO_PREVIEWS, media.GRID),
 }
 
 S3ForBucket = Callable[[str], Any]

@@ -58,8 +58,12 @@ def test_folder_page(authed: TestClient, shas: dict[str, str]) -> None:
     assert f'src="/previews/{clip}/s256"' in text
     assert f'href="/previews/{clip}/poster"' in text
     assert f'data-clip="/previews/{clip}/clip480"' in text
-    # A file with no preview stored is a plain tile with its name.
-    assert '<span class="placeholder" title="No preview stored">notes.txt</span>' in text
+    # A file with no preview stored shows the icon of its type, with its name.
+    assert (
+        '<span class="placeholder icon" title="No preview stored">'
+        '<img src="/static/icons/text.svg" alt="notes.txt" width="64" height="64"></span>'
+    ) in text
+    assert authed.get("/static/icons/text.svg").headers["content-type"] == "image/svg+xml"
     assert '<script src="/static/lightbox.js" defer></script>' in text
 
 
