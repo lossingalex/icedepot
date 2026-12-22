@@ -29,6 +29,7 @@
         </ul>
       </nav>
       {% include "_run_pill.html" %}
+      {% if shell.lock %}{% include "_lock_sign.html" %}{% endif %}
       {% if shell.health %}
       <div class="foot">
         {% with where = "side" %}{% include "_shell_health.html" %}{% endwith %}

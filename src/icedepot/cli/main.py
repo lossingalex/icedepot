@@ -468,6 +468,11 @@ def run_status(
             typer.echo("")
             _print_steps(setup_guide.sign_in_steps())
         return 1
+    if result.lock is not None and not result.lock.expired(datetime.now(UTC)):
+        typer.echo(
+            f"The archive is locked by {result.lock.device} since {result.lock.since}, until "
+            f"{result.lock.expires} unless renewed (`icedepot unlock` removes the lock)."
+        )
     for check in result.results:
         typer.echo(f"[{check.status.value}] {check.title}")
         if check.advice:
@@ -1211,11 +1216,11 @@ def run_unlock(yes: bool, overview: OverviewProvider = status.overview) -> int:
         typer.echo("Nothing was changed.")
         return 1
     try:
-        marker.remove_lock(s3, bucket, found)
+        removed = marker.remove_lock(s3, bucket, lock.id, lock.expires)
     except marker.MarkerError as error:
         typer.echo(f"Error: {error}. Nothing was changed.", err=True)
         return 1
-    typer.echo("Archive lock removed.")
+    typer.echo("Archive lock removed." if removed else "The archive is not locked any more.")
     return 0
 
 

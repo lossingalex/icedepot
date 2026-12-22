@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Archive single files: `icedepot archive FILE...` archives one or more files of a folder, and the archive page lets you tick files in the folder browser, use the system's file dialog (macOS and Windows) or type the path of one file. Files go to the same place as when the whole folder is archived, and the report never calls the folder safe to delete.
 - Remove one path of a file found in several places: `icedepot remove-path KEY PATH`, or a button on the delete page, takes one of the other paths out of the records and keeps the archived file. A small record under `_deletions/` keeps it out of a catalog rebuild or a merge with another computer. No admin role is needed.
 - Drag and drop on macOS: drop a folder, or files of one folder, from the Finder anywhere on the first step of the archive page to choose it. When IceDepot cannot tell for certain which folder it was, it chooses nothing and asks. No new dependency.
+- Archive lock in the menu: while another run holds the archive lock (another computer, or a run here that was stopped), every page shows **Archive locked**. Press it to see which computer holds it, since when and until when, and to remove it without a terminal. Only the lock you were shown is removed, never one that was renewed or taken since; `icedepot unlock` now checks the same. `icedepot status` names the lock too.
 
 ### Changed
 

@@ -362,7 +362,7 @@ def test_snapshot_under_the_lock_without_record_merges(tmp_path: Path, s3: Any) 
 def test_lost_lock_saves_no_snapshot(tmp_path: Path, s3: Any) -> None:
     add(tmp_path, "a.jpg")
     held = marker.acquire(s3, BUCKET, device="one")
-    marker.remove_lock(s3, BUCKET, marker.load(s3, BUCKET))
+    s3.delete_object(Bucket=BUCKET, Key=bucket_files.MARKER_KEY)
     marker.acquire(s3, BUCKET, device="two")  # another run took the lock over
     with pytest.raises(sync.LockLost, match="no catalog snapshot was saved"):
         sync.save_under_lock(s3, BUCKET, held, folder=tmp_path)

@@ -10,7 +10,7 @@ import pytest
 from botocore.stub import Stubber
 from moto import mock_aws
 
-from icedepot.core import auth, config, health, sign_in, status
+from icedepot.core import auth, bucket_files, config, health, marker, sign_in, status
 
 from .test_health import make_healthy
 
@@ -31,6 +31,19 @@ def test_healthy_overview(moto: None) -> None:
     assert result.connection.state is auth.SignIn.READY
     assert len(result.results) == 8
     assert result.healthy
+
+
+def test_the_lock_of_another_run_is_found(moto: None) -> None:
+    s3 = boto3.client("s3", region_name="eu-west-3")
+    make_healthy(s3)
+    assert status.overview(ready).lock is None
+    connection = ready()
+    held = marker.acquire(s3, str(connection.bucket), device="laptop")
+    found = status.overview(ready)
+    assert found.lock == held.lock
+    assert found.healthy
+    s3.put_object(Bucket=connection.bucket, Key=bucket_files.MARKER_KEY, Body=b"{bad")
+    assert status.overview(ready).lock is None  # not a reason to fail the overview
 
 
 def test_missing_bucket_is_not_healthy(moto: None) -> None:

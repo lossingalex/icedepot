@@ -33,6 +33,7 @@ from icedepot.web import (
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.health import add_health_routes
+from icedepot.web.lock import LockWatch, add_lock_routes
 from icedepot.web.overview import add_overview_routes
 from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -138,7 +139,7 @@ def create_app(
     AWS calls in its thread pool and the server stays responsive. Archive work runs in its
     own worker thread (`runner`); tests pass one that runs it at once. `preview_source`
     reaches the catalog, the preview cache and, on a cache miss, AWS; tests pass their own.
-    `connect` signs in for share links and deletes; tests pass one backed by moto.
+    `connect` signs in for share links, deletes and unlocking; tests pass one backed by moto.
     `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
     `auditor` runs the integrity audit as the server's one run; tests pass one with their
     own audit function. `show_folder` opens a folder in the system's file manager.
@@ -151,7 +152,7 @@ def create_app(
     if steps is None:
         whole = overview
         steps = status.steps if overview is status.overview else lambda: iter([whole()])
-    overview = last_overview = shell.LastOverview(overview)
+    overview = last_overview = shell.LastOverview(overview, locks := LockWatch())
     aws = look.Look(steps, mfa_on, last_overview.keep, start=start_look or look.start_thread)
     runner = runner or archive.ArchiveRunner(overview)
     syncer = syncer or CatalogSyncer(runner)
@@ -165,7 +166,7 @@ def create_app(
 
     source = preview_source or previews.PreviewSource()
     archive_runner = runner
-    frame = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
+    frame = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog, locks)
     app.state.shell = frame
     add_overview_routes(
         app,
@@ -178,6 +179,7 @@ def create_app(
         synced=frame.synced,
     )
     add_health_routes(app, templates, settings, overview, aws=aws, syncer=syncer, auditor=auditor)
+    add_lock_routes(app, templates, settings, locks, connect=connect)
     add_setup_routes(app, templates, settings, overview, mfa_on)
     archive.add_archive_routes(
         app,

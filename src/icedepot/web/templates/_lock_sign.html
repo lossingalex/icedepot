@@ -1,0 +1,7 @@
+{# The sign in the frame of every page while another run holds the archive lock (specs/web-design). Expects `shell`; `oob` when htmx swaps it into the page. #}
+{% set lock = shell.lock() %}
+{% if lock %}
+<a id="lock-sign" class="lock-sign" href="/unlock"{% if oob %} hx-swap-oob="true"{% endif %}>{{ icon("lock") }} <span><strong>Archive locked</strong> by {{ lock.device }}</span></a>
+{% else %}
+<span id="lock-sign" hidden{% if oob %} hx-swap-oob="true"{% endif %}></span>
+{% endif %}

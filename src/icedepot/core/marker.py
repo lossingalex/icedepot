@@ -69,6 +69,32 @@ class NewerLayout(MarkerError):
         self.version = version
 
 
+class LockChanged(MarkerError):
+    """The lock in the bucket is not the one the person agreed to remove, so it stays."""
+
+    def __init__(self, lock: Lock, renewed: bool) -> None:
+        if renewed:
+            text = (
+                f"{lock.device} renewed its archive lock meanwhile, so IceDepot is still "
+                "working there. The lock was not removed"
+            )
+        else:
+            text = (
+                f"another run on {lock.device} took the archive lock meanwhile. "
+                "Its lock was not removed"
+            )
+        super().__init__(text)
+        self.lock = lock
+        self.renewed = renewed
+
+
+class LockInUse(MarkerError):
+    """The lock belongs to work this very process is doing."""
+
+    def __init__(self) -> None:
+        super().__init__("this IceDepot holds the archive lock for its own work")
+
+
 class LockBusy(MarkerError):
     """Another run holds the lock."""
 
@@ -127,6 +153,11 @@ class Lock:
 
     def expired(self, now: datetime) -> bool:
         return parse_time(self.expires) <= now
+
+    @property
+    def renewed(self) -> str:
+        """When its run last wrote it: a run at work renews it every 5 minutes."""
+        return format_time(parse_time(self.expires) - LOCK_DURATION)
 
 
 @dataclass(frozen=True)
@@ -260,6 +291,16 @@ def check(s3: Any, bucket: str, *, now: datetime | None = None) -> Found:
     return found
 
 
+# The locks this process took, less those it could not give back: a lock that a failed release
+# left in the bucket belongs to no work any more, and may be removed like any other.
+_OURS: set[str] = set()
+
+
+def is_ours(lock: Lock) -> bool:
+    """Whether this process took the lock, for work it is doing or has just ended."""
+    return lock.id in _OURS
+
+
 LOST_LOCK = (
     "Stopped: another run took over the archive lock, so this one uploads nothing more. What it "
     "verified is kept. Archive the folder again when the other run is done, to carry on."
@@ -344,11 +385,17 @@ class Held:
             self.released = True
             if self.lost:
                 return False
-            return self._rewrite(
-                lambda marker: replace(
-                    marker, lock=None, catalog=catalog if catalog is not None else marker.catalog
+            try:
+                return self._rewrite(
+                    lambda marker: replace(
+                        marker,
+                        lock=None,
+                        catalog=catalog if catalog is not None else marker.catalog,
+                    )
                 )
-            )
+            except MarkerError:
+                _OURS.discard(self._own.id)
+                raise
 
     @contextmanager
     def keep_alive(self, every: timedelta = RENEW_EVERY) -> Iterator[Held]:
@@ -387,18 +434,33 @@ def acquire(s3: Any, bucket: str, *, device: str | None = None, clock: Clock = _
             etag = _write(s3, bucket, marker, found.etag)
         except bucket_files.Conflict:
             continue
+        _OURS.add(lock.id)
         return Held(s3, bucket, marker, etag, lock=lock, took_over=current, clock=clock)
     raise LockBusy(None)
 
 
-def remove_lock(s3: Any, bucket: str, found: Found) -> None:
-    """Write the marker again without its lock, keeping the rest. Raises MarkerError."""
-    if found.etag is None:
-        return
-    try:
-        _write(s3, bucket, replace(found.marker, lock=None), found.etag)
-    except bucket_files.Conflict:
-        raise MarkerError("icedepot.json changed meanwhile; run `icedepot unlock` again") from None
+def remove_lock(s3: Any, bucket: str, lock_id: str, expires: str) -> bool:
+    """Remove the lock the person was shown, and only that one, keeping the rest of the file.
+
+    False when the bucket has no lock any more. Raises LockChanged when the lock is another
+    one or was renewed since it was shown, LockInUse when this process works under it, and
+    MarkerError when the file cannot be read or written.
+    """
+    for _ in range(TRIES):
+        found = load(s3, bucket)
+        lock = found.marker.lock
+        if lock is None:
+            return False
+        if is_ours(lock):
+            raise LockInUse()
+        if (lock.id, lock.expires) != (lock_id, expires):
+            raise LockChanged(lock, renewed=lock.id == lock_id)
+        try:
+            _write(s3, bucket, replace(found.marker, lock=None), found.etag)
+        except bucket_files.Conflict:
+            continue
+        return True
+    raise MarkerError("icedepot.json kept changing in the bucket; it was not updated")
 
 
 def replace_unreadable(s3: Any, bucket: str, etag: str) -> None:

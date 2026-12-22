@@ -623,7 +623,7 @@ class ArchiveJob:
             minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
             self._warn(
                 f"Archive lock not released: {error}. It clears by itself within {minutes} "
-                "minutes, or run `icedepot unlock`."
+                "minutes, or sooner with Archive locked in the menu."
             )
             return
         if not released:

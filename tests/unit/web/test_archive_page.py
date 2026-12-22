@@ -715,7 +715,7 @@ def test_upload_while_another_computer_holds_the_lock(folder: Path, session: bot
     page.post("/archive/plan", folder=str(folder))
     page.post("/archive/upload")
     text = page.text("/archive/run")
-    assert "If IceDepot is not running on other-mac, run icedepot unlock" in text
+    assert "If IceDepot is not working on other-mac any more, you can remove its lock" in text
     assert data_keys(session) == []
 
 

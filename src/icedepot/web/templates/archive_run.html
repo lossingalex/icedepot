@@ -79,7 +79,7 @@
       {% if s.problems %}
         <ul class="checks">{% for r in s.problems %}<li class="check problem"><span class="label">{{ r.status.value }}</span> {{ r.title }}{% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}</li>{% endfor %}</ul>
       {% endif %}
-      {% if s.lock_device %}<p>If IceDepot is not running on {{ s.lock_device }}, run <code>icedepot unlock</code> in a terminal to remove the lock.</p>{% endif %}
+      {% if s.lock_device %}<p>If IceDepot is not working on {{ s.lock_device }} any more, you can <a href="/unlock">remove its lock</a>, then try again.</p>{% endif %}
       <div class="actions">
       {% if s.can_upload %}
         <form method="post" action="/archive/upload">

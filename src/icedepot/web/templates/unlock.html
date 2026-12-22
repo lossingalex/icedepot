@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Archive lock: IceDepot{% endblock %}
+{% block content %}
+    {% set lock = standing.lock %}
+    <h1>Archive lock</h1>
+    <p class="lede">Only one IceDepot changes the archive at a time. The one at work holds a lock in the bucket, and gives it back when it is done.</p>
+    {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+    {% if done %}
+    <p class="notice" role="status">The archive is not locked any more.</p>
+    <p><a class="button" href="/archive">Archive a folder</a></p>
+    {% elif standing.problem %}
+    <p class="banner problem" role="alert">{{ standing.problem }}</p>
+    <p><a class="button secondary" href="/health">Open Health</a></p>
+    {% elif not lock %}
+    <p class="notice" role="status">The archive is not locked. There is nothing to do.</p>
+    {% elif standing.ours %}
+    <p class="notice" role="status">This IceDepot holds the lock itself, for the work it is doing. It gives it back when that is done.</p>
+    {% elif standing.expired %}
+    <p class="notice" role="status">The archive is not locked any more: the lock that {{ lock.device }} left ended {{ lock.expires|moment }}. The next archive run replaces it. There is nothing to do.</p>
+    {% else %}
+    <dl class="facts long">
+      <div><dt>Locked by</dt><dd>{{ lock.device }}{% if standing.here %} <span class="hint">this computer: an IceDepot that was stopped, or one in another window</span>{% endif %}</dd></div>
+      <div><dt>Since</dt><dd>{{ lock.since|moment }}</dd></div>
+      <div><dt>Last sign of life</dt><dd>{{ lock.renewed|ago }} <span class="hint">an IceDepot at work gives one every 5 minutes</span></dd></div>
+      <div><dt>Clears by itself</dt><dd>{{ lock.expires|moment }} <span class="hint">unless it is still at work</span></dd></div>
+    </dl>
+    <h2>Remove the lock now</h2>
+    <div class="danger-box">
+      <p><strong>Only do this when IceDepot is not working on {{ lock.device }}.</strong> If it still is, its run stops within a few minutes and must be started again, and other computers do not see its last files until then. Files already archived stay safe, and no local file is touched.</p>
+    </div>
+    <form method="post" action="/unlock" class="stack">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="lock" value="{{ lock.id }}">
+      <input type="hidden" name="expires" value="{{ lock.expires }}">
+      <label class="option"><input type="checkbox" name="sure" required> IceDepot is not working on {{ lock.device }}</label>
+      <button type="submit" class="button danger">{{ icon("lock") }} Remove the lock</button>
+    </form>
+    {% endif %}
+{% endblock %}

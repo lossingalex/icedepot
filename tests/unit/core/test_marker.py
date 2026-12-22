@@ -281,13 +281,79 @@ def test_newer_layout_is_never_written(s3: Any) -> None:
 def test_remove_lock_keeps_the_catalog(s3: Any) -> None:
     catalog = {"generation": 3, "snapshot": "k", "device": "d", "saved_at": "2026-01-01T00:00:00Z"}
     put(s3, document(lock=lock_of("laptop", START), catalog=catalog))
-    found = marker.load(s3, BUCKET)
-    marker.remove_lock(s3, BUCKET, found)
+    lock = marker.load(s3, BUCKET).marker.lock
+    assert lock is not None
+    assert marker.remove_lock(s3, BUCKET, lock.id, lock.expires)
     assert stored(s3)["lock"] is None
     assert stored(s3)["catalog"] == catalog
-    with pytest.raises(marker.MarkerError, match="changed meanwhile"):
-        marker.remove_lock(s3, BUCKET, found)  # stale version
-    marker.remove_lock(s3, BUCKET, marker.Found(marker.Marker(), None))  # nothing there
+    assert not marker.remove_lock(s3, BUCKET, lock.id, lock.expires)  # gone already
+
+
+@pytest.mark.parametrize(
+    ("lock_id", "minutes", "renewed", "says"),
+    [
+        ("0badf00d", 5, True, "laptop renewed its archive lock meanwhile"),
+        ("cafecafe", 0, False, "another run on laptop took the archive lock"),
+    ],
+)
+def test_only_the_lock_shown_is_removed(
+    s3: Any, lock_id: str, minutes: int, renewed: bool, says: str
+) -> None:
+    shown = lock_of("laptop", START)
+    now = {**lock_of("laptop", START + timedelta(minutes=minutes)), "id": lock_id}
+    put(s3, document(lock=now))
+    with pytest.raises(marker.LockChanged, match=says) as error:
+        marker.remove_lock(s3, BUCKET, shown["id"], shown["expires"])
+    assert error.value.renewed is renewed
+    assert stored(s3)["lock"] == now
+
+
+def test_a_lock_renewed_during_the_removal_stays(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = lock_of("laptop", START)
+    put(s3, document(lock=shown))
+    renewed = lock_of("laptop", START + timedelta(minutes=5))
+    write = marker._write
+
+    def renew_first(*args: Any) -> str:
+        monkeypatch.setattr(marker, "_write", write)
+        put(s3, document(lock=renewed))
+        return write(*args)
+
+    monkeypatch.setattr(marker, "_write", renew_first)
+    with pytest.raises(marker.LockChanged):
+        marker.remove_lock(s3, BUCKET, shown["id"], shown["expires"])
+    assert stored(s3)["lock"] == renewed
+
+
+def test_the_lock_of_this_process_is_not_removed(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    held = marker.acquire(s3, BUCKET)
+    assert marker.is_ours(held.lock)
+    with pytest.raises(marker.LockInUse):
+        marker.remove_lock(s3, BUCKET, held.lock.id, held.lock.expires)
+    assert stored(s3)["lock"]["id"] == held.lock.id
+
+    # A release that failed leaves a lock no work needs: that one may go.
+    def refuse(*_: Any) -> str:
+        raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(marker, "_write", refuse)
+        with pytest.raises(marker.MarkerError):
+            held.release()
+    assert not marker.is_ours(held.lock)
+    assert marker.remove_lock(s3, BUCKET, held.lock.id, held.lock.expires)
+
+
+def test_a_released_lock_is_still_known_as_ours(s3: Any) -> None:
+    """A page that read the lock just before its run ended does not show it as a stranger's."""
+    held = marker.acquire(s3, BUCKET)
+    assert held.release()
+    assert marker.is_ours(held.lock)
+
+
+def test_last_sign_of_life() -> None:
+    lock = marker.Lock("0badf00d", "laptop", "2026-12-17T13:00:00Z", "2026-12-17T14:15:00Z")
+    assert lock.renewed == "2026-12-17T14:00:00Z"
 
 
 def test_replace_unreadable_on_a_stale_version(s3: Any) -> None:

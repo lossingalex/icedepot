@@ -153,6 +153,10 @@ img, svg, video { max-width: 100%; }
 .run-pill:hover { background: var(--abyss-raised); }
 .run-pill strong { color: #ffffff; font-weight: 600; }
 .run-pill progress { height: 6px; }
+.lock-sign { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--abyss-well); font-size: 13px; overflow-wrap: anywhere; }
+.lock-sign:hover { background: var(--abyss-raised); }
+.lock-sign strong { color: #ffffff; font-weight: 600; }
+.lock-sign .icon { flex: none; color: #ffc46b; }
 .foot { margin-top: auto; padding-top: 14px; }
 .foot a { display: block; padding: 11px 12px; border-radius: 12px; background: var(--abyss-well); font-size: 12.5px; line-height: 1.5; color: var(--abyss-muted); }
 .foot a:hover { background: var(--abyss-raised); }
@@ -376,6 +380,7 @@ dialog.viewer[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / m
 .filmstrip img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .facts { margin: 4px 0 18px; }
 .facts div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.facts.long div { grid-template-columns: 130px minmax(0, 1fr); }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .file-actions { display: grid; gap: 8px; }
@@ -590,7 +595,7 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
   .brand { padding: 0; }
   .top-health { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 8px; font-size: 13.5px; }
   .foot { display: none; }
-  .run-pill { order: 3; width: 100%; margin-top: 8px; }
+  .run-pill, .lock-sign { order: 3; width: 100%; margin-top: 8px; }
   .main-nav { position: fixed; inset: auto 0 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px max(8px, env(safe-area-inset-bottom)); }
   .nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .nav .only-wide { display: none; }
@@ -638,7 +643,7 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
 }
 @keyframes waiting { from { opacity: 0.25; transform: scale(0.8); } to { opacity: 1; transform: scale(1.25); } }
 @media (prefers-reduced-motion: no-preference) {
-  .button, .nav a, .run-pill, .foot a { transition: background-color 0.15s, color 0.15s; }
+  .button, .nav a, .run-pill, .lock-sign, .foot a { transition: background-color 0.15s, color 0.15s; }
   .dot.waiting { animation: waiting 1.1s ease-in-out infinite alternate; }
 }
 @media print {

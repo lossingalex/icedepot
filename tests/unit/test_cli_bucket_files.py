@@ -319,6 +319,22 @@ def test_unlock_removes_a_stale_lock(session: boto3.Session) -> None:
     assert stored_marker(session)["catalog"] == catalog
 
 
+def test_a_lock_renewed_before_the_answer_stays(
+    session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_marker(session, locked_by("laptop", datetime.now(UTC) + timedelta(minutes=5)))
+
+    def renew_and_agree(_: str) -> bool:
+        put_marker(session, locked_by("laptop", datetime.now(UTC) + timedelta(minutes=15)))
+        return True
+
+    monkeypatch.setattr(cli, "_ask", renew_and_agree)
+    result = runner.invoke(cli.app, ["unlock"])
+    assert result.exit_code == 1
+    assert "IceDepot is still working there" in result.output
+    assert stored_marker(session)["lock"]["device"] == "laptop"
+
+
 def test_unlock_said_no(session: boto3.Session) -> None:
     put_marker(session, locked_by("laptop", datetime.now(UTC) - timedelta(minutes=5)))
     result = runner.invoke(cli.app, ["unlock"], input="n\n")
