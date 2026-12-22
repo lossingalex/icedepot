@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
-from icedepot.core import auth, aws_login, config
+from icedepot.core import auth, aws_login, config, status
 from icedepot.core.aws_login import Problem, Question
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.look import Look
@@ -171,7 +171,7 @@ class SignInDesk:
         profile = aws_login.read_profile()
         self._set(cli=cli, profile=profile)
         if cli is None:
-            return Problem.NO_CLI
+            return Problem.SILENT_CLI if aws_login.places() else Problem.NO_CLI
         if not cli.new_enough:
             return Problem.OLD_CLI
         if profile.other_kind:
@@ -180,7 +180,8 @@ class SignInDesk:
             if self._cancelled or self._attempt is None:
                 return Problem.CANCELLED
             region = self._attempt.region
-            run = self._run = aws_login.LoginRun(cli, region)
+            through = aws_login.sign_in_region(cli, profile, region)
+            run = self._run = aws_login.LoginRun(cli, through)
             self._attempt = replace(self._attempt, step=Step.BROWSER)
         ended = run.run()
         if ended.problem is not None:
@@ -202,9 +203,11 @@ def add_sign_in_routes(
     settings: ServerSettings,
     desk: SignInDesk,
     aws: Look,
+    last: Callable[[], status.Overview | None],
     *,
     system: str = sys.platform,
 ) -> None:
+    """``last`` is what AWS last answered to any page or upload, as the menu shows it."""
     csrf = csrf_token(settings.token)
 
     def render(
@@ -223,9 +226,9 @@ def add_sign_in_routes(
             "regions": aws_login.regions(),
             "known": aws_login.known_region(profile),
             "live": template.startswith("_"),
-            "seen": (seen := aws.now()),
-            "now": seen.connection,
-            "cli_missing": attempt is None and aws_login.find(system) is None,
+            "seen": aws.now(),
+            "now": newest.connection if (newest := last()) is not None else None,
+            "cli_missing": attempt is None and not aws_login.places(system),
             "cli_steps": setup_guide.cli_steps(system),
             "min_version": setup_guide.AWS_CLI_MIN_VERSION,
         }

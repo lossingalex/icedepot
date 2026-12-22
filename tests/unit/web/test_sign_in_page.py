@@ -32,7 +32,7 @@ def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "aws-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
-    monkeypatch.setattr(aws_login, "find", lambda system="linux": "/usr/local/bin/aws")
+    monkeypatch.setattr(aws_login, "places", lambda system="linux": ["/usr/local/bin/aws"])
     path = tmp_path / "cli.log"
     monkeypatch.setenv("ICEDEPOT_TEST_CLI_LOG", str(path))
     return path
@@ -144,6 +144,7 @@ def test_waiting_for_the_browser(made: Any) -> None:
     [live] = re.findall(r'hx-get="([^"]+)"', text)
     same = page.client.get(live)
     assert same.text == "" and same.headers["hx-reswap"] == "none"
+    assert "Region: Europe (Paris) (eu-west-3). To choose another one, cancel first." in text
     # Another tab, or a second press, joins the sign-in under way.
     assert "Waiting for you to sign in" in page.text()
     assert page.begin("us-east-1") == where
@@ -199,11 +200,37 @@ INSTALL = {
 
 @pytest.mark.parametrize("system", list(INSTALL))
 def test_no_aws_cli(system: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(aws_login, "find", lambda system="linux": None)
+    monkeypatch.setattr(aws_login, "places", lambda system="linux": [])
     page = Page(None, system=system)
     for text in (page.text(), page.over()):
         assert "did not find it on this computer" in text and "Check again" in text
         assert [name for name, step in INSTALL.items() if step in text] == [system]
+
+
+@pytest.mark.parametrize("system", list(INSTALL))
+def test_an_aws_cli_that_says_nothing(system: str) -> None:
+    text = Page(None, system=system).over()
+    assert "There is an AWS CLI on this computer" in text and INSTALL[system] in text
+
+
+def test_a_profile_that_does_not_exist_yet(
+    made: Any, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "icedepot")
+    aws_login.regions.cache_clear()
+    page = made()
+    assert "Region of your archive" in page.text()
+    assert "You are signed in" in page.over()
+
+
+def test_an_older_aws_cli_signs_in_where_it_will_be_renewed(
+    tmp_path: Path, log: Path, made: Any
+) -> None:
+    (tmp_path / "aws-config").write_text("[default]\nregion = us-east-1\n", encoding="utf-8")
+    page = Page(stand_in(tmp_path, "works", (2, 38, 0)))
+    page.over()
+    assert said(log)[0]["arguments"] == ["login", "--region", "us-east-1", "--color", "off"]
+    assert config.load().region == "eu-west-3"
 
 
 @pytest.mark.parametrize("system", list(INSTALL))
@@ -229,7 +256,7 @@ def test_another_way_to_sign_in_is_left_alone(made: Any, log: Path, tmp_path: Pa
     [
         (auth.SignIn.ROOT, "You are signed in as the root user"),
         (auth.SignIn.SETUP_MISSING, "the IceDepot setup is not done in this account yet"),
-        (auth.SignIn.OFFLINE, "AWS cannot be reached"),
+        (auth.SignIn.OFFLINE, "AWS cannot be reached to check it"),
         (auth.SignIn.NOT_SIGNED_IN, "IceDepot cannot use it"),
     ],
 )
@@ -301,8 +328,13 @@ def test_the_server_stops_the_command_with_itself(made: Any, log: Path) -> None:
 
 def test_who_is_signed_in_now() -> None:
     settings = ServerSettings(port=PORT)
-    client = TestClient(create_app(settings, READY), base_url=f"http://127.0.0.1:{PORT}")
+    app = create_app(settings, READY)
+    client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
     client.cookies.set(TOKEN_COOKIE, settings.token)
     assert "You are signed in as" not in client.get("/sign-in").text  # nothing asked yet
     client.get("/")
-    assert "You are signed in as <strong>icedepot</strong>" in client.get("/sign-in").text
+    signed_in = "You are signed in as <strong>icedepot</strong>"
+    wait_for(lambda: signed_in in client.get("/sign-in").text)
+    # An upload found out since that the sign-in has ended: the menu and this page say the same.
+    app.state.shell.overview.keep(fakes.overview()())
+    assert signed_in not in client.get("/sign-in").text

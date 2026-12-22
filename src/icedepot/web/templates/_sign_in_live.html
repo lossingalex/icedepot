@@ -1,4 +1,4 @@
-{# How far a sign-in is (specs/aws-sign-in): asked for again every second by htmx until it is over. Expects `attempt`, `Step`, `Problem`, `person`, `profile`, `csrf`, `csrf_field`; `live` and `seen` when it is sent on its own. #}
+{# How far a sign-in is (specs/aws-sign-in): asked for again every second by htmx until it is over. Expects `attempt`, `Step`, `Problem`, `person`, `profile`, `regions`, `csrf`, `csrf_field`; `live` and `seen` when it is sent on its own. #}
 {% macro fields() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
       <input type="hidden" name="run" value="{{ attempt.number }}">{% endmacro %}
 {% macro again() %}<div class="actions"><a class="button" href="/sign-in">{{ icon("refresh-cw") }} Try again</a></div>{% endmacro %}
@@ -20,6 +20,7 @@
   <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.CHECKING %}Signed in. Asking AWS who you are…{% elif a.page %}Waiting for you to sign in on AWS's page. Come back here when it says you are done.{% else %}Opening AWS's page in your browser…{% endif %}</p>
   {% if a.step != Step.CHECKING %}
   {% if a.page %}<p class="hint">No page opened? <a href="{{ a.page }}" target="_blank" rel="noopener noreferrer">Open AWS's sign-in page</a>. It must be a browser on this computer.</p>{% endif %}
+  <p class="hint">Region: {{ regions[a.region] }} ({{ a.region }}). To choose another one, cancel first.</p>
   <form method="post" action="/sign-in/cancel" class="actions">
     {{ fields() }}
     <button type="submit" class="button quiet">Cancel</button>
@@ -30,6 +31,9 @@
   {% include "_cli_steps.html" %}
 {% elif a.problem == Problem.OLD_CLI %}
   <p class="banner">The AWS CLI of this computer is version {{ a.cli.text }}. Signing in needs {{ min_version }} or newer. Install the new one over it like this:</p>
+  {% include "_cli_steps.html" %}
+{% elif a.problem == Problem.SILENT_CLI %}
+  <p class="banner">There is an AWS CLI on this computer, but it does not start or does not say its version. Install it again like this:</p>
   {% include "_cli_steps.html" %}
 {% elif a.problem == Problem.OTHER_KIND %}
   <div class="banner">
@@ -57,6 +61,9 @@
     <div><h2>You are signed in</h2><p>As {{ c.identity.name }}, in account {{ c.identity.account_id }}, region {{ c.region }}.</p></div>
   </section>
   <div class="actions"><a class="button" href="/archive">{{ icon("upload") }} Go to Archive</a> <a class="button secondary" href="/">Open the overview</a></div>
+  {% elif c.state == SignIn.OFFLINE %}
+  <p class="banner">The AWS CLI signed in, but AWS cannot be reached to check it. Check your internet connection, then open the overview.</p>
+  <div class="actions"><a class="button" href="/">Open the overview</a></div>
   {% elif c.state == SignIn.NOT_SIGNED_IN %}
   <p class="banner problem">The AWS CLI signed in, but IceDepot cannot use it.{% if c.detail %} {{ c.detail }}{% endif %}</p>
   {{ again() }}

@@ -48,6 +48,10 @@ Before the sign-in, the page SHALL offer the AWS regions IceDepot knows, with th
 - **WHEN** IceDepot's settings or the AWS settings name `eu-west-3`
 - **THEN** that region is already chosen in the list
 
+#### Scenario: Profile that does not exist yet
+- **WHEN** `AWS_PROFILE` names a profile that is not in the AWS settings
+- **THEN** the page opens as usual, and the sign-in creates the profile
+
 #### Scenario: Something else than a region
 - **WHEN** the form sends a value that is not in the list
 - **THEN** nothing is started, and the page asks to choose a region of the list
@@ -58,6 +62,10 @@ The AWS CLI SHALL run with nothing to type into, with its automatic prompts and 
 #### Scenario: Unknown question
 - **WHEN** a newer AWS CLI asks something else
 - **THEN** the command ends without an answer, and the page says that the sign-in did not work and how to sign in from a terminal
+
+#### Scenario: Slow answer
+- **WHEN** the AWS CLI takes a while to save after the person answered its question
+- **THEN** the question is not asked again, and a cancel does not stop it within 5 seconds
 
 #### Scenario: Browser page closed
 - **WHEN** the person closes AWS's page and presses **Cancel**
@@ -82,7 +90,7 @@ Signing in SHALL NOT stop, pause or change an upload, a sync or an audit under w
 - **THEN** the upload goes on
 
 ### Requirement: AWS CLI missing or too old
-When the AWS CLI is not found, or is older than 2.32, the page SHALL say so, with the version found, and SHALL show how to install or update it on this system (macOS, Windows or Linux) with links and commands of AWS only. IceDepot SHALL NOT install it itself. A program in the current folder, or one that only a shell could start, SHALL NOT be taken for the AWS CLI.
+When the AWS CLI is not found, or is older than 2.32, the page SHALL say so, with the version found, and SHALL show how to install or update it on this system (macOS, Windows or Linux) with links and commands of AWS only. When there are several, the first one that is new enough SHALL be used. IceDepot SHALL NOT install it itself. A program in the current folder, or one that only a shell could start, SHALL NOT be taken for the AWS CLI.
 
 #### Scenario: Missing on macOS
 - **WHEN** the AWS CLI is not installed on a Mac
@@ -92,8 +100,12 @@ When the AWS CLI is not found, or is older than 2.32, the page SHALL say so, wit
 - **WHEN** the AWS CLI is version 2.31
 - **THEN** the page names that version and the one needed, and no sign-in is started
 
-### Requirement: Renewal without a region in the profile
-When the AWS profile names no region, IceDepot SHALL renew the sign-in in the archive's region.
+### Requirement: The sign-in can renew itself
+A sign-in is renewed only in the region where it was made. AWS CLI 2.39 and newer note that region. With an older one, IceDepot SHALL sign in through the region of the AWS settings, when they name one of the list, and SHALL still save the chosen region as the archive's. When the AWS profile names no region, IceDepot SHALL renew the sign-in in the archive's region.
+
+#### Scenario: Other region in the profile
+- **WHEN** the AWS CLI is version 2.38, the profile names `us-east-1` and the person chooses `eu-west-3`
+- **THEN** the sign-in is made in `us-east-1`, where it will be renewed, and the archive's region is `eu-west-3`
 
 #### Scenario: Older AWS CLI
 - **WHEN** the sign-in does not say in which region it was made, and the profile has no region

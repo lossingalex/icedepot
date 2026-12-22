@@ -117,8 +117,16 @@ def test_cancel_does_not_stop_it_while_it_saves(running: Any, log: Path) -> None
     assert {"saved": True} in said(log)
 
 
-def test_an_unknown_question_gets_no_answer(running: Any, log: Path) -> None:
-    assert running("unknown").end().problem is Problem.FAILED
+def test_a_browser_that_writes_after_the_question(running: Any) -> None:
+    login = running("replaces noisily")
+    wait_for(lambda: login.run.view().question)
+    assert login.run.answer(ASKED, True)
+    assert login.end().signed_in
+
+
+@pytest.mark.parametrize("mode", ["unknown", "unknown arrow"])
+def test_an_unknown_question_gets_no_answer(running: Any, log: Path, mode: str) -> None:
+    assert running(mode).end().problem is Problem.FAILED
     assert said(log)[1] == {"answer": ""}
 
 
@@ -179,6 +187,7 @@ def test_only_regions_of_the_list(tmp_path: Path, region: str) -> None:
         ("https://signin.aws.amazon.com.example.com/v1/authorize?a=b\n", ""),
         ("https://example.com/signin.aws.amazon.com/v1\n", ""),
         ("http://signin.aws.amazon.com/v1/authorize\n", ""),
+        ("https://signin.s3.amazonaws.com/v1/authorize?a=b\n", ""),  # could be a bucket
         ("javascript:alert(1)//https://signin.example.com/x\n", ""),
     ],
 )
@@ -228,18 +237,18 @@ def program(folder: Path, name: str = "aws") -> Path:
     return path
 
 
-def test_find(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(aws_login, "_USUAL_PLACES", {"linux": (str(tmp_path / "usual" / "aws"),)})
     monkeypatch.setattr(aws_login.shutil, "which", lambda name: None)
-    assert aws_login.find("linux") is None and aws_login.installed() is None
+    assert aws_login.places("linux") == [] and aws_login.installed() is None
     usual = program(tmp_path / "usual")
-    assert aws_login.find("linux") == str(usual)
+    assert aws_login.places("linux") == [str(usual)]
     on_path = program(tmp_path / "bin")
     monkeypatch.setattr(aws_login.shutil, "which", lambda name: str(on_path))
-    assert aws_login.find("linux") == str(on_path)
+    assert aws_login.places("linux") == [str(on_path), str(usual)]
 
 
-def test_find_never_takes_a_program_of_the_current_folder(
+def test_places_never_takes_a_program_of_the_current_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(aws_login, "_USUAL_PLACES", {})
@@ -250,8 +259,22 @@ def test_find_never_takes_a_program_of_the_current_folder(
         monkeypatch.setattr(
             aws_login.shutil, "which", lambda name, found=found: asked.append(name) or found
         )
-        assert aws_login.find("win32") is None
+        assert aws_login.places("win32") == []
     assert asked == ["aws.exe", "aws.exe"]  # never aws.cmd, which a shell would run
+
+
+def test_the_first_cli_that_can_sign_in_is_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    versions = {"/a": (1, 44, 2), "/b": None, "/c": (2, 44, 7), "/d": (2, 40, 0)}
+
+    def read(command: tuple[str, ...]) -> aws_login.Cli | None:
+        version = versions[command[0]]
+        return aws_login.Cli(command, version) if version is not None else None
+
+    monkeypatch.setattr(aws_login, "read_version", read)
+    for found, taken in (("abcd", "/c"), ("ba", "/a"), ("b", None)):
+        monkeypatch.setattr(aws_login, "places", lambda found=found: [f"/{one}" for one in found])
+        cli = aws_login.installed()
+        assert (cli.command[0] if cli is not None else None) == taken
 
 
 # Regions and the profile.
@@ -261,6 +284,37 @@ def test_regions() -> None:
     found = aws_login.regions()
     assert found["us-east-1"] == "US East (N. Virginia)" and "eu-west-3" in found
     assert not [code for code in found if code.startswith(("cn-", "us-gov-", "us-iso"))]
+
+
+def test_regions_need_no_profile(aws_files: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "icedepot")  # it does not exist yet
+    aws_login.regions.cache_clear()
+    assert "eu-west-3" in aws_login.regions()
+    aws_login.regions.cache_clear()
+    (aws_files / "aws-config").write_text("no settings at all", encoding="utf-8")
+    assert "eu-west-3" in aws_login.regions()
+
+
+@pytest.mark.parametrize(
+    ("version", "settings", "through"),
+    [
+        ((2, 38, 0), "us-east-1", "us-east-1"),  # renewed there, so made there
+        ((2, 38, 0), "", "eu-west-3"),
+        ((2, 38, 0), "cn-north-1", "eu-west-3"),
+        ((2, 39, 0), "us-east-1", "eu-west-3"),  # the AWS CLI notes the region
+    ],
+)
+def test_region_to_sign_in_through(
+    version: tuple[int, int, int], settings: str, through: str
+) -> None:
+    cli = aws_login.Cli(("aws",), version)
+    profile = aws_login.Profile(region=settings or None)
+    assert aws_login.sign_in_region(cli, profile, "eu-west-3") == through
+
+
+def test_keep_region_also_when_it_is_the_usual_one(aws_files: Path) -> None:
+    aws_login.keep_region("us-east-1")
+    assert aws_login.known_region(aws_login.read_profile()) == "us-east-1"
 
 
 def test_known_region(aws_files: Path, monkeypatch: pytest.MonkeyPatch) -> None:

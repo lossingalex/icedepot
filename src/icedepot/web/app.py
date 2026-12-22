@@ -202,7 +202,9 @@ def create_app(
     desk = desk or SignInDesk(connect)
     desk.on_signed_in(signed_in)
     app.state.desk = desk
-    add_sign_in_routes(app, templates, settings, desk, aws, system=system)
+    add_sign_in_routes(
+        app, templates, settings, desk, aws, lambda: last_overview.last, system=system
+    )
     add_setup_routes(app, templates, settings, overview, mfa_on)
     archive.add_archive_routes(
         app,

@@ -30,6 +30,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import botocore.loaders
 import botocore.session
 from botocore.exceptions import BotoCoreError
 
@@ -39,6 +40,8 @@ from icedepot.core.processes import NO_WINDOW
 log = logging.getLogger(__name__)
 
 MIN_VERSION = (2, 32, 0)
+# From this version on, the AWS CLI notes the region of a sign-in, and it is renewed there.
+NOTES_REGION = (2, 39, 0)
 VERSION_SECONDS = 30.0  # the first start of a new AWS CLI can be slow
 # The AWS CLI itself waits 10 minutes for the browser.
 LIMIT_SECONDS = 11 * 60.0
@@ -57,7 +60,7 @@ _USUAL_PLACES = {
 }
 _VERSION = re.compile(r"^aws-cli/(\d+)\.(\d+)\.(\d+)")
 _PAGE = re.compile(
-    r"https://(?:(?:[a-z0-9-]+\.)?signin\.(?:[a-z0-9-]+\.)?(?:amazonaws|aws\.amazon)\.com"
+    r"https://(?:(?:[a-z0-9-]+\.)?signin\.(?:[a-z]{2,3}(?:-[a-z]+)+-\d+\.)?(?:amazonaws|aws\.amazon)\.com"
     r"|[a-z0-9-]+\.oauth\.signin\.aws)/[^\s\"'<>]+"
 )
 _REPLACE = re.compile(
@@ -81,6 +84,7 @@ class Problem(enum.Enum):
 
     NO_CLI = "no-cli"
     OLD_CLI = "old-cli"
+    SILENT_CLI = "silent-cli"  # there is one, but it does not say its version
     OTHER_KIND = "other-kind"  # the profile signs in another way
     KEPT = "kept"  # the person kept the sign-in the profile has
     CANCELLED = "cancelled"
@@ -104,21 +108,23 @@ class Cli:
         return self.version >= MIN_VERSION
 
 
-def find(system: str = sys.platform) -> str | None:
-    """The full path of the ``aws`` command, or None.
+def places(system: str = sys.platform) -> list[str]:
+    """The full path of every ``aws`` command found, the one a terminal would start first.
 
     On Windows only ``aws.exe`` counts: a ``.cmd`` would be run by a shell. A path that is not
     full is refused, because Windows also looks in the current folder.
     """
     name = "aws.exe" if system == WINDOWS else "aws"
-    places = [os.path.expanduser(place) for place in _USUAL_PLACES.get(system, ())]
-    for place in (shutil.which(name), *places):
+    usual = [os.path.expanduser(place) for place in _USUAL_PLACES.get(system, ())]
+    found: list[str] = []
+    for place in (shutil.which(name), *usual):
         if place is None or not os.path.isabs(place) or not os.path.isfile(place):
             continue
         if _in_current_folder(place) or not os.access(place, os.X_OK):
             continue
-        return place
-    return None
+        if place not in found:
+            found.append(place)
+    return found
 
 
 def _in_current_folder(place: str) -> bool:
@@ -155,8 +161,15 @@ def read_version(command: tuple[str, ...]) -> Cli | None:
 
 
 def installed() -> Cli | None:
-    place = find()
-    return read_version((place,)) if place is not None else None
+    """The first AWS CLI that can sign in, or else the first one that says its version: an old
+    one from another installer may come before the new one."""
+    first: Cli | None = None
+    for place in places():
+        cli = read_version((place,))
+        if cli is not None and cli.new_enough:
+            return cli
+        first = first or cli
+    return first
 
 
 def environment(given: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -176,7 +189,7 @@ def environment(given: Mapping[str, str] | None = None) -> dict[str, str]:
 def regions() -> dict[str, str]:
     """Every region of AWS (without those of China and governments) that this IceDepot knows, by
     code, with its name. It comes with IceDepot: nothing is asked of AWS."""
-    data = botocore.session.get_session().get_component("data_loader").load_data("endpoints")
+    data = botocore.loaders.Loader().load_data("endpoints")  # a session would need the profile
     [found] = [part["regions"] for part in data["partitions"] if part["partition"] == "aws"]
     names = {str(code): str(region["description"]) for code, region in found.items()}
     return dict(sorted(names.items(), key=lambda item: item[1]))
@@ -238,13 +251,23 @@ def _aws_region(profile: Profile) -> str | None:
     return os.environ.get("AWS_DEFAULT_REGION") or profile.region
 
 
+def sign_in_region(cli: Cli, profile: Profile, chosen: str) -> str:
+    """The region to sign in through. A sign-in counts for every region, but it is renewed only
+    where it was made. With an AWS CLI that does not note that region, boto3 renews it in the
+    region of the AWS settings, so it has to be made there."""
+    settings = _aws_region(profile)
+    if cli.version < NOTES_REGION and settings in regions():
+        return settings
+    return chosen
+
+
 def keep_region(region: str) -> None:
-    """Save the region in IceDepot's settings, unless it already works with that one. Raises
-    config.ConfigError or OSError."""
+    """Save the region in IceDepot's settings, unless they or the AWS settings name it already.
+    Raises config.ConfigError or OSError."""
     if region not in regions():
         raise config.ConfigError(f"{region!r} is not a region IceDepot knows.")
     saved = config.load()
-    in_use = saved.region or _aws_region(read_profile()) or config.DEFAULT_REGION
+    in_use = saved.region or _aws_region(read_profile())
     if in_use != region:
         config.save(replace(saved, region=region))
 
@@ -349,7 +372,7 @@ class LoginRun:
         threading.Thread(target=_read, args=(process, said), daemon=True).start()
         until = self._clock() + self._limit
         text = ""
-        asked = ""  # the unfinished line already dealt with
+        answered = False
         quiet_since = self._clock()
         saving_until = quiet_since
         while True:
@@ -361,10 +384,11 @@ class LoginRun:
                 if self._clock() >= until:
                     return Problem.TIMED_OUT
             with self._guard:
-                answer = self._answer if asked else None
-            if answer is not None and process.stdin is not None:
+                answer, waiting = self._answer, self._view.question is not None
+            if answer is not None and not answered:
                 _write(process, b"y\n" if answer else b"n\n")
-                text = asked = ""  # answered: the same line is no new question
+                answered = True
+                text = ""  # the same line is no new question
                 saving_until = self._clock() + END_SECONDS
             try:
                 piece = said.get(timeout=0.2)
@@ -380,25 +404,24 @@ class LoginRun:
                 quiet_since = self._clock()
                 self._learn(text)
                 continue
-            line = _open_question(text)
-            if line and line != asked and self._clock() - quiet_since >= QUESTION_SECONDS:
-                asked = line
-                self._ask(process, text)
+            quiet = self._clock() - quiet_since >= QUESTION_SECONDS
+            if quiet and not waiting and _open_question(text):
+                log.warning("aws login asked something IceDepot does not know: no answer")
+                _close(process)
+                text = ""
         return self._outcome(process)
 
     def _learn(self, text: str) -> None:
         found = _PAGE.search(text)
         if found is not None and text[found.end() : found.end() + 1]:  # the whole address
             self._set(page=found.group())
-
-    def _ask(self, process: subprocess.Popen[bytes], text: str) -> None:
-        """Pass the one known question on. Anything else gets no answer."""
-        known = next(reversed(list(_REPLACE.finditer(text))), None)
-        if known is not None and self._answer is None:
-            self._set(question=Question(known["old"], known["new"]))
-            return
-        log.warning("aws login asked something IceDepot does not know: it gets no answer")
-        _close(process)
+        # The one known question, wherever it is: a browser may write to the same output.
+        known = _REPLACE.search(text)
+        if known is not None:
+            with self._guard:
+                if self._answer is None:
+                    question = Question(known["old"], known["new"])
+                    self._view = replace(self._view, question=question)
 
     def _outcome(self, process: subprocess.Popen[bytes]) -> Problem | None:
         try:
@@ -412,10 +435,9 @@ class LoginRun:
         return Problem.FAILED
 
 
-def _open_question(text: str) -> str:
-    """The unfinished last line, when it ends like a question."""
-    line = text.rsplit("\n", 1)[-1]
-    return line if line.rstrip().endswith((":", "?", "]", ")")) else ""
+def _open_question(text: str) -> bool:
+    """Whether the last line is unfinished and ends like a question."""
+    return text.rsplit("\n", 1)[-1].rstrip().endswith((":", "?", "]", ")", ">"))
 
 
 def _read(process: subprocess.Popen[bytes], said: queue.Queue[bytes | None]) -> None:

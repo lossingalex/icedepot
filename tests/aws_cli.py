@@ -55,15 +55,18 @@ if mode == "waits":
 if mode == "fails":
     say("\naws: [ERROR]: An error occurred (AccessDenied)\n")
     sys.exit(254)
-if mode in ("replaces", "replaces slowly"):
+if mode in ("replaces", "replaces slowly", "replaces noisily"):
     say("\nProfile default is already configured to use session " + OLD)
-    if ask(". Do you want to overwrite it to use " + NEW + " instead? (y/n): ") != "y":
+    end = "[42:42:1222] ERROR: a line of the browser\n" if mode == "replaces noisily" else ""
+    if ask(". Do you want to overwrite it to use " + NEW + " instead? (y/n): " + end) != "y":
         time.sleep(1.5 * (mode == "replaces slowly"))
         sys.exit(0)
     time.sleep(1.5 * (mode == "replaces slowly"))  # a busy computer
     note(saved=True)
 if mode == "unknown":
     ask("\nWhat is your favourite colour? [blue]: ")
+if mode == "unknown arrow":
+    ask("\nYour choice >")
 if mode == "browser":  # the browser lives on with the command's output still open
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
 say("\nUpdated profile default to use " + NEW + " credentials.\n")
