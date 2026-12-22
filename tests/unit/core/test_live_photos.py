@@ -176,3 +176,36 @@ def test_videos_of_a_photo_only_and_never_a_shared_one(cat: catalog.Catalog) -> 
     raw = ids(cat)["2019/2019-07-14/IMG_0001.DNG"]
     assert live_photos.videos_of(cat, [still]) == {}  # the video is also the RAW file's
     assert set(live_photos.videos_of(cat, [still, raw]).values()) == {video}
+
+
+def store_as(cat: catalog.Catalog, rel_path: str, key: str) -> None:
+    cat._db.execute("UPDATE objects SET key = ? WHERE rel_path = ?", (key, rel_path))
+
+
+@pytest.mark.parametrize(
+    ("key", "shown", "deleted"),
+    [
+        ("data/photos-2019/a/IMG_1.MOV", True, True),
+        # The archive numbers a file when its name is taken: shown, but never deleted unasked.
+        ("data/photos-2019/a/IMG_1 (2).MOV", True, False),
+        ("data/photos-2019/a/IMG_1 (x).MOV", False, False),
+        ("data/photos-2019/a/IMG_2.MOV", False, False),
+        ("data/photos-2019/b/IMG_1.MOV", False, False),
+        ("data/family/wedding.mov", False, False),
+        ("data/photos-2019/a/IMG_1", False, False),
+    ],
+)
+def test_the_two_parts_are_stored_together(
+    cat: catalog.Catalog, key: str, shown: bool, deleted: bool
+) -> None:
+    add(cat, "a/IMG_1.HEIC", kind=media.PHOTO)
+    add(cat, "a/IMG_1.MOV", kind=media.VIDEO, duration_s=3.0)
+    store_as(cat, "a/IMG_1.MOV", key)
+    found = ids(cat)
+    still, video = found["a/IMG_1.HEIC"], found["a/IMG_1.MOV"]
+    assert live_photos.partners(cat, [still, video]) == (
+        {still: video, video: still} if shown else {}
+    )
+    assert live_photos.videos_of(cat, [still]) == ({still: video} if deleted else {})
+    names = {item.name for item in browse.folder(cat, BUCKET, COLLECTION, "a").files.items}
+    assert names == ({"IMG_1.HEIC"} if shown else {"IMG_1.HEIC", "IMG_1.MOV"})

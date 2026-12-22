@@ -7,7 +7,8 @@ is done in three steps, so nothing is removed by mistake:
 1. ``plan`` reads the catalog only and says what will be deleted: each file, the other paths
    recorded for its content, its thumbnails and previews, and the early-deletion charge for
    files stored less than the 180-day minimum of Deep Archive. The short video of a Live
-   Photo is planned with its photo: the pages show the two as one item.
+   Photo is planned with its photo when the two are stored side by side: the pages show
+   them as one item.
 2. The person confirms, by typing ``delete`` (command line) or on the delete page.
 3. ``delete`` refuses to run without that confirmation. It checks every file against the
    bucket, writes a deletion record under ``_deletions/``, then, through the ``IceDepotAdmin``
@@ -41,6 +42,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from icedepot.core import catalog, cost, deletions, live_photos, marker, snapshot, storage, sync
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, ArchivedObject, Catalog
+from icedepot.core.plan import is_key_of
 
 CONFIRM_WORD = "delete"
 DATA_PREFIX = "data/"
@@ -608,6 +610,11 @@ def summary_lines(deletion: DeletePlan) -> list[str]:
         else:
             detail += f": stored {_count(item.days_stored, 'day')}"
         lines.append(detail)
+        collection, _, rel_path = item.path.partition("/")
+        if not is_key_of(item.key, collection, rel_path):
+            lines.append(
+                f"  check that this is the file you mean: the bucket holds it as {item.key}"
+            )
         if item.live_of:
             lines.append(f"  the video of the Live Photo {item.live_of}, deleted with it")
         lines.extend(f"  also recorded at {alias}" for alias in item.aliases)

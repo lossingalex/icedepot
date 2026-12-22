@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 import os
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -127,6 +128,15 @@ def numbered_key(key: str, number: int) -> str:
     """``data/c/IMG_1.jpg`` → ``data/c/IMG_1 (2).jpg``; ``README`` → ``README (2)``."""
     stem, suffix = _split(key)
     return f"{stem} ({number}){suffix}"
+
+
+def is_key_of(key: str, collection: str, rel_path: str) -> bool:
+    """Whether the archive stores the file at this path under ``key``, maybe with a number."""
+    natural = key_for(collection, rel_path)
+    if key == natural:
+        return True
+    stem, suffix = _split(natural)
+    return re.fullmatch(rf"{re.escape(stem)} \(\d+\){re.escape(suffix)}", key) is not None
 
 
 def free_key(key: str, taken: set[str], catalog: Catalog, bucket: str | None) -> str:

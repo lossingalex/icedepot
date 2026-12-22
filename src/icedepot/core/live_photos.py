@@ -7,18 +7,25 @@ exports them that way and so does copying from an iPhone. Here a verified photo 
 video of the same bucket and collection, in the same folder, with the same name before the
 extension, the video ``MAX_MOTION_SECONDS`` long or shorter, are one Live Photo.
 
+The catalog's paths can come from the bucket (a sync or a rebuild), so the paths alone are not
+trusted: the two must also be stored next to each other, under keys with the same folder and
+the same name before the extension. A number that the archive added to one of them, as in
+``IMG_0001 (2).MOV``, is accepted to show the pair, but not to delete the video with its photo.
+
 Everything here only reads the catalog. A video whose length is not recorded is never paired,
 so it stays visible on its own.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from icedepot.core import media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 
 MAX_MOTION_SECONDS = 5.0
+_NUMBER = re.compile(r" \(\d+\)$")  # added by core.plan.numbered_key
 
 
 def stem(rel_path: str) -> str | None:
@@ -39,21 +46,32 @@ def _is_motion(kind: str | None, duration: float | None) -> bool:
     return kind == media.VIDEO and duration is not None and duration <= MAX_MOTION_SECONDS
 
 
-def _siblings(cat: Catalog, object_id: int, path_stem: str) -> list[tuple[int, str, float | None]]:
-    """Verified objects of the same bucket and collection whose path is ``path_stem.<ext>``.
+def _stored_together(one_key: str, other_key: str) -> bool:
+    """Whether two keys have one folder and one name, apart from a number the archive added."""
+    one, other = stem(one_key), stem(other_key)
+    if one is None or other is None:
+        return False
+    return _NUMBER.sub("", one) == _NUMBER.sub("", other)
+
+
+def _siblings(
+    cat: Catalog, object_id: int, key: str, path_stem: str
+) -> list[tuple[int, str, float | None]]:
+    """Verified objects of the same bucket and collection whose path is ``path_stem.<ext>``
+    and that are stored next to ``key``, the key of ``object_id``.
 
     Each is (id, kind, duration); kind falls back to the file name when there is no media record.
     """
     rows = cat.query(
-        "SELECT s.id, m.kind, s.rel_path, m.duration_s FROM objects p "
+        "SELECT s.id, s.key, m.kind, s.rel_path, m.duration_s FROM objects p "
         "JOIN objects s ON s.bucket IS p.bucket AND s.collection = p.collection "
         "LEFT JOIN media m ON m.object_id = s.id "
         "WHERE p.id = ? AND s.id != p.id AND s.status = ? AND s.rel_path GLOB ?",
         (object_id, STATUS_VERIFIED, f"{_glob(path_stem)}.*"),
     )
     found = []
-    for sibling_id, kind, path, duration in rows:
-        if stem(str(path)) != path_stem:
+    for sibling_id, sibling_key, kind, path, duration in rows:
+        if stem(str(path)) != path_stem or not _stored_together(key, str(sibling_key)):
             continue
         own_kind = str(kind or media.kind_of(str(path)))
         found.append((int(sibling_id), own_kind, None if duration is None else float(duration)))
@@ -71,17 +89,17 @@ def partners(cat: Catalog, object_ids: Iterable[int]) -> dict[int, int]:
         return {}
     marks = ", ".join("?" for _ in ids)
     rows = cat.query(
-        "SELECT o.id, o.rel_path, m.kind, m.duration_s FROM objects o "  # noqa: S608
+        "SELECT o.id, o.key, o.rel_path, m.kind, m.duration_s FROM objects o "  # noqa: S608
         f"LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks}) AND o.status = ?",
         [*ids, STATUS_VERIFIED],
     )
     result: dict[int, int] = {}
-    for object_id, path, kind, duration in rows:
+    for object_id, key, path, kind, duration in rows:
         path_stem = stem(str(path))
         if path_stem is None:
             continue
         own_kind = kind or media.kind_of(str(path))
-        siblings = _siblings(cat, int(object_id), path_stem)
+        siblings = _siblings(cat, int(object_id), str(key), path_stem)
         if own_kind == media.PHOTO:
             matches = [sid for sid, skind, sdur in siblings if _is_motion(skind, sdur)]
         elif _is_motion(own_kind, None if duration is None else float(duration)):
@@ -94,20 +112,26 @@ def partners(cat: Catalog, object_ids: Iterable[int]) -> dict[int, int]:
 
 
 def videos_of(cat: Catalog, photo_ids: Iterable[int]) -> dict[int, int]:
-    """For each photo of ``photo_ids`` that is a Live Photo, the id of its video.
+    """For each photo of ``photo_ids`` that is a Live Photo, the id of the video to delete with it.
 
+    The keys of the two must be the same before the extension, with no number apart: a video
+    left out by this stays archived as a file of its own.
     A video that another photo outside ``photo_ids`` is also paired with (``IMG_0001.JPG``
     next to ``IMG_0001.DNG``) is left out: it still belongs to that photo.
     """
     ids = list(dict.fromkeys(photo_ids))
     result: dict[int, int] = {}
     for own_id, other_id in partners(cat, ids).items():
-        video = cat.object_by_id(other_id)
+        photo, video = cat.object_by_id(own_id), cat.object_by_id(other_id)
         path_stem = stem(video.rel_path) if video is not None else None
-        if path_stem is None:
+        if photo is None or video is None or path_stem is None:
+            continue
+        if stem(photo.key) != stem(video.key):
             continue
         photos = {
-            sid for sid, kind, _ in _siblings(cat, other_id, path_stem) if kind == media.PHOTO
+            sid
+            for sid, kind, _ in _siblings(cat, other_id, video.key, path_stem)
+            if kind == media.PHOTO
         }
         if own_id in photos and photos <= set(ids):
             result[own_id] = other_id
