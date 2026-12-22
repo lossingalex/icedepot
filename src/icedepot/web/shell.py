@@ -46,11 +46,11 @@ PLACES = (
     Place("restore", "Restore", "/restore", "download", ("/restore",)),
     Place("health", "Health", "/audit", "shield-check", ("/audit", "/setup"), only_wide=True),
 )
-FROM_THE_LIBRARY = ("/share", "/delete")
+FROM_THE_LIBRARY = ("/file", "/share", "/delete")
 
 
 def place_of(path: str) -> str:
-    """The navigation entry a page belongs to. Share and delete start from the library."""
+    """The navigation entry a page belongs to. One file, share and delete belong to the library."""
     if path == "/":
         return "overview"
     for place in PLACES:

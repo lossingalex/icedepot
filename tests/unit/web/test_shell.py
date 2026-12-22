@@ -251,3 +251,12 @@ def test_text_contrast(dark: bool) -> None:
         one, two = _luminance(tokens[text]), _luminance(tokens[ground])
         ratio = (max(one, two) + 0.05) / (min(one, two) + 0.05)
         assert ratio >= 4.5, f"{text} on {ground}: {ratio:.2f}"
+
+
+def test_the_viewer_has_the_colors_of_the_dark_theme() -> None:
+    """The viewer is dark in both themes, so the style sheet holds these values twice."""
+    css = (Path(shell.__file__).parent / "static" / "icedepot.css").read_text(encoding="utf-8")
+    dark = css.split("@media (prefers-color-scheme: dark) {", 1)[1].split("}", 1)[0]
+    viewer = css.split("\n.viewer {", 1)[1].split("}", 1)[0]
+    assert len(re.findall(r"--[\w-]+: [^;]+;", dark)) > 20
+    assert re.findall(r"--[\w-]+: [^;]+;", dark) == re.findall(r"--[\w-]+: [^;]+;", viewer)

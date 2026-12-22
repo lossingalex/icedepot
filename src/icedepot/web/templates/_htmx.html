@@ -1,0 +1,3 @@
+{# htmx, for the pages that show live progress or open dialogs (specs/web-design). It runs no script from an answer, and shows the answers that explain an error too. #}
+<meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "selfRequestsOnly": true, "attributesToSettle": ["class"], "responseHandling": [{"code": "204|403", "swap": false, "error": true}, {"code": "...", "swap": true}]}'>
+  <script src="/static/htmx.min.js" defer></script>

@@ -1,5 +1,4 @@
-{# A grid of archived files with its lightbox (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none; with `csrf`, tick boxes and the selection bar. #}
-<div data-lightbox>
+{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none; with `csrf`, tick boxes and the selection bar. #}
 {% if groups %}
   {% set seen = namespace(year="") %}
   {% for group in groups %}
@@ -20,7 +19,6 @@
     {% for item in files.items %}{% include "_tile.html" %}{% endfor %}
   </ul>
 {% endif %}
-</div>
 {% if links.previous or links.next %}
 <nav class="pages" aria-label="Pages">
   {% if links.previous %}<a class="button secondary" href="{{ links.previous }}">Previous page</a>{% endif %}
@@ -37,14 +35,4 @@
   <button type="reset" class="button quiet">Clear</button>
 </form>
 {% endif %}
-<dialog class="lightbox" aria-label="Preview">
-  <div class="lightbox-body"></div>
-  <p class="lightbox-caption"></p>
-  <p class="lightbox-controls">
-    <button type="button" class="button secondary" data-action="previous">Previous</button>
-    <button type="button" class="button secondary" data-action="next">Next</button>
-    <a class="button secondary" data-share-link href="/library">Share</a>
-    <a class="button secondary" data-delete-link href="/library">Delete</a>
-    <button type="button" class="button" data-action="close">Close</button>
-  </p>
-</dialog>
+{% include "_viewer.html" %}

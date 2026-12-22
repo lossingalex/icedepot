@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Folder pages and the lightbox (specs/archive-browsing, specs/home-page).
+"""Folder pages and the viewer (specs/archive-browsing, specs/home-page).
 
 The catalog is a temporary file; no AWS call is made.
 """
@@ -59,26 +59,28 @@ def test_folder_page(authed: TestClient, shas: dict[str, str]) -> None:
     assert f'<img src="/previews/{shas["Koh Samui/beach/IMG_2.jpg"]}/s256" alt=""' in text
     clip = shas["clip.mp4"]
     assert f'src="/previews/{clip}/s256"' in text
-    assert f'href="/previews/{clip}/poster"' in text
+    assert f'data-still="/previews/{clip}/poster"' in text
+    assert len(re.findall(r'<a href="/file\?id=\d+" data-view', text)) == 2
     assert f'data-clip="/previews/{clip}/clip480"' in text
     # A file with no preview stored shows the icon of its type, with its name.
+    assert 'data-icon="/static/icons/text.svg"' in text
     assert (
-        '<span class="placeholder icon" title="No preview stored">'
+        '<span class="placeholder icon">'
         '<img src="/static/icons/text.svg" alt="notes.txt" width="64" height="64"></span>'
     ) in text
     assert authed.get("/static/icons/text.svg").headers["content-type"] == "image/svg+xml"
-    assert '<script src="/static/lightbox.js" defer></script>' in text
+    assert '<script src="/static/viewer.js" defer></script>' in text
 
 
 def test_nested_folder_and_parents(authed: TestClient, shas: dict[str, str]) -> None:
     text = unescape(authed.get("/browse?collection=photos-2019&path=Koh+Samui").text)
     photo = shas["Koh Samui/IMG_1.jpg"]
-    assert f'href="/previews/{photo}/p1600"' in text
+    assert f'data-still="/previews/{photo}/p1600"' in text
     assert 'href="/browse?collection=photos-2019&path=Koh+Samui%2Fbeach"' in text
     assert 'href="/browse?collection=photos-2019&path="' in text
     assert "<h1>Koh Samui</h1>" in text
     beach = unescape(authed.get("/browse?collection=photos-2019&path=Koh+Samui/beach").text)
-    assert f'href="/previews/{shas["Koh Samui/beach/IMG_2.jpg"]}/s256"' in beach
+    assert f'data-still="/previews/{shas["Koh Samui/beach/IMG_2.jpg"]}/s256"' in beach
 
 
 def test_unknown_folder(authed: TestClient, shas: dict[str, str]) -> None:
@@ -122,12 +124,12 @@ def test_folder_without_a_picture_has_an_icon(authed: TestClient) -> None:
     assert '<span class="cover"><svg' in text
 
 
-def test_lightbox_script_is_served(authed: TestClient) -> None:
-    response = authed.get("/static/lightbox.js")
+def test_viewer_script_is_served(authed: TestClient) -> None:
+    response = authed.get("/static/viewer.js")
     assert response.status_code == 200
     script = response.text
     assert script.startswith("// SPDX-License-Identifier: Apache-2.0")
-    for word in ("showModal", "ArrowLeft", "ArrowRight", "data-action", "clip"):
+    for word in ("showModal", "ArrowLeft", "ArrowRight", "dataset.action", "data.clip"):
         assert word in script
     assert "http" not in script
 
@@ -170,5 +172,5 @@ def test_live_photo_is_one_tile(authed: TestClient) -> None:
     assert '<span class="badge">Live</span>' in text
     assert f'data-still="/previews/{motion}/' not in text
     assert "IMG_9.MOV" not in text
-    script = authed.get("/static/lightbox.js").text
-    assert "dataset.motion" in script
+    script = authed.get("/static/viewer.js").text
+    assert "data.motion" in script

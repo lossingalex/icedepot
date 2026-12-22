@@ -42,7 +42,7 @@ def test_whole_archive_by_month(authed: TestClient, shas: dict[str, str]) -> Non
         ("March 2021", "1 file"),
         ("July 2019", "3 files"),
     ]
-    assert '<script src="/static/lightbox.js" defer></script>' in text
+    assert '<script src="/static/viewer.js" defer></script>' in text
     assert f'data-clip="/previews/{shas["clip.mp4"]}/clip480"' in text
     assert '<option value="photos-2019">photos-2019</option>' in text
     # Only files with no picture of their own show their name.
@@ -80,7 +80,7 @@ def test_filters(authed: TestClient, shas: dict[str, str]) -> None:
 def test_no_match(authed: TestClient, shas: dict[str, str]) -> None:
     text = authed.get("/library?q=zanzibar").text
     assert "No archived file matches" in text
-    assert "data-lightbox" not in text
+    assert "data-view" not in text
 
 
 def test_wrong_value(authed: TestClient, shas: dict[str, str]) -> None:

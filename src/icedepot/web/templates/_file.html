@@ -1,0 +1,44 @@
+{# What the catalog knows about one file and what can be done with it (specs/archive-browsing). Expects `file` (browse.Details), `item`, `state`, `in_basket`, `length`, `part`. #}
+{% if error %}
+<p class="banner" role="alert">{{ error }}</p>
+{% else %}
+{% set m = file.media %}
+{% if part %}<h2 class="file-name">{{ item.name }}</h2>{% endif %}
+<p>
+  {% if state and state.state == "ready" %}<span class="state ready">Ready</span> <span class="hint">to download until {{ state.until|moment }}</span>
+  {% elif state %}<span class="state restoring">Restoring</span>{% if state.until %} <span class="hint">ready by {{ state.until|moment }}</span>{% endif %}
+  {% else %}<span class="state archived">Archived</span>{% endif %}
+</p>
+<dl class="facts">
+  {% if m and m.captured_at %}<div><dt>Taken</dt><dd>{{ m.captured_at|taken }}</dd></div>{% else %}<div><dt>Date</dt><dd>{{ item.day|day }}</dd></div>{% endif %}
+  {% if m and m.camera %}<div><dt>Camera</dt><dd>{{ m.camera }}</dd></div>{% endif %}
+  {% if m and m.place %}<div><dt>Place</dt><dd>{{ m.place }}</dd></div>{% endif %}
+  {% if length %}<div><dt>Length</dt><dd>{{ length }}</dd></div>{% endif %}
+  <div><dt>Size</dt><dd>{{ item.size|size }}{% if m and m.width and m.height %}, {{ m.width }} × {{ m.height }}{% endif %}</dd></div>
+  {% if item.motion %}<div><dt>Live Photo</dt><dd>with its video, {{ item.motion.size|size }}</dd></div>{% endif %}
+  <div><dt>Folder</dt><dd><a href="/browse?{{ ({'collection': item.collection, 'path': file.folder} if file.folder else {'collection': item.collection})|urlencode }}">{{ item.collection }}{% if file.folder %}/{{ file.folder }}{% endif %}</a></dd></div>
+  {% if file.other_paths %}<div><dt>Also at</dt><dd>{% for path in file.other_paths[:5] %}{{ path }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if file.other_paths|length > 5 %}<br>and {{ (file.other_paths|length - 5)|plural("other place") }}{% endif %}</dd></div>{% endif %}
+  {% if file.archived_at %}<div><dt>Archived</dt><dd>{{ file.archived_at|day }}</dd></div>{% endif %}
+</dl>
+<div class="file-actions">
+  {% if state and state.state == "ready" %}
+  <a class="button" href="/restore">{{ icon("download") }} Go to the download</a>
+  {% elif state %}
+  <a class="button secondary" href="/restore">See the restore</a>
+  {% elif in_basket %}
+  {% include "_in_basket.html" %}
+  {% else %}
+  <form method="post" action="/restore/add" hx-post="/restore/add" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="id" value="{{ item.id }}">
+    <button type="submit" class="button">{{ icon("download") }} Add to restore basket</button>
+  </form>
+  {% endif %}
+  <a class="button secondary" href="/share?id={{ item.id }}" data-sheet>{{ icon("share-2") }} Share</a>
+</div>
+<details class="more">
+  <summary>{{ icon("ellipsis") }} More</summary>
+  <p><a class="button quiet danger-text" href="/delete?id={{ item.id }}" data-sheet>{{ icon("trash-2") }} Delete from the archive</a></p>
+</details>
+{% endif %}

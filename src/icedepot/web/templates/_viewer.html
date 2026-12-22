@@ -1,0 +1,19 @@
+{# The full screen viewer and the sheet for sharing and deleting (specs/archive-browsing). viewer.js opens them; without it, tiles and buttons are links to pages. #}
+<dialog class="viewer" aria-label="Viewer">
+  <div class="viewer-top">
+    <p><strong data-name></strong> <span class="hint" data-position></span></p>
+    <button type="button" class="button quiet" data-action="info" aria-pressed="true">{{ icon("info") }}<span class="sr-only">Show or hide the details</span></button>
+    <button type="button" class="button quiet" data-action="close">{{ icon("x") }}<span class="sr-only">Close</span></button>
+  </div>
+  <div class="viewer-stage">
+    <div class="viewer-media"></div>
+    <button type="button" class="step-button previous" data-action="previous">{{ icon("chevron-left") }}<span class="sr-only">Previous file</span></button>
+    <button type="button" class="step-button next" data-action="next">{{ icon("chevron-right") }}<span class="sr-only">Next file</span></button>
+  </div>
+  <aside class="viewer-info" aria-label="About this file" hx-sync="this:replace"></aside>
+  <div class="filmstrip" role="group" aria-label="Files on this page"></div>
+</dialog>
+<dialog class="sheet" aria-label="File">
+  <button type="button" class="button quiet sheet-close" data-close>{{ icon("x") }}<span class="sr-only">Close</span></button>
+  <div id="sheet-body" hx-sync="this:replace"></div>
+</dialog>

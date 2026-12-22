@@ -27,6 +27,7 @@ from fastapi.templating import Jinja2Templates
 
 from icedepot.core import auth, browse, catalog, cost, download, restore, search, status
 from icedepot.web import library
+from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -296,6 +297,8 @@ def add_restore_routes(
             return PlainTextResponse(ADD_FAILED, 503)
         if added is None:
             return PlainTextResponse("Nothing is archived yet.\n", 400)
+        if wants_part(request):
+            return render(request, "_in_basket.html", {})
         return to(with_notice(back, added))
 
     @app.post("/restore/remove")

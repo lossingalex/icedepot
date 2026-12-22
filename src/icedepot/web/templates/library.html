@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{% if values.q %}{{ values.q }}: {% endif %}Library: IceDepot{% endblock %}
+{% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block width %} wide{% endblock %}
 {% block content %}
     <h1>Library</h1>
@@ -84,5 +85,6 @@
     </div>
     {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/lightbox.js" defer></script>
+{% block scripts %}<script src="/static/viewer.js" defer></script>
+  <script src="/static/copy.js" defer></script>
   <script src="/static/selection.js" defer></script>{% endblock %}
