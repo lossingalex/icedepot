@@ -560,6 +560,15 @@ class Catalog:
         )
         return bool(rows)
 
+    def alias_batches(self, object_id: int, collection: str, rel_path: str) -> list[str | None]:
+        """The archive runs that recorded this other path of the object (None: not recorded)."""
+        rows = self._rows(
+            "SELECT DISTINCT batch_id FROM aliases "
+            "WHERE object_id = ? AND collection = ? AND rel_path = ?",
+            (object_id, collection, rel_path),
+        )
+        return [row[0] for row in rows]
+
     def records_at_path(
         self, collection: str, rel_path: str, bucket: str | None
     ) -> list[PathRecord]:
@@ -1139,6 +1148,13 @@ class Catalog:
                 raise
         except sqlite3.Error as error:
             raise _explain(error, self.path) from None
+
+    def remove_alias(self, object_id: int, collection: str, rel_path: str) -> None:
+        """Remove one other path of an object (specs/remove-path); the object stays."""
+        self._write(
+            "DELETE FROM aliases WHERE object_id = ? AND collection = ? AND rel_path = ?",
+            (object_id, collection, rel_path),
+        )
 
     def set_status(self, object_id: int, status: str) -> None:
         if status not in STATUSES:

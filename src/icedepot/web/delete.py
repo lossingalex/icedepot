@@ -5,6 +5,8 @@
 early-deletion charge, with a form. ``POST /delete`` deletes only when the form carries the
 CSRF token and the word ``delete`` typed in its box. The page gets fixed texts only: an
 error's own text (keys, AWS details) goes to the server's log, never into a response.
+``POST /delete/path`` only takes one other path of the file out of the records
+(specs/remove-path): the file stays, so it asks for no typed word and no admin role.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import archive_delete, auth, catalog, cost, marker
+from icedepot.core import archive_delete, auth, catalog, cost, marker, remove_path
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -66,6 +68,14 @@ LEFTOVERS = (
 NO_CATALOG = (
     "The catalog cannot be read right now. "
     "The details are in the terminal window where IceDepot runs."
+)
+PATH_NOT_REMOVED = (
+    "The path was not removed. The details are in the terminal window where IceDepot runs."
+)
+PATH_GONE = "This path is not recorded for this file any more. Nothing was changed."
+PATH_WARNINGS = (
+    "The path was removed. The catalog snapshot or the bucket's lock had a problem afterwards: "
+    "the details are in the terminal window where IceDepot runs."
 )
 WARNINGS = (
     "Deleted. The catalog snapshot or the bucket's lock had a problem afterwards: "
@@ -210,4 +220,53 @@ def add_delete_routes(
                 "warnings": warnings,
             },
             500 if result.failed else 200,
+        )
+
+    def remove_one_path(object_id: int, path: str) -> tuple[str, int, bool]:
+        """Remove one path. (text to show or "", status code, whether it was removed)"""
+        with open_catalog() as cat:
+            found = cat.object_by_id(object_id)
+            if found is None or found.bucket is None:
+                return NO_FILE, 404, False
+            try:
+                removal = remove_path.plan(cat, found.bucket, found.key, path)
+            except remove_path.RemovePathError as error:
+                log.warning("Remove path: %s", error)
+                return PATH_GONE, 409, False
+        connection = connect()
+        if connection.state is not auth.SignIn.READY or connection.bucket is None:
+            return NOT_SIGNED_IN, 409, False
+        if removal.bucket != connection.bucket:
+            return OTHER_BUCKET, 409, False
+        try:
+            outcome = remove_path.run(
+                removal, s3=connection.client("s3"), open_catalog=open_writable
+            )
+        except marker.MarkerError as error:
+            log.warning("Remove path: lock not taken: %s", error)
+            return BUSY.replace("deleted", "changed"), 409, False
+        except (remove_path.RemovePathError, catalog.CatalogError) as error:
+            log.warning("Remove path: %s", error)
+            return PATH_NOT_REMOVED, 500, False
+        for warning in outcome.warnings:
+            log.warning("Remove path: %s", warning)
+        return PATH_WARNINGS if outcome.warnings else "", 200, True
+
+    @app.post("/delete/path", response_class=HTMLResponse)
+    async def remove_path_route(request: Request) -> Response:
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return REFUSED
+        object_id = _object_id(fields.get("id"))
+        path = fields.get("path", "")
+        if object_id is None:
+            return render(request, {"error": NO_FILE}, 404)
+        try:
+            text, code, removed = await run_in_threadpool(remove_one_path, object_id, path)
+            context = await run_in_threadpool(planned, object_id) or {}
+        except catalog.CatalogError as error:
+            log.warning("Remove path: catalog not read: %s", error)
+            return render(request, {"error": NO_CATALOG}, 503)
+        return render(
+            request, {**context, "error": text, "path_removed": path if removed else ""}, code
         )

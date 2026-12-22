@@ -522,9 +522,9 @@ def run(
         with held.keep_alive():
             outcome = _delete_and_save(deletion, held, s3, admin_s3, open_catalog)
     except BaseException:
-        _release(held, None, deletion.bucket)
+        release_lock(held, None, deletion.bucket)
         raise
-    warning = _release(held, outcome.saved, deletion.bucket)
+    warning = release_lock(held, outcome.saved, deletion.bucket)
     if warning:
         outcome.warnings.append(warning)
     return outcome
@@ -554,7 +554,7 @@ def _delete_and_save(
     return outcome
 
 
-def _release(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> str | None:
+def release_lock(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> str | None:
     """Give the lock back. Returns a warning, or None. Never raises."""
     try:
         released = held.release(sync.catalog_info(held, saved))

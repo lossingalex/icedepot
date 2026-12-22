@@ -5,11 +5,19 @@ Deleting from the archive writes one small JSON file per run, before anything is
 naming the deleted files. Manifests under ``_manifests/`` are never replaced, so they still
 list those files: a catalog rebuild or merge reads the records and leaves a file out instead
 of listing it as missing, when the bucket no longer holds it.
+
+Removing one other path of an archived file (``core.remove_path``) writes the same kind of
+file, with no deleted object and the path under ``paths``. The path is then left out of a
+rebuild or merge, unless an archive run after the removal recorded it again. Older IceDepot
+versions read such a file as a deletion of nothing.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -25,24 +33,66 @@ def reason(error: Exception) -> str:
     return type(error).__name__
 
 
-def deleted_keys(s3: Any, bucket: str) -> tuple[set[str], list[str]]:
-    """The keys named in the bucket's deletion records, and the records that cannot be read."""
-    keys: set[str] = set()
-    problems: list[str] = []
+@dataclass(frozen=True)
+class RemovedPath:
+    """Another path of the file at ``key``, removed at ``removed_at``."""
+
+    key: str
+    collection: str
+    rel_path: str
+    removed_at: datetime
+
+
+@dataclass
+class Records:
+    """What the bucket's deletion records say."""
+
+    keys: set[str] = field(default_factory=set)
+    paths: list[RemovedPath] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)  # records that cannot be read
+
+
+def _moment(text: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:  # recorded in UTC without an offset
+        return datetime.combine(moment.date(), moment.time(), UTC)
+    return moment.astimezone(UTC)
+
+
+def _paths(found: dict[str, Any]) -> Iterable[RemovedPath]:
+    removed_at = _moment(found.get("deleted_at"))
+    listed = found.get("paths")
+    if removed_at is None or not isinstance(listed, list):
+        return
+    for entry in listed:
+        if not isinstance(entry, dict):
+            continue
+        key, collection, rel_path = (entry.get(n) for n in ("key", "collection", "rel_path"))
+        if isinstance(key, str) and isinstance(collection, str) and isinstance(rel_path, str):
+            yield RemovedPath(key, collection, rel_path, removed_at)
+
+
+def read(s3: Any, bucket: str) -> Records:
+    """Every deletion record of the bucket: deleted keys, removed paths and problems."""
+    records = Records()
     try:
         pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=PREFIX)
         listed = [str(item["Key"]) for page in pages for item in page.get("Contents", [])]
     except (ClientError, BotoCoreError) as error:
-        return keys, [f"{PREFIX}: cannot be listed ({reason(error)})"]
+        records.problems.append(f"{PREFIX}: cannot be listed ({reason(error)})")
+        return records
     for key in listed:
         try:
             body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
             found = json.loads(body)
         except (ClientError, BotoCoreError) as error:
-            problems.append(f"{key}: cannot be read ({reason(error)})")
+            records.problems.append(f"{key}: cannot be read ({reason(error)})")
             continue
         except ValueError:
-            problems.append(f"{key}: not a valid deletion record")
+            records.problems.append(f"{key}: not a valid deletion record")
             continue
         objects = found.get("objects") if isinstance(found, dict) else None
         if (
@@ -50,11 +100,18 @@ def deleted_keys(s3: Any, bucket: str) -> tuple[set[str], list[str]]:
             or found.get("kind") != KIND
             or not isinstance(objects, list)
         ):
-            problems.append(f"{key}: not a valid deletion record")
+            records.problems.append(f"{key}: not a valid deletion record")
             continue
-        keys.update(
+        records.keys.update(
             str(entry["key"])
             for entry in objects
             if isinstance(entry, dict) and isinstance(entry.get("key"), str)
         )
-    return keys, problems
+        records.paths.extend(_paths(found))
+    return records
+
+
+def deleted_keys(s3: Any, bucket: str) -> tuple[set[str], list[str]]:
+    """The keys named in the bucket's deletion records, and the records that cannot be read."""
+    records = read(s3, bucket)
+    return records.keys, records.problems

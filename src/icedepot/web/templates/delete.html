@@ -3,10 +3,26 @@
 {% block content %}
     <h2>Delete from the archive</h2>
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+    {% if path_removed %}<p class="notice" role="status">The path <code>{{ path_removed }}</code> is no longer recorded. The archived file stays.</p>{% endif %}
     {% if done %}
       <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {{ thumbs_removed }} thumbnail{{ "" if thumbs_removed == 1 else "s" }} or preview{{ "" if thumbs_removed == 1 else "s" }}.</p>
       {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
     {% elif item %}
+      {% if item.aliases %}
+      <h3>Remove only one path</h3>
+      <p>This file was found in {{ (item.aliases|length + 1)|plural("place") }} and is stored once, as <code>{{ item.path }}</code>. You can take another place out of the records: the archived file stays, and so do your local files.</p>
+      <ul class="paths">
+        {% for path in item.aliases %}
+        <li><form method="post" action="/delete/path" class="inline">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <input type="hidden" name="id" value="{{ id }}">
+          <input type="hidden" name="path" value="{{ path }}">
+          <code>{{ path }}</code> <button type="submit" class="button secondary">Remove this path</button>
+        </form></li>
+        {% endfor %}
+      </ul>
+      <h3>Delete the file, with every path</h3>
+      {% endif %}
       <p><strong>{{ name }}</strong> ({{ item.size|size }})<br><code>{{ item.key }}</code></p>
       <ul>
         {% for line in lines %}<li>{{ line }}</li>{% endfor %}

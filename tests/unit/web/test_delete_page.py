@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from icedepot.core import auth, catalog, config, deletions, marker, media, storage
+from icedepot.core import remove_path as core_remove_path
 from icedepot.web import delete as delete_page
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
@@ -251,3 +252,56 @@ def test_lightbox_links_to_the_delete_page() -> None:
     assert response.status_code == 200
     assert 'data-delete="/delete?id=' in response.text
     assert "data-delete-link" in response.text
+
+
+# --- One path only (specs/remove-path) ------------------------------------------------
+
+
+def add_alias(object_id: int) -> None:
+    with catalog.open_catalog() as cat:
+        cat.add_alias(object_id, "phone", "IMG_1.jpg")
+
+
+def remove_path(page: Page, object_id: int, path: str = "phone/IMG_1.jpg", csrf: str = "") -> Any:
+    data = {"csrf": csrf or page.csrf, "id": str(object_id), "path": path}
+    return page.client.post("/delete/path", data=data)
+
+
+def test_remove_only_one_path(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect)
+    assert "Remove only one path" not in page.client.get(f"/delete?id={object_id}").text
+    add_alias(object_id)
+    assert "Remove this path" in page.client.get(f"/delete?id={object_id}").text
+    assert remove_path(page, object_id, csrf="wrong").status_code == 403
+    response = remove_path(page, object_id)
+    assert response.status_code == 200, response.text
+    assert "is no longer recorded. The archived file stays." in response.text
+    assert "Remove this path" not in response.text
+    assert present(s3, KEY)
+    assert in_catalog()
+    again = remove_path(page, object_id)
+    assert again.status_code == 409
+    assert delete_page.PATH_GONE in again.text
+
+
+def test_remove_path_problems(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    object_id = add_file()
+    add_alias(object_id)
+    assert remove_path(Page(), object_id).status_code == 409  # not signed in
+    page = Page(connect=moto_connect)
+    assert remove_path(page, 999).status_code == 404
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    busy = remove_path(page, object_id)
+    assert busy.status_code == 409
+    assert "Nothing was changed: an archive run holds" in busy.text
+    held.release(None)
+
+    def refuse(*_: object, **__: object) -> None:
+        raise core_remove_path.RemovePathError("arn:aws:secret")
+
+    monkeypatch.setattr(core_remove_path, "run", refuse)
+    failed = remove_path(page, object_id)
+    assert failed.status_code == 500
+    assert "arn:aws" not in failed.text
+    assert delete_page.PATH_NOT_REMOVED in failed.text

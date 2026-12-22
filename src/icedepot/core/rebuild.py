@@ -57,6 +57,7 @@ class RebuildResult:
     manifests_read: int = 0
     objects_from_manifests: int = 0
     aliases: int = 0
+    paths_removed: int = 0  # left out: removed by the user
     recovered: int = 0
     thumbnails_matched: int = 0
     problems: list[str] = field(default_factory=list)
@@ -90,6 +91,20 @@ def _batch_time(batch_id: str, fallback: str) -> str:
         return fallback or datetime.now(UTC).isoformat(timespec="seconds")
     moment = datetime.strptime(match.group(1) + "+0000", "%Y%m%dT%H%M%SZ%z")
     return moment.isoformat(timespec="seconds")
+
+
+def _batch_moment(batch_id: str | None) -> datetime | None:
+    """When the run started, from its id. None when the id does not say."""
+    match = _BATCH_TIME.match(batch_id or "")
+    if match is None:
+        return None
+    return datetime.strptime(match.group(1) + "+0000", "%Y%m%dT%H%M%SZ%z")
+
+
+def _before(batch_id: str | None, removed_at: datetime) -> bool:
+    """Whether the run recorded a path before it was removed (yes when its time is unknown)."""
+    moment = _batch_moment(batch_id)
+    return moment is None or moment <= removed_at
 
 
 def _base(
@@ -138,9 +153,9 @@ def rebuild(
         data = {item.key: item for item in _list(s3, bucket, DATA_PREFIX)}
         manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda m: m.key)
         thumbs = list(_list(s3, bucket, storage.THUMBS_PREFIX))
-        deleted, problems = deletions.deleted_keys(s3, bucket)
-        result.problems += problems
-        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, deleted)
+        records = deletions.read(s3, bucket)
+        result.problems += records.problems
+        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, records)
     except BaseException:
         cat.close()
         raise
@@ -154,26 +169,33 @@ class _Builder:
         self.cat = cat
         self.result = result
         self.batches = cat.batch_ids()
+        # Paths the user removed: when, by (key, collection, path).
+        self.removed: dict[tuple[str, str, str], datetime] = {}
+        self.left_out: set[tuple[str, str, str]] = set()
 
     def run(
         self,
         data: dict[str, Listed],
         manifests: list[Listed],
         thumbs: list[Listed],
-        deleted: set[str] | None = None,
+        records: deletions.Records | None = None,
     ) -> None:
+        records = records or deletions.Records()
         aliases: list[dict[str, Any]] = []
         for manifest in manifests:
             aliases += self._manifest(manifest)
+        for removed in records.paths:
+            self._drop_path(removed)
         for line in aliases:
             self._alias(line)
+        self.result.paths_removed = len(self.left_out)
         for item in data.values():
             if self.cat.object_by_key(item.key, self.bucket) is None:
                 self._recover(item)
         for obj in self.cat.all_objects():
             if obj.bucket != self.bucket or obj.key in data:
                 continue
-            if obj.key in (deleted or set()):
+            if obj.key in records.keys:
                 self.cat.remove_object(obj.id)
                 self.result.deleted.append(obj.key)
             elif obj.status == STATUS_VERIFIED:
@@ -276,6 +298,11 @@ class _Builder:
             return
         if self.cat.has_alias(target.id, line["collection"], line["rel_path"]):
             return
+        path = (line["key"], line["collection"], line["rel_path"])
+        if path in self.removed and _before(line["batch_id"], self.removed[path]):
+            self.left_out.add(path)
+            return
+        self.left_out.discard(path)
         self.cat.add_alias(
             target.id,
             line["collection"],
@@ -284,6 +311,20 @@ class _Builder:
             line.get("mtime_ns"),
         )
         self.result.aliases += 1
+
+    def _drop_path(self, removed: deletions.RemovedPath) -> None:
+        """Take a path the user removed out of the base catalog, unless a later archive run
+        recorded it again, and remember it for the manifests."""
+        path = (removed.key, removed.collection, removed.rel_path)
+        earlier = self.removed.get(path)
+        self.removed[path] = max(earlier, removed.removed_at) if earlier else removed.removed_at
+        target = self.cat.object_by_key(removed.key, self.bucket)
+        if target is None:
+            return
+        batches = self.cat.alias_batches(target.id, removed.collection, removed.rel_path)
+        if batches and all(_before(batch, removed.removed_at) for batch in batches):
+            self.cat.remove_alias(target.id, removed.collection, removed.rel_path)
+            self.left_out.add(path)
 
     # Objects in no manifest
 
