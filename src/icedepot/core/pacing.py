@@ -63,12 +63,20 @@ class Pacer:
         self._clock = clock
         self._sleep = sleep
         self._mbit = None if mbit is None else check_mbit(mbit)
+        self._sent = 0
         # When the bytes already counted have all gone out at the limit.
         self._free_at = clock()
 
     @property
     def paused(self) -> bool:
         return not self._running.is_set()
+
+    @property
+    def sent(self) -> int:
+        """Bytes read by requests so far, for progress inside a large file. Bytes sent again
+        after a network error count again."""
+        with self._lock:
+            return self._sent
 
     @property
     def mbit(self) -> float | None:
@@ -96,6 +104,7 @@ class Pacer:
     def spend(self, size: int) -> None:
         """Count ``size`` bytes about to be sent, sleeping first when over the limit."""
         with self._lock:
+            self._sent += max(size, 0)
             if self._mbit is None or size <= 0:
                 return
             now = self._clock()

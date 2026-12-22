@@ -131,3 +131,12 @@ def test_paced_body_reads_in_blocks_and_rewinds() -> None:
     assert bytes(buffer) == data[:10]
     body.seek(0, io.SEEK_END)
     assert body.read(5) == b""
+
+
+def test_sent_counts_what_requests_read() -> None:
+    pacer = pacing.Pacer()
+    assert pacer.sent == 0
+    pacer.spend(10)
+    pacer.spend(5)
+    pacer.spend(-1)
+    assert pacer.sent == 15

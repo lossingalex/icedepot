@@ -17,6 +17,7 @@ from __future__ import annotations
 import enum
 import os
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -46,6 +47,10 @@ from icedepot.core import (
     storage,
     sync,
 )
+
+# No guess at the time left before this much of the upload is behind it: it would jump about.
+MIN_SECONDS_FOR_GUESS = 10.0
+MIN_SHARE_FOR_GUESS = 0.01
 
 OverviewProvider = Callable[[], status.Overview]
 DiskUsage = Callable[[Path], int]
@@ -150,11 +155,17 @@ class State:
     # Progress.
     to_hash: int = 0
     hashed: int = 0
+    to_hash_bytes: int = 0
+    hashed_bytes: int = 0
     to_do: int = 0
     done: int = 0
     done_bytes: int = 0
     to_do_bytes: int = 0
     last_file: str = ""
+    # Bytes of the files done and of the part of the current file already sent, and the time
+    # left at the speed so far (None while it cannot be guessed, or while paused).
+    sent_bytes: int = 0
+    seconds_left: float | None = None
     # Results of each step.
     scan: scanner.ScanResult | None = None
     hashes: scanner.HashResult | None = None
@@ -224,8 +235,14 @@ class ArchiveJob:
         keep_awake: Callable[[], Any] = awake.keep_awake,
         previews: media.Previews = media.ALL_PREVIEWS,
         names: tuple[str, ...] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._lock = threading.Lock()
+        self._clock = clock
+        # For the time left: seconds spent uploading, without the pauses, up to `_since`.
+        self._worked = 0.0
+        self._since: float | None = None
+        self._sent_before = 0  # what the pacer had sent when the current file started
         self.names = names
         self.previews = previews
         self._stop = threading.Event()
@@ -246,7 +263,21 @@ class ArchiveJob:
             copy.warnings = list(self._state.warnings)
             copy.catalog_notes = list(self._state.catalog_notes)
             copy.problems = list(self._state.problems)
+            if copy.phase is Phase.UPLOADING:
+                self._measure(copy)
             return copy
+
+    def _measure(self, state: State) -> None:
+        """Fill in the bytes sent and the time left. Called with the lock held."""
+        current = max(0, self.pacer.sent - self._sent_before)
+        state.sent_bytes = min(state.done_bytes + current, state.to_do_bytes)
+        worked = self._worked
+        if self._since is not None:
+            worked += self._clock() - self._since
+        enough = state.sent_bytes >= state.to_do_bytes * MIN_SHARE_FOR_GUESS
+        if state.paused or not state.sent_bytes or not enough or worked < MIN_SECONDS_FOR_GUESS:
+            return
+        state.seconds_left = (state.to_do_bytes - state.sent_bytes) * worked / state.sent_bytes
 
     def stop(self) -> None:
         """Ask the running step to end: hashing at once, uploading after the current file.
@@ -265,10 +296,16 @@ class ArchiveJob:
                 return
             self.pacer.pause()
             self._state.paused = True
+            if self._since is not None:
+                self._worked += self._clock() - self._since
+                self._since = None
 
     def resume(self) -> None:
         self.pacer.resume()
-        self._set(paused=False)
+        with self._lock:
+            self._state.paused = False
+            if self._since is None:
+                self._since = self._clock()
 
     def set_speed_limit(self, mbit: float | None) -> None:
         """Limit the upload speed in Mbit/s (None: no limit). ValueError when out of range."""
@@ -326,11 +363,17 @@ class ArchiveJob:
         name = plan.collection_name(folder, self._given_collection)
         self._set(collection=name, phase=Phase.SCANNING)
         listing = scanner.scan(folder, extra_ignore=self._ignore, names=self.names)
-        self._set(scan=listing, to_hash=len(listing.files), phase=Phase.HASHING)
+        self._set(
+            scan=listing,
+            to_hash=len(listing.files),
+            to_hash_bytes=listing.total_bytes,
+            phase=Phase.HASHING,
+        )
 
-        def hashed_one(_: scanner.ScannedFile) -> None:
+        def hashed_one(done: scanner.ScannedFile) -> None:
             with self._lock:
                 self._state.hashed += 1
+                self._state.hashed_bytes += done.size
             if self._stop.is_set():
                 raise Stopped
 
@@ -485,9 +528,13 @@ class ArchiveJob:
                 if done.outcome in (archive.Outcome.UPLOADED, archive.Outcome.FOUND):
                     self._state.done_bytes += done.size
                 self._state.last_file = done.rel_path
+                self._sent_before = self.pacer.sent
 
         saved: snapshot.Saved | None = None
         interrupted = False
+        with self._lock:
+            self._worked, self._since = 0.0, self._clock()
+            self._sent_before = self.pacer.sent
         try:
             with self._awake(), held.keep_alive():
                 self._readme(s3, bucket, region)

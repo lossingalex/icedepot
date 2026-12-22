@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from icedepot import setup_guide
-from icedepot.core import archive_job, auth, catalog, cost, health, search, status
+from icedepot.core import archive_job, auth, catalog, cost, health, reveal, search, status
 from icedepot.core import restore as restore_core
 from icedepot.web import archive, browse, delete, human, library, previews, restore, share, shell
 from icedepot.web.audit import Auditor, add_audit_routes
@@ -106,6 +106,7 @@ def create_app(
     connect: Callable[[], auth.Connection] = auth.connect,
     admin_client: delete.AdminClient = auth.admin_client,
     auditor: Auditor | None = None,
+    show_folder: reveal.Run = reveal.show,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -116,7 +117,7 @@ def create_app(
     `connect` signs in for share links and deletes; tests pass one backed by moto.
     `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
     `auditor` runs the integrity audit as the server's one run; tests pass one with their
-    own audit function.
+    own audit function. `show_folder` opens a folder in the system's file manager.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -172,16 +173,6 @@ def create_app(
             headers={"content-disposition": f'attachment; filename="{setup_guide.TEMPLATE_NAME}"'},
         )
 
-    archive.add_archive_routes(
-        app,
-        templates,
-        settings,
-        runner,
-        system=system,
-        pick_folder=pick_folder,
-        pick_files=pick_files,
-    )
-
     @app.get("/api/search")
     def search_api(request: Request) -> JSONResponse:
         """Search the local catalog (specs/catalog-search). Only reads; no AWS call."""
@@ -190,6 +181,17 @@ def create_app(
     source = preview_source or previews.PreviewSource()
     archive_runner = runner
     app.state.shell = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
+    archive.add_archive_routes(
+        app,
+        templates,
+        settings,
+        runner,
+        system=system,
+        pick_folder=pick_folder,
+        pick_files=pick_files,
+        open_catalog=source.open_catalog,
+        show_folder=show_folder,
+    )
     previews.add_preview_routes(app, source)
     browse.add_browse_routes(app, templates, source.open_catalog, csrf)
     library.add_library_routes(app, templates, source.open_catalog, csrf)

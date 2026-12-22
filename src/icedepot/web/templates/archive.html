@@ -1,45 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Archive a folder or files: IceDepot{% endblock %}
+{% macro hidden() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">{% endmacro %}
 {% block content %}
-    <h1>Archive a folder or files</h1>
-    <p class="promise">IceDepot never deletes, moves or trashes your local files. It only reads them, copies them to Deep Archive and verifies every one. At the end it tells you which local copies are safe to delete, and you remove them yourself.</p>
-    <p>First IceDepot reads the folder, or the files you choose, and shows what it would upload and what it costs. Nothing is uploaded until you confirm.</p>
-    {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+    <h1>Archive</h1>
+    {% include "_stepper.html" %}
+    {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+    {% if not folder %}
+    <section class="choose" aria-labelledby="choose-title">
+      {{ icon("folder-open") }}
+      <h2 id="choose-title">Choose what to archive</h2>
+      <p>A folder with everything in it, or just some files.</p>
+      <div class="actions">
+        {% if pick_label %}
+        <form method="post" action="/archive/pick">
+          {{ hidden() }}
+          <button type="submit" class="button">{{ icon("folder") }} {{ pick_label }}</button>
+          <button type="submit" class="button secondary" formaction="/archive/pick-files">{{ icon("file") }} {{ pick_files_label }}</button>
+        </form>
+        <a class="button quiet" href="/archive/browse">Browse here</a>
+        {% else %}
+        <a class="button" href="/archive/browse">{{ icon("folder") }} Browse folders and files</a>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
     <form method="post" action="/archive/plan" class="stack">
-      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <label for="folder">{% if files %}Folder of the files{% else %}Folder or file to archive{% endif %}</label>
-      <input id="folder" name="folder" type="text" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" required>
+      {{ hidden() }}
+      <label for="folder">{% if files %}Folder of the files{% elif folder %}Folder or file to archive{% else %}Or type the path of a folder or file{% endif %}</label>
+      <input id="folder" name="folder" type="text" class="mono" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" spellcheck="false" required>
       {% if files %}
       <p>{{ files|length|plural("chosen file") }}, not the rest of the folder:</p>
-      <ul class="paths">{% for name in files %}<li><label class="option"><input type="checkbox" name="file" value="{{ name }}" checked> {{ name }}</label></li>{% endfor %}</ul>
+      <ul class="paths plain">{% for name in files %}<li><label class="option"><input type="checkbox" name="file" value="{{ name }}" checked> {{ name }}</label></li>{% endfor %}</ul>
       <p><a href="/archive?folder={{ folder|urlencode }}">Archive the whole folder instead</a></p>
       {% endif %}
-      <label for="collection">Collection name (optional, default: the folder's name)</label>
-      <input id="collection" name="collection" type="text" value="{{ collection }}">
-      <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
-      <fieldset class="choices-inline">
-        <legend>Photo preview size</legend>
-        {% for size in photo_sizes %}<label class="option"><input type="radio" name="preview_size" value="{{ size }}"{% if previews.photo_size == size %} checked{% endif %}> {{ size }} px{% if loop.first %} (smaller, the default){% endif %}</label>
-        {% endfor %}
-      </fieldset>
-      <label class="option"><input type="checkbox" name="clips" value="1"{% if previews.clips %} checked{% endif %}> Make a 480p preview clip of each video (needs macOS, or ffmpeg on Windows and Linux)</label>
-      <fieldset class="choices-inline">
-        <legend>Preview clip length</legend>
-        {% for seconds in clip_lengths %}<label class="option"><input type="radio" name="clip_length" value="{{ seconds }}"{% if previews.clip_seconds == seconds %} checked{% endif %}> {{ seconds }} seconds{% if loop.first %} (smaller, the default){% endif %}</label>
-        {% endfor %}
-      </fieldset>
-      <p class="hint">Previews let you look at photos and play videos without a restore. They stay in S3 Standard and are counted in the cost estimate.</p>
-      <button type="submit" class="button">See what will be archived</button>
+      <details class="more"{% if collection or not previews.photos or not previews.clips or error %} open{% endif %}>
+        <summary>{{ icon("sliders-horizontal") }} Name and previews</summary>
+        <div class="well">
+          <label for="collection">Collection name <span class="hint">(empty: the folder's name)</span></label>
+          <input id="collection" name="collection" type="text" value="{{ collection }}">
+          <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
+          <fieldset class="choices-inline">
+            <legend>Photo preview size</legend>
+            {% for size in photo_sizes %}<label class="option"><input type="radio" name="preview_size" value="{{ size }}"{% if previews.photo_size == size %} checked{% endif %}> {{ size }} px{% if loop.first %} (smaller, the default){% endif %}</label>
+            {% endfor %}
+          </fieldset>
+          <label class="option"><input type="checkbox" name="clips" value="1"{% if previews.clips %} checked{% endif %}> Make a 480p preview clip of each video (needs macOS, or ffmpeg on Windows and Linux)</label>
+          <fieldset class="choices-inline">
+            <legend>Preview clip length</legend>
+            {% for seconds in clip_lengths %}<label class="option"><input type="radio" name="clip_length" value="{{ seconds }}"{% if previews.clip_seconds == seconds %} checked{% endif %}> {{ seconds }} seconds{% if loop.first %} (smaller, the default){% endif %}</label>
+            {% endfor %}
+          </fieldset>
+          <p class="hint">Previews let you look at photos and play videos without a restore. They stay in S3 Standard and are counted in the cost estimate.</p>
+        </div>
+      </details>
+      <div class="actions">
+        <button type="submit" class="button{% if not folder %} secondary{% endif %}">Review what will be archived</button>
+        {% if folder %}<a class="button quiet" href="/archive">Choose something else</a>{% endif %}
+        {% if last_run %}<a class="button quiet" href="/archive/run">See the last run</a>{% endif %}
+      </div>
     </form>
-    <p class="choices">
-      <a href="/archive/browse{% if folder %}?path={{ folder|urlencode }}{% endif %}">Browse folders and files</a>
-    </p>
-    {% if pick_label %}
-    <form method="post" action="/archive/pick">
-      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <button type="submit" class="button secondary">{{ pick_label }}</button>
-      <button type="submit" class="button secondary" formaction="/archive/pick-files">{{ pick_files_label }}</button>
-    </form>
+    {% if recent %}
+    <h2>Archived before</h2>
+    <p class="hint">Archive a folder again to add its new files. Files already archived are not uploaded again.</p>
+    <ul class="recent">
+      {% for r in recent %}
+      <li><a href="/archive?{{ {'folder': r.path}|urlencode }}">{{ icon("folder") }} <span><strong>{{ r.collection }}</strong> <span class="mono">{{ r.path }}</span></span> <span class="hint">{{ r.when|day }}</span></a></li>
+      {% endfor %}
+    </ul>
     {% endif %}
-    {% if last_run %}<p><a href="/archive/run">See the last run</a></p>{% endif %}
+    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It reads them, copies them to Deep Archive and verifies every one. Nothing is uploaded until you confirm the cost.</span></p>
 {% endblock %}

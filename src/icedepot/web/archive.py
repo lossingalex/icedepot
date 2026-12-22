@@ -11,11 +11,13 @@ and file names, and the note is sent to the browser to save, never written by Ic
 from __future__ import annotations
 
 import logging
+import math
 import os
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
@@ -26,7 +28,18 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
-from icedepot.core import archive, archive_job, media, pacing, plan, report, scanner, status
+from icedepot.core import (
+    archive,
+    archive_job,
+    catalog,
+    media,
+    pacing,
+    plan,
+    report,
+    reveal,
+    scanner,
+    status,
+)
 from icedepot.core.processes import NO_WINDOW
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -35,6 +48,7 @@ OverviewProvider = Callable[[], status.Overview]
 Start = Callable[[Callable[[], None]], None]
 FolderPicker = Callable[[], str | None]
 FilesPicker = Callable[[], list[str]]
+OpenCatalog = Callable[[], catalog.Catalog]
 JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 
 log = logging.getLogger(__name__)
@@ -93,6 +107,7 @@ WINDOWS_PICK_FILES_SCRIPT = "; ".join(
     ]
 )
 PICK_LABELS = {MACOS: "Choose in Finder", WINDOWS: "Choose a folder"}
+SHOW_LABELS = {MACOS: "Show in Finder", WINDOWS: "Show in File Explorer"}
 PICK_FILES_LABELS = {MACOS: "Choose files in Finder", WINDOWS: "Choose files"}
 # Chosen files travel in the page's address, and the folder browser lists this many files.
 MAX_CHOSEN_URL = 30_000
@@ -329,6 +344,108 @@ def browse(path: Path) -> tuple[list[str], list[str], str]:
     return sorted(folders, key=str.casefold), sorted(files, key=str.casefold), ""
 
 
+@dataclass(frozen=True)
+class RecentFolder:
+    path: str
+    collection: str
+    when: str
+
+
+def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:
+    """Folders archived before that are still on this computer, the latest first.
+
+    A catalog also lists folders of other computers. Only full local paths are looked at:
+    looking at a network path would connect to the computer it names.
+    """
+    try:
+        with open_catalog() as cat:
+            batches = cat.recent_batches(cat.last_bucket(), 50)
+    except catalog.CatalogError as error:
+        log.warning("Archive page: the recent folders cannot be read: %s", error)
+        return []
+    found: dict[str, RecentFolder] = {}
+    for batch in batches:
+        source = batch.source
+        network = source.replace("\\", "/").startswith("//")
+        if source in found or network or not os.path.isabs(source):
+            continue
+        if os.path.isdir(source):
+            found[source] = RecentFolder(source, batch.collection, batch.started_at)
+            if len(found) == limit:
+                break
+    return list(found.values())
+
+
+@dataclass(frozen=True)
+class Share:
+    """One part of the bar that shows what a plan does with the files found."""
+
+    kind: str
+    label: str
+    files: int
+    size: int
+    start: float  # where it starts and how wide it is, in percent of the bar
+    width: float
+
+
+def composition(archive_plan: plan.ArchivePlan) -> list[Share]:
+    """What happens to the files of a plan, by size: uploaded, already there, or copies."""
+    action = plan.Action
+    parts = (
+        ("upload", "To upload", (action.UPLOAD,)),
+        ("already", "Already archived", (action.ALREADY_ARCHIVED,)),
+        ("copies", "Copies, stored once", (action.DUPLICATE_OF_ARCHIVE, action.DUPLICATE_IN_BATCH)),
+        ("left-out", "Left out", (action.KEY_TOO_LONG,)),
+    )
+    counted = []
+    for kind, label, actions in parts:
+        sizes = [entry.file.size for entry in archive_plan.entries if entry.action in actions]
+        if sizes:
+            counted.append((kind, label, len(sizes), sum(sizes)))
+    total = sum(size for *_, size in counted)
+    shares, start = [], 0.0
+    for kind, label, files, size in counted:
+        # Empty files only: every part gets its share of the number of files instead.
+        width = 100 * size / total if total else 100 * files / len(archive_plan.entries)
+        shares.append(Share(kind, label, files, size, round(start, 2), round(width, 2)))
+        start += width
+    return shares
+
+
+def step_of(state: archive_job.State) -> int:
+    """Which of the four steps a run is at: choose, review, upload, clean up."""
+    phase = archive_job.Phase
+    if state.result is not None and not state.running:
+        return 4
+    if state.phase in (phase.UPLOADING, phase.FINISHING):
+        return 3
+    if state.phase is phase.FAILED and state.plan is not None:
+        return 3
+    return 2
+
+
+def percent(part: float, whole: float) -> int:
+    """Whole percent, rounded down, so 100 only shows when all is done."""
+    return min(100, int(100 * part / whole)) if whole > 0 else 0
+
+
+def time_left(seconds: float | None) -> str:
+    """The time left in rough words: a guess should not look exact."""
+    if seconds is None:
+        return ""
+    minutes = seconds / 60
+    if minutes < 1:
+        return "less than a minute left"
+    if minutes < 60:
+        return f"about {math.ceil(minutes)} min left"
+    hours = minutes / 60
+    if hours < 10:
+        return f"about {int(hours)} h {int(minutes % 60 // 10 * 10)} min left"
+    if hours < 48:
+        return f"about {round(hours)} h left"
+    return f"about {round(hours / 24)} days left"
+
+
 def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     """Counts and lists the run page shows, worked out here to keep the template plain."""
     out: dict[str, dict[str, object]] = {
@@ -423,6 +540,8 @@ def add_archive_routes(
     pick_folder: FolderPicker | None = None,
     pick_files: FilesPicker | None = None,
     drive_mask: Callable[[], int] | None = None,
+    open_catalog: OpenCatalog = catalog.open_read_only,
+    show_folder: reveal.Run = reveal.show,
 ) -> None:
     csrf = csrf_token(settings.token)
     picker = pick_folder if pick_folder is not None else system_picker(system)
@@ -466,6 +585,8 @@ def add_archive_routes(
                 "pick_label": pick_label,
                 "pick_files_label": pick_files_label,
                 "last_run": runner.job is not None,
+                "recent": [] if folder else recent_folders(open_catalog),
+                "step": 1,
             },
             code,
         )
@@ -579,8 +700,20 @@ def add_archive_routes(
             return render(request, "busy.html", {}, 409)
         return to("/archive/run")
 
+    def run_context(state: archive_job.State) -> dict[str, object]:
+        return {
+            "s": state,
+            "Phase": archive_job.Phase,
+            "step": step_of(state),
+            "hash_percent": percent(state.hashed_bytes, state.to_hash_bytes),
+            "upload_percent": percent(state.sent_bytes, state.to_do_bytes)
+            if state.to_do_bytes
+            else percent(state.done, state.to_do),
+            "time_left": time_left(state.seconds_left),
+        }
+
     @app.get("/archive/run", response_class=HTMLResponse)
-    def run_page(request: Request, speed: str = "") -> Response:
+    def run_page(request: Request, speed: str = "", shown: str = "") -> Response:
         job = runner.job
         if job is None:
             return to("/archive")
@@ -589,15 +722,39 @@ def add_archive_routes(
             request,
             "archive_run.html",
             {
-                "s": state,
-                "Phase": archive_job.Phase,
+                **run_context(state),
                 "refresh": REFRESH_SECONDS if state.running or runner.busy else None,
                 "sign_in_steps": setup_guide.sign_in_steps(),
                 "speed_refused": speed == "invalid",
                 "speed_range": pacing.RANGE_TEXT,
+                "show_label": SHOW_LABELS.get(system),
+                "show_failed": shown == "no",
+                "composition": composition(state.plan) if state.plan is not None else [],
                 **details(state),
             },
         )
+
+    @app.get("/archive/run/live", response_class=HTMLResponse)
+    def live_part(request: Request, phase: str = "") -> Response:
+        """The part of the run page that moves. When the run reached another phase, the whole
+        page is asked for again instead."""
+        job = runner.job
+        state = job.view() if job is not None else None
+        if state is None or not state.running or state.phase.value != phase:
+            return Response(headers={"HX-Refresh": "true"})
+        return render(request, "_run_live.html", {**run_context(state), "live": True})
+
+    @app.post("/archive/show-folder")
+    async def show_the_folder(request: Request) -> Response:
+        """Show the archived folder in the system's file manager. The folder is the run's own:
+        no path comes from the browser."""
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
+        job = runner.job
+        if job is None or not reveal.available(system):
+            return PlainTextResponse("There is no folder to show.\n", 404)
+        shown = await run_in_threadpool(show_folder, job.view().folder, system)
+        return to("/archive/run" if shown else "/archive/run?shown=no")
 
     @app.post("/archive/upload")
     async def start_upload(request: Request) -> Response:

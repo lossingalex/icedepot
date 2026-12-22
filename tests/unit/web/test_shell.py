@@ -166,7 +166,7 @@ def test_the_run_is_on_every_page() -> None:
     runner = archive.ArchiveRunner(fakes.overview())
     runner.job = Job(state(archive_job.Phase.UPLOADING, done=3, to_do=8))  # type: ignore[assignment]
     text = browser(fakes.overview(), runner).get("/browse").text
-    assert '<a class="run-pill" href="/archive/run">' in text
+    assert '<a id="run-pill" class="run-pill" href="/archive/run">' in text
     assert "Uploading 3 of 8 files" in words(text)
     assert '<progress max="8" value="3"' in text
 

@@ -288,6 +288,43 @@ def test_pause_then_stop_during_upload(
     assert state.speed_limit == 10_000
 
 
+def test_bytes_sent_and_time_left(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The part of the current file already sent counts, and pauses do not."""
+    now = [0.0]
+    job = ArchiveJob(folder, keep_awake=AwakeCounter(), clock=lambda: now[0])
+    job.prepare(ready(session))
+    assert (job.view().hashed_bytes, job.view().to_hash_bytes) == (23, 23)
+    seen: list[tuple[int, float | None]] = []
+
+    def look() -> None:
+        state = job.view()
+        seen.append((state.sent_bytes, state.seconds_left))
+
+    def fake(*args: Any, **kwargs: Any) -> Any:
+        pacer = kwargs["pacer"]
+        look()  # nothing sent yet
+        pacer.spend(5)
+        now[0] = 5.0
+        look()  # too early to guess
+        now[0] = 20.0
+        look()  # 5 of 13 bytes in 20 s
+        job.pause()
+        now[0] = 1000.0
+        look()  # paused
+        job.resume()
+        look()  # the pause does not count
+        pacer.spend(1000)  # sent again after network errors
+        look()
+        raise archive_job.Stopped
+
+    monkeypatch.setattr(archive_job.archive, "carry_out", fake)
+    with pytest.raises(archive_job.Stopped):
+        job.upload(ready(session))
+    assert seen == [(0, None), (5, None), (5, 32.0), (5, None), (5, 32.0), (13, 0.0)]
+
+
 def test_speed_limit_out_of_range(folder: Path) -> None:
     job = ArchiveJob(folder, keep_awake=AwakeCounter())
     with pytest.raises(ValueError, match=r"0\.1 to 10,000"):

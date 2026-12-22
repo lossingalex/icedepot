@@ -708,3 +708,14 @@ def test_bytes_with_other_columns_are_refused(tmp_path: Path, statement: str) ->
     raw(path, statement)
     with pytest.raises(CatalogError, match="does not have the columns of an IceDepot catalog"):
         catalog.from_image(path.read_bytes(), "planted")
+
+
+def test_recent_batches_are_the_finished_ones_of_the_bucket() -> None:
+    with catalog.open_catalog() as cat:
+        for number, bucket in enumerate(["one", "two", "one", "one"]):
+            cat.start_batch(f"run-{number}", f"/photos/{number}", "c", bucket)
+        for number in (0, 1, 2):
+            cat.finish_batch(f"run-{number}", files=1, size=1, report="{}")
+        assert [batch.id for batch in cat.recent_batches("one")] == ["run-2", "run-0"]
+        assert [batch.id for batch in cat.recent_batches("one", 1)] == ["run-2"]
+        assert cat.recent_batches(None) == []

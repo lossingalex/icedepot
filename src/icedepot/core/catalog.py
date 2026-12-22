@@ -654,6 +654,18 @@ class Catalog:
         )
         return Batch(*rows[0]) if rows else None
 
+    def recent_batches(self, bucket: str | None, limit: int = 10) -> list[Batch]:
+        """The latest finished batches of ``bucket``, newest first."""
+        return [
+            Batch(*row)
+            for row in self._rows(
+                "SELECT id, source, collection, started_at, finished_at, files, bytes, report, "
+                "bucket FROM batches WHERE bucket = ? AND finished_at IS NOT NULL "
+                "ORDER BY started_at DESC, id DESC LIMIT ?",
+                (bucket, limit),
+            )
+        ]
+
     def object_count(self, bucket: str | None = None) -> int:
         """Objects in the catalog, or in ``bucket`` only when given."""
         if bucket is None:

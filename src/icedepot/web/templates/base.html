@@ -28,12 +28,7 @@
           {% endfor %}
         </ul>
       </nav>
-      {% if shell.run %}
-      <a class="run-pill" href="/archive/run">
-        <span><strong>{{ shell.run.title }}</strong> {{ shell.run.detail }}</span>
-        {% if shell.run.total %}<progress max="{{ shell.run.total }}" value="{{ shell.run.done }}" aria-label="{{ shell.run.title }}"></progress>{% endif %}
-      </a>
-      {% endif %}
+      {% include "_run_pill.html" %}
       {% if shell.health %}
       <div class="foot">
         <a href="{{ '/' if shell.health.kind == 'unknown' else '/audit' }}">

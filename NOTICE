@@ -17,6 +17,8 @@ IceDepot includes these third-party web assets, in src/icedepot/web/static/:
 - Lucide icons (in icons.svg), under the ISC License, some of them from the
   Feather project (Copyright 2013-present Cole Bemis) under the MIT License.
   Both texts are in LICENSE-lucide.txt.
+- htmx 2.0.11 (htmx.min.js), under the Zero-Clause BSD license. Its text is in
+  LICENSE-htmx.txt.
 
 The file type icons in src/icedepot/web/static/icons/, the IceDepot mark in
 icons.svg and favicon.svg were drawn for IceDepot and are under its Apache-2.0
