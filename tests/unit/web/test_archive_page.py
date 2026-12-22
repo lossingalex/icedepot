@@ -62,6 +62,7 @@ class Page:
         start: web_archive.Start = at_once,
         system: str = "linux",
         pick_folder: web_archive.FolderPicker = lambda: None,
+        pick_files: web_archive.FilesPicker = list,
     ) -> None:
         self.settings = ServerSettings(port=PORT)
         self.runner = web_archive.ArchiveRunner(overview, start=start, new_job=new_job)
@@ -71,6 +72,7 @@ class Page:
             runner=self.runner,
             system=system,
             pick_folder=pick_folder,
+            pick_files=pick_files,
         )
         self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
         self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
@@ -184,7 +186,7 @@ def test_pick_without_csrf_is_refused() -> None:
 # --- Folder picking ---------------------------------------------------------------
 
 
-def test_folder_browser_lists_folders_only(tmp_path: Path) -> None:
+def test_folder_browser_lists_folders_and_files(tmp_path: Path) -> None:
     (tmp_path / "Photos").mkdir()
     (tmp_path / "apple").mkdir()
     (tmp_path / ".hidden").mkdir()
@@ -194,7 +196,7 @@ def test_folder_browser_lists_folders_only(tmp_path: Path) -> None:
     assert response.status_code == 200
     html = response.text
     assert re.findall(r">([^<>]+)/</a>", html) == ["apple", "Photos"]
-    assert "file.jpg" not in html
+    assert '<input type="checkbox" name="file" value="file.jpg">' in html
     assert ".hidden" not in html
     assert f'href="/archive?folder={quote(str(tmp_path))}"' in html
     assert f'href="/archive/browse?path={quote(str(tmp_path.parent))}"' in html
@@ -352,6 +354,100 @@ def test_pick_with_finder_runs_osascript(monkeypatch: pytest.MonkeyPatch) -> Non
     assert web_archive.pick_with_finder() is None
 
 
+# --- Files --------------------------------------------------------------------------
+
+
+def test_folder_browser_shows_at_most_500_files(tmp_path: Path) -> None:
+    for number in range(502):
+        write(tmp_path / f"{number:03}.jpg", b"x")
+    html = Page(fakes.overview()).get(f"/archive/browse?path={tmp_path}").text
+    assert html.count('name="file"') == 500
+    assert "2 more files not shown" in html
+
+
+def test_form_keeps_chosen_files() -> None:
+    html = Page(fakes.overview()).get("/archive?folder=/tmp/2019&file=a.jpg&file=b%26c.jpg").text
+    assert "2 chosen files, not the rest of the folder" in html
+    assert 'name="file" value="a.jpg" checked' in html
+    assert 'name="file" value="b&amp;c.jpg" checked' in html
+    assert 'href="/archive?folder=/tmp/2019"' in html
+
+
+def test_file_dialog(folder: Path) -> None:
+    write(folder / "c.jpg", b"c")
+    chosen = [str(folder / "a.jpg"), str(folder / "c.jpg")]
+    page = Page(fakes.overview(), system="darwin", pick_files=lambda: chosen)
+    assert "Choose files in Finder" in page.get("/archive").text
+    response = page.post("/archive/pick-files")
+    assert response.status_code == 303
+    where = f"/archive?folder={quote(str(folder), safe='')}&file=a.jpg&file=c.jpg"
+    assert response.headers["location"] == where
+
+
+def test_file_dialog_cancelled_or_refused(folder: Path, tmp_path: Path) -> None:
+    page = Page(fakes.overview(), system="win32")
+    assert page.post("/archive/pick-files").headers["location"] == "/archive"
+    assert page.client.post("/archive/pick-files", data={}).status_code == 403
+    assert Page(fakes.overview()).post("/archive/pick-files").status_code == 404
+    write(tmp_path / "other.jpg", b"x")
+    apart = [str(folder / "a.jpg"), str(tmp_path / "other.jpg")]
+    response = Page(fakes.overview(), system="darwin", pick_files=lambda: apart).post(
+        "/archive/pick-files"
+    )
+    assert response.status_code == 400
+    assert "different folders" in response.text
+
+
+def test_file_dialog_with_too_many_files(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(web_archive, "MAX_CHOSEN_URL", 10)
+    chosen = [str(folder / "a.jpg")]
+    page = Page(fakes.overview(), system="darwin", pick_files=lambda: chosen)
+    response = page.post("/archive/pick-files")
+    assert response.status_code == 400
+    assert "Too many files" in response.text
+
+
+def test_file_dialogs_read_one_path_per_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Done:
+        returncode = 0
+        stdout = "/Users/me/a b.jpg\n/Users/me/c.jpg\n\n"
+
+    monkeypatch.setattr(web_archive.subprocess, "run", lambda *_, **__: Done())
+    assert web_archive.pick_files_with_finder() == ["/Users/me/a b.jpg", "/Users/me/c.jpg"]
+    Done.stdout = "\ufeffC:\\a.jpg\r\nC:\\b.jpg\r\n"
+    assert web_archive.pick_files_with_windows_dialog() == ["C:\\a.jpg", "C:\\b.jpg"]
+    Done.returncode = 1
+    assert web_archive.pick_files_with_finder() == []
+    assert web_archive.system_files_picker("linux") is None
+
+
+def test_archive_chosen_files_from_the_page(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    response = page.client.post(
+        "/archive/plan", data={"csrf": page.csrf, "folder": str(folder), "file": ["a.jpg"]}
+    )
+    assert response.headers["location"] == "/archive/run"
+    assert "1 chosen file, 10 bytes" in page.text("/archive/run")
+    page.post("/archive/upload")
+    assert data_keys(session) == ["data/2019/a.jpg"]
+    text = page.text("/archive/run")
+    assert "The whole folder" not in text
+    assert "Files safe to delete" in text
+
+
+def test_type_the_path_of_one_file(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder / "a.jpg"))
+    page.post("/archive/upload")
+    assert data_keys(session) == ["data/2019/a.jpg"]
+
+
+def test_plan_of_a_missing_file(folder: Path) -> None:
+    response = Page(fakes.overview()).post("/archive/plan", folder=str(folder), file="gone.jpg")
+    assert response.status_code == 400
+    assert 'name="file" value="gone.jpg" checked' in response.text
+
+
 # --- Plan ---------------------------------------------------------------------------
 
 
@@ -386,14 +482,14 @@ def test_plan_of_a_missing_folder(tmp_path: Path) -> None:
     page = Page(fakes.overview())
     response = page.post("/archive/plan", folder=str(tmp_path / "missing"))
     assert response.status_code == 400
-    assert "is not a folder on this computer" in response.text
+    assert "is not a folder or a file on this computer" in response.text
     assert page.runner.job is None
 
 
 def test_plan_needs_a_folder() -> None:
     response = Page(fakes.overview()).post("/archive/plan", folder="  ")
     assert response.status_code == 400
-    assert "Choose a folder to archive." in response.text
+    assert "Choose a folder or files to archive." in response.text
 
 
 def test_run_page_without_a_run_goes_to_the_form() -> None:

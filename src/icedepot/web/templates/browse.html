@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Choose a folder: IceDepot{% endblock %}
+{% block title %}Choose a folder or files: IceDepot{% endblock %}
 {% block content %}
-    <h2>Choose a folder</h2>
+    <h2>Choose a folder or files</h2>
     <p><code>{{ here }}</code></p>
     <p class="choices">
       <a class="button" href="/archive?folder={{ here|urlencode }}">Archive this folder</a>
@@ -20,6 +20,19 @@
       </ul>
     {% else %}
       <p>No folders inside this one.</p>
+    {% endif %}
+    {% if files %}
+    <form method="get" action="/archive">
+      <input type="hidden" name="folder" value="{{ here }}">
+      <p>Files in this folder. Tick some to archive only those.</p>
+      <ul class="paths">
+        {% for name in files %}
+        <li><label class="option"><input type="checkbox" name="file" value="{{ name }}"> {{ name }}</label></li>
+        {% endfor %}
+      </ul>
+      {% if files_left_out %}<p class="hint">{{ files_left_out|plural("more file") }} not shown. To archive one of them, type its path on the archive page.</p>{% endif %}
+      <button type="submit" class="button secondary">Archive the ticked files</button>
+    </form>
     {% endif %}
     <p><a href="/archive">Back to the archive form</a></p>
 {% endblock %}

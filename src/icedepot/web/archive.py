@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The archive pages: pick a folder, see the plan and its cost, confirm, upload, read the report.
+"""The archive pages: pick a folder or files, see the plan and its cost, confirm, upload, read
+the report.
 
 specs/archive-page. The work itself is ``core.archive_job``; this module only starts it in a
 worker thread, one run at a time, and renders its state. Pages refresh themselves while work
 runs, so no script is needed. Local files are only read: the folder browser lists folder
-names, and the note is sent to the browser to save, never written by IceDepot.
+and file names, and the note is sent to the browser to save, never written by IceDepot.
 """
 
 from __future__ import annotations
@@ -25,13 +26,14 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
-from icedepot.core import archive, archive_job, media, pacing, plan, report, status
+from icedepot.core import archive, archive_job, media, pacing, plan, report, scanner, status
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
 OverviewProvider = Callable[[], status.Overview]
 Start = Callable[[Callable[[], None]], None]
 FolderPicker = Callable[[], str | None]
+FilesPicker = Callable[[], list[str]]
 JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 
 log = logging.getLogger(__name__)
@@ -44,6 +46,18 @@ UNEXPECTED = (
 )
 OSASCRIPT = "/usr/bin/osascript"
 PICK_SCRIPT = 'POSIX path of (choose folder with prompt "Choose a folder to archive")'
+# One path per line: a name with a line break in it is refused later, as not found.
+PICK_FILES_SCRIPT = "\n".join(
+    [
+        'set chosen to choose file with prompt "Choose files to archive" '
+        "with multiple selections allowed",
+        'set found to ""',
+        "repeat with one in chosen",
+        "set found to found & POSIX path of one & linefeed",
+        "end repeat",
+        "return found",
+    ]
+)
 PICK_TIMEOUT = 15 * 60
 POWERSHELL = "powershell.exe"
 # Windows' folder dialog, in front of other windows; prints the chosen folder in UTF-8
@@ -62,7 +76,30 @@ WINDOWS_PICK_SCRIPT = "; ".join(
         "$owner.Dispose()",
     ]
 )
+WINDOWS_PICK_FILES_SCRIPT = "; ".join(
+    [
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
+        "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; "
+        "ShowInTaskbar = $false}",
+        "$dialog = New-Object System.Windows.Forms.OpenFileDialog",
+        "$dialog.Title = 'Choose files to archive'",
+        "$dialog.Multiselect = $true",
+        "$dialog.DereferenceLinks = $false",
+        "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) "
+        "{ $dialog.FileNames }",
+        "$owner.Dispose()",
+    ]
+)
 PICK_LABELS = {MACOS: "Choose in Finder", WINDOWS: "Choose a folder"}
+PICK_FILES_LABELS = {MACOS: "Choose files in Finder", WINDOWS: "Choose files"}
+# Chosen files travel in the page's address, and the folder browser lists this many files.
+MAX_CHOSEN_URL = 30_000
+MAX_LISTED_FILES = 500
+TOO_MANY_FILES = (
+    "Too many files to choose at once. Choose fewer, or archive the whole folder: files "
+    "already archived are not uploaded again."
+)
 NOTE_NAME = "where-did-my-files-go.txt"
 REFRESH_SECONDS = 2
 
@@ -77,43 +114,55 @@ def start_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="icedepot-archive", daemon=True).start()
 
 
-def pick_with_finder() -> str | None:
-    """Open macOS' folder dialog. The chosen folder, or None when cancelled or failed."""
+def _run_dialog(command: list[str], **options: str) -> str:
+    """Run a system dialog. What it printed, or "" when it was cancelled or failed."""
     try:
-        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-            [OSASCRIPT, "-e", PICK_SCRIPT],
+        done = subprocess.run(  # type: ignore[call-overload]  # noqa: S603 - fixed arguments
+            command,
             capture_output=True,
             text=True,
             timeout=PICK_TIMEOUT,
             check=False,
+            **options,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    chosen = done.stdout.strip()
-    return chosen if done.returncode == 0 and chosen else None
+        return ""
+    return str(done.stdout or "") if done.returncode == 0 else ""
+
+
+def _run_powershell(script: str) -> str:
+    command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-STA", "-Command", script]
+    return _run_dialog(command, encoding="utf-8", errors="replace").strip().lstrip("\ufeff")
+
+
+def pick_with_finder() -> str | None:
+    """Open macOS' folder dialog. The chosen folder, or None when cancelled or failed."""
+    return _run_dialog([OSASCRIPT, "-e", PICK_SCRIPT]).strip() or None
 
 
 def pick_with_windows_dialog() -> str | None:
     """Open Windows' folder dialog. The chosen folder, or None when cancelled or failed."""
-    try:
-        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-            [POWERSHELL, "-NoProfile", "-NonInteractive", "-STA", "-Command", WINDOWS_PICK_SCRIPT],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=PICK_TIMEOUT,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    chosen = (done.stdout or "").strip().lstrip("\ufeff").strip()
-    return chosen if done.returncode == 0 and chosen else None
+    return _run_powershell(WINDOWS_PICK_SCRIPT).strip() or None
+
+
+def pick_files_with_finder() -> list[str]:
+    """Open macOS' file dialog. The chosen files, none when cancelled or failed."""
+    return [line for line in _run_dialog([OSASCRIPT, "-e", PICK_FILES_SCRIPT]).split("\n") if line]
+
+
+def pick_files_with_windows_dialog() -> list[str]:
+    """Open Windows' file dialog. The chosen files, none when cancelled or failed."""
+    return [line for line in _run_powershell(WINDOWS_PICK_FILES_SCRIPT).splitlines() if line]
 
 
 def system_picker(system: str) -> FolderPicker | None:
     """The native folder dialog of ``system``, or None when it has none."""
     return {MACOS: pick_with_finder, WINDOWS: pick_with_windows_dialog}.get(system)
+
+
+def system_files_picker(system: str) -> FilesPicker | None:
+    """The native file dialog of ``system``, or None when it has none."""
+    return {MACOS: pick_files_with_finder, WINDOWS: pick_files_with_windows_dialog}.get(system)
 
 
 def _logical_drives() -> int:
@@ -198,12 +247,14 @@ class ArchiveRunner:
         folder: Path,
         collection: str | None,
         previews: media.Previews = media.ALL_PREVIEWS,
+        names: tuple[str, ...] | None = None,
     ) -> bool:
-        """Start a plan of ``folder``. False when a run is under way."""
+        """Start a plan of ``folder``, or of its files ``names``. False when a run is under way."""
         if not self._claim():
             return False
         job = self._new_job(folder, collection)
         job.previews = previews
+        job.names = names
         self.job = job
         self._run(job, lambda: job.prepare(self._overview))
         return True
@@ -253,25 +304,27 @@ class ArchiveRunner:
             return True
 
 
-def browse(path: Path) -> tuple[list[str], str]:
-    """Names of the folders inside ``path`` (hidden ones left out), or an error text.
-
-    Reads folder names only.
+def browse(path: Path) -> tuple[list[str], list[str], str]:
+    """Names of the folders and of the files inside ``path`` (hidden ones left out), and an
+    error text. Reads names only.
     """
+    folders: list[str] = []
+    files: list[str] = []
     try:
         with os.scandir(path) as entries:
-            names = []
             for entry in entries:
                 if entry.name.startswith("."):
                     continue
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        names.append(entry.name)
+                        folders.append(entry.name)
+                    elif entry.is_file(follow_symlinks=False):
+                        files.append(entry.name)
                 except OSError:
                     continue
     except OSError as error:
-        return [], f"This folder cannot be opened: {error.strerror or error}."
-    return sorted(names, key=str.casefold), ""
+        return [], [], f"This folder cannot be opened: {error.strerror or error}."
+    return sorted(folders, key=str.casefold), sorted(files, key=str.casefold), ""
 
 
 def details(state: archive_job.State) -> dict[str, dict[str, object]]:
@@ -341,13 +394,18 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     return out
 
 
-async def form_fields(request: Request, token: str) -> dict[str, str] | None:
-    """The posted form fields, or None when the CSRF token is missing or wrong."""
-    body = (await request.body()).decode("utf-8", errors="replace")
-    fields = {name: values[0] for name, values in parse_qs(body).items()}
-    if not csrf_ok(token, fields.get(CSRF_FIELD, "")):
+async def form_lists(request: Request, token: str) -> dict[str, list[str]] | None:
+    """Every value of the posted form fields, or None when the CSRF token is missing or wrong."""
+    fields = parse_qs((await request.body()).decode("utf-8", errors="replace"))
+    if not csrf_ok(token, fields.get(CSRF_FIELD, [""])[0]):
         return None
     return fields
+
+
+async def form_fields(request: Request, token: str) -> dict[str, str] | None:
+    """The posted form fields, or None when the CSRF token is missing or wrong."""
+    fields = await form_lists(request, token)
+    return None if fields is None else {name: values[0] for name, values in fields.items()}
 
 
 REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
@@ -361,11 +419,14 @@ def add_archive_routes(
     *,
     system: str = sys.platform,
     pick_folder: FolderPicker | None = None,
+    pick_files: FilesPicker | None = None,
     drive_mask: Callable[[], int] | None = None,
 ) -> None:
     csrf = csrf_token(settings.token)
     picker = pick_folder if pick_folder is not None else system_picker(system)
+    files_picker = pick_files if pick_files is not None else system_files_picker(system)
     pick_label = PICK_LABELS.get(system)
+    pick_files_label = PICK_FILES_LABELS.get(system)
     is_windows = system == WINDOWS
     drives_in_use = drive_mask if drive_mask is not None else _logical_drives
 
@@ -387,18 +448,21 @@ def add_archive_routes(
         error: str = "",
         code: int = 200,
         previews: media.Previews = media.ALL_PREVIEWS,
+        files: list[str] | None = None,
     ) -> HTMLResponse:
         return render(
             request,
             "archive.html",
             {
                 "folder": folder,
+                "files": files or [],
                 "collection": collection,
                 "previews": previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
                 "clip_lengths": tuple(media.CLIP_LENGTHS),
                 "error": error,
                 "pick_label": pick_label,
+                "pick_files_label": pick_files_label,
                 "last_run": runner.job is not None,
             },
             code,
@@ -408,13 +472,13 @@ def add_archive_routes(
     def archive_page(request: Request, folder: str = "") -> Response:
         if runner.busy:
             return to("/archive/run")
-        return form_page(request, folder)
+        return form_page(request, folder, files=request.query_params.getlist("file"))
 
     @app.get("/archive/browse", response_class=HTMLResponse)
     def browse_page(request: Request, path: str = "") -> HTMLResponse:
         here = Path(os.path.expanduser(path)) if path else Path.home()
         here = Path(os.path.abspath(here))
-        names, error = browse(here)
+        names, files, error = browse(here)
         parent = here.parent if here.parent != here else None
         drives: list[str] = []
         if is_windows:
@@ -429,6 +493,8 @@ def add_archive_routes(
                 "here": str(here),
                 "parent": str(parent) if parent is not None else "",
                 "folders": [(name, str(here / name)) for name in names],
+                "files": files[:MAX_LISTED_FILES],
+                "files_left_out": max(0, len(files) - MAX_LISTED_FILES),
                 "error": error,
                 "drives": drives,
             },
@@ -445,11 +511,31 @@ def add_archive_routes(
             return to("/archive")
         return to("/archive?" + urlencode({"folder": chosen}))
 
+    @app.post("/archive/pick-files")
+    async def pick_some_files(request: Request) -> Response:
+        if pick_files_label is None or files_picker is None:
+            return PlainTextResponse("This system has no file dialog for IceDepot.\n", 404)
+        if await form_fields(request, settings.token) is None:
+            return REFUSED
+        chosen = await run_in_threadpool(files_picker)
+        if not chosen:
+            return to("/archive")
+        try:
+            target = scanner.choose([Path(path) for path in chosen])
+        except scanner.ScanError as error:
+            return form_page(request, error=str(error), code=400)
+        query = urlencode({"folder": str(target.folder), "file": target.names or ()}, doseq=True)
+        if len(query) > MAX_CHOSEN_URL:
+            return form_page(request, str(target.folder), error=TOO_MANY_FILES, code=400)
+        return to("/archive?" + query)
+
     @app.post("/archive/plan")
     async def start_plan(request: Request) -> Response:
-        fields = await form_fields(request, settings.token)
-        if fields is None:
+        lists = await form_lists(request, settings.token)
+        if lists is None:
             return REFUSED
+        fields = {name: values[0] for name, values in lists.items()}
+        files = lists.get("file", [])
         folder = fields.get("folder", "").strip()
         collection = fields.get("collection", "").strip()
         # A box left unticked is not sent at all. Sizes the form does not offer are refused.
@@ -462,17 +548,32 @@ def add_archive_routes(
             )
         except ValueError:
             return form_page(
-                request, folder, collection, "Choose one of the preview sizes offered.", 400
+                request,
+                folder,
+                collection,
+                "Choose one of the preview sizes offered.",
+                400,
+                files=files,
             )
         if not folder:
             return form_page(
-                request, folder, collection, "Choose a folder to archive.", 400, chosen
+                request,
+                folder,
+                collection,
+                "Choose a folder or files to archive.",
+                400,
+                chosen,
+                files,
             )
         path = Path(os.path.abspath(os.path.expanduser(folder)))
-        if not path.is_dir():
-            error = f"{path} is not a folder on this computer."
-            return form_page(request, folder, collection, error, 400, chosen)
-        if not runner.plan(path, collection or None, chosen):
+        try:
+            target = scanner.choose([path / name for name in files] or [path])
+            if target.names is None and (files or not path.is_dir()):
+                missing = path / files[0] if files else path
+                raise scanner.ScanError(f"{missing} is not a folder or a file on this computer.")
+        except scanner.ScanError as error:
+            return form_page(request, folder, collection, str(error), 400, chosen, files)
+        if not runner.plan(target.folder, collection or None, chosen, target.names):
             return render(request, "busy.html", {}, 409)
         return to("/archive/run")
 

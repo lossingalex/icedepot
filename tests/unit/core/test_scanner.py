@@ -524,3 +524,44 @@ def test_long_paths_are_scanned_and_hashed_on_windows(tmp_path: Path) -> None:
     assert not str(result.files[0].path).startswith("\\\\?\\")
     hashes = scanner.hash_files(result)
     assert [h.sha256 for h in hashes.hashed] == [ABC_SHA256]
+
+
+# --- Chosen files -------------------------------------------------------------------
+
+
+def test_choose_a_folder_or_files(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg", b"a")
+    write(tmp_path / "b.jpg", b"b")
+    write(tmp_path / "trip" / "c.jpg", b"c")
+    assert scanner.choose([tmp_path]) == scanner.Target(tmp_path)
+    both = scanner.choose([tmp_path / "b.jpg", tmp_path / "a.jpg", tmp_path / "b.jpg"])
+    assert both == scanner.Target(tmp_path, ("b.jpg", "a.jpg"))
+    for paths, words in (
+        ([], "Choose a folder"),
+        ([tmp_path / "a.jpg", tmp_path / "trip"], "is a folder"),
+        ([tmp_path / "a.jpg", tmp_path / "gone.jpg"], "does not exist"),
+        ([tmp_path / "a.jpg", tmp_path / "trip" / "c.jpg"], "different folders"),
+    ):
+        with pytest.raises(scanner.ScanError, match=words):
+            scanner.choose(paths)
+
+
+def test_name_on_disk_in_another_form() -> None:
+    names = ["Cafe\u0301.jpg", "IMG_1.JPG", "x.txt", "X.txt"]
+    assert scanner._name_on_disk(names, "Caf\u00e9.jpg") == "Caf\u00e9.jpg"
+    assert scanner._name_on_disk(names, "img_1.jpg") == "IMG_1.JPG"
+    assert scanner._name_on_disk(names, "x.txt") == "x.txt"
+    assert scanner._name_on_disk(["x.txt", "X.txt"], "x.TXT") is None
+
+
+def test_scan_of_chosen_files_only(tmp_path: Path) -> None:
+    for name in ("a.jpg", "b.jpg", "x.tmp", "d.gdoc"):
+        write(tmp_path / name, b"a")
+    write(tmp_path / "trip" / "a.jpg", b"c")
+    result = scanner.scan(tmp_path, names=["a.jpg", "x.tmp", "d.gdoc", "gone.jpg", "trip"])
+    assert result.chosen_only
+    assert [item.rel_path for item in result.files] == ["a.jpg"]
+    assert result.ignored == ["x.tmp"]
+    assert [item.rel_path for item in result.skipped] == ["d.gdoc"]
+    assert [item.rel_path for item in result.unreadable] == ["gone.jpg", "trip"]
+    assert not scanner.scan(tmp_path).chosen_only

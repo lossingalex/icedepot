@@ -197,7 +197,8 @@ def build(
     Only objects in ``bucket`` count. Without ``hashed``, each file is matched to the catalog
     by size and modified time. With ``hashed`` (an archive run's hashes by relative path), a
     file hashed in that run is matched by SHA-256 and size, and must still have the size and
-    modified time read when it was hashed.
+    modified time read when it was hashed. When the scan listed chosen files only, no folder is
+    ever called safe: its other files were not checked.
     """
     report = Report(root=scan.root, collection=collection, bucket=bucket)
     folders: set[str] = set()
@@ -238,9 +239,10 @@ def build(
         block(problem.rel_path)
         blocked.add(problem.rel_path)
     safe = {folder for folder in folders - blocked if folder in has_safe}
-    report.safe_folders = sorted(
-        folder for folder in safe if not folder or folder.rpartition("/")[0] not in safe
-    )
+    if not scan.chosen_only:
+        report.safe_folders = sorted(
+            folder for folder in safe if not folder or folder.rpartition("/")[0] not in safe
+        )
     report.not_safe.sort(key=lambda item: item.rel_path)
     return report
 

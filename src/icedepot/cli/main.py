@@ -658,11 +658,12 @@ def _hash_and_plan(
     archive_catalog: catalog.Catalog,
     disk_usage: Callable[[Path], int] | None,
     bucket: str | None,
+    names: tuple[str, ...] | None = None,
 ) -> tuple[scanner.HashResult, plan.ArchivePlan] | None:
     """Scan, hash and plan, printing each step. None when hashing could not start."""
-    result = scanner.scan(folder, extra_ignore=ignore)
+    result = scanner.scan(folder, extra_ignore=ignore, names=names)
     _print_scan(result)
-    hashes = _hash_or_report(result, disk_usage, chunk_hint=True)
+    hashes = _hash_or_report(result, disk_usage, chunk_hint=names is None)
     if hashes is None:
         return None
     _print_hashes(hashes)
@@ -930,8 +931,10 @@ def _report(
     note: Path | None,
     hashes: scanner.HashResult,
     bucket: str,
+    names: tuple[str, ...] | None = None,
 ) -> bool:
-    """List the folder again, print the safe-to-delete report and write the note if asked.
+    """List the folder again (only the files ``names`` when given), print the safe-to-delete
+    report and write the note if asked.
 
     Files confirmed by this run's hashes have their modified time recorded, so a later
     `icedepot report` finds them safe too. Returns False when the report could not be made,
@@ -939,7 +942,7 @@ def _report(
     """
     hashed = {item.file.rel_path: item for item in hashes.hashed}
     try:
-        listing = scanner.scan(folder, extra_ignore=ignore)
+        listing = scanner.scan(folder, extra_ignore=ignore, names=names)
         with catalog.open_catalog() as archive_catalog:
             result = report.build(listing, name, archive_catalog, bucket, hashed=hashed)
             report.record_confirmations(result, archive_catalog)
@@ -1685,8 +1688,11 @@ def run_archive(
     pause_keys: TextIO | None = None,
     chunk_gb: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    names: tuple[str, ...] | None = None,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
+
+    ``names`` archives only those files directly inside the folder.
 
     ``speed_limit`` is in Mbit/s. ``pause_keys`` are the lines that pause and resume the
     uploads; by default the terminal's, when there is one. ``chunk_gb`` turns on chunked
@@ -1699,6 +1705,9 @@ def run_archive(
             "Nothing was read.",
             err=True,
         )
+        return 1
+    if names is not None and chunk_gb is not None:
+        typer.echo("Error: --chunked works on a folder, not on chosen files.", err=True)
         return 1
     if not _note_path_ok(note, folder):
         return 1
@@ -1725,7 +1734,7 @@ def run_archive(
             with catalog.open_read_only() as archive_catalog:
                 expected = archive_job.local_bucket(archive_catalog.last_bucket())
                 planned = _hash_and_plan(
-                    folder, name, ignore, archive_catalog, disk_usage, expected
+                    folder, name, ignore, archive_catalog, disk_usage, expected, names
                 )
                 if planned is None:
                     return 1
@@ -1743,7 +1752,9 @@ def run_archive(
             return 1
         _sync_before_archive(s3, bucket)
         with catalog.open_read_only() as archive_catalog:
-            planned = _hash_and_plan(folder, name, ignore, archive_catalog, disk_usage, bucket)
+            planned = _hash_and_plan(
+                folder, name, ignore, archive_catalog, disk_usage, bucket, names
+            )
         if planned is None:
             return 1
         hashes, archive_plan = planned
@@ -1751,7 +1762,7 @@ def run_archive(
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
-            written = _report(folder, name, ignore, note, hashes, bucket)
+            written = _report(folder, name, ignore, note, hashes, bucket, names)
             _save_under_lock(s3, bucket, region)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
@@ -1790,7 +1801,7 @@ def run_archive(
                     )
                 listening.set()
                 code = _print_summary(result, archive_plan, hashes)
-                written = _report(folder, name, ignore, note, hashes, bucket)
+                written = _report(folder, name, ignore, note, hashes, bucket, names)
                 saved = _save_snapshot(s3, bucket, held)
         finally:
             listening.set()
@@ -1805,7 +1816,13 @@ def run_archive(
 
 @app.command("archive")
 def archive_command(
-    folder: Annotated[Path, typer.Argument(help="The folder to archive.")],
+    paths: Annotated[
+        list[Path],
+        typer.Argument(
+            metavar="FOLDER | FILE...",
+            help="The folder to archive, or one or more files of the same folder.",
+        ),
+    ],
     dry_run: Annotated[
         bool,
         typer.Option(
@@ -1816,7 +1833,10 @@ def archive_command(
     ] = False,
     collection: Annotated[
         str | None,
-        typer.Option("--collection", help="Collection name. Default: the folder's name."),
+        typer.Option(
+            "--collection",
+            help="Collection name. Default: the name of the folder (the files' folder).",
+        ),
     ] = None,
     ignore: Annotated[
         list[str] | None,
@@ -1893,10 +1913,15 @@ def archive_command(
         ),
     ] = None,
 ) -> None:
-    """Archive a folder to Deep Archive, verifying every file, then say which files are safe
-    to delete. Never deletes local files."""
+    """Archive a folder, or files of one folder, to Deep Archive, verifying every file, then
+    say which files are safe to delete. Never deletes local files."""
+    try:
+        target = scanner.choose(paths)
+    except scanner.ScanError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
     code = run_archive(
-        folder,
+        target.folder,
         dry_run,
         collection,
         ignore or [],
@@ -1913,6 +1938,7 @@ def archive_command(
         chunk_gb=chunk_size
         if chunk_size is not None
         else (chunks.DEFAULT_CHUNK_GB if chunked else None),
+        names=target.names,
     )
     if code:
         raise typer.Exit(code=code)
