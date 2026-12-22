@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import archive_delete, auth, catalog, cost, marker, remove_path
+from icedepot.core import archive_delete, auth, catalog, cost, marker, remove_path, sync
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -60,6 +60,14 @@ REFUSED_KEPT = (
 RECORDS_KEPT = (
     "This file was deleted from the bucket, but its catalog records could not be removed: "
     "they stay, marked missing. The details are in the terminal window where IceDepot runs."
+)
+VIDEO_KEPT = (
+    "The photo was deleted, but the video of this Live Photo was not, and is still archived as "
+    "a file of its own. The details are in the terminal window where IceDepot runs."
+)
+VIDEO_PARTLY = (
+    "The photo was deleted, but the video of this Live Photo may be only partly deleted: the "
+    "catalog records it as missing. The details are in the terminal window where IceDepot runs."
 )
 LEFTOVERS = (
     "Some thumbnails or previews of this file could not be removed and are still in the "
@@ -133,6 +141,7 @@ def add_delete_routes(
                 return None
         item = deletion.items[0]
         return {
+            "stale": sync.staleness_line(found.bucket),
             "id": object_id,
             "name": found.rel_path.rsplit("/", 1)[-1],
             "deletion": deletion,
@@ -208,7 +217,15 @@ def add_delete_routes(
         if result.failed and not result.deleted:
             problem = STOPPED if result.partly else REFUSED_KEPT
             return render(request, {**context, "error": problem}, 500)
-        warnings = [RECORDS_KEPT] if result.failed else []
+        # The video of a Live Photo is deleted after its photo, so it can stop the run alone.
+        records_kept = result.failed and len(result.deleted) + len(result.not_done) == len(
+            context["deletion"].items
+        )
+        warnings = [RECORDS_KEPT] if records_kept else []
+        if result.partly:
+            warnings.append(VIDEO_PARTLY)
+        elif len(result.deleted) < len(context["deletion"].items):
+            warnings.append(VIDEO_KEPT)
         warnings += [LEFTOVERS] if result.leftovers else []
         warnings += [WARNINGS] if outcome.warnings else []
         return render(
@@ -216,7 +233,8 @@ def add_delete_routes(
             {
                 "name": context["name"],
                 "done": True,
-                "thumbs_removed": result.thumbs_removed,
+                "with_video": len(result.deleted) > 1,
+                "removed": archive_delete.things(result.thumbs_removed),
                 "warnings": warnings,
             },
             500 if result.failed else 200,

@@ -190,3 +190,89 @@ def test_sync_error_is_shown(
     archived = runner.invoke(cli.app, ["archive", str(folder), "--yes"])
     assert archived.exit_code == 0, archived.output
     assert "Warning: the catalog was not synced with the bucket" in archived.output
+
+
+# The report and the delete plan sync first (M5/M6 audit, M3)
+
+
+def test_report_after_a_delete_on_another_computer(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_computer(monkeypatch, tmp_path, "desktop")
+    folder = photos(tmp_path)
+    assert runner.invoke(cli.app, ["archive", str(folder), "--yes"]).exit_code == 0
+    use_computer(monkeypatch, tmp_path, "laptop")
+    assert runner.invoke(cli.app, ["sync"]).exit_code == 0
+    copy = photos(tmp_path / "laptop-files")
+    before = runner.invoke(cli.app, ["report", str(copy)])
+    assert "Safe to delete (archived, verified and unchanged): 2 files" in before.output
+
+    # The desktop deletes a.txt from the archive (moto does not check IAM: the same client
+    # stands for IceDepotAdmin).
+    use_computer(monkeypatch, tmp_path, "desktop")
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: session.client("s3"))
+    deleted = runner.invoke(cli.app, ["delete", "data/photos/a.txt"], input="delete\n")
+    assert deleted.exit_code == 0, deleted.output
+
+    # The laptop's report syncs first: a.txt is not safe any more.
+    use_computer(monkeypatch, tmp_path, "laptop")
+    offline = runner.invoke(cli.app, ["report", str(copy), "--offline"])
+    assert "Safe to delete (archived, verified and unchanged): 2 files" in offline.output
+    assert "With --offline, the catalog was not synced." in offline.output
+    assert "last matched the bucket" in offline.output
+    after = runner.invoke(cli.app, ["report", str(copy)])
+    assert after.exit_code == 0, after.output
+    assert "Downloaded the catalog saved by desktop" in after.output
+    assert "Safe to delete (archived, verified and unchanged): 1 file" in after.output
+
+
+def test_report_without_sign_in_says_how_old_the_catalog_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview())
+    folder = photos(tmp_path)
+    result = runner.invoke(cli.app, ["report", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert "The catalog was not synced with the bucket. Not signed in to AWS." in result.output
+    assert "No bucket is known on this computer yet" in result.output
+
+
+def test_report_goes_on_when_the_sync_fails(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = photos(tmp_path)
+    assert runner.invoke(cli.app, ["archive", str(folder), "--yes"]).exit_code == 0
+
+    def refuse(*_: object, **__: object) -> sync.SyncResult:
+        raise sync.SyncError("S3 refused to read icedepot.json (AccessDenied)")
+
+    monkeypatch.setattr(sync, "sync", refuse)
+    result = runner.invoke(cli.app, ["report", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert "The catalog was not synced: S3 refused to read icedepot.json" in result.output
+    assert f"last matched the bucket {BUCKET} at " in result.output
+    assert "Safe to delete" in result.output
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: session.client("s3"))
+    deleted = runner.invoke(cli.app, ["delete", "data/photos/a.txt"], input="no\n")
+    assert "Warning: the catalog was not synced with the bucket: S3 refused" in deleted.output
+    assert "photos/a.txt (data/photos/a.txt)" in deleted.output  # the plan is still shown
+
+
+def test_delete_plan_shows_paths_recorded_on_another_computer(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_computer(monkeypatch, tmp_path, "desktop")
+    folder = photos(tmp_path)
+    assert runner.invoke(cli.app, ["archive", str(folder), "--yes"]).exit_code == 0
+    use_computer(monkeypatch, tmp_path, "laptop")
+    copy = photos(tmp_path / "x", name="photos")  # same content, recorded as other paths
+    (copy.parent / "again").mkdir()
+    copy.rename(copy.parent / "again" / "photos")
+    archived = runner.invoke(
+        cli.app, ["archive", str(copy.parent / "again" / "photos"), "--collection", "copy", "--yes"]
+    )
+    assert archived.exit_code == 0, archived.output
+    use_computer(monkeypatch, tmp_path, "desktop")
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: session.client("s3"))
+    plan = runner.invoke(cli.app, ["delete", "data/photos/a.txt"], input="no\n")
+    assert "also recorded at copy/a.txt" in plan.output

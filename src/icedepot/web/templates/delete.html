@@ -5,7 +5,7 @@
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
     {% if path_removed %}<p class="notice" role="status">The path <code>{{ path_removed }}</code> is no longer recorded. The archived file stays.</p>{% endif %}
     {% if done %}
-      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {{ thumbs_removed }} thumbnail{{ "" if thumbs_removed == 1 else "s" }} or preview{{ "" if thumbs_removed == 1 else "s" }}.</p>
+      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {% if with_video %}the video of its Live Photo and {% endif %}{{ removed }}.</p>
       {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
     {% elif item %}
       {% if item.aliases %}
@@ -28,7 +28,9 @@
         {% for line in lines %}<li>{{ line }}</li>{% endfor %}
       </ul>
       <p>{{ charge_text }}</p>
-      <p>Every version of this file and of its thumbnails and previews is removed from the bucket, and its catalog records too. This cannot be undone. Your local files are not touched.</p>
+      {% if stale %}<p class="hint">{{ stale }} Use <a href="/">Sync now on the home page</a> to bring in what other computers recorded before you delete.</p>{% endif %}
+      {% if deletion.items|length > 1 %}<p><strong>This is a Live Photo:</strong> its short video is deleted with it.</p>{% endif %}
+      <p>Every version of {{ "these files and of their" if deletion.items|length > 1 else "this file and of its" }} thumbnails and previews is removed from the bucket, and {{ "their" if deletion.items|length > 1 else "its" }} catalog records too. This cannot be undone. Your local files are not touched.</p>
       <p class="hint">Deleting works through the IceDepotAdmin role, which needs a sign-in with MFA in the last 12 hours.</p>
       <form method="post" action="/delete" class="stack">
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">

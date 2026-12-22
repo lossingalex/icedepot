@@ -19,6 +19,15 @@ from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def not_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`icedepot report` signs in to sync first: by default these tests are signed out, so
+    no test reaches AWS. A test that calls ready() is signed in to moto instead."""
+    monkeypatch.setattr(status, "overview", fakes.overview())
+
+
 NEW_REGION = "eu-west-1"
 NEW_BUCKET = f"icedepot-{ACCOUNT}-{NEW_REGION}"
 
