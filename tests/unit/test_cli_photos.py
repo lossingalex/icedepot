@@ -383,3 +383,63 @@ def test_bursts_left_out_and_raw_pairs_counted(monkeypatch: pytest.MonkeyPatch) 
     assert "Selected: 2 items" in result.output
     assert "1 RAW+JPEG pair (both files kept together)" in result.output
     assert library.exported == []
+
+
+def test_items_photos_does_not_take_are_listed(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    library = use(monkeypatch, library_sample(refused={"plain"}))
+    result = run("import", "--yes")
+    assert result.exit_code == 1, result.output
+    assert f'Added 2 items to the Photos album "{ARCHIVED_ALBUM}".' in result.output
+    assert "Photos did not add 1 item to the album" in result.output
+    assert "IMG_0002.JPG" in result.output
+    assert sorted(library.added[ARCHIVED_ALBUM]) == ["cloud", "live"]
+
+
+def test_failed_items_are_tried_after_the_others(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    items = [
+        item("a", "A.JPG", "2019-01-01T08:00:00", size=3 * GB),
+        item("b", "B.JPG", "2019-01-02T08:00:00", size=3 * GB),
+    ]
+    library = use(monkeypatch, FakeLibrary(items, broken={"a"}))
+    assert run("import", "--yes", "--chunk-gb", "4").exit_code == 1
+    assert library.exported == []
+    result = run("import", "--yes", "--chunk-gb", "4")
+    assert result.exit_code == 0, result.output
+    assert library.exported == ["b"]
+    library.broken = set()
+    assert run("import", "--yes", "--chunk-gb", "4").exit_code == 0
+    assert library.added == {ARCHIVED_ALBUM: ["b", "a"]}
+    assert photos_import.read_failures(config.data_dir()) == {}
+
+
+def test_failures_that_cannot_be_saved(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    use(monkeypatch, library_sample(refused={"plain"}))
+
+    def refuse(*_args: object) -> None:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(photos_import, "save_failures", refuse)
+    result = run("import", "--yes")
+    assert "could not save which items failed (Permission denied)" in result.output
+
+
+def test_edits_are_named_and_kept(monkeypatch: pytest.MonkeyPatch, session: boto3.Session) -> None:
+    ready(monkeypatch, session)
+    library = use(monkeypatch, FakeLibrary([item("e", "IMG_0001.JPG", edited=True)]))
+    assert "Edited in Photos: 1 item." in run("import", "--dry-run").output
+    assert "Edited in Photos" not in run("import", "--dry-run", "--edited").output
+    result = run("import", "--yes", "--keep-staging")
+    assert result.exit_code == 0, result.output
+    assert library.added == {ARCHIVED_ALBUM: ["e"]}
+    with catalog.open_read_only() as archived:
+        keys = {row.key for row in archived.all_objects()}
+    assert "data/apple-photos/2019/2019-07-14/IMG_0001.AAE" in keys

@@ -55,14 +55,18 @@ class FakeLibrary:
         broken: set[str] | None = None,
         no_video: set[str] | None = None,
         no_raw: set[str] | None = None,
+        no_edited: set[str] | None = None,
         album_error: str | None = None,
+        refused: set[str] | None = None,
     ) -> None:
         self._items = items
         self._albums = albums if albums is not None else []
         self.broken = broken or set()
         self.no_video = no_video or set()
         self.no_raw = no_raw or set()
+        self.no_edited = no_edited or set()
         self.album_error = album_error
+        self.refused = refused or set()  # items Photos does not let into an album
         self.exported: list[str] = []
         self.added: dict[str, list[str]] = {}
 
@@ -82,18 +86,22 @@ class FakeLibrary:
             written.append(folder / f"{stem}.mov")
         if item.has_raw and item.uuid not in self.no_raw:
             written.append(folder / f"{stem}.CR2")
-        if edited and item.edited:
+        if item.edited:
+            written.append(folder / f"{stem}.AAE")
+        if edited and item.edited and item.uuid not in self.no_edited:
             written.append(folder / f"{stem}{EDITED_SUFFIX}.jpeg")
         for path in written:
             with path.open("xb") as handle:  # never over a file, like the adapter
                 handle.write(f"{item.uuid}:{path.name}".encode())
         return written
 
-    def add_to_album(self, uuids: Sequence[str], album: str) -> None:
+    def add_to_album(self, uuids: Sequence[str], album: str) -> list[str]:
         if self.album_error:
             raise PhotosError(self.album_error)
-        self.added.setdefault(album, []).extend(uuids)
+        taken = [uuid for uuid in uuids if uuid not in self.refused]
+        self.added.setdefault(album, []).extend(taken)
         self._items = [
-            replace(one, albums=(*one.albums, album)) if one.uuid in uuids else one
+            replace(one, albums=(*one.albums, album)) if one.uuid in taken else one
             for one in self._items
         ]
+        return [uuid for uuid in uuids if uuid in self.refused]

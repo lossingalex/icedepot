@@ -214,3 +214,10 @@ The only exception to the "no overwrites" test SHALL be `core/bucket_files.py`, 
 #### Scenario: IfMatch elsewhere
 - **WHEN** code outside `core/bucket_files.py` calls `put_object` with `IfMatch` instead of `IfNoneMatch="*"`
 - **THEN** the test fails and names the file and line
+
+### Requirement: osxphotos names are checked on macOS
+The macOS workflow SHALL install the `apple-photos` extra and run a test that checks, in the installed osxphotos, every module, class, method, option field, parameter and attribute the Photos adapter uses. Elsewhere, and on macOS without the extra, the test SHALL be skipped. The test fakes of osxphotos SHALL offer only names that osxphotos has.
+
+#### Scenario: Method renamed in osxphotos
+- **WHEN** the adapter calls a method that the installed osxphotos does not have
+- **THEN** the macOS workflow fails and names it

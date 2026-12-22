@@ -11,6 +11,7 @@ nothing else. The only change made in Photos is adding archived items to the alb
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -27,6 +28,8 @@ GB = 1_000_000_000
 # Room kept free on the staging disk beyond the chunk itself.
 FREE_MARGIN = GB
 STAGING_FOLDER = "photos-staging"
+# How often each item failed, by its Photos uuid, in the app data folder.
+FAILED_FILE = "photos-import-failed.json"
 EDITED_SUFFIX = "_edited"
 _LIBRARY_SUFFIXES = (".photoslibrary",)
 
@@ -78,14 +81,16 @@ class PhotosLibrary(Protocol):
         """Export ``item`` into ``folder`` as ``stem`` plus its extensions; the files written.
 
         Writes the original (downloaded from iCloud when needed), an XMP sidecar, the video of
-        a Live Photo and the RAW file of a RAW+JPEG pair with the same stem, and with
-        ``edited`` the edited version as
+        a Live Photo, the RAW file of a RAW+JPEG pair and the ``.AAE`` file of an edited item
+        with the same stem, and with ``edited`` the edited version as
         ``stem + EDITED_SUFFIX``. Never replaces a file. Raises ExportError.
         """
         ...
 
-    def add_to_album(self, uuids: Sequence[str], album: str) -> None:
-        """Add the items to ``album``, made when missing. Raises PhotosError."""
+    def add_to_album(self, uuids: Sequence[str], album: str) -> list[str]:
+        """Add the items to ``album``, made when missing; the uuids that are not in it after.
+
+        Raises PhotosError."""
         ...
 
 
@@ -169,6 +174,36 @@ def _utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
 
 
+def failed_last(items: Sequence[PhotoItem], failures: dict[str, int]) -> list[PhotoItem]:
+    """``items`` in the same order, but those that failed before go last, by how often."""
+    return sorted(items, key=lambda item: failures.get(item.uuid, 0))
+
+
+def read_failures(folder: Path) -> dict[str, int]:
+    """How often each item failed in earlier imports. A file that cannot be read is empty:
+    it only sets the order."""
+    try:
+        data = json.loads((folder / FAILED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {uuid: count for uuid, count in data.items() if isinstance(count, int) and count > 0}
+
+
+def save_failures(folder: Path, failed: Iterable[str], done: Iterable[str]) -> None:
+    """Count one more failure for ``failed`` and forget ``done``. Raises OSError."""
+    before = read_failures(folder)
+    failures = dict(before)
+    for uuid in failed:
+        failures[uuid] = failures.get(uuid, 0) + 1
+    for uuid in done:
+        failures.pop(uuid, None)
+    if failures != before:
+        text = json.dumps(failures, indent=1, sort_keys=True) + "\n"
+        (folder / FAILED_FILE).write_text(text, encoding="utf-8")
+
+
 def take_chunk(items: Sequence[PhotoItem], max_bytes: int) -> list[PhotoItem]:
     """The first items up to ``max_bytes`` in all, and always at least one."""
     chunk: list[PhotoItem] = []
@@ -188,6 +223,7 @@ class Summary:
     live: int
     cloud_only: int
     raw: int = 0  # RAW+JPEG pairs
+    edited: int = 0
 
 
 def summarize(items: Sequence[PhotoItem]) -> Summary:
@@ -197,6 +233,7 @@ def summarize(items: Sequence[PhotoItem]) -> Summary:
         live=sum(1 for item in items if item.live),
         cloud_only=sum(1 for item in items if item.cloud_only),
         raw=sum(1 for item in items if item.has_raw),
+        edited=sum(1 for item in items if item.edited),
     )
 
 
@@ -287,8 +324,9 @@ def export_chunk(
 ) -> list[Exported]:
     """Export each item into ``chunk``. Never raises for one item: its problem is recorded.
 
-    A Live Photo whose video was not written, or a RAW+JPEG pair whose RAW file was not, is
-    recorded with a problem, so it is never put in the album with only part of it archived.
+    A Live Photo whose video was not written, a RAW+JPEG pair whose RAW file was not, or with
+    ``edited`` an edited item whose edited version was not, is recorded with a problem, so it
+    is never put in the album with only part of it archived.
     """
     names = staged_names(items)
     root = Path(os.path.abspath(chunk))
@@ -310,18 +348,18 @@ def export_chunk(
                     break
                 exported.files.append(f"{staged.folder}/{absolute.name}")
             if exported.problem is None:
-                exported.problem = _missing_part(item, staged.stem, exported.files)
+                exported.problem = _missing_part(item, staged.stem, exported.files, edited)
         results.append(exported)
         if progress is not None:
             progress(number, exported)
     return results
 
 
-def _missing_part(item: PhotoItem, stem: str, files: list[str]) -> str | None:
+def _missing_part(item: PhotoItem, stem: str, files: list[str], edited: bool) -> str | None:
     own = [
         path
         for path in files
-        if PurePosixPath(path).stem == stem and not path.casefold().endswith(".xmp")
+        if PurePosixPath(path).stem == stem and not path.casefold().endswith((".xmp", ".aae"))
     ]
     kinds = {media.kind_of(path) for path in own}
     if not files:
@@ -334,6 +372,10 @@ def _missing_part(item: PhotoItem, stem: str, files: list[str]) -> str | None:
     # format, either one used as the original in Photos).
     if item.has_raw and sum(1 for path in own if media.kind_of(path) != media.VIDEO) < 2:
         return "the RAW file of this RAW+JPEG pair was not exported"
+    if edited and item.edited:
+        name = stem + EDITED_SUFFIX
+        if not any(PurePosixPath(path).stem == name for path in files):
+            return "the edited version was not exported"
     return None
 
 
@@ -365,6 +407,15 @@ def album_decision(exported: Iterable[Exported], safe: set[str]) -> AlbumDecisio
             continue
         decision.add.append(one)
     return decision
+
+
+def failed_items(exported: Sequence[Exported], decision: AlbumDecision) -> list[str]:
+    """The uuids of the items to try last next time.
+
+    When no file of a chunk was verified, the upload was declined or stopped: only the items
+    that could not be exported count then, unless the chunk is a single item."""
+    whole = bool(decision.add) or len(exported) == 1
+    return [one.item.uuid for one, _reason in decision.left_out if whole or one.problem is not None]
 
 
 @dataclass
