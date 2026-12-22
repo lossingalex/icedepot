@@ -1121,3 +1121,20 @@ def test_an_unrelated_video_never_goes_with_a_photo(s3: Any, cat: catalog.Catalo
     alone = archive_delete.plan(cat, BUCKET, [other_key], now=NOW)
     lines = archive_delete.summary_lines(alone)
     assert f"  check that this is the file you mean: the bucket holds it as {other_key}" in lines
+
+
+def test_a_live_photo_video_that_stays_is_named(s3: Any, cat: catalog.Catalog) -> None:
+    live_photo(s3, cat)
+    photo_key, video_key = "data/photos/IMG_1.jpg", "data/photos/IMG_1 (2).mov"
+
+    def kept(*wanted: str) -> list[str]:
+        deletion = archive_delete.plan(cat, BUCKET, wanted, now=NOW)
+        return [line for line in archive_delete.summary_lines(deletion) if "stays in" in line]
+
+    assert kept(photo_key) == []  # goes with its photo
+    cat._db.execute("UPDATE objects SET key = ? WHERE rel_path = 'IMG_1.mov'", (video_key,))
+    assert kept(photo_key) == [
+        f"  its short video, {video_key}, is not deleted: it stays in the archive"
+    ]
+    assert kept(photo_key, video_key) == []
+    assert kept(video_key) == []

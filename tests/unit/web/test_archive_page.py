@@ -716,6 +716,55 @@ def test_only_paths_that_name_no_other_computer_are_local(
     assert web_archive.is_local_path(path, system) is local
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/Users/me/Pictures", "/Users/me/Pictures"),
+        ("/Volumes/Macintosh HD/Users/me", "/Users/me"),
+        ("/Volumes/Macintosh HD/net/server/share", None),
+        ("/Volumes/Macintosh HD/NET/server", None),
+        ("/Users/me/up/net/server", None),
+        ("/Users/me/relative/2019", "/Users/me/Pictures/2019"),
+        ("/Users/me/Pictures/../relative/./a", "/Users/me/Pictures/a"),
+        ("/Users/me/shortcut", None),
+        ("/loop/a", None),
+        ("/Users/me/nul\0", None),
+    ],
+)
+def test_links_to_network_folders_are_not_followed(
+    monkeypatch: pytest.MonkeyPatch, path: str, expected: str | None
+) -> None:
+    links = {
+        "/Volumes/Macintosh HD": "/",
+        "/Users/me/up": "../..",
+        "/Users/me/relative": "Pictures",
+        "/Users/me/shortcut": "/net/server/share",
+        "/loop": "/loop",
+    }
+
+    def readlink(there: str) -> str:
+        assert not there.lower().startswith("/net/"), "a network folder was looked at"
+        if "\0" in there:
+            raise ValueError("embedded null byte")
+        if there not in links:
+            raise OSError("not a link")
+        return links[there]
+
+    monkeypatch.setattr(web_archive.os, "readlink", readlink)
+    assert web_archive.without_links(path) == expected
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need rights on Windows")
+def test_a_folder_behind_a_link_to_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Macintosh HD"
+    root.symlink_to("/")
+    assert web_archive.on_this_computer(f"{root}{tmp_path}")
+    monkeypatch.setattr(web_archive.os.path, "isdir", lambda path: pytest.fail(path))
+    assert not web_archive.on_this_computer(f"{root}/net/server/share")
+
+
 def test_recent_folders_without_a_readable_catalog() -> None:
     def broken() -> catalog.Catalog:
         raise catalog.CatalogError("locked")

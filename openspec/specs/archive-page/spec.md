@@ -226,7 +226,7 @@ The archive pages SHALL show where the user is among four steps: Choose, Review,
 - **THEN** the page marks Review as the current step and Choose as done
 
 ### Requirement: Folders archived before
-The archive page SHALL list up to five folders of the last archived bucket that were archived before, the latest first, each with a link that puts it in the form. It SHALL list only folders that are still on this computer, and SHALL NOT look at a path that can name another computer: a network share, on Windows any path without a drive letter, and on macOS and Linux the folders `/net` and `/Network`. The list SHALL only be shown while no folder is chosen.
+The archive page SHALL list up to five folders of the last archived bucket that were archived before, the latest first, each with a link that puts it in the form. It SHALL list only folders that are still on this computer, and SHALL NOT look at a path that can name another computer: a network share, on Windows any path without a drive letter, and on macOS and Linux the folders `/net` and `/Network`, also when a link leads there. The list SHALL only be shown while no folder is chosen.
 
 #### Scenario: Archive a folder again
 - **WHEN** a folder was archived and is still on this computer
@@ -235,6 +235,10 @@ The archive page SHALL list up to five folders of the last archived bucket that 
 #### Scenario: Folder of another computer
 - **WHEN** the catalog holds a run of a folder that is not on this computer, or on a network share
 - **THEN** the page does not list it, and does not contact the share
+
+#### Scenario: Link to a network folder
+- **WHEN** the catalog names `/Volumes/Macintosh HD/net/server/share` and `/Volumes/Macintosh HD` is a link to `/`
+- **THEN** the folder is not listed, and nothing under `/net` is looked at
 
 ### Requirement: Live progress
 With JavaScript on, only the moving part of a run's page and the run shown in the frame SHALL be replaced every 2 seconds, and the whole page SHALL load again when the run reaches another step or ends. With JavaScript off, the page SHALL reload itself every 2 seconds while the run lasts. The script SHALL be served by IceDepot and SHALL be loaded only while a run is under way.
