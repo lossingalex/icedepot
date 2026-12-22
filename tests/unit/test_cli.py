@@ -114,11 +114,16 @@ def test_server_settings_are_quiet() -> None:
 class _FakeRunner:
     """A page run still going when the server stops."""
 
-    def __init__(self, busy: bool, interrupt_wait: bool = False) -> None:
+    def __init__(self, busy: bool, interrupt_wait: bool = False, writing: bool = True) -> None:
         self.busy = busy
+        self.writing = busy and writing
+        self.loaded = False
         self.interrupt_wait = interrupt_wait
         self.stopped = False
         self.waits = 0
+
+    def load(self) -> None:
+        self.loaded = True
 
     def stop(self) -> None:
         self.stopped = True
@@ -143,7 +148,7 @@ def test_ctrl_c_with_no_run(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(cli, "make_runner", lambda: fake)
     result = runner.invoke(cli.app, ["serve", "--no-browser"])
     assert result.exit_code == 0, result.output
-    assert not fake.stopped
+    assert fake.loaded  # the reviews saved before came back
     assert result.output.rstrip().endswith("IceDepot stopped.")
 
 
@@ -157,6 +162,16 @@ def test_ctrl_c_lets_a_page_run_end_cleanly(ctrl_c: None, monkeypatch: pytest.Mo
     assert "It stops after the current file" in result.output
     assert "Press Ctrl+C again to quit at once" in result.output
     assert "The archive run stopped." in result.output
+
+
+def test_ctrl_c_while_a_folder_is_read(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeRunner(busy=True, writing=False)
+    monkeypatch.setattr(cli, "make_runner", lambda: fake)
+    result = runner.invoke(cli.app, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert fake.stopped
+    assert "goes on with it the next time it starts" in result.output
+    assert "bucket lock" not in result.output
 
 
 def test_second_ctrl_c_quits_at_once(ctrl_c: None, monkeypatch: pytest.MonkeyPatch) -> None:

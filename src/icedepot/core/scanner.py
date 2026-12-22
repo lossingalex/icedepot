@@ -536,8 +536,9 @@ def _next(
             continue
 
 
-def _put_back(parts: list[HashResult], index: int, _: int, part: HashResult) -> None:
-    parts[index] = part
+def _at(keep: Callable[[int, HashResult], None], index: int, _: int, part: HashResult) -> None:
+    """``keep`` the result of the one file of a second try, which is file ``index`` of all."""
+    keep(index, part)
 
 
 def hash_files(
@@ -546,6 +547,7 @@ def hash_files(
     disk_usage: Callable[[Path], int] | None = None,
     wait: Callable[[float], None] = time.sleep,
     stop: Callable[[], bool] | None = None,
+    hashed: Callable[[HashedFile], None] | None = None,
 ) -> HashResult:
     """SHA-256 of every scanned file. Checks free space first, before reading anything.
 
@@ -558,16 +560,23 @@ def hash_files(
     ``FAILED_RETRIES`` failures in a row the rest is not tried again. The result is in the order
     of the scan, whichever file was read first. ``progress`` is called in the calling thread,
     once per file, when the file was read or failed for the first time; what it raises ends the
-    hashing. When ``stop`` returns True the hashing ends with ReadingStopped, within a few
-    seconds even when a download hangs.
+    hashing. ``hashed`` is called in the same thread with each hash as it is known. When ``stop``
+    returns True the hashing ends with ReadingStopped, within a few seconds even when a download
+    hangs.
     """
     check_free_space(result, disk_usage)
     files = result.files
     parts = [HashResult() for _ in files]
     again: list[int] = []
 
-    def take(index: int, part: HashResult) -> None:
+    def keep(index: int, part: HashResult) -> None:
         parts[index] = part
+        if hashed is not None:
+            for item in part.hashed:
+                hashed(item)
+
+    def take(index: int, part: HashResult) -> None:
+        keep(index, part)
         if files[index].cloud_only and part.unreadable:
             again.append(index)
         if progress is not None:
@@ -578,7 +587,7 @@ def hash_files(
     for index in sorted(again):
         if failed == FAILED_RETRIES:
             break
-        _hash_side_by_side([files[index]], wait, partial(_put_back, parts, index), stop)
+        _hash_side_by_side([files[index]], wait, partial(_at, keep, index), stop)
         failed = failed + 1 if parts[index].unreadable else 0
     hashes = HashResult()
     for part in parts:

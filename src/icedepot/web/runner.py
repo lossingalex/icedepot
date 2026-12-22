@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The archive work of this server: the folders under review, and what they upload
+(specs/archive-reviews, specs/archive-page).
+
+Two workers at most, each in its own thread:
+
+* **Reading.** Folders are read one after the other, in the order they were added. Reading only
+  reads: local files, and the catalog.
+* **Writing.** Uploads, one after the other, and other work on the catalog (a sync, an audit):
+  only one of them at any time, so the bucket's lock and the catalog are never shared.
+
+The reviews are saved on this computer (``core.reviews``), so they are still there after a
+restart. What the person agreed to upload is not: after a restart they are asked again.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from icedepot.core import archive_job, auth, media, pacing, scanner, status
+from icedepot.core import reviews as saved
+
+OverviewProvider = Callable[[], status.Overview]
+Start = Callable[[Callable[[], None]], None]
+JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
+OpenStore = Callable[[], saved.Store]
+
+log = logging.getLogger(__name__)
+
+Phase = archive_job.Phase
+UNEXPECTED = (
+    "IceDepot stopped on an unexpected error. The details are in the terminal window where "
+    "IceDepot runs. Archiving the folder again carries on where it stopped."
+)
+NOT_SAVED = (
+    "This review could not be saved on this computer, so it is gone when IceDepot stops. The "
+    "details are in the terminal window where IceDepot runs."
+)
+NOT_READ = (
+    "The reviews saved on this computer could not be read. The details are in the terminal "
+    "window where IceDepot runs."
+)
+
+
+def start_thread(work: Callable[[], None]) -> None:
+    """Run ``work`` in a daemon thread.
+
+    ``icedepot serve`` asks a run to stop and waits for it before it exits, so the run writes
+    its records and releases the bucket lock; a daemon thread never keeps the program alive
+    after a second Ctrl+C.
+    """
+    threading.Thread(target=work, name="icedepot-archive", daemon=True).start()
+
+
+@dataclass(frozen=True)
+class Review:
+    """One folder of the list. ``saved_id`` is its number in the saved reviews (None: it could
+    not be saved). ``agreed`` is set while the person wants it uploaded."""
+
+    id: int
+    request: saved.Request
+    job: archive_job.ArchiveJob
+    saved_id: int | None = None
+    agreed: bool = False
+
+
+class ArchiveRunner:
+    def __init__(
+        self,
+        overview: OverviewProvider,
+        start: Start = start_thread,
+        new_job: JobFactory = archive_job.ArchiveJob,
+        open_store: OpenStore = saved.open_store,
+    ) -> None:
+        self._overview = overview
+        self._start = start
+        self._new_job = new_job
+        self._open_store = open_store
+        self._guard = threading.RLock()
+        self._idle = threading.Condition(self._guard)
+        self._reviews: dict[int, Review] = {}  # in the order they were added
+        self._number = 0
+        self._to_read: list[int] = []
+        self._to_upload: list[int] = []
+        self._reading: int | None = None
+        self._uploading: int | None = None
+        self._reader = False  # a reading thread is at work
+        self._writer = False  # an upload, a sync or an audit is at work
+        self._closed = False
+        self._limit: float | None = None
+        self.paused_by = ""  # why the uploads still to come wait for the person
+        self.problem = ""  # what is wrong with the saved reviews
+
+    # What the pages show.
+
+    def reviews(self) -> list[Review]:
+        with self._guard:
+            return list(self._reviews.values())
+
+    def find(self, number: int | None) -> Review | None:
+        with self._guard:
+            return self._reviews.get(number) if number is not None else None
+
+    @property
+    def current(self) -> Review | None:
+        """The folder being uploaded, or read, or else the last one added."""
+        with self._guard:
+            for number in (self._uploading, self._reading):
+                if number is not None and number in self._reviews:
+                    return self._reviews[number]
+            return next(reversed(self._reviews.values()), None)
+
+    @property
+    def job(self) -> archive_job.ArchiveJob | None:
+        found = self.current
+        return found.job if found is not None else None
+
+    @property
+    def busy(self) -> bool:
+        """Whether anything is being read, uploaded, synced or audited."""
+        with self._guard:
+            return self._reader or self._writer
+
+    @property
+    def writing(self) -> bool:
+        with self._guard:
+            return self._writer
+
+    def working_on(self, number: int) -> bool:
+        with self._guard:
+            return number in (self._reading, self._uploading)
+
+    # The saved reviews. A problem with them never stops the work.
+
+    def _save(self, work: Callable[[saved.Store], None]) -> bool:
+        try:
+            with self._open_store() as store:
+                work(store)
+        except saved.ReviewError as error:
+            log.warning("Reviews: %s", error)
+            return False
+        return True
+
+    def load(self) -> None:
+        """Bring back the reviews saved by an earlier run of IceDepot, and go on with them."""
+
+        def bring_back(store: saved.Store) -> None:
+            for saved_id, request in store.reviews().items():
+                self._new(request, saved_id)
+
+        if not self._save(bring_back):
+            self.problem = NOT_READ
+        self._read_next()
+
+    # Adding and removing.
+
+    def _job(self, request: saved.Request, saved_id: int | None) -> archive_job.ArchiveJob:
+        job = self._new_job(request.folder, request.collection)
+        job.previews = request.previews
+        job.names = request.names
+        if self._limit is not None:
+            job.set_speed_limit(self._limit)
+        if saved_id is not None:
+            failed: list[bool] = []
+
+            def keep(items: list[scanner.HashedFile]) -> None:
+                if not failed and not self._save(lambda store: store.keep(saved_id, items)):
+                    failed.append(True)  # said once in the log, not for every file
+
+            job.keep = keep
+        job.wait()
+        return job
+
+    def _new(self, request: saved.Request, saved_id: int | None) -> Review:
+        with self._guard:
+            self._number += 1
+            review = Review(self._number, request, self._job(request, saved_id), saved_id)
+            self._reviews[review.id] = review
+            self._to_read.append(review.id)
+            return review
+
+    def plan(
+        self,
+        folder: Path,
+        collection: str | None,
+        previews: media.Previews = media.ALL_PREVIEWS,
+        names: tuple[str, ...] | None = None,
+    ) -> int:
+        """Add ``folder``, or its files ``names``, to the list and read it in the background.
+        Returns its number. The same request in the list is looked at again, not added twice."""
+        request = saved.Request(folder, collection, names, previews)
+        with self._guard:
+            same = next((one for one in self._reviews.values() if one.request == request), None)
+        if same is not None and same.job.view().phase is not Phase.DONE:
+            self.again(same.id)  # looks at the folder again, unless it is being worked on
+            return same.id
+        if same is not None:
+            self.remove(same.id)
+        numbers: list[int] = []
+        self._save(lambda store: numbers.append(store.add(request)))
+        review = self._new(request, numbers[0] if numbers else None)
+        self._read_next()
+        return review.id
+
+    def again(self, number: int) -> bool:
+        """Look at a folder again: one that was stopped, failed or waits for an answer. Files
+        already read are not read again unless they changed."""
+        with self._guard:
+            review = self._reviews.get(number)
+            if review is None or review.agreed or self.working_on(number):
+                return False
+            if review.job.view().phase not in (Phase.STOPPED, Phase.FAILED, Phase.PLANNED):
+                return False
+            job = self._job(review.request, review.saved_id)
+            job.known = review.job.read_so_far()
+            self._reviews[number] = replace(review, job=job)
+            self._to_read.append(number)
+        self._read_next()
+        return True
+
+    def remove(self, number: int) -> bool:
+        """Take a folder off the list. False while it is uploaded. Its files, here and in the
+        archive, are not touched."""
+        with self._guard:
+            review = self._reviews.get(number)
+            if review is None:
+                return True
+            if self._uploading == number:
+                return False
+            del self._reviews[number]
+            for waiting in (self._to_read, self._to_upload):
+                if number in waiting:
+                    waiting.remove(number)
+            self._settle_pause()
+        review.job.stop()
+        self._forget(review)
+        return True
+
+    def _forget(self, review: Review) -> None:
+        saved_id = review.saved_id
+        if saved_id is not None:
+            self._save(lambda store: store.remove(saved_id))
+
+    # Reading.
+
+    def _read_next(self) -> None:
+        with self._guard:
+            if self._reader or self._closed or not self._to_read:
+                return
+            self._reader = True
+        self._start(self._read_all)
+
+    def _read_all(self) -> None:
+        while True:
+            with self._guard:
+                self._reading = None
+                if not self._to_read or self._closed:
+                    self._reader = False
+                    self._idle.notify_all()
+                    return
+                number = self._to_read.pop(0)
+                self._reading = number
+                review = self._reviews[number]
+            self._guarded(review.job, lambda review=review: self._read(review))  # type: ignore[misc]
+
+    def _read(self, review: Review) -> None:
+        saved_id = review.saved_id
+        if saved_id is not None:
+
+            def bring_back(store: saved.Store) -> None:
+                review.job.known = {**store.known(saved_id), **review.job.known}
+
+            self._save(bring_back)
+        review.job.prepare(self._overview, alone=self._alone)
+
+    @staticmethod
+    def _guarded(job: archive_job.ArchiveJob, work: Callable[[], None]) -> None:
+        try:
+            work()
+        except Exception:  # never leave a run looking alive
+            # The page gets a fixed text; the error and its traceback go to the log only.
+            log.exception("Archive run stopped on an unexpected error")
+            job.fail(UNEXPECTED)
+
+    # Writing: uploads, one after the other, and other work on the catalog.
+
+    def _claim(self) -> bool:
+        with self._guard:
+            if self._writer or self._closed:
+                return False
+            self._writer = True
+            return True
+
+    def _free(self) -> None:
+        with self._guard:
+            self._writer = False
+            self._idle.notify_all()
+        self._upload_next()
+
+    def _alone(self, work: Callable[[], None]) -> bool:
+        """Run ``work`` here and now unless other work is writing. Whether it ran."""
+        if not self._claim():
+            return False
+        try:
+            work()
+        finally:
+            self._free()
+        return True
+
+    def run_other(self, work: Callable[[], None]) -> bool:
+        """Run other work on the catalog (a catalog sync, an audit), so it never overlaps an
+        upload. False when one is under way. ``work`` must not raise."""
+        if not self._claim():
+            return False
+
+        def guarded() -> None:
+            try:
+                work()
+            finally:
+                self._free()
+
+        self._start(guarded)
+        return True
+
+    def upload(self, number: int, shown: str) -> bool:
+        """Upload a reviewed folder, after those already waiting. ``shown`` is the plan the
+        person saw: False when it is not the plan of now, or there is nothing to upload."""
+        with self._guard:
+            review = self._reviews.get(number)
+            if review is None:
+                return False
+            if review.agreed:
+                return True
+            state = review.job.view()
+            if not state.can_upload or state.shown != shown:
+                return False
+            review.job.go()
+            self._reviews[number] = replace(review, agreed=True)
+            # One that failed comes before the others again: they waited for it.
+            first = state.phase is Phase.FAILED
+            self._to_upload.insert(0 if first else len(self._to_upload), number)
+            self.paused_by = ""
+        self._upload_next()
+        return True
+
+    def go_on(self) -> None:
+        """Go on with the uploads that wait since one was stopped or failed."""
+        with self._guard:
+            self.paused_by = ""
+        self._upload_next()
+
+    def _settle_pause(self) -> None:
+        if not self._to_upload:
+            self.paused_by = ""
+
+    def _upload_next(self) -> None:
+        with self._guard:
+            if not self._to_upload or self.paused_by or not self._claim():
+                return
+        self._start(self._upload_all)
+
+    def _upload_all(self) -> None:
+        while True:
+            with self._guard:
+                self._uploading = None
+                if not self._to_upload or self.paused_by or self._closed:
+                    break
+                number = self._to_upload.pop(0)
+                self._uploading = number
+                review = self._reviews[number]
+            alone: list[bool] = []
+            self._guarded(
+                review.job,
+                lambda job=review.job, alone=alone: self._upload(job, alone),  # type: ignore[misc]
+            )
+            self._ended(review, others_wait=not alone)
+        self._free()
+
+    def _upload(self, job: archive_job.ArchiveJob, alone: list[bool]) -> None:
+        """Check the folder again, then upload it. ``alone`` is filled when what went wrong is
+        about this folder only."""
+        overview = self._overview()
+        # Without a sign-in there is no archive to compare with: the upload says what is wrong.
+        if overview.connection.state is auth.SignIn.READY and not job.check_again(lambda: overview):
+            alone.append(True)
+            return
+        job.upload(lambda: overview, fresh=False)
+
+    def _ended(self, review: Review, others_wait: bool) -> None:
+        phase = review.job.view().phase
+        with self._guard:
+            self._reviews[review.id] = replace(review, agreed=False)
+            stopped = phase is Phase.STOPPED or (phase is Phase.FAILED and others_wait)
+            if stopped and self._to_upload:
+                name = review.request.folder.name or str(review.request.folder)
+                how = "was stopped" if phase is Phase.STOPPED else "failed"
+                self.paused_by = f"The upload of {name} {how}, so the next ones wait."
+        if phase is Phase.DONE:
+            self._forget(review)
+
+    # Steering.
+
+    def stop(self, number: int | None = None) -> None:
+        """Stop reading or uploading one folder, or all work for good when none is given. A
+        folder that waits for its turn to upload goes back to its review."""
+        with self._guard:
+            if number is None:
+                self._closed = True
+            elif number in self._to_upload:
+                self._to_upload.remove(number)
+                self._reviews[number] = replace(self._reviews[number], agreed=False)
+                self._settle_pause()
+            active = [
+                self._reviews[one].job
+                for one in (self._reading, self._uploading)
+                if one in self._reviews and number in (None, one)
+            ]
+        for job in active:
+            job.stop()
+
+    def pause(self) -> None:
+        review = self.find(self._uploading)
+        if review is not None:
+            review.job.pause()
+
+    def resume(self) -> None:
+        review = self.find(self._uploading)
+        if review is not None:
+            review.job.resume()
+
+    def set_speed_limit(self, text: str) -> str:
+        """Set the speed limit of every upload, from a form. Returns why it was refused."""
+        try:
+            limit = pacing.parse_mbit(text)
+            for review in self.reviews():
+                review.job.set_speed_limit(limit)
+        except ValueError as error:
+            return f"{error} The limit was not changed."
+        self._limit = limit
+        return ""
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until no work is under way, at most ``timeout`` seconds. True when none is."""
+        until = None if timeout is None else time.monotonic() + timeout
+        with self._idle:
+            while self._reader or self._writer:
+                left = None if until is None else until - time.monotonic()
+                if left is not None and left <= 0:
+                    return False
+                self._idle.wait(left)
+            return True

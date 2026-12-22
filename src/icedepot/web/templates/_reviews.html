@@ -1,0 +1,34 @@
+{# The folders under review (specs/archive-reviews), above the form of the archive page. htmx asks for it again while something moves. Expects `rows`, `moving`, `waits`, `mark`, `csrf`; `live` when it is sent on its own. #}
+{% macro about(r) %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="from" value="list">{% endmacro %}
+<div id="reviews"{% if moving %} hx-get="/archive/list?mark={{ mark }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{% if rows %}
+  <section class="reviews" aria-labelledby="reviews-title">
+    <h2 id="reviews-title">Your list</h2>
+    {% if waits %}
+    <div class="banner" role="status">
+      <p>{{ waits }}</p>
+      <form method="post" action="/archive/go-on"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}"><button type="submit" class="button secondary" id="go-on">Go on with the others</button></form>
+    </div>
+    {% endif %}
+    <ul>
+      {% for r in rows %}
+      <li>
+        <div class="what">
+          <p><span class="state {{ r.kind }}">{{ r.state }}</span> <a id="open-{{ r.id }}" href="/archive/run?id={{ r.id }}"><strong>{{ r.name }}</strong></a></p>
+          <p>{{ r.text }}</p>
+          {% if r.total %}<progress max="{{ r.total }}" value="{{ r.done }}" aria-label="{{ r.state }} {{ r.name }}"></progress>{% endif %}
+          <p class="mono hint">{{ r.folder }}</p>
+        </div>
+        <div class="actions">
+          {% if r.upload %}<form method="post" action="/archive/upload">{{ about(r) }}<input type="hidden" name="shown" value="{{ r.shown }}"><button type="submit" class="button" id="upload-{{ r.id }}">{{ r.upload }}<span class="sr-only">: {{ r.name }}</span></button></form>{% endif %}
+          {% if r.again %}<form method="post" action="/archive/again">{{ about(r) }}<button type="submit" class="button secondary" id="again-{{ r.id }}">{{ r.again }}<span class="sr-only">: {{ r.name }}</span></button></form>{% endif %}
+          {% if r.removable %}<form method="post" action="/archive/remove">{{ about(r) }}<button type="submit" class="button quiet" id="remove-{{ r.id }}">Remove<span class="sr-only"> {{ r.name }} from the list</span></button></form>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="hint">Remove only takes a folder off this list: its files, here and in the archive, stay as they are. The list is saved on this computer.</p>
+  </section>
+{% endif %}
+</div>
+{% if live %}{% set oob = true %}{% include "_run_pill.html" %}{% endif %}

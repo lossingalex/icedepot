@@ -25,7 +25,18 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive_job, auth, awake, catalog, health, marker, plan, reveal, scanner
+from icedepot.core import (
+    archive_job,
+    auth,
+    awake,
+    catalog,
+    health,
+    marker,
+    plan,
+    reveal,
+    reviews,
+    scanner,
+)
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
 from icedepot.web.app import create_app
@@ -54,6 +65,10 @@ def new_job(folder: Path, collection: str | None) -> archive_job.ArchiveJob:
 
 def at_once(work: Any) -> None:
     work()
+
+
+# The forms about one review name it, and an upload names the plan its page showed.
+ABOUT_A_REVIEW = ("upload", "stop", "pause", "resume", "speed", "remove", "again", "show-folder")
 
 
 class Page:
@@ -90,6 +105,10 @@ class Page:
         return self.client.get(url)
 
     def post(self, url: str, **fields: str) -> Any:
+        """Send a form, with what the page of the latest review puts in it."""
+        review = self.runner.current
+        if review is not None and url.removeprefix("/archive/") in ABOUT_A_REVIEW:
+            fields = {"id": str(review.id), "shown": review.job.view().shown, **fields}
         return self.client.post(url, data={"csrf": self.csrf, **fields})
 
     def text(self, url: str) -> str:
@@ -172,7 +191,9 @@ def test_csrf_token() -> None:
         "/archive/plan",
         "/archive/upload",
         "/archive/stop",
-        "/archive/reset",
+        "/archive/remove",
+        "/archive/again",
+        "/archive/go-on",
         "/archive/pause",
         "/archive/resume",
         "/archive/speed",
@@ -555,7 +576,7 @@ def test_archive_chosen_files_from_the_page(folder: Path, session: boto3.Session
     response = page.client.post(
         "/archive/plan", data={"csrf": page.csrf, "folder": str(folder), "file": ["a.jpg"]}
     )
-    assert response.headers["location"] == "/archive/run"
+    assert response.headers["location"] == "/archive"
     assert "1 chosen file, 10 bytes" in page.text("/archive/run")
     page.post("/archive/upload")
     assert data_keys(session) == ["data/2019/a.jpg"]
@@ -600,7 +621,7 @@ def test_plan_shows_counts_and_cost_and_uploads_nothing(
     page = Page(ready(session))
     response = page.post("/archive/plan", folder=str(folder))
     assert response.status_code == 303
-    assert response.headers["location"] == "/archive/run"
+    assert response.headers["location"] == "/archive"
     text = page.text("/archive/run")
     assert "To upload 13 bytes 2 files" in text
     assert "Copies, stored once 1 inside this folder" in text
@@ -645,7 +666,7 @@ def test_run_page_without_a_run_goes_to_the_form() -> None:
 def test_start_over_drops_the_plan(folder: Path, session: boto3.Session) -> None:
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
-    response = page.post("/archive/reset")
+    response = page.post("/archive/remove")
     assert response.headers["location"] == "/archive"
     assert page.runner.job is None
     assert page.post("/archive/upload").status_code == 409
@@ -731,14 +752,22 @@ def test_a_lock_that_could_not_be_given_back(
     monkeypatch.setattr(marker.Held, "release", refused)
     page.post("/archive/upload")
     html = page.get("/archive/run").text
-    assert "The archive is still locked by this run, which is over." in html
-    assert 'href="/unlock">remove its lock</a>' in html
+    assert "This run could not give its archive lock back." in html
+    assert 'href="/unlock">remove the lock</a>' in html
 
 
-def test_some_files_fail(folder: Path, session: boto3.Session) -> None:
+def test_some_files_fail(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
-    write(folder / "c.txt", b"changed after the plan")
+    original = archive_job.archive.carry_out
+
+    def changed_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        write(folder / "c.txt", b"changed after the last check")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(archive_job.archive, "carry_out", changed_meanwhile)
     page.post("/archive/upload")
     text = page.text("/archive/run")
     assert "Not archived, left in place: 1 file." in text
@@ -750,7 +779,6 @@ def test_nothing_to_upload_makes_the_report(folder: Path, session: boto3.Session
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
     page.post("/archive/upload")
-    page.post("/archive/reset")
     page.post("/archive/plan", folder=str(folder))
     text = page.text("/archive/run")
     assert "Nothing to upload Every file is already archived" in text
@@ -972,8 +1000,8 @@ def test_show_the_archived_folder(folder: Path, session: boto3.Session) -> None:
     assert "Show in Finder" in page.text("/archive/run")
     # A path sent by the browser is ignored.
     response = page.post("/archive/show-folder", folder="/etc")
-    assert response.headers["location"] == "/archive/run"
-    assert page.post("/archive/show-folder").headers["location"] == "/archive/run?shown=no"
+    assert response.headers["location"] == "/archive/run?id=1"
+    assert page.post("/archive/show-folder").headers["location"] == "/archive/run?id=1&shown=no"
     assert shown == [(folder, "darwin")] * 2
     assert "The folder could not be shown." in page.text("/archive/run?shown=no")
 
@@ -1002,7 +1030,7 @@ class Held:
         self.work.pop(0)()
 
 
-def test_run_page_refreshes_and_redirects_while_running(folder: Path) -> None:
+def test_run_page_refreshes_while_running(folder: Path) -> None:
     held = Held()
     page = Page(fakes.overview(), start=held)
     page.post("/archive/plan", folder=str(folder))
@@ -1010,53 +1038,51 @@ def test_run_page_refreshes_and_redirects_while_running(folder: Path) -> None:
     # Without JavaScript the page reloads; with it, only the moving part is replaced.
     assert '<noscript><meta http-equiv="refresh" content="2"></noscript>' in html
     assert 'src="/static/htmx.min.js"' in html
-    assert 'hx-get="/archive/run/live?phase=scanning"' in html
-    assert "Reading the folder." in page.text("/archive/run")
-    response = page.get("/archive")
-    assert response.status_code == 303
-    assert response.headers["location"] == "/archive/run"
-    # One run at a time.
-    assert page.post("/archive/plan", folder=str(folder)).status_code == 409
-    assert page.post("/archive/reset").status_code == 409
+    assert 'hx-get="/archive/run/live?id=1&amp;phase=waiting"' in html
+    assert "Waiting for its turn" in page.text("/archive/run")
     held.run()
-    assert page.get("/archive").status_code == 200
     assert "htmx" not in page.get("/archive/run").text
 
 
 def test_live_part(folder: Path) -> None:
     held = Held()
     page = Page(fakes.overview(), start=held)
-    assert page.get("/archive/run/live?phase=scanning").headers["hx-refresh"] == "true"
+    assert page.get("/archive/run/live?id=1&phase=waiting").headers["hx-refresh"] == "true"
     page.post("/archive/plan", folder=str(folder))
-    part = page.get("/archive/run/live?phase=scanning")
+    part = page.get("/archive/run/live?id=1&phase=waiting")
     assert "hx-refresh" not in part.headers
     assert part.text.lstrip().startswith('<div id="run-live"')
     assert "<html" not in part.text
-    assert "Reading the folder." in part.text
+    assert "Waiting for its turn" in part.text
     assert 'id="run-pill"' in part.text and 'hx-swap-oob="true"' in part.text
     # Another phase, or the end of the run, needs the whole page.
-    assert page.get("/archive/run/live?phase=hashing").headers["hx-refresh"] == "true"
+    assert page.get("/archive/run/live?id=1&phase=hashing").headers["hx-refresh"] == "true"
     held.run()
-    assert page.get("/archive/run/live?phase=scanning").headers["hx-refresh"] == "true"
+    assert page.get("/archive/run/live?id=1&phase=waiting").headers["hx-refresh"] == "true"
 
 
-def test_stop_a_plan(folder: Path) -> None:
-    held = Held()
-    page = Page(fakes.overview(), start=held)
+def test_stop_a_plan(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = Page(fakes.overview())
+    original = scanner.scan
+
+    def stop_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        assert "Reading the folder." in page.text("/archive/run")
+        assert page.post("/archive/stop").headers["location"] == "/archive/run?id=1"
+        assert "Stopping." in page.text("/archive/run")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(archive_job.scanner, "scan", stop_meanwhile)
     page.post("/archive/plan", folder=str(folder))
-    assert page.post("/archive/stop").headers["location"] == "/archive/run"
-    assert "Stopping." in page.text("/archive/run")
-    held.run()
     assert "Stopped. Nothing was uploaded" in page.text("/archive/run")
+    monkeypatch.undo()
+    page.post("/archive/again")
+    assert "Review 2019" in page.text("/archive/run")
 
 
 def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
     seen: list[str] = []
-    job = page.runner.job
-    assert job is not None
-
     original = archive_job.archive.carry_out
 
     def watch(*args: Any, **kwargs: Any) -> Any:
@@ -1079,7 +1105,8 @@ def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     assert "76% 10 bytes of 13 bytes Uploading and verifying: 1 of 3 files." in seen[0]
     assert "Last file: a.jpg" in seen[0]
     text = page.text("/archive/run")
-    assert "Stopped before the end. Archive the same folder again to carry on" in text
+    assert "Stopped before the end. Files already verified are kept" in text
+    assert "Go on with this folder" in text
     assert data_keys(session) == ["data/2019/a.jpg"]
 
 
@@ -1091,7 +1118,7 @@ def test_pause_resume_and_speed_limit(folder: Path, session: boto3.Session) -> N
     assert "Upload speed limit Mbit/s, empty for none" in confirm
     assert "No speed limit." in confirm
     assert page.post("/archive/speed", speed_limit="fast").headers["location"] == (
-        "/archive/run?speed=invalid"
+        "/archive/run?id=1&speed=invalid"
     )
     refused = page.text("/archive/run?speed=invalid")
     assert "The speed limit must be a number of Mbit/s from 0.1 to 10,000." in refused
@@ -1155,7 +1182,7 @@ def test_unexpected_error_ends_the_run(
     # The error's own text stays out of the page, and goes to the log with its traceback.
     assert "secret detail" not in text
     assert "/private/path" not in page.get("/archive/run").text
-    [record] = [r for r in caplog.records if r.name == "icedepot.web.archive"]
+    [record] = [r for r in caplog.records if r.name == "icedepot.web.runner"]
     assert record.exc_info is not None
     assert "secret detail /private/path" in caplog.text
     assert not page.runner.busy
@@ -1196,8 +1223,12 @@ class _SlowJob:
 
     def __init__(self) -> None:
         self.stopped = threading.Event()
+        self.known: dict[str, reviews.Known] = {}
 
-    def prepare(self, overview: object) -> None:
+    def wait(self) -> None:
+        pass
+
+    def prepare(self, overview: object, alone: object) -> None:
         self.stopped.wait(5)
 
     def stop(self) -> None:

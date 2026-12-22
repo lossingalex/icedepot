@@ -166,7 +166,7 @@ def create_app(
 
     source = preview_source or previews.PreviewSource()
     archive_runner = runner
-    frame = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog, locks)
+    frame = shell.Shell(last_overview, lambda: archive_runner.current, source.open_catalog, locks)
     app.state.shell = frame
     add_overview_routes(
         app,

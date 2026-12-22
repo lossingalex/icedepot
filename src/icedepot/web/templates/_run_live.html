@@ -1,6 +1,12 @@
 {# The moving part of a running archive (specs/archive-page): replaced every 2 seconds by htmx when there is JavaScript. Expects `s`, `Phase`, `hash_percent`, `upload_percent`, `time_left`; `live` when it is sent on its own. #}
-<div id="run-live" class="live" hx-get="/archive/run/live?phase={{ s.phase.value }}" hx-trigger="every 2s" hx-swap="outerHTML">
-  {% if s.phase == Phase.SCANNING %}
+<div id="run-live" class="live" hx-get="/archive/run/live?id={{ review.id }}&amp;phase={{ live_mark }}" hx-trigger="every 2s" hx-swap="outerHTML">
+  {% if s.checking_again and s.running %}
+    <p class="status">Checking that nothing changed since the review{% if s.to_hash > s.hashed %}: {{ (s.to_hash - s.hashed)|plural("file") }} to read again{% endif %}.</p>
+  {% elif review.agreed and not s.running %}
+    <p class="status">Waiting for its turn to upload.</p>
+  {% elif s.phase == Phase.WAITING %}
+    <p class="status">Waiting for its turn: the folders before it are read first. You can close this tab.</p>
+  {% elif s.phase == Phase.SCANNING %}
     <p class="status">Reading the folder.</p>
   {% elif s.phase == Phase.HASHING %}
     {% set percent, ring_label = hash_percent, "Reading files" %}{% include "_ring.html" %}

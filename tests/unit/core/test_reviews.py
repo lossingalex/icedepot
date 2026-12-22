@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The saved reviews and what a job does with them: specs/archive-reviews."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from icedepot.core import archive_job, media, reviews, scanner
+from tests import fakes
+
+Phase = archive_job.Phase
+
+
+def hashed(rel_path: str, size: int = 3, sha256: str = "a" * 64) -> scanner.HashedFile:
+    file = scanner.ScannedFile(rel_path, Path("/x") / rel_path, size, 5)
+    return scanner.HashedFile(file, sha256, size, 5)
+
+
+# --- The store ----------------------------------------------------------------------
+
+
+def test_a_review_comes_back(tmp_path: Path) -> None:
+    whole = reviews.Request(tmp_path / "été")
+    some = reviews.Request(
+        tmp_path, "Trips", ("a.jpg", "b\nc.jpg"), media.Previews(photo_size=1024, clips=False)
+    )
+    with reviews.open_store() as store:
+        first, second = store.add(whole), store.add(some)
+        store.keep(first, [hashed("a.jpg"), hashed("trip/b.jpg", 4)])
+        store.keep(first, [hashed("a.jpg", 9)])  # read again: the last one counts
+    with reviews.open_store() as store:
+        assert store.reviews() == {first: whole, second: some}
+        assert store.known(first) == {
+            "a.jpg": reviews.Known(9, 5, "a" * 64),
+            "trip/b.jpg": reviews.Known(4, 5, "a" * 64),
+        }
+        assert store.known(second) == {}
+
+
+def test_a_removed_review_is_forgotten(tmp_path: Path) -> None:
+    with reviews.open_store() as store:
+        number = store.add(reviews.Request(tmp_path))
+        store.keep(number, [hashed("a.jpg")])
+        store.remove(number)
+        store.keep(number, [hashed("b.jpg")])  # a file read just after it was removed
+        assert store.reviews() == {}
+        assert store.known(number) == {}
+        assert store.add(reviews.Request(tmp_path)) != number  # numbers are not used again
+
+
+def test_a_store_that_cannot_be_used() -> None:
+    path = reviews.store_path()
+    with reviews.open_store():
+        pass
+    with sqlite3.connect(path) as raw:
+        raw.execute("PRAGMA user_version = 99")
+    raw.close()
+    with pytest.raises(reviews.ReviewError, match="newer IceDepot"):
+        reviews.open_store()
+    path.write_bytes(b"not a database, but long enough to be looked at" * 40)
+    with pytest.raises(reviews.ReviewError, match="cannot be opened"):
+        reviews.open_store()
+
+
+def test_saved_text_that_is_not_a_review(tmp_path: Path) -> None:
+    with reviews.open_store() as store:
+        store.add(reviews.Request(tmp_path))
+        store._db.execute("UPDATE reviews SET previews = '{\"other\": 1}'")
+        with pytest.raises(reviews.ReviewError, match="cannot be read"):
+            store.reviews()
+
+
+# --- A job that goes on -------------------------------------------------------------
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    root = tmp_path / "2019"
+    root.mkdir()
+    for name in ("a.jpg", "b.jpg", "c.txt"):
+        (root / name).write_bytes(name.encode())
+    return root
+
+
+@pytest.fixture
+def read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the files read, in order."""
+    names: list[str] = []
+    original = scanner.hash_files
+
+    def watch(listing: scanner.ScanResult, **kwargs: Any) -> scanner.HashResult:
+        names.extend(item.rel_path for item in listing.files)
+        return original(listing, **kwargs)
+
+    monkeypatch.setattr(archive_job.scanner, "hash_files", watch)
+    return names
+
+
+def reviewed(folder: Path) -> archive_job.ArchiveJob:
+    job = archive_job.ArchiveJob(folder)
+    job.prepare(fakes.overview())
+    assert job.view().phase is Phase.PLANNED
+    return job
+
+
+def test_files_read_before_are_not_read_again(folder: Path, read: list[str]) -> None:
+    kept: list[scanner.HashedFile] = []
+    first = archive_job.ArchiveJob(folder)
+    first.keep = kept.extend
+    first.prepare(fakes.overview())
+    assert sorted(item.file.rel_path for item in kept) == ["a.jpg", "b.jpg", "c.txt"]
+
+    read.clear()
+    (folder / "b.jpg").write_bytes(b"another size")
+    second = archive_job.ArchiveJob(folder)
+    second.known = {item.file.rel_path: reviews.Known.of(item) for item in kept}
+    second.prepare(fakes.overview())
+    assert read == ["b.jpg"]
+    found = second.view()
+    assert (found.hashed, found.to_hash) == (3, 3)
+    assert found.hashed_bytes == found.to_hash_bytes
+    assert found.hashes is not None
+    assert [item.file.rel_path for item in found.hashes.hashed] == ["a.jpg", "b.jpg", "c.txt"]
+
+
+def test_what_was_read_is_kept_when_a_review_is_stopped(
+    folder: Path, read: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_job, "KEEP_FILES", 1)
+    kept: list[scanner.HashedFile] = []
+    job = archive_job.ArchiveJob(folder)
+
+    def keep(items: list[scanner.HashedFile]) -> None:
+        kept.extend(items)
+        job.stop()
+
+    job.keep = keep
+    job.prepare(fakes.overview())
+    assert job.view().phase is Phase.STOPPED
+    assert 1 <= len(kept) < 3
+
+    read.clear()
+    again = archive_job.ArchiveJob(folder)
+    again.known = {item.file.rel_path: reviews.Known.of(item) for item in kept}
+    again.prepare(fakes.overview())
+    assert again.view().phase is Phase.PLANNED
+    assert len(read) == 3 - len(kept)
+
+
+def test_check_again_with_nothing_changed(folder: Path, read: list[str]) -> None:
+    job = reviewed(folder)
+    shown = job.view().shown
+    read.clear()
+    assert job.check_again(fakes.overview())
+    assert read == []
+    assert job.view().shown == shown
+    assert not job.view().changed
+    assert not job.view().checking_again
+
+
+@pytest.mark.parametrize("change", ["changed", "added", "removed"])
+def test_check_again_with_a_change(folder: Path, change: str) -> None:
+    job = reviewed(folder)
+    shown = job.view().shown
+    if change == "changed":
+        (folder / "a.jpg").write_bytes(b"something else")
+    elif change == "added":
+        (folder / "d.jpg").write_bytes(b"new")
+    else:
+        (folder / "a.jpg").unlink()
+    assert not job.check_again(fakes.overview())
+    found = job.view()
+    assert found.phase is Phase.PLANNED
+    assert found.changed == "1 file was changed, added or removed since the review."
+    assert found.shown != shown
+    # The person looks at the new plan, which is then the one that counts.
+    assert job.check_again(fakes.overview())
+
+
+def test_a_new_date_alone_is_not_a_change(folder: Path, read: list[str]) -> None:
+    job = reviewed(folder)
+    read.clear()
+    os.utime(folder / "a.jpg", (1_000_000_000, 1_000_000_000))
+    assert job.check_again(fakes.overview())
+    assert read == ["a.jpg"]
+
+
+def test_check_again_when_the_folder_is_gone(folder: Path, tmp_path: Path) -> None:
+    job = reviewed(folder)
+    folder.rename(tmp_path / "moved")
+    assert not job.check_again(fakes.overview())
+    assert job.view().phase is Phase.FAILED
