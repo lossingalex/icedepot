@@ -11,6 +11,7 @@ for jobs and restores are added by the pieces that use them, as new migrations.
 
 from __future__ import annotations
 
+import functools
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -292,6 +293,29 @@ def _drop_unexpected_thumbs(
             dropped.append(f"{key}: {variant} {thumb}")
     incoming["thumbs"] = (columns, kept)
     return dropped
+
+
+@functools.cache
+def _own_columns() -> dict[str, tuple[str, ...]]:
+    """The column names of each table of ``_BUCKET_TABLES`` in this IceDepot's schema."""
+    with closing(_connect(":memory:")) as empty:
+        _migrate(empty, None)
+        return {table: _columns(empty, table) for table, _sql in _BUCKET_TABLES}
+
+
+def _columns(connection: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    """The column names of one of the catalog's own tables, as the database has them."""
+    return tuple(str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})"))
+
+
+def _check_columns(connection: sqlite3.Connection, name: object) -> None:
+    """Raises CatalogError when a table does not have exactly the schema's columns."""
+    for table, expected in _own_columns().items():
+        if set(_columns(connection, table)) != set(expected):
+            raise CatalogError(
+                f"{name} cannot be used: its table {table} does not have the columns of an "
+                "IceDepot catalog."
+            )
 
 
 def _insert_sql(table: str, columns: list[str], verb: str = "INSERT") -> str:
@@ -781,10 +805,15 @@ class Catalog:
     # One bucket's part
 
     def _bucket_rows(self, bucket: str) -> list[tuple[str, list[str], list[tuple[Any, ...]]]]:
-        """The rows of ``bucket``, per table, parents first, in a fixed order."""
+        """The rows of ``bucket``, per table, parents first, in a fixed order.
+
+        The column names are this IceDepot's own, never read from the file: a catalog can come
+        from the bucket, and its names would otherwise become part of SQL statements.
+        """
         found = []
+        _check_columns(self._db, self.path or "The catalog copy")
         for table, sql in _BUCKET_TABLES:
-            columns = [str(row[1]) for row in self._rows(f"PRAGMA table_info({table})", ())]
+            columns = list(_own_columns()[table])
             listed = ", ".join(f"t.{name}" for name in columns)
             rows = self._rows(sql.format(columns=listed), (bucket,) * sql.count("?"))
             found.append((table, columns, rows))
@@ -1351,6 +1380,7 @@ def from_image(data: bytes, name: str = "the catalog copy") -> Catalog:
         if [str(row[0]) for row in check] != ["ok"]:
             raise CatalogError(f"{name} is damaged (SQLite integrity check failed).")
         _migrate(memory, label)
+        _check_columns(memory, name)
     except sqlite3.Error as error:
         memory.close()
         raise CatalogError(f"{name} is not a usable IceDepot catalog: {error}.") from None

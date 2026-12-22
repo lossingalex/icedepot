@@ -260,6 +260,12 @@ def check(s3: Any, bucket: str, *, now: datetime | None = None) -> Found:
     return found
 
 
+LOST_LOCK = (
+    "Stopped: another run took over the archive lock, so this one uploads nothing more. What it "
+    "verified is kept. Archive the folder again when the other run is done, to carry on."
+)
+
+
 class Held:
     """A lock this run holds. Renew it while working; release it when done."""
 

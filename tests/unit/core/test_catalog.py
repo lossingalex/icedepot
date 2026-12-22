@@ -691,3 +691,20 @@ def test_rebuild_queries(tmp_path: Path) -> None:
         assert [obj.key for obj in cat.objects_without_thumbs(bucket=BUCKET)] == [second.key]
         batch = cat.batch("B1")
         assert batch is not None and batch.finished_at is None and batch.files == 2
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        'ALTER TABLE objects ADD COLUMN "x) SELECT 1; --" TEXT',
+        "ALTER TABLE thumbs RENAME COLUMN bytes TO size",
+    ],
+)
+def test_bytes_with_other_columns_are_refused(tmp_path: Path, statement: str) -> None:
+    with catalog.open_catalog(tmp_path / "app") as cat:
+        image = cat.image()
+    path = tmp_path / "planted.sqlite"
+    path.write_bytes(image)
+    raw(path, statement)
+    with pytest.raises(CatalogError, match="does not have the columns of an IceDepot catalog"):
+        catalog.from_image(path.read_bytes(), "planted")

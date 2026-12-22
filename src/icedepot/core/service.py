@@ -23,6 +23,7 @@ from typing import IO
 from xml.sax.saxutils import escape
 
 from icedepot.core import config
+from icedepot.core.processes import NO_WINDOW
 
 LABEL = "icedepot.server"
 LINK_FILE = "server-link.txt"
@@ -77,6 +78,7 @@ def _run_text(command: Sequence[str]) -> tuple[int, str]:
             errors="replace",
             timeout=60,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         return -1, ""

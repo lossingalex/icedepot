@@ -1000,6 +1000,12 @@ def _save_snapshot(s3: object, bucket: str, held: marker.Held) -> snapshot.Saved
     return saved
 
 
+def _print_lost_lock() -> int:
+    """Say that another run took the lock over. Returns the exit code."""
+    typer.echo(marker.LOST_LOCK, err=True)
+    return 1
+
+
 def _marker_error(error: marker.MarkerError) -> str:
     text = f"Error: {error}."
     if isinstance(error, marker.LockBusy) and error.lock is not None:
@@ -1712,6 +1718,7 @@ def _run_chunked(
                 part_size=part_size,
                 previews=previews,
                 pacer=pacer,
+                stop=lambda: held.lost,
             )
             listening.set()
             _print_chunked_totals(run)
@@ -1723,7 +1730,7 @@ def _run_chunked(
     typer.echo("")
     typer.echo(_LOCAL_FILES_UNCHANGED)
     if run.interrupted:
-        return 130
+        return _print_lost_lock() if held.lost else 130
     return max(codes, default=0) or (0 if written else 1)
 
 
@@ -1852,9 +1859,12 @@ def run_archive(
                         progress=_print_progress(todo),
                         previews=previews,
                         pacer=pacer,
+                        stop=lambda: held.lost,
                     )
                 listening.set()
                 code = _print_summary(result, archive_plan, hashes)
+                if result.interrupted and held.lost:
+                    code = _print_lost_lock()
                 written = _report(folder, name, ignore, note, hashes, bucket, names)
                 saved = _save_snapshot(s3, bucket, held)
         finally:

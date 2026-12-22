@@ -7,6 +7,7 @@ an archive run or a catalog sync. The page keeps the last result of this server 
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,17 @@ from icedepot.web import archive
 from icedepot.web.archive import ArchiveRunner
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
+
+log = logging.getLogger(__name__)
+
+# Fixed texts: an error's own text can hold a role's ARN or a path, so it goes to the log only.
+_DETAILS = "The details are in the terminal window where IceDepot runs."
+AUDIT_FAILED = (
+    "The audit could not run: the bucket could not be read. Check that you are signed in, then "
+    f"try again. {_DETAILS}"
+)
+CATALOG_FAILED = f"The audit could not run: the catalog cannot be read right now. {_DETAILS}"
+UNEXPECTED = f"The audit could not run: unexpected error. {_DETAILS}"
 
 # Audits a bucket, given the connection that reaches it and whether to check each object.
 AuditFunction = Callable[[auth.Connection, str, bool], audit.AuditResult]
@@ -69,12 +81,15 @@ class Auditor:
     def _work(self, connection: auth.Connection, bucket: str, check_objects: bool) -> None:
         try:
             view = AuditView(result=self._run(connection, bucket, check_objects))
-        except (audit.AuditError, catalog.CatalogError) as error:
-            view = AuditView(error=f"The audit could not run: {error}")
-        except Exception as error:  # never leave the audit looking alive
-            view = AuditView(
-                error=f"The audit could not run: unexpected error ({type(error).__name__})."
-            )
+        except audit.AuditError as error:
+            log.warning("Audit: %s", error)
+            view = AuditView(error=AUDIT_FAILED)
+        except catalog.CatalogError as error:
+            log.warning("Audit: catalog not read: %s", error)
+            view = AuditView(error=CATALOG_FAILED)
+        except Exception:  # never leave the audit looking alive
+            log.exception("Audit: unexpected error")
+            view = AuditView(error=UNEXPECTED)
         with self._guard:
             self._view = view
             self._running = False

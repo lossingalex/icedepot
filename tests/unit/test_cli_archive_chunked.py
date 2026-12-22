@@ -16,7 +16,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, chunks, scanner, status
+from icedepot.core import auth, catalog, chunks, marker, scanner, status
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -219,3 +219,27 @@ def test_not_enough_space_points_to_chunked_mode(
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
     assert result.exit_code == 1
     assert "add --chunked" in result.output
+
+
+def test_a_lost_lock_stops_while_waiting_for_space(
+    folder: Path,
+    session: boto3.Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    held: list[marker.Held] = []
+    take = marker.acquire
+
+    def taking(*args: Any, **options: Any) -> marker.Held:
+        held.append(take(*args, **options))
+        return held[-1]
+
+    monkeypatch.setattr(marker, "acquire", taking)
+
+    def asleep(_seconds: float) -> None:
+        held[-1].lost = True  # another computer took it over meanwhile
+
+    assert run(folder, session, free=lambda _: 0, sleep=asleep) == 1
+    text = capsys.readouterr()
+    assert marker.LOST_LOCK in text.err
+    assert "Chunks done: 0 of 3." in text.out
