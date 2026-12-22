@@ -44,7 +44,7 @@ PLACES = (
     Place("folders", "Folders", "/browse", "folder", ("/browse",)),
     Place("archive", "Archive", "/archive", "upload", ("/archive",)),
     Place("restore", "Restore", "/restore", "download", ("/restore",)),
-    Place("health", "Health", "/audit", "shield-check", ("/audit", "/setup"), only_wide=True),
+    Place("health", "Health", "/health", "shield-check", ("/health", "/setup"), only_wide=True),
 )
 FROM_THE_LIBRARY = ("/file", "/share", "/delete")
 

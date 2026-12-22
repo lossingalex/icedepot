@@ -38,17 +38,21 @@ IceDepot starts a small web server on your own computer (127.0.0.1 only) and ope
 
 You do this once, in your own AWS account. It takes about 15 minutes.
 
-1. Start IceDepot and open **How to set up and sign in** on its home page, or run `uv run icedepot setup aws`, which saves the setup template as `icedepot-setup.yaml` and prints the same steps.
+1. Start IceDepot and press **Set up your archive** on its overview. The setup page has these steps in four parts, marks the parts it finds done by itself, and lets you mark the others. Or run `uv run icedepot setup aws`, which saves the setup template as `icedepot-setup.yaml` and prints the same steps.
 2. Sign in to the AWS console with your account email (the root user) this one time, and create the stack from the template in CloudFormation. It makes the archive bucket and an everyday IceDepot user. You choose that user's password on AWS's page; IceDepot never asks for it. The stack also lets that user's `aws login` sign-in last up to 90 days (the **SignInDays** field, 90 by default, 0 for AWS's default of 12 hours), so you sign in a few times a year instead of every 12 hours.
 3. Still signed in as root, turn on MFA for your IceDepot user: open **IAM**, **Users**, your IceDepot user, **Security credentials**, **Assign MFA device**. Root adds the first device, because your IceDepot user can change its own MFA devices only within 15 minutes of a sign-in with MFA (so a stolen sign-in cannot add one of its own). Copying, browsing and restoring work without MFA; deleting from the archive and changing bucket settings need it, with a sign-in with MFA in the last 12 hours. Then sign out of root and sign in to the console as your IceDepot user once, to choose its new password.
 4. Install the [AWS CLI](https://aws.amazon.com/cli/) (version 2.32 or newer) and run `aws login`, signing in as your IceDepot user. If you turn on MFA later (as root, the same way), run `aws login` again.
-5. Reload the IceDepot page, or run `uv run icedepot status`. It shows who is signed in and checks that your bucket is set up safely.
+5. Press **Check again** on the setup page, or run `uv run icedepot status`. The **Health** page and that command show who is signed in, whether MFA is on, and whether your bucket is set up safely.
 
 IceDepot never stores AWS keys or passwords. It uses the sign-in `aws login` keeps on your computer. A long sign-in is a file on that computer: a copy on another computer may give the same access until it ends, so on a shared computer keep the sign-in duration short ([docs/aws-access.md](docs/aws-access.md#how-long-a-sign-in-lasts)).
 
 If you set up IceDepot before the bucket policy that refuses replacing archived files (December 17, 2026), `icedepot status` warns "Archived originals cannot be replaced". Update your `icedepot` stack in CloudFormation: select it, choose **Update**, **Replace existing template**, upload the latest template (`uv run icedepot setup aws` saves it), keep every parameter (**Use existing value** for the password), tick the IAM acknowledgment, and **Submit**. Your bucket and files are kept; only the policy is added and both roles may read it.
 
-If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack in CloudFormation with the new template and keep **SignInDays** at 90 (it sets the sign-in duration and adds the 12-hour MFA rule for admin), then run `aws login` again. `icedepot status` and the home page show how long your sign-in lasts.
+If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack in CloudFormation with the new template and keep **SignInDays** at 90 (it sets the sign-in duration and adds the 12-hour MFA rule for admin), then run `aws login` again. `icedepot status` and the **Health** page show how long your sign-in lasts.
+
+### The overview
+
+The first page shows how many files are archived, their size, what storing them costs a month, and the files of each year. Below are the things that wait for you (restored files to download, files safe to delete after the last run, an upload that ended early), the last runs, and one line each on the bucket, the catalog and the audit. These numbers come from this computer's own records, so they are there without a sign-in too. `uv run icedepot status` prints the total.
 
 ### Archive from the page
 
@@ -134,13 +138,13 @@ A file found in several places is stored once, and the archive records every pla
 
 At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 10 copies are kept. `uv run icedepot snapshot` saves one at any time.
 
-`uv run icedepot sync` keeps the catalogs of several computers level with the bucket. On a computer with no changes of its own, it downloads the newest catalog saved in the bucket, so a second computer sees the whole archive. On a computer with new archive runs, it sends its catalog to the bucket, and when both changed, it merges the two and keeps the old local catalog as `catalog-before-sync-<time>.sqlite`. `archive` syncs first, and the home page syncs once when it opens. It never touches a local file or an archived original.
+`uv run icedepot sync` keeps the catalogs of several computers level with the bucket. On a computer with no changes of its own, it downloads the newest catalog saved in the bucket, so a second computer sees the whole archive. On a computer with new archive runs, it sends its catalog to the bucket, and when both changed, it merges the two and keeps the old local catalog as `catalog-before-sync-<time>.sqlite`. `archive` syncs first, and the overview syncs once when it opens. It never touches a local file or an archived original.
 
 `uv run icedepot rebuild-catalog` builds the catalog again from the bucket alone, for example on a new computer: it starts from the newest copy, adds every archive run listed under `_manifests/` that the copy does not hold yet, recovers files that are in `data/` but in no list from their own metadata, and marks files that are no longer in the bucket as missing (files deleted with `icedepot delete` are left out). It only reads the bucket. Before it replaces a catalog you already have, it asks, and keeps the old one as `catalog-before-rebuild-<time>.sqlite` next to it. `--from-manifests` ignores the copies; `--snapshot <key>` starts from a copy you choose.
 
 ### Checking the archive
 
-`uv run icedepot audit` checks that the files in the bucket, your local catalog and the lists under `_manifests/` agree. It reports files recorded as archived that are gone from the bucket, files in the bucket the catalog does not know, files in no list, sizes, hashes, checksums or paths that differ, damaged lists, and missing thumbnails. Notes, such as uploads of a run that did not finish, do not count as problems. It only reads: nothing in the bucket or the catalog changes, and it exits with 1 when it finds a problem. `--check-objects` also reads each file's details in the bucket (one request per file, nothing is restored) to compare its stored SHA-256 and checksum. `--json` prints the report as JSON. The home page links to the same audit at `/audit`.
+`uv run icedepot audit` checks that the files in the bucket, your local catalog and the lists under `_manifests/` agree. It reports files recorded as archived that are gone from the bucket, files in the bucket the catalog does not know, files in no list, sizes, hashes, checksums or paths that differ, damaged lists, and missing thumbnails. Notes, such as uploads of a run that did not finish, do not count as problems. It only reads: nothing in the bucket or the catalog changes, and it exits with 1 when it finds a problem. `--check-objects` also reads each file's details in the bucket (one request per file, nothing is restored) to compare its stored SHA-256 and checksum. `--json` prints the report as JSON. The **Health** page has the same audit.
 
 ### Getting files back without IceDepot
 

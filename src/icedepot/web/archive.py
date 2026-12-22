@@ -351,12 +351,18 @@ class RecentFolder:
     when: str
 
 
-def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:
-    """Folders archived before that are still on this computer, the latest first.
+def on_this_computer(source: str) -> bool:
+    """Whether a folder named in the catalog is on this computer.
 
     A catalog also lists folders of other computers. Only full local paths are looked at:
     looking at a network path would connect to the computer it names.
     """
+    network = source.replace("\\", "/").startswith("//")
+    return not network and os.path.isabs(source) and os.path.isdir(source)
+
+
+def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:
+    """Folders archived before that are still on this computer, the latest first."""
     try:
         with open_catalog() as cat:
             batches = cat.recent_batches(cat.last_bucket(), 50)
@@ -366,10 +372,7 @@ def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFold
     found: dict[str, RecentFolder] = {}
     for batch in batches:
         source = batch.source
-        network = source.replace("\\", "/").startswith("//")
-        if source in found or network or not os.path.isabs(source):
-            continue
-        if os.path.isdir(source):
+        if source not in found and on_this_computer(source):
             found[source] = RecentFolder(source, batch.collection, batch.started_at)
             if len(found) == limit:
                 break

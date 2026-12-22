@@ -3,10 +3,18 @@
 
 import re
 
+import pytest
 from fastapi.testclient import TestClient
 from markupsafe import escape
 
 from icedepot import setup_guide
+from icedepot.core import config
+from icedepot.core.auth import SignIn
+from icedepot.web.app import create_app
+from icedepot.web.security import csrf_token
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import fakes
+from tests.unit.web.conftest import PORT
 
 
 def test_setup_page_lists_the_steps(authed: TestClient) -> None:
@@ -18,7 +26,7 @@ def test_setup_page_lists_the_steps(authed: TestClient) -> None:
         assert str(escape(step.detail)) in text
     assert "`" not in text
     assert 'href="/setup/icedepot-setup.yaml"' in text
-    assert "<script" not in text.lower()
+    assert re.findall(r"<script[^>]*>[^<]", text) == []
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
         assert url.startswith(("/", "#")) or url.startswith("https://console.aws.amazon.com"), url
 
@@ -95,3 +103,107 @@ def test_template_download_is_the_packaged_file(authed: TestClient) -> None:
 def test_setup_pages_need_the_launch_token(client: TestClient) -> None:
     for path in ("/setup", "/setup/icedepot-setup.yaml"):
         assert client.get(path).status_code in {401, 403}
+
+
+def browser(state: SignIn, mfa: bool | None = None) -> tuple[TestClient, str]:
+    settings = ServerSettings(port=PORT)
+    app = create_app(settings, overview=fakes.overview(state), mfa_on=lambda connection: mfa)
+    client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
+    client.cookies.set(TOKEN_COOKIE, settings.token)
+    return client, csrf_token(settings.token)
+
+
+def states(html: str) -> list[tuple[str, str]]:
+    """The look and the word of each phase."""
+    found = re.findall(
+        r'<li class="(\w+)">\s*<details( open)?>.*?<span class="hint">([^<]+)<', html, re.S
+    )
+    assert [bool(opened) for _, opened, _ in found] == [look == "on" for look, _, _ in found]
+    return [(look, word) for look, _, word in found]
+
+
+def test_phases_hold_every_step_once_in_order() -> None:
+    phases = setup_guide.phases(SignIn.NOT_SIGNED_IN)
+    assert [step for phase in phases for step in phase.steps] == setup_guide.steps()
+    assert [phase.first for phase in phases] == [1, 7, 8, 9]
+
+
+def test_phases_of_a_new_person() -> None:
+    client, _ = browser(SignIn.NOT_SIGNED_IN)
+    assert states(client.get("/setup").text) == [
+        ("on", "To do"),
+        ("later", "To do"),
+        ("later", "To do"),
+        ("later", "Not signed in yet"),
+    ]
+
+
+def test_what_icedepot_finds_is_done() -> None:
+    client, _ = browser(SignIn.READY, mfa=True)
+    html = client.get("/setup").text
+    assert states(html) == [
+        ("done", "Found"),
+        ("on", "To do"),
+        ("done", "Found"),
+        ("done", "Found"),
+    ]
+    assert "Your archive is set up" not in html
+
+
+def test_the_person_marks_what_icedepot_cannot_see() -> None:
+    client, csrf = browser(SignIn.READY, mfa=True)
+    response = client.post("/setup/mark", data={"csrf": csrf, "phase": "email", "done": "1"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/setup"
+    html = client.get("/setup").text
+    assert states(html)[1] == ("done", "Marked as done")
+    assert "Your archive is set up" in html
+    client.post("/setup/mark", data={"csrf": csrf, "phase": "email", "done": "0"})
+    assert states(client.get("/setup").text)[1] == ("on", "To do")
+
+
+def test_what_icedepot_does_not_find_wins_over_the_mark() -> None:
+    client, csrf = browser(SignIn.SETUP_MISSING, mfa=False)
+    for phase in ("stack", "mfa"):
+        client.post("/setup/mark", data={"csrf": csrf, "phase": phase, "done": "1"})
+    html = client.get("/setup").text
+    assert states(html) == [
+        ("on", "Not found yet"),
+        ("later", "To do"),
+        ("later", "Not found yet"),
+        ("done", "Found"),
+    ]
+
+
+def test_a_mark_keeps_the_other_settings() -> None:
+    config.save(config.Settings(region="eu-west-3", account_id="123456789012"))
+    client, csrf = browser(SignIn.NOT_SIGNED_IN)
+    client.post("/setup/mark", data={"csrf": csrf, "phase": "stack", "done": "1"})
+    assert config.load() == config.Settings("eu-west-3", "123456789012", ("stack",))
+
+
+def test_marks_are_refused_without_the_token_or_for_other_steps() -> None:
+    client, csrf = browser(SignIn.NOT_SIGNED_IN)
+    assert client.post("/setup/mark", data={"csrf": "no", "phase": "email"}).status_code == 403
+    for phase in ("sign-in", "", "other"):
+        data = {"csrf": csrf, "phase": phase, "done": "1"}
+        assert client.post("/setup/mark", data=data).status_code == 400
+    assert config.load().setup_done == ()
+
+
+def test_settings_that_cannot_be_read_do_not_break_the_page() -> None:
+    folder = config.data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / config.CONFIG_FILE).write_text("region = [broken", encoding="utf-8")
+    client, csrf = browser(SignIn.NOT_SIGNED_IN)
+    response = client.post("/setup/mark", data={"csrf": csrf, "phase": "email", "done": "1"})
+    assert response.headers["location"] == "/setup?not_saved=1"
+    assert "That could not be saved" in client.get("/setup?not_saved=1").text
+
+
+@pytest.mark.parametrize("state", [SignIn.ROOT, SignIn.OFFLINE])
+def test_root_and_offline_are_said(state: SignIn) -> None:
+    client, _ = browser(state)
+    text = client.get("/setup").text
+    assert ("root user. Use it only" in text) == (state is SignIn.ROOT)
+    assert ("AWS cannot be reached" in text) == (state is SignIn.OFFLINE)

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the home page and `icedepot status` show: the sign-in state and the bucket health."""
+"""What the overview, the health page and `icedepot status` show: the sign-in and the
+bucket health."""
 
 from __future__ import annotations
 
@@ -48,3 +49,12 @@ def sign_in_duration(connection: auth.Connection) -> sign_in.Duration | None:
     if sign_in.iam_user_name(connection.identity.arn) is None:
         return None  # not an IAM user: no call
     return sign_in.read_duration(connection.sign_in_client("iam"), connection.identity.arn)
+
+
+def mfa_on(connection: auth.Connection) -> bool | None:
+    """Whether the signed-in IAM user has an MFA device, or None when IceDepot cannot tell."""
+    if connection.identity is None or connection.sign_in_session is None:
+        return None
+    if sign_in.iam_user_name(connection.identity.arn) is None:
+        return None  # not an IAM user: no call
+    return sign_in.read_mfa(connection.sign_in_client("iam"), connection.identity.arn)

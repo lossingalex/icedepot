@@ -1,62 +1,89 @@
 {% extends "base.html" %}
-{% block head %}{% if sync.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block width %} wide{% endblock %}
+{% block head %}{% if archive.recent or sync.running %}{% include "_htmx.html" %}{% endif %}{% if sync.running %}
+  <noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
 {% block content %}
-    <h1>Overview</h1>
-    <p class="lede">Pre-alpha: not ready for real data yet. Version {{ version }}.</p>
-    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</span></p>
-    <p class="actions">
-      <a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a>
-      <a class="button secondary" href="/library">{{ icon("images") }} Search the archive</a>
-      <a class="button quiet" href="/browse">Browse folders</a>
-      <a class="button quiet" href="/restore">Restore</a>
-    </p>
+    {% set ready = connection.state == SignIn.READY %}
+    <div class="head-row">
+      <div>
+        <h1>Your archive</h1>
+        <p class="lede">{% if archive.bucket %}Bucket <span class="mono">{{ archive.bucket }}</span>{% else %}Photos and files in Amazon S3 Glacier Deep Archive{% endif %}</p>
+      </div>
+      {% if totals.files or ready %}<a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a>{% endif %}
+    </div>
+    {% include "_sign_in.html" %}
+    {% if archive.error %}<p class="banner problem" role="alert">{{ archive.error }}</p>{% endif %}
 
-    <section class="aws">
-      <h2>Your AWS archive</h2>
-      {% set c = overview.connection %}
-      {% if c.state == SignIn.READY %}
-        <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>. Region: <strong>{{ c.region }}</strong>. Bucket: <code>{{ c.bucket }}</code>.</p>
-        {% set d = overview.sign_in_duration %}
-        {% if d %}
-        <p class="sign-in-duration">{{ d.sentence }}</p>
-        {% if d.advice %}<p class="sign-in-advice">{{ d.advice }}</p>{% endif %}
-        {% endif %}
-        <h2>Bucket health</h2>
-        <ul class="checks">
-          {% for r in overview.results %}
-          <li class="check {{ r.status.value|lower }}">
-            <span class="label">{{ r.status.value }}</span> {{ r.title }}
-            {% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}
-          </li>
-          {% endfor %}
-        </ul>
-        {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
-        <h2>Catalog</h2>
-        <p class="catalog-sync{% if sync.problem %} problem{% endif %}">{{ sync.line or "The catalog is synced with the bucket when this page opens." }}</p>
-        {% for line in sync.warnings %}<p class="advice">{{ line }}.</p>{% endfor %}
-        {% if not sync.running %}
-        <form method="post" action="/catalog/sync">
-          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <button type="submit" class="button">Sync now</button>
-        </form>
-        {% endif %}
-        <p><a href="/audit">Audit the archive</a>: check that the bucket, the catalog and the manifests agree.</p>
-      {% elif c.state == SignIn.ROOT %}
-        <p class="banner">You are signed in as the root user of account {{ c.identity.account_id }}. IceDepot never uses the root user for your archive. Sign in as your everyday IceDepot user instead: see <a href="/setup">the setup steps</a>.</p>
-      {% elif c.state == SignIn.SETUP_MISSING %}
-        <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>, but the IceDepot setup is not done in this account yet, or this user may not use it.</p>
-        <p><a href="/setup">Set up IceDepot in your AWS account</a></p>
-      {% elif c.state == SignIn.OFFLINE %}
-        <p class="banner">AWS cannot be reached. Check your internet connection, then reload this page.</p>
-      {% else %}
-        <p>You are not signed in to AWS.{% if c.detail %} {{ c.detail }}{% endif %}</p>
-        <p>If your archive is already set up, sign in like this:</p>
-        <ol class="steps">
-          {% for step in sign_in_steps %}
-          <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
-          {% endfor %}
-        </ol>
-        <p>New to IceDepot? <a href="/setup">How to set up and sign in</a></p>
+    {% if totals.files %}
+    <section class="card total" aria-labelledby="total-title">
+      <h2 id="total-title">In Deep Archive</h2>
+      <p class="big">{{ totals.files|plural("file") }} <span class="of">{{ totals.bytes|size }}</span></p>
+      <p class="hint">{% if totals.per_month is not none %}{{ totals.per_month|money }} a month, {% endif %}{{ totals.collections|plural("collection") }}{% if totals.since %}, since {{ totals.since|day }}{% endif %}</p>
+      {% if years %}
+      <ul class="year-bars" aria-label="Files per year">
+        {% for bar in years %}
+        <li><a href="{{ bar.href }}"><span class="year-files">{{ "{:,}".format(bar.files) }}<span class="sr-only"> files from</span></span>
+          <svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect x="0" y="{{ 100 - bar.height }}" width="10" height="{{ bar.height }}"/></svg>
+          <span class="year-name">{{ bar.label }}</span></a></li>
+        {% endfor %}
+      </ul>
       {% endif %}
     </section>
+    {% elif not archive.error %}
+    <section class="empty">
+      {{ icon("snowflake") }}
+      <h2>Nothing archived yet</h2>
+      {% if ready %}
+      <p>Choose a folder of photos or files. IceDepot shows what it will cost before anything is uploaded.</p>
+      <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
+      {% else %}
+      <p>IceDepot keeps your photos and files in your own AWS account, for about $1 a month per terabyte. The setup takes about 15 minutes, once.</p>
+      <p class="actions"><a class="button" href="/setup">{{ icon("shield-check") }} Set up your archive</a> <a class="button quiet" href="/archive">See what a folder would cost</a></p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <div class="cards">
+      <section class="card" aria-labelledby="todo-title">
+        <h2 id="todo-title">To do</h2>
+        {% if todo %}
+        <ul class="card-rows">
+          {% for one in todo %}<li><a href="{{ one.href }}"><span class="state {{ one.kind }}">{{ one.label }}</span> <span>{{ one.text }}</span>{{ icon("chevron-right") }}</a></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hint">Nothing waits for you.</p>
+        {% endif %}
+      </section>
+      <section class="card" aria-labelledby="health-title">
+        <h2 id="health-title">Health</h2>
+        <ul class="card-rows">
+          {% for line in lines %}<li><a href="/health{{ ('#bucket', '#catalog', '#audit')[loop.index0] }}"><span class="dot {{ line.kind }}"></span> <span{% if line.kind == "problem" %} class="problem"{% endif %}>{{ line.text }}</span>{{ icon("chevron-right") }}</a></li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% if runs %}
+      <section class="card" aria-labelledby="runs-title">
+        <h2 id="runs-title">Last runs</h2>
+        <ul class="card-rows">
+          {% for run in runs %}<li><a href="{{ run.href }}">{{ icon(run.icon) }} <span>{{ run.title }}<span class="hint">{{ run.detail }}</span></span> <span class="hint when">{{ run.when|moment }}</span></a></li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% if archive.recent %}
+      <section class="card" aria-labelledby="recent-title">
+        <h2 id="recent-title">Recently archived</h2>
+        <ul class="grid small">
+          {% for item in archive.recent %}{% include "_tile.html" %}{% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+    </div>
+    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</span></p>
+    <p class="hint">Pre-alpha: not ready for real data yet. Version {{ shell.version }}.</p>
+    {% if archive.recent %}{% include "_viewer.html" %}{% endif %}
+    {% if sync.running %}{% include "_watch.html" %}{% endif %}
 {% endblock %}
+{% block scripts %}{% if archive.recent %}<script src="/static/viewer.js" defer></script>{% endif %}
+  <script src="/static/copy.js" defer></script>{% endblock %}

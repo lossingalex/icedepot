@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The integrity audit page (specs/integrity-audit): ``/audit``.
+"""The integrity audit of the health page (specs/integrity-audit).
 
 The audit runs as the server's one run (see ``ArchiveRunner.run_other``), so it never overlaps
 an archive run or a catalog sync. The page keeps the last result of this server run.
@@ -10,18 +10,11 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
-from starlette.concurrency import run_in_threadpool
-
-from icedepot.core import audit, auth, catalog, status
-from icedepot.web import archive
+from icedepot.core import audit, auth, catalog
 from icedepot.web.archive import ArchiveRunner
-from icedepot.web.security import CSRF_FIELD, csrf_token
-from icedepot.web.settings import ServerSettings
 
 log = logging.getLogger(__name__)
 
@@ -47,11 +40,12 @@ def _audit_with_local_catalog(
 
 @dataclass(frozen=True)
 class AuditView:
-    """What the audit page shows."""
+    """What the pages show about the audit. ``at`` is when the last one ended."""
 
     running: bool = False
     result: audit.AuditResult | None = None
     error: str = ""
+    at: datetime | None = None
 
 
 class Auditor:
@@ -91,7 +85,7 @@ class Auditor:
             log.exception("Audit: unexpected error")
             view = AuditView(error=UNEXPECTED)
         with self._guard:
-            self._view = view
+            self._view = replace(view, at=datetime.now(UTC))
             self._running = False
 
     def view(self) -> AuditView:
@@ -99,40 +93,3 @@ class Auditor:
             if self._running:
                 return AuditView(running=True)
             return self._view
-
-
-def add_audit_routes(
-    app: FastAPI,
-    templates: Jinja2Templates,
-    settings: ServerSettings,
-    overview: Callable[[], status.Overview],
-    auditor: Auditor,
-    version: Callable[[], str],
-) -> None:
-    csrf = csrf_token(settings.token)
-
-    @app.get("/audit", response_class=HTMLResponse)
-    def audit_page(request: Request) -> HTMLResponse:
-        current = overview()
-        return templates.TemplateResponse(
-            request,
-            "audit.html",
-            {
-                "version": version(),
-                "connection": current.connection,
-                "audit": auditor.view(),
-                "busy": request.query_params.get("busy") == "1",
-                "csrf": csrf,
-                "csrf_field": CSRF_FIELD,
-            },
-        )
-
-    @app.post("/audit")
-    async def audit_now(request: Request) -> Response:
-        fields = await archive.form_fields(request, settings.token)
-        if fields is None:
-            return archive.REFUSED
-        current = await run_in_threadpool(overview)
-        started = auditor.start(current.connection, fields.get("check_objects") == "on")
-        ready = current.connection.state is auth.SignIn.READY
-        return RedirectResponse("/audit" if started or not ready else "/audit?busy=1", 303)

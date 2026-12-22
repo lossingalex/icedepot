@@ -1,0 +1,17 @@
+{# What to do when the sign-in is not ready (specs/aws-sign-in). Expects `connection`. #}
+{% set c = connection %}
+{% if c.state == SignIn.ROOT %}
+<p class="banner problem">You are signed in as the root user of account {{ c.identity.account_id }}. IceDepot never uses the root user for your archive. Sign in as your everyday IceDepot user instead: see <a href="/setup">the setup steps</a>.</p>
+{% elif c.state == SignIn.SETUP_MISSING %}
+<div class="banner">
+  <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>, but the IceDepot setup is not done in this account yet, or this user may not use it. <a href="/setup">Go on with the setup</a></p>
+</div>
+{% elif c.state == SignIn.OFFLINE %}
+<p class="banner">AWS cannot be reached. Check your internet connection, then reload this page.</p>
+{% elif c.state != SignIn.READY %}
+<div class="banner">
+  <p><strong>You are not signed in to AWS.</strong>{% if c.detail %} {{ c.detail }}{% endif %} If your archive is already set up, run this in a terminal and sign in as your IceDepot user, then reload this page:</p>
+  {% include "_aws_login.html" %}
+  <p>New to IceDepot, or a new computer? <a href="/setup">See how to set up and sign in</a></p>
+</div>
+{% endif %}

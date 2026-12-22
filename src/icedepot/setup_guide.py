@@ -7,8 +7,11 @@ for the console password (safety rule 4).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from importlib.resources import files
+
+from icedepot.core import auth
 
 TEMPLATE_NAME = "icedepot-setup.yaml"
 STACK_NAME = "icedepot"
@@ -103,7 +106,7 @@ def steps() -> list[Step]:
         ),
         Step(
             "Open IceDepot again",
-            "Reload the IceDepot home page. It shows who is signed in and checks your bucket. "
+            "Reload the IceDepot overview. It shows who is signed in and checks your bucket. "
             'If your archive is not in the region "aws login" uses, run '
             '"icedepot setup aws --region <your region>" once.',
         ),
@@ -113,3 +116,78 @@ def steps() -> list[Step]:
 def sign_in_steps() -> list[Step]:
     """The last two steps: sign in with `aws login`, then open IceDepot again."""
     return steps()[-2:]
+
+
+STACK = "stack"
+EMAIL = "email"
+MFA = "mfa"
+SIGN_IN = "sign-in"
+
+
+@dataclass(frozen=True)
+class Phase:
+    """One part of the setup, with its steps. ``first`` is the number of its first step.
+
+    ``found`` says IceDepot checked it, ``ticked`` that the person marked it as done, and
+    ``missing`` that IceDepot looked and did not find it.
+    """
+
+    key: str
+    title: str
+    first: int
+    steps: tuple[Step, ...]
+    found: bool = False
+    ticked: bool = False
+    missing: bool = False
+    current: bool = False
+
+    @property
+    def done(self) -> bool:
+        return self.found or self.ticked
+
+    @property
+    def can_tick(self) -> bool:
+        """Whether the person says if it is done, because IceDepot cannot see it."""
+        return self.key != SIGN_IN and not self.found and not self.missing
+
+
+# The last step of each part of `steps()`.
+_PHASES = (
+    (STACK, "Create the stack in AWS", 6),
+    (EMAIL, "Confirm the email from AWS", 7),
+    (MFA, "Turn on MFA for your IceDepot user", 8),
+    (SIGN_IN, "Sign in on this computer", 11),
+)
+PHASE_KEYS = tuple(key for key, _, _ in _PHASES)
+
+
+def phases(state: auth.SignIn, mfa: bool | None = None, ticked: Iterable[str] = ()) -> list[Phase]:
+    """The setup as four phases, each found, marked as done by the person, or still to do.
+
+    What IceDepot found or did not find wins over what the person marked: a stack that is
+    not in the account is not done. The first phase that is not done is the current one.
+    """
+    signed_in = state in {auth.SignIn.READY, auth.SignIn.SETUP_MISSING}
+    found = {STACK: state is auth.SignIn.READY, SIGN_IN: signed_in, MFA: mfa is True}
+    missing = {STACK: state is auth.SignIn.SETUP_MISSING, MFA: mfa is False}
+    marked = set(ticked)
+    every = steps()
+    result: list[Phase] = []
+    start = 0
+    current = False
+    for key, title, end in _PHASES:
+        phase = Phase(
+            key,
+            title,
+            start + 1,
+            tuple(every[start:end]),
+            found=found.get(key, False),
+            missing=missing.get(key, False),
+        )
+        phase = replace(phase, ticked=phase.can_tick and key in marked)
+        if not phase.done and not current:
+            phase = replace(phase, current=True)
+            current = True
+        result.append(phase)
+        start = end
+    return result

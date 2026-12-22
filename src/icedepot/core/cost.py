@@ -221,6 +221,29 @@ def checks_for(size: int, part_size: int = PART_SIZE) -> int:
     return 2 if needs_parts(size, part_size) else 1
 
 
+def archive_storage_per_month(prices: Prices, files: int, size: int) -> Decimal:
+    """A month of Deep Archive storage for ``files`` of ``size`` bytes in total, with the
+    overhead S3 adds to each object."""
+    overhead_per_object = (
+        prices.overhead_standard_kb * BYTES_PER_KB / BYTES_PER_GB * prices.standard_storage_gb_month
+        + prices.overhead_deep_archive_kb
+        * BYTES_PER_KB
+        / BYTES_PER_GB
+        * prices.deep_archive_storage_gb_month
+    )
+    return (
+        Decimal(size) / BYTES_PER_GB * prices.deep_archive_storage_gb_month
+        + files * overhead_per_object
+    )
+
+
+def storage_per_month(prices: Prices, files: int, size: int, preview_bytes: int) -> Decimal:
+    """A month of storage: the files in Deep Archive, and ``preview_bytes`` of thumbnails and
+    previews in S3 Standard."""
+    previews = Decimal(preview_bytes) / BYTES_PER_GB * prices.standard_storage_gb_month
+    return archive_storage_per_month(prices, files, size) + previews
+
+
 def estimate(
     archive_plan: ArchivePlan,
     prices: Prices,
@@ -273,21 +296,8 @@ def estimate(
         + (thumbnails + preview_count) * prices.standard_put_per_1000
     ) / thousand
     total_bytes = sum(sizes)
-    overhead_per_object = (
-        prices.overhead_standard_kb * BYTES_PER_KB / BYTES_PER_GB * prices.standard_storage_gb_month
-        + prices.overhead_deep_archive_kb
-        * BYTES_PER_KB
-        / BYTES_PER_GB
-        * prices.deep_archive_storage_gb_month
-    )
-    archive_per_month = (
-        Decimal(total_bytes) / BYTES_PER_GB * prices.deep_archive_storage_gb_month
-        + len(sizes) * overhead_per_object
-    )
-    thumbnails_per_month = (
-        Decimal(thumbnail_bytes + preview_bytes) / BYTES_PER_GB * prices.standard_storage_gb_month
-    )
-    per_month = archive_per_month + thumbnails_per_month
+    archive_per_month = archive_storage_per_month(prices, len(sizes), total_bytes)
+    per_month = storage_per_month(prices, len(sizes), total_bytes, thumbnail_bytes + preview_bytes)
     minimum = archive_per_month * prices.minimum_days / DAYS_PER_MONTH
     return Estimate(
         prices=prices,

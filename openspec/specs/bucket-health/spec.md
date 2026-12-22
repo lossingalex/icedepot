@@ -29,7 +29,7 @@ Each check SHALL report OK, Warning or Problem, with a short title and, unless O
 - **THEN** it reports Warning with the reason, and the other checks still run
 
 ### Requirement: Where results are shown
-The home page and `icedepot status` SHALL show the health results. `icedepot status` SHALL exit with status 0 when no check reports Problem, and 1 otherwise.
+The health page and `icedepot status` SHALL show every health result, and the overview how many checks pass. `icedepot status` SHALL exit with status 0 when no check reports Problem, and 1 otherwise.
 
 #### Scenario: Status command
 - **WHEN** the person runs `icedepot status` with a healthy bucket
@@ -64,3 +64,14 @@ When the expected bucket is missing or refused, IceDepot SHALL look for `icedepo
 #### Scenario: Bucket names not allowed
 - **WHEN** the bucket is refused and listing bucket names is denied
 - **THEN** the check reports Warning with "access denied", and the other checks still run
+
+### Requirement: Health page
+The local web interface SHALL have a health page at `/health` that joins, in this order, the sign-in (user, account, region, MFA, sign-in duration), the bucket checks, the catalog sync and the audit, with a button to check again. Without a usable sign-in it SHALL say what to do instead.
+
+#### Scenario: Everything in one place
+- **WHEN** the person is signed in and opens `/health`
+- **THEN** the page shows who is signed in, every bucket check, the catalog sync with its button and the audit with its button
+
+#### Scenario: Not signed in
+- **WHEN** no session is found
+- **THEN** the page shows the `aws login` command and a link to the setup page, and no check

@@ -39,7 +39,7 @@
       <li>{{ charge_text }}</li>
     </ul>
   </div>
-  {% if stale %}<p class="hint">{{ stale }} Use <a href="/">Sync now on the home page</a> to bring in what other computers recorded before you delete.</p>{% endif %}
+  {% if stale %}<p class="hint">{{ stale }} Use <a href="/health#catalog">Sync now on the health page</a> to bring in what other computers recorded before you delete.</p>{% endif %}
   <form method="post" action="/delete" hx-post="/delete" hx-target="#sheet-body" hx-disabled-elt="find button" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ id }}">

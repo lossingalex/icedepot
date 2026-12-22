@@ -105,7 +105,7 @@ def test_form_shows_what_goes_and_the_charge() -> None:
     assert response.status_code == 200
     text = response.text
     assert f"has never been synced with the bucket {BUCKET}" in text
-    assert 'Use <a href="/">Sync now on the home page</a>' in text
+    assert 'Use <a href="/health#catalog">Sync now on the health page</a>' in text
     assert "IMG_1.jpg" in text and KEY in text
     assert "cannot estimate the charge" in text
     assert "This cannot be undone" in text

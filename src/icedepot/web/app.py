@@ -8,14 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, reveal, search, status
 from icedepot.core import restore as restore_core
 from icedepot.web import (
@@ -30,10 +28,13 @@ from icedepot.web import (
     share,
     shell,
 )
-from icedepot.web.audit import Auditor, add_audit_routes
+from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
-from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
+from icedepot.web.health import MfaCheck, add_health_routes
+from icedepot.web.overview import add_overview_routes
+from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
+from icedepot.web.setup import add_setup_routes
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
@@ -118,6 +119,7 @@ def create_app(
     admin_client: delete.AdminClient = auth.admin_client,
     auditor: Auditor | None = None,
     show_folder: reveal.Run = reveal.show,
+    mfa_on: MfaCheck = status.mfa_on,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -129,6 +131,7 @@ def create_app(
     `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
     `auditor` runs the integrity audit as the server's one run; tests pass one with their
     own audit function. `show_folder` opens a folder in the system's file manager.
+    `mfa_on` asks AWS whether the signed-in user has MFA.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -138,52 +141,6 @@ def create_app(
     auditor = auditor or Auditor(runner)
     csrf = csrf_token(settings.token)
 
-    @app.get("/", response_class=HTMLResponse)
-    def home(request: Request) -> HTMLResponse:
-        current = overview()
-        if current.connection.state is auth.SignIn.READY:
-            syncer.start_once(current.connection)
-        return templates.TemplateResponse(
-            request,
-            "home.html",
-            {
-                "version": app_version(),
-                "overview": current,
-                "sign_in_steps": setup_guide.sign_in_steps(),
-                "sync": syncer.view(),
-                "csrf": csrf,
-                "csrf_field": CSRF_FIELD,
-            },
-        )
-
-    @app.post("/catalog/sync")
-    async def sync_now(request: Request) -> Response:
-        if await archive.form_fields(request, settings.token) is None:
-            return archive.REFUSED
-        current = await run_in_threadpool(overview)
-        syncer.start(current.connection)
-        return RedirectResponse("/", status_code=303)
-
-    @app.get("/setup", response_class=HTMLResponse)
-    def setup(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request,
-            "setup.html",
-            {
-                "version": app_version(),
-                "steps": setup_guide.steps(),
-                "template_name": setup_guide.TEMPLATE_NAME,
-            },
-        )
-
-    @app.get(f"/setup/{setup_guide.TEMPLATE_NAME}")
-    def setup_template() -> Response:
-        return Response(
-            setup_guide.template_bytes(),
-            media_type="application/yaml",
-            headers={"content-disposition": f'attachment; filename="{setup_guide.TEMPLATE_NAME}"'},
-        )
-
     @app.get("/api/search")
     def search_api(request: Request) -> JSONResponse:
         """Search the local catalog (specs/catalog-search). Only reads; no AWS call."""
@@ -191,7 +148,22 @@ def create_app(
 
     source = preview_source or previews.PreviewSource()
     archive_runner = runner
-    app.state.shell = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
+    frame = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
+    app.state.shell = frame
+    add_overview_routes(
+        app,
+        templates,
+        overview,
+        source.open_catalog,
+        runner=runner,
+        syncer=syncer,
+        auditor=auditor,
+        synced=frame.synced,
+    )
+    add_health_routes(
+        app, templates, settings, overview, syncer=syncer, auditor=auditor, mfa_on=mfa_on
+    )
+    add_setup_routes(app, templates, settings, overview, mfa_on)
     archive.add_archive_routes(
         app,
         templates,
@@ -227,8 +199,6 @@ def create_app(
         admin=admin_client,
         open_catalog=source.open_catalog,
     )
-
-    add_audit_routes(app, templates, settings, overview, auditor, app_version)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

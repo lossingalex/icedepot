@@ -1,29 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The home page and the health endpoint: specs/home-page."""
+"""The overview, the health page and the health endpoint: specs/home-page."""
 
 import re
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import sign_in
+from icedepot.core import archive_job, catalog, report, restore, sign_in, totals
 from icedepot.core.auth import SignIn
+from icedepot.web import overview as web_overview
 from icedepot.web.app import create_app
+from icedepot.web.archive import ArchiveRunner
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
+from tests.browse_fixtures import BUCKET, sample
 from tests.unit.web.conftest import PORT
 
 
-def page(provider: fakes.OverviewFactory) -> str:
+def browser(provider: fakes.OverviewFactory, **options: Any) -> TestClient:
     settings = ServerSettings(port=PORT)
     client = TestClient(
-        create_app(settings, overview=provider), base_url=f"http://127.0.0.1:{PORT}"
+        create_app(settings, overview=provider, **options), base_url=f"http://127.0.0.1:{PORT}"
     )
     client.cookies.set(TOKEN_COOKIE, settings.token)
-    response = client.get("/")
+    return client
+
+
+def page(provider: fakes.OverviewFactory, path: str = "/", **options: Any) -> str:
+    response = browser(provider, **options).get(path)
     assert response.status_code == 200
     return response.text
+
+
+def words(html: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
 
 
 def test_healthz(authed: TestClient) -> None:
@@ -46,9 +60,9 @@ def test_home_page_content(authed: TestClient) -> None:
     assert "never deletes, moves or trashes your local files" in text
 
 
-def test_home_page_has_no_script_and_no_external_url(authed: TestClient) -> None:
+def test_overview_has_no_inline_script_and_no_external_url(authed: TestClient) -> None:
     text = authed.get("/").text
-    assert "<script" not in text.lower()
+    assert re.findall(r"<script[^>]*>[^<]", text) == []
     assert re.search(r"\son\w+\s*=", text) is None  # no inline event handlers
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
         assert url.startswith(("/", "#")), url
@@ -64,7 +78,7 @@ def test_css_is_served_and_local_only(authed: TestClient) -> None:
 
 
 def test_ready_shows_account_bucket_and_health() -> None:
-    text = page(fakes.overview(SignIn.READY, fakes.all_ok()))
+    text = page(fakes.overview(SignIn.READY, fakes.all_ok()), "/health")
     assert fakes.ACCOUNT in text
     assert f"icedepot-{fakes.ACCOUNT}-{fakes.REGION}" in text
     assert "Public access is blocked" in text
@@ -72,7 +86,7 @@ def test_ready_shows_account_bucket_and_health() -> None:
 
 
 def test_problem_shows_advice_and_no_healthy_line() -> None:
-    text = page(fakes.overview(SignIn.READY, fakes.one_problem()))
+    text = page(fakes.overview(SignIn.READY, fakes.one_problem()), "/health")
     assert "Turn on all four Block Public Access settings." in text
     assert "Problem" in text
     assert "Your bucket is healthy." not in text
@@ -94,32 +108,187 @@ def test_offline_says_aws_cannot_be_reached() -> None:
     assert "AWS cannot be reached" in page(fakes.overview(SignIn.OFFLINE))
 
 
+@pytest.mark.parametrize("path", ["/", "/health", "/setup"])
 @pytest.mark.parametrize("state", list(SignIn))
-def test_no_secret_on_any_page(state: SignIn) -> None:
-    text = page(fakes.overview(state, fakes.one_problem()))
+def test_no_secret_on_any_page(state: SignIn, path: str) -> None:
+    text = page(fakes.overview(state, fakes.one_problem()), path)
     for word in ("testing", "aws_secret_access_key", "SessionToken", "SecretAccessKey"):
         assert word not in text
 
 
-def test_not_signed_in_shows_the_sign_in_steps() -> None:
-    text = page(fakes.overview(SignIn.NOT_SIGNED_IN))
-    assert "aws login" in text
-    assert "Sign in for IceDepot" in text
+@pytest.mark.parametrize("path", ["/", "/health"])
+def test_not_signed_in_shows_the_sign_in_command(path: str) -> None:
+    text = page(fakes.overview(SignIn.NOT_SIGNED_IN), path)
+    assert '<code id="aws-login">aws login</code>' in text
+    assert 'data-copy="aws-login"' in text
+    assert 'href="/setup"' in text
 
 
-def test_home_page_shows_a_90_day_sign_in() -> None:
-    text = page(fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(7_776_000)))
+def test_health_page_shows_a_90_day_sign_in() -> None:
+    text = page(
+        fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(7_776_000)),
+        "/health",
+    )
     assert "sign-in lasts up to 90 days." in text
     assert "SignInDays" not in text
 
 
-def test_home_page_advises_on_a_short_sign_in() -> None:
-    text = page(fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(None)))
+def test_health_page_advises_on_a_short_sign_in() -> None:
+    text = page(
+        fakes.overview(SignIn.READY, fakes.all_ok(), duration=sign_in.Duration(None)), "/health"
+    )
     assert "sign-in lasts up to 12 hours (AWS&#39;s default)." in text
     assert "SignInDays 90" in text
     assert "Your bucket is healthy." in text
 
 
-def test_home_page_without_a_readable_duration() -> None:
-    text = page(fakes.overview(SignIn.READY, fakes.all_ok()))
+def test_health_page_without_a_readable_duration() -> None:
+    text = page(fakes.overview(SignIn.READY, fakes.all_ok()), "/health")
     assert "sign-in lasts" not in text
+
+
+@pytest.mark.parametrize(
+    ("mfa", "said"), [(True, "MFA On "), (False, "MFA Not on yet."), (None, "")]
+)
+def test_health_page_says_whether_mfa_is_on(mfa: bool | None, said: str) -> None:
+    ready = fakes.overview(SignIn.READY, fakes.all_ok())
+    text = words(page(ready, "/health", mfa_on=lambda connection: mfa))
+    assert said in text if said else " MFA " not in text
+
+
+def test_first_start_leads_to_the_setup() -> None:
+    text = words(page(fakes.overview()))
+    assert "Nothing archived yet" in text
+    assert "Set up your archive" in text
+    assert "Nothing waits for you." in text
+    text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
+    assert "Nothing archived yet" in text
+    assert "Set up your archive" not in text
+
+
+@pytest.fixture
+def files() -> None:
+    with catalog.open_catalog() as cat:
+        sample(cat)
+
+
+@pytest.mark.parametrize("state", [SignIn.READY, SignIn.NOT_SIGNED_IN, SignIn.OFFLINE])
+def test_numbers_do_not_need_aws(files: None, state: SignIn) -> None:
+    html = page(fakes.overview(state, fakes.all_ok()))
+    text = words(html)
+    with catalog.open_read_only() as cat:
+        found = totals.archive_totals(cat, BUCKET)
+    assert f"{found.files} files" in text
+    assert f"{found.collections} collection" in text
+    assert "a month" not in text  # no bundled prices for eu-west-3
+    assert f"Bucket {BUCKET}" in text
+    assert html.count("<rect ") == len(found.years)
+    first = found.years[0].year
+    assert f'href="/library?from={first}-01-01&amp;to={first}-12-31"' in html
+    assert "Recently archived" in text
+    assert "data-view" in html
+
+
+def test_health_lines(files: None) -> None:
+    text = words(page(fakes.overview(SignIn.READY, fakes.one_problem())))
+    assert "1 of 3 bucket checks pass" in text
+    text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
+    assert "2 of 2 bucket checks pass" in text
+    assert "No audit since IceDepot started" in text
+    assert "The bucket is checked when you are signed in" in words(page(fakes.overview()))
+
+
+def test_a_catalog_that_cannot_be_read_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_: object, **__: object) -> Any:
+        raise catalog.CatalogError("/secret/place is damaged")
+
+    monkeypatch.setattr(totals, "archive_totals", broken)
+    with catalog.open_catalog() as cat:
+        sample(cat)
+    html = page(fakes.overview(SignIn.READY, fakes.all_ok()))
+    assert "The local catalog cannot be read right now." in html
+    assert "/secret/place" not in html
+    assert "Nothing archived yet" not in html
+
+
+def test_runs_and_an_upload_that_ended_early(tmp_path: Path) -> None:
+    with catalog.open_catalog() as cat:
+        cat.start_batch("b1", str(tmp_path), "Holidays", bucket=BUCKET)
+        cat.finish_batch("b1", files=3, size=2_000_000, report="r")
+        cat.start_batch("b2", str(tmp_path), "Holidays", bucket=BUCKET)
+        cat.start_batch("b3", str(tmp_path / "gone"), "Gone", bucket=BUCKET)
+    text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
+    assert "Holidays 3 files, 2.0 MB" in text
+    assert "Not finished The upload of Holidays ended early." in text
+    assert "The upload of Gone" not in text  # not a folder of this computer
+
+
+def test_a_run_under_way_is_not_called_unfinished(tmp_path: Path) -> None:
+    with catalog.open_catalog() as cat:
+        cat.start_batch("b2", str(tmp_path), "Holidays", bucket=BUCKET)
+    ready = fakes.overview(SignIn.READY, fakes.all_ok())
+    runner = ArchiveRunner(ready, start=lambda work: None)
+    assert runner.run_other(lambda: None)
+    assert "Not finished" not in words(page(ready, runner=runner))
+
+
+def test_safe_to_delete_comes_from_the_last_run(tmp_path: Path) -> None:
+    job = archive_job.ArchiveJob(tmp_path / "Pictures", None)
+    assert web_overview.clean_up(None) == []
+    assert web_overview.clean_up(job) == []
+    safe = report.SafeFile("a.jpg", "data/a.jpg", 1_500_000, BUCKET)
+    found = report.Report(tmp_path, "Pictures", BUCKET, safe=[safe, safe])
+    job._set(report=found, phase=archive_job.Phase.DONE)
+    [todo] = web_overview.clean_up(job)
+    assert todo.label == "Safe to delete"
+    assert todo.text == "2 files, 3.0 MB, in Pictures"
+    assert todo.href == "/archive/run"
+
+
+def item(key: str, state: str, ends: str | None = None) -> restore.Item:
+    return restore.Item(key, "Family photos", key, 10, "0" * 64, state, expires_at=ends)
+
+
+def test_restores_in_the_to_do_list() -> None:
+    now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+    ends = (now + timedelta(days=1)).isoformat()
+
+    class Store:
+        def requested(self, bucket: str) -> list[restore.Basket]:
+            files = [item("a", restore.READY, ends), item("b", restore.REQUESTED)]
+            when = now.isoformat()
+            return [restore.Basket("one", bucket, when, when, "Bulk", 7, None, None, files)]
+
+        def downloads(self, basket_id: str) -> dict[str, restore.Download]:
+            return {}
+
+        def open_id(self, bucket: str) -> str | None:
+            return "open"
+
+        def basket(self, basket_id: str) -> restore.Basket:
+            files = [item("c", restore.WAITING)]
+            return restore.Basket("open", BUCKET, "", None, None, None, None, None, files)
+
+    found = web_overview.restores(Store(), BUCKET, now)  # type: ignore[arg-type]
+    assert [(one.label, one.href) for one in found.todo] == [
+        ("Ready", "/restore/one"),
+        ("Restoring", "/restore/one"),
+        ("In the basket", "/restore"),
+    ]
+    assert found.todo[0].text.startswith("1 file to download, until ")
+    assert [(run.title, run.href) for run in found.runs] == [
+        ("2 files from Family photos", "/restore/one")
+    ]
+
+
+def test_many_years_share_one_bar() -> None:
+    years = tuple(totals.Year(year, year - 1999) for year in range(2000, 2020))
+    bars = web_overview.year_bars(years)
+    assert len(bars) == web_overview.MAX_YEARS
+    assert bars[0].label == "to 2008"
+    assert bars[0].files == sum(range(1, 10))
+    assert bars[0].href == "/library?to=2008-12-31"
+    assert bars[-1].label == "2019"
+    assert max(bar.height for bar in bars) == web_overview.BAR_HEIGHT
+    assert min(bar.height for bar in bars) >= 2
+    assert web_overview.year_bars(()) == []

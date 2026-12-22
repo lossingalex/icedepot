@@ -1,0 +1,49 @@
+## ADDED Requirements
+
+### Requirement: Overview content
+The first page SHALL be the overview. From the local records, so also when AWS cannot be reached, it SHALL show how many files are archived, their size, what storing them costs a month when the region's prices are known, the number of collections and since when. It SHALL show the installed version, the pre-alpha status ("not ready for real data yet") and the statement that IceDepot never deletes, moves or trashes local files, and link to the archive page.
+
+#### Scenario: Signed out with an archive
+- **WHEN** the user opens the overview without a sign-in, on a computer whose catalog lists 74 files
+- **THEN** the page shows 74 files, their size and monthly cost, and how to sign in
+
+#### Scenario: First start
+- **WHEN** nothing is archived and there is no sign-in
+- **THEN** the page leads to the setup page, and still shows the version, the pre-alpha status and the statement on local files
+
+#### Scenario: Catalog that cannot be read
+- **WHEN** the local catalog cannot be read
+- **THEN** the page says so and does not say that nothing is archived
+
+### Requirement: Files per year
+The overview SHALL show the number of files of each year (by capture date, else modified time) as bars with their numbers, each leading to those files in the library. With more than 12 years, the oldest ones SHALL share one bar.
+
+#### Scenario: Open a year
+- **WHEN** the user presses the bar of 2019
+- **THEN** the library opens with the files of 2019
+
+### Requirement: To do list
+The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, files the last run found safe to delete, and uploads of folders on this computer that ended early. When nothing waits, it SHALL say so.
+
+#### Scenario: Restored files wait
+- **WHEN** 4 files of one request can be downloaded until Saturday
+- **THEN** the list shows Ready with 4 files and that day, and leads to the page of that request
+
+#### Scenario: Upload under way
+- **WHEN** an upload is running
+- **THEN** it is not listed as one that ended early
+
+### Requirement: Last runs and health lines
+The overview SHALL list the last archive runs and restore requests together, the newest first, and the files archived last with their thumbnails. It SHALL give one line each on the bucket checks, the catalog sync and the audit, leading to that part of the health page.
+
+#### Scenario: All is well
+- **WHEN** all 6 checks of the bucket pass
+- **THEN** the overview says 6 of 6 bucket checks pass, and the checks themselves are on the health page
+
+## REMOVED Requirements
+
+### Requirement: Home page content
+**Reason**: The overview shows the numbers of the archive first; the account, region and checks moved to the health page.
+
+**Migration**: See "Overview content" here and "Health page" in `bucket-health`.
+

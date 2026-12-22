@@ -117,3 +117,21 @@ def test_overview_carries_the_sign_in_duration(moto: None) -> None:
     # moto's caller is not an IAM user ARN, so nothing is read and the overview is unchanged.
     assert result.sign_in_duration is None
     assert result.healthy
+
+
+def test_mfa_is_read_with_the_sign_in_session() -> None:
+    client = boto3.client("iam", region_name="us-east-1")
+    session = _SignInSession(client)
+    with Stubber(client) as stub:
+        stub.add_response("list_mfa_devices", {"MFADevices": []}, {"UserName": "icedepot"})
+        found = status.mfa_on(_ready_as("arn:aws:iam::123456789012:user/icedepot", session))
+    assert found is False
+    assert session.services == ["iam"]
+
+
+def test_no_mfa_call_for_other_identities() -> None:
+    session = _SignInSession(None)
+    arn = "arn:aws:sts::123456789012:assumed-role/Admin/me"
+    assert status.mfa_on(_ready_as(arn, session)) is None
+    assert session.services == []
+    assert status.mfa_on(auth.Connection(auth.SignIn.READY, "eu-west-3")) is None

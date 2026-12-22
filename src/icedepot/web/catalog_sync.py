@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The catalog sync of the home page (specs/catalog-sync): once per server run, then on demand.
+"""The catalog sync of the overview and the health page (specs/catalog-sync): once per server
+run, then on demand.
 
 The sync runs as the server's one run (see ``ArchiveRunner.run_other``), so it never overlaps
 a plan or an upload of the archive page.
@@ -20,7 +21,7 @@ SyncFunction = Callable[[auth.Connection, str], sync.SyncResult]
 
 @dataclass(frozen=True)
 class SyncView:
-    """What the home page shows about the catalog sync."""
+    """What the pages show about the catalog sync."""
 
     running: bool = False
     line: str = ""

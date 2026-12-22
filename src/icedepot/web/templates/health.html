@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Health: IceDepot{% endblock %}
+{% set ready = connection.state == SignIn.READY %}
+{% set waiting = sync.running or audit.running %}
+{% block head %}{% if waiting %}{% include "_htmx.html" %}
+  <noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
+{% macro hidden() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">{% endmacro %}
+{% block content %}
+    <div class="head-row">
+      <div>
+        <h1>Health</h1>
+        <p class="lede"><span class="dot {{ shell.health.kind }}"></span> {{ shell.health.title }}</p>
+      </div>
+      <a class="button secondary" href="/health">{{ icon("refresh-cw") }} Check again</a>
+    </div>
+    {% include "_sign_in.html" %}
+
+    {% if ready %}
+    <section class="card" id="sign-in" aria-labelledby="sign-in-title">
+      <h2 id="sign-in-title">Sign-in</h2>
+      <dl class="facts">
+        <div><dt>User</dt><dd>{{ connection.identity.name }}</dd></div>
+        <div><dt>Account</dt><dd class="mono">{{ connection.identity.account_id }}</dd></div>
+        <div><dt>Region</dt><dd>{{ connection.region }}</dd></div>
+        {% if mfa is not none %}<div><dt>MFA</dt><dd>{% if mfa %}On{% else %}Not on yet. Deleting from the archive needs it: see <a href="/setup">the setup steps</a>.{% endif %}</dd></div>{% endif %}
+      </dl>
+      {% set d = overview.sign_in_duration %}
+      {% if d %}
+      <p class="sign-in-duration">{{ d.sentence }}</p>
+      {% if d.advice %}<p class="sign-in-advice hint">{{ d.advice }}</p>{% endif %}
+      {% endif %}
+    </section>
+
+    <section class="card" id="bucket" aria-labelledby="bucket-title">
+      <h2 id="bucket-title">Bucket</h2>
+      <p class="mono">{{ connection.bucket }}</p>
+      <ul class="checks">
+        {% for r in overview.results %}
+        <li class="check {{ r.status.value|lower }}">
+          <span class="label">{{ r.status.value }}</span> {{ r.title }}
+          {% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
+    </section>
+
+    <section class="card" id="catalog" aria-labelledby="catalog-title">
+      <h2 id="catalog-title">Catalog</h2>
+      <p>The list of what is archived, kept on this computer and saved in the bucket. A sync brings in what other computers archived.</p>
+      <p class="catalog-sync{% if sync.problem %} problem{% endif %}" role="status">{{ sync.line or "The catalog is synced when IceDepot starts." }}{% if shell.synced and not sync.running %} <span class="hint">Last synced {{ shell.synced }}.</span>{% endif %}</p>
+      {% for line in sync.warnings %}<p class="advice">{{ line }}.</p>{% endfor %}
+      {% if not sync.running %}
+      <form method="post" action="/catalog/sync">
+        {{ hidden() }}
+        <button type="submit" class="button secondary">{{ icon("refresh-cw") }} Sync now</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card" id="audit" aria-labelledby="audit-title">
+      <h2 id="audit-title">Audit</h2>
+      <p>Checks that the files in your bucket, your local catalog and the bucket's manifests agree, and lists anything missing, extra or different. It only reads: nothing is changed or restored.</p>
+      {% if not ready or not connection.bucket %}
+      <p class="hint">Sign in to AWS to audit your archive.</p>
+      {% else %}
+      {% if busy %}<p class="banner" role="status">Another run (an archive or a catalog sync) is under way. Try again when it ends.</p>{% endif %}
+      {% if audit.running %}
+      <p class="notice" role="status">Auditing the archive… This page follows it.</p>
+      {% else %}
+      {% if audit.error %}<p class="banner problem">{{ audit.error }}</p>{% endif %}
+      {% set r = audit.result %}
+      {% if r %}
+      <h3>Last result, {{ audit.at|ago }}</h3>
+      <p class="audit-summary {{ 'healthy' if r.clean else 'problem' }}">{{ r.summary() }}</p>
+      {% for hint in r.hints %}<p class="advice">{{ hint }}</p>{% endfor %}
+      {% for group in r.groups(True) %}
+      <h3 class="problem">{{ group.kind.title }} ({{ group.findings|length }})</h3>
+      <ul class="audit-findings paths">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
+      {% endfor %}
+      <details>
+        <summary>What was counted{% if r.groups(False) %}, and notes{% endif %}</summary>
+        <ul class="audit-counts">
+          <li>Files under data/ in the bucket: {{ r.bucket_objects }}</li>
+          <li>Files recorded as archived in the catalog: {{ r.catalog_objects }}</li>
+          <li>Manifests: {{ r.manifests }}, listing {{ r.manifest_objects|plural("file") }}</li>
+          <li>Thumbnails and previews: {{ r.thumbnails }}</li>
+          {% if r.checked_objects %}<li>Files whose details were read: {{ r.objects_checked }}</li>{% endif %}
+        </ul>
+        {% for group in r.groups(False) %}
+        <h3>Note: {{ group.kind.title }} ({{ group.findings|length }})</h3>
+        <ul class="audit-findings paths">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
+        {% endfor %}
+      </details>
+      {% endif %}
+      <form method="post" action="/audit">
+        {{ hidden() }}
+        <label class="option"><input type="checkbox" name="check_objects"> Also read each file's details in the bucket (one request per file, slower; nothing is restored)</label>
+        <button type="submit" class="button secondary">{{ icon("shield-check") }} Run the audit</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </section>
+    <p><a href="/setup">See the setup steps</a> or download the setup template again.</p>
+    {% if waiting %}{% include "_watch.html" %}{% endif %}
+{% endblock %}
+{% block scripts %}{% if not ready %}<script src="/static/copy.js" defer></script>{% endif %}{% endblock %}

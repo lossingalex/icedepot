@@ -70,3 +70,10 @@ def test_region_must_be_text(tmp_path: Path) -> None:
 def test_numeric_account_id_is_read_as_text(tmp_path: Path) -> None:
     (tmp_path / config.CONFIG_FILE).write_text("account_id = 123456789012\n", encoding="utf-8")
     assert config.load(tmp_path).account_id == "123456789012"
+
+
+def test_setup_done_round_trip() -> None:
+    config.save(config.Settings(region="us-east-1", setup_done=("stack", "email")))
+    assert config.load().setup_done == ("stack", "email")
+    config.save(config.Settings(region="us-east-1"))
+    assert config.load().setup_done == ()

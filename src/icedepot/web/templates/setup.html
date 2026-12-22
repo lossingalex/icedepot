@@ -1,12 +1,50 @@
 {% extends "base.html" %}
-{% block title %}IceDepot setup{% endblock %}
+{% block title %}Set up your archive: IceDepot{% endblock %}
 {% block content %}
-    <h1>Set up IceDepot in your AWS account</h1>
-    <p>You do this once. It takes about 15 minutes. IceDepot never asks for your AWS password: you type it only on AWS's own pages.</p>
-    <p><a class="button" href="/setup/{{ template_name }}" download>Download the setup template</a></p>
-    <ol class="steps">
-      {% for step in steps %}
-      <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
+    <h1>Set up your archive</h1>
+    <p class="lede">About 15 minutes, once. IceDepot checks what it can by itself. It never asks for your AWS password: you type it only on AWS's own pages.</p>
+    {% if not_saved %}<p class="banner problem" role="alert">That could not be saved: the IceDepot settings cannot be read or written. The details are in the terminal window where IceDepot runs.</p>{% endif %}
+    {% if connection.state == SignIn.ROOT %}<p class="banner problem">You are signed in as the root user. Use it only on AWS's pages for the first two parts, then sign in on this computer as your IceDepot user.</p>
+    {% elif connection.state == SignIn.OFFLINE %}<p class="banner">AWS cannot be reached, so IceDepot cannot check anything now. Check your internet connection, then press Check again.</p>{% endif %}
+    {% if finished %}
+    <section class="success">
+      {{ icon("shield-check") }}
+      <div><h2>Your archive is set up</h2><p>You can archive your first folder.</p></div>
+    </section>
+    {% endif %}
+    <ol class="phases">
+      {% for phase in phases %}
+      <li class="{{ 'done' if phase.done else 'on' if phase.current else 'later' }}">
+        <details{% if phase.current %} open{% endif %}>
+          <summary><span class="num">{% if phase.done %}{{ icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
+            <strong>{{ phase.title }}</strong>
+            <span class="hint">{% if phase.found %}Found{% elif phase.ticked %}Marked as done{% elif phase.missing %}Not found yet{% elif phase.key == keys.SIGN_IN %}Not signed in yet{% else %}To do{% endif %}</span></summary>
+          {% if phase.key == keys.STACK %}<p><a class="button secondary" href="/setup/{{ template_name }}" download>{{ icon("download") }} Download the setup template</a></p>{% endif %}
+          <ol class="steps" start="{{ phase.first }}">
+            {% for step in phase.steps %}
+            <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
+            {% endfor %}
+          </ol>
+          {% if phase.key == keys.SIGN_IN %}{% include "_aws_login.html" %}{% endif %}
+          {% if phase.can_tick %}
+          <form method="post" action="/setup/mark">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+            <input type="hidden" name="phase" value="{{ phase.key }}">
+            {% if phase.ticked %}
+            <button type="submit" class="button quiet" name="done" value="0">Not done after all</button>
+            {% else %}
+            <button type="submit" class="button secondary" name="done" value="1">{{ icon("check") }} I did this</button>
+            <span class="hint">{% if phase.key == keys.EMAIL %}IceDepot cannot see this by itself.{% else %}IceDepot checks this once you are signed in.{% endif %}</span>
+            {% endif %}
+          </form>
+          {% endif %}
+        </details>
+      </li>
       {% endfor %}
     </ol>
+    <div class="actions">
+      {% if finished %}<a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a>{% endif %}
+      <a class="button{% if finished %} secondary{% endif %}" href="/setup">{{ icon("refresh-cw") }} Check again</a>
+    </div>
 {% endblock %}
+{% block scripts %}<script src="/static/copy.js" defer></script>{% endblock %}

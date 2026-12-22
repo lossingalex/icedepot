@@ -30,7 +30,7 @@ PAGES = (
     "/archive",
     "/archive/browse",
     "/restore",
-    "/audit",
+    "/health",
     "/setup",
     "/share?id=1",
     "/delete?id=1",
@@ -82,6 +82,8 @@ def test_every_page_has_the_frame_and_one_title(authed: TestClient, files: None,
         ("/archive/browse", "archive"),
         ("/restore/20261201T100000Z-abcdef", "restore"),
         ("/setup", "health"),
+        ("/health", "health"),
+        ("/healthz", ""),
         ("/archived", ""),
     ],
 )
@@ -93,7 +95,7 @@ def test_the_place_is_marked(authed: TestClient) -> None:
     marked = re.findall(r'<a href="([^"]+)" aria-current="(\w+)"', authed.get("/browse").text)
     assert marked == [("/browse", "page")]
     marked = re.findall(r'<a href="([^"]+)" aria-current="(\w+)"', authed.get("/setup").text)
-    assert marked == [("/audit", "true")]
+    assert marked == [("/health", "true")]
 
 
 def test_health_line_repeats_the_last_check() -> None:
