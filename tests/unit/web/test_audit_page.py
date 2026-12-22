@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import audit, auth, catalog
@@ -120,19 +121,26 @@ def test_problems_and_notes_are_grouped() -> None:
     assert "icedepot sync" in text
 
 
-def test_error_is_shown() -> None:
-    page = Page(signed_in(), Calls(audit.AuditError("The bucket could not be listed")))
+def test_an_error_shows_a_fixed_text_and_its_own_goes_to_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    arn = "arn:aws:sts::123456789012:assumed-role/IceDepotUser/icedepot"
+    page = Page(signed_in(), Calls(audit.AuditError(f"The bucket could not be listed: {arn}")))
     page.run()
-    assert "The audit could not run: The bucket could not be listed" in page.text()
+    assert "The audit could not run: the bucket could not be read." in page.text()
+    assert "assumed-role" not in page.html()
+    assert arn in caplog.text
 
 
 def test_catalog_error_and_unexpected_error_free_the_runner() -> None:
     page = Page(signed_in(), Calls(catalog.CatalogError("damaged")))
     page.run()
-    assert "The audit could not run: damaged" in page.text()
+    assert "The audit could not run: the catalog cannot be read right now." in page.text()
+    assert "damaged" not in page.html()
     page = Page(signed_in(), Calls(RuntimeError("boom")))
     page.run()
-    assert "unexpected error (RuntimeError)" in page.text()
+    assert "The audit could not run: unexpected error." in page.text()
+    assert "boom" not in page.html()
     assert not page.runner.busy
 
 

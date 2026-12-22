@@ -374,3 +374,22 @@ def test_unlock_needs_a_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(cli.app, ["unlock", "--yes"])
     assert result.exit_code == 1
     assert "Nothing was changed." in result.output
+
+
+def test_a_lost_lock_stops_the_archive(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = folder_with_files(tmp_path)
+    monkeypatch.setattr(cli, "_sync_before_archive", lambda *_: None)
+    take = marker.acquire
+
+    def lost_at_once(*args: Any, **options: Any) -> marker.Held:
+        held = take(*args, **options)
+        held.lost = True
+        return held
+
+    monkeypatch.setattr(marker, "acquire", lost_at_once)
+    result = archive_folder(folder)
+    assert result.exit_code == 1
+    assert marker.LOST_LOCK in result.output
+    assert s3(session).list_objects_v2(Bucket=BUCKET, Prefix="data/")["KeyCount"] == 0

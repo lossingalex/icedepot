@@ -500,11 +500,13 @@ class ArchiveJob:
                         source=Path(os.path.abspath(self._state.folder)),
                         part_size=self._part_size,
                         progress=progress,
-                        stop=self._stop.is_set,
+                        stop=lambda: self._stop.is_set() or held.lost,
                         previews=self.previews,
                         pacer=self.pacer,
                     )
                 interrupted = result.interrupted
+                if interrupted and held.lost:
+                    self._warn(marker.LOST_LOCK)
                 for line in archive.recovered_lines(result.recovered):
                     self._warn(line)
                 self._set(result=result, phase=Phase.FINISHING)

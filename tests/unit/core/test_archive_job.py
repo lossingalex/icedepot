@@ -478,3 +478,23 @@ def test_lost_lock_saves_no_snapshot(
     state = archived(job, session)
     assert state.saved is None
     assert any(line.startswith("The archive lock was taken over") for line in state.warnings)
+
+
+def test_a_lost_lock_stops_the_run_before_the_next_file(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    take = marker.acquire
+
+    def lost_at_once(*args: Any, **options: Any) -> marker.Held:
+        held = take(*args, **options)
+        held.lost = True
+        return held
+
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    monkeypatch.setattr(marker, "acquire", lost_at_once)
+    job.upload(ready(session))
+    state = job.view()
+    assert state.phase is Phase.STOPPED
+    assert state.result is not None and state.result.archived == []
+    assert marker.LOST_LOCK in state.warnings

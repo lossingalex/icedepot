@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from icedepot import setup_guide
 from icedepot.core import archive, archive_job, media, pacing, plan, report, scanner, status
+from icedepot.core.processes import NO_WINDOW
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -123,6 +124,7 @@ def _run_dialog(command: list[str], **options: str) -> str:
             text=True,
             timeout=PICK_TIMEOUT,
             check=False,
+            creationflags=NO_WINDOW,
             **options,
         )
     except (OSError, subprocess.TimeoutExpired):

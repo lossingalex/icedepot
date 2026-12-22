@@ -37,6 +37,7 @@ from typing import Any
 from PIL import ExifTags, Image, ImageOps
 
 from icedepot.core import bmff
+from icedepot.core.processes import NO_WINDOW
 
 PHOTO = "photo"
 VIDEO = "video"
@@ -119,6 +120,7 @@ def _run(command: list[str], timeout: float) -> subprocess.CompletedProcess[byte
         timeout=timeout,
         check=False,
         stdin=subprocess.DEVNULL,
+        creationflags=NO_WINDOW,
     )
 
 
