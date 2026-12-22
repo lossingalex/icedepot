@@ -17,9 +17,11 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from icedepot.core import auth, catalog, config, media, restore, storage
+from icedepot.web import share as share_page
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import browse_fixtures as bf
 from tests import fakes
 from tests.unit.web.conftest import PORT
 
@@ -42,8 +44,16 @@ class Page:
         self.csrf = csrf_token(self.settings.token)
 
     def post(self, object_id: int | str, **fields: str) -> Any:
-        data = {"csrf": self.csrf, "id": str(object_id), "hours": "12", **fields}
-        return self.client.post("/share", data=data)
+        """Open the share page of a file and send its form."""
+        return self.send(self.form(object_id), **fields)
+
+    def form(self, object_id: int | str) -> dict[str, str]:
+        text = self.client.get(f"/share?id={object_id}").text
+        found = re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', text)
+        return {name: html.unescape(value) for name, value in found}
+
+    def send(self, form: dict[str, str], **fields: str) -> Any:
+        return self.client.post("/share", data={**form, "hours": "12", **fields})
 
 
 @pytest.fixture
@@ -158,6 +168,48 @@ def test_wrong_hours(hours: str) -> None:
     response = Page(lambda: pytest.fail("signed in")).post(object_id, hours=hours)
     assert response.status_code == 400
     assert "Choose 1 to 12 hours." in response.text
+
+
+def test_a_sync_while_the_page_is_open_shares_the_same_file_or_none(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(moto_connect)
+    form = page.form(object_id)
+    with catalog.open_catalog() as cat:
+        bf.add(cat, "other.jpg", bucket=BUCKET, variants=(media.P512,))
+        found = cat.object_by_key(f"data/{bf.COLLECTION}/other.jpg", BUCKET)
+        assert found is not None
+        other_id = found.id
+        with bf.swapped_ids(cat, BUCKET, object_id, other_id) as other:
+            cat.replace_bucket(other, BUCKET)
+    made = page.send(form, what="preview")
+    assert made.status_code == 200
+    assert KEY in made.text
+    with catalog.open_catalog() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None
+        cat.remove_object(found.id)
+    gone = page.send(form, what="preview")
+    assert gone.status_code == 409
+    assert share_page.CHANGED in gone.text and "X-Amz" not in gone.text
+
+
+def test_a_file_of_another_bucket_is_not_shared(s3: Any) -> None:
+    """The bucket signed in to can hold another file at the same key."""
+    add_file()
+    with catalog.open_catalog() as cat:
+        elsewhere = cat.add_object(
+            bucket="icedepot-210987654321-eu-west-3",
+            key=KEY,
+            collection="trips",
+            rel_path="Koh Samui/IMG_1.jpg",
+            size=9,
+            sha256="ab" * 32,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        ).id
+    response = Page(moto_connect).post(elsewhere, what="original")
+    assert response.status_code == 409
+    assert "not in the bucket you are signed in to" in response.text
 
 
 def test_without_csrf_is_refused() -> None:

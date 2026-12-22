@@ -3,7 +3,8 @@
 
 ``GET /delete?id=<object id>`` reads the catalog only and shows what will be deleted and the
 early-deletion charge, with a form. ``POST /delete`` deletes only when the form carries the
-CSRF token and the word ``delete`` typed in its box. The page gets fixed texts only: an
+CSRF token and the word ``delete`` typed in its box, and only exactly the files the page
+showed (``web.shown``, ``archive_delete.fingerprint``). The page gets fixed texts only: an
 error's own text (keys, AWS details) goes to the server's log, never into a response.
 ``POST /delete/path`` only takes one other path of the file out of the records
 (specs/remove-path): the file stays, so it asks for no typed word and no admin role.
@@ -32,8 +33,8 @@ from icedepot.core import (
     remove_path,
     sync,
 )
+from icedepot.web import shown
 from icedepot.web.archive import REFUSED, form_fields
-from icedepot.web.file import object_id as read_id
 from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -47,6 +48,9 @@ AdminClient = Callable[[auth.Connection], Any]
 NO_FILE = "This file is not in the catalog as a file of your archive bucket."
 NOT_SIGNED_IN = "Not signed in. Sign in with aws login, then try again."
 OTHER_BUCKET = "This file is not in the bucket you are signed in to."
+CHANGED = (
+    "The archive changed since this page was shown. Nothing was deleted. Check the file again."
+)
 NOT_CONFIRMED = f"Nothing was deleted: type {archive_delete.CONFIRM_WORD} in the box to confirm."
 NO_ADMIN = (
     "Nothing was deleted: the IceDepotAdmin role cannot be used now. "
@@ -130,27 +134,24 @@ def add_delete_routes(
             code,
         )
 
-    def planned(object_id: int | None, bucket: str | None = None) -> dict[str, Any] | None:
+    def planned(lookup: shown.Lookup) -> dict[str, Any] | None:
         """The plan for one file, or None when it cannot be deleted. Raises CatalogError."""
-        if object_id is None:
-            return None
         with open_catalog() as cat:
-            found = cat.object_by_id(object_id)
+            found = lookup(cat)
             if found is None or found.bucket is None:
-                return None
-            if bucket is not None and found.bucket != bucket:
                 return None
             try:
                 deletion = archive_delete.plan(cat, found.bucket, [found.key])
             except (archive_delete.DeleteError, cost.PriceError) as error:
                 log.warning("Delete page: %s", error)
                 return None
-            shown = next(iter(browse.items(cat, [object_id])), None)
-            picture = (shown.thumb or shown.still) if shown else None
+            item_shown = next(iter(browse.items(cat, [found.id])), None)
+            picture = (item_shown.thumb or item_shown.still) if item_shown else None
         item = deletion.items[0]
         return {
             "stale": sync.staleness_line(found.bucket),
-            "id": object_id,
+            "file": shown.reference(found),
+            "seen": archive_delete.fingerprint(deletion),
             "name": found.rel_path.rsplit("/", 1)[-1],
             "thumb": f"/previews/{found.sha256}/{picture}" if picture else None,
             "type_icon": file_icons.icon_for(found.rel_path),
@@ -163,7 +164,7 @@ def add_delete_routes(
     @app.get("/delete", response_class=HTMLResponse)
     def delete_page(request: Request, id: str = "") -> HTMLResponse:
         try:
-            context = planned(read_id(id))
+            context = planned(shown.by_id(id))
         except catalog.CatalogError as error:
             log.warning("Delete page: catalog not read: %s", error)
             return render(request, {"error": NO_CATALOG}, 503)
@@ -212,12 +213,15 @@ def add_delete_routes(
         if fields is None:
             return REFUSED
         try:
-            context = await run_in_threadpool(planned, read_id(fields.get("id")))
+            context = await run_in_threadpool(planned, shown.by_form(fields))
         except catalog.CatalogError as error:
             log.warning("Delete page: catalog not read: %s", error)
             return render(request, {"error": NO_CATALOG}, 503)
         if context is None:
-            return render(request, {"error": NO_FILE}, 404)
+            return render(request, {"error": CHANGED}, 409)
+        # Delete only what the page showed: a sync can have paired the photo with a video since.
+        if context["seen"] != fields.get("seen"):
+            return render(request, {**context, "error": CHANGED}, 409)
         if (fields.get("confirm") or "").strip() != archive_delete.CONFIRM_WORD:
             return render(request, {**context, "error": NOT_CONFIRMED}, 400)
         outcome, problem = await run_in_threadpool(remove, context)
@@ -250,12 +254,12 @@ def add_delete_routes(
             500 if result.failed else 200,
         )
 
-    def remove_one_path(object_id: int, path: str) -> tuple[str, int, bool]:
+    def remove_one_path(lookup: shown.Lookup, path: str) -> tuple[str, int, bool]:
         """Remove one path. (text to show or "", status code, whether it was removed)"""
         with open_catalog() as cat:
-            found = cat.object_by_id(object_id)
+            found = lookup(cat)
             if found is None or found.bucket is None:
-                return NO_FILE, 404, False
+                return PATH_GONE, 409, False
             try:
                 removal = remove_path.plan(cat, found.bucket, found.key, path)
             except remove_path.RemovePathError as error:
@@ -285,13 +289,12 @@ def add_delete_routes(
         fields = await form_fields(request, settings.token)
         if fields is None:
             return REFUSED
-        object_id = read_id(fields.get("id"))
         path = fields.get("path", "")
-        if object_id is None:
-            return render(request, {"error": NO_FILE}, 404)
         try:
-            text, code, removed = await run_in_threadpool(remove_one_path, object_id, path)
-            context = await run_in_threadpool(planned, object_id) or {}
+            text, code, removed = await run_in_threadpool(
+                remove_one_path, shown.by_form(fields), path
+            )
+            context = await run_in_threadpool(planned, shown.by_form(fields)) or {}
         except catalog.CatalogError as error:
             log.warning("Remove path: catalog not read: %s", error)
             return render(request, {"error": NO_CATALOG}, 503)

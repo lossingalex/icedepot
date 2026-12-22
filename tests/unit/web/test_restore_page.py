@@ -4,6 +4,7 @@ specs/archive-browsing. A temporary catalog and moto only."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import sqlite3
 import sys
@@ -18,6 +19,7 @@ from moto import mock_aws
 
 from icedepot.core import auth, catalog, media, restore, status
 from icedepot.web import restore as restore_pages
+from icedepot.web import shown
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -105,6 +107,14 @@ def object_id(key: str) -> int:
     return found.id
 
 
+def reference(key: str) -> str:
+    """What the tick box and the button of a file put in the form."""
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(key, BUCKET)
+    assert found is not None
+    return shown.reference(dataclasses.replace(found, bucket=None))
+
+
 def basket_keys() -> list[str]:
     with restore.open_store() as store:
         return [item.key for item in store.open_basket(BUCKET).items]
@@ -113,7 +123,7 @@ def basket_keys() -> list[str]:
 def test_grid_offers_tick_boxes_and_add_buttons() -> None:
     page = Page()
     html = unescape(page.client.get("/library?type=photo&type=video").text)
-    assert f'value="{object_id(KEYS[0])}" form="restore-pick"' in html
+    assert f'name="file" value="{reference(KEYS[0])}" form="restore-pick"' in html
     assert 'action="/restore/add" id="restore-pick"' in html
     assert "Add all 3 to the restore basket" in html
     folder = unescape(page.client.get("/browse?collection=trip&path=day 2").text)
@@ -128,13 +138,26 @@ def test_add_ticked_files_and_come_back() -> None:
     page = Page()
     response = page.post(
         "/restore/add",
-        {"id": [str(object_id(KEYS[0])), "x"], "back": "/library?q=a&added=9"},
+        {"file": [reference(KEYS[0]), "x"], "back": "/library?q=a&added=9"},
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/library?q=a&added=1"
     assert basket_keys() == [KEYS[0]]
     html = page.client.get("/library?q=a&added=1").text
     assert "1 file added to the restore basket." in html
+
+
+def test_ticked_files_stay_the_same_after_a_sync() -> None:
+    """A sync while the page is open gives the ids of the ticked files to other files."""
+    page = Page()
+    ticked = reference(KEYS[0])
+    with catalog.open_catalog() as cat:
+        ids = [object_id(key) for key in KEYS[:2]]
+        with bf.swapped_ids(cat, BUCKET, *ids) as other:
+            cat.replace_bucket(other, BUCKET)
+    assert object_id(KEYS[1]) == ids[0]
+    page.post("/restore/add", {"file": ticked})
+    assert basket_keys() == [KEYS[0]]
 
 
 @pytest.mark.parametrize(
@@ -156,7 +179,7 @@ def test_add_refuses_a_bad_search_and_a_missing_token() -> None:
     page = Page()
     response = page.post("/restore/add", {"scope": "search", "from": "2019-13-01"})
     assert response.status_code == 400
-    refused = page.client.post("/restore/add", data={"id": str(object_id(KEYS[0]))})
+    refused = page.client.post("/restore/add", data={"file": reference(KEYS[0])})
     assert refused.status_code == 403
     assert basket_keys() == []
 
@@ -213,9 +236,9 @@ def test_request_needs_a_sign_in() -> None:
 def test_request_only_what_the_price_was_for(session: boto3.Session) -> None:
     """Files added in another tab after the price was shown are not requested unseen."""
     page = Page(signed_in(session))
-    page.post("/restore/add", {"id": str(object_id(KEYS[0]))})
+    page.post("/restore/add", {"file": reference(KEYS[0])})
     before = seen(page)
-    page.post("/restore/add", {"id": str(object_id(KEYS[1]))})
+    page.post("/restore/add", {"file": reference(KEYS[1])})
     for stale in ({"seen": before}, {}):
         response = page.post("/restore/request", {"tier": "Bulk", "days": "7", **stale})
         assert response.status_code == 409

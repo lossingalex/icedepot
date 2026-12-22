@@ -37,6 +37,7 @@ from icedepot.core import (
     sync,
 )
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED
+from tests.browse_fixtures import swapped_ids
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -718,25 +719,6 @@ def test_object_with_other_content_is_refused(
     assert keys(s3) == before
 
 
-def _swapped_ids(cat: catalog.Catalog, one: int, two: int) -> catalog.Catalog:
-    """The bucket's records as another computer may hold them: ``one`` and ``two`` swap ids."""
-    copy = cat.bucket_copy(BUCKET)
-    db = copy._db
-    db.execute("PRAGMA foreign_keys = OFF")
-    tables = [
-        name
-        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-        if "object_id" in [row[1] for row in db.execute(f"PRAGMA table_info({name})")]
-    ]
-    for old, new in ((one, -1), (two, one), (-1, two)):
-        db.execute("UPDATE objects SET id = ? WHERE id = ?", (new, old))
-        for table in tables:
-            db.execute(f"UPDATE {table} SET object_id = ? WHERE object_id = ?", (new, old))  # noqa: S608
-    db.commit()
-    db.execute("PRAGMA foreign_keys = ON")
-    return copy
-
-
 def test_a_sync_after_the_plan_changes_the_ids(
     tmp_path: Path, s3: Any, cat: catalog.Catalog
 ) -> None:
@@ -744,7 +726,7 @@ def test_a_sync_after_the_plan_changes_the_ids(
     found = archived(tmp_path, s3, cat)
     a, b = found["a.jpg"], found["b.jpg"]
     deletion = archive_delete.plan(cat, BUCKET, [a.key])
-    with _swapped_ids(cat, a.id, b.id) as other:
+    with swapped_ids(cat, BUCKET, a.id, b.id) as other:
         cat.replace_bucket(other, BUCKET)
     moved = cat.object_by_key(a.key, BUCKET)
     assert moved is not None and moved.id == b.id

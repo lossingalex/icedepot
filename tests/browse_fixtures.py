@@ -104,3 +104,22 @@ def many_rows(cat: catalog.Catalog) -> None:
     a slow disk (GitHub's Windows machines) the waits were most of the test time.
     """
     cat._db.execute("PRAGMA synchronous = OFF")
+
+
+def swapped_ids(cat: catalog.Catalog, bucket: str, one: int, two: int) -> catalog.Catalog:
+    """``bucket``'s records as another computer may hold them: ``one`` and ``two`` swap ids."""
+    copy = cat.bucket_copy(bucket)
+    db = copy._db
+    db.execute("PRAGMA foreign_keys = OFF")
+    tables = [
+        name
+        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        if "object_id" in [row[1] for row in db.execute(f"PRAGMA table_info({name})")]
+    ]
+    for old, new in ((one, -1), (two, one), (-1, two)):
+        db.execute("UPDATE objects SET id = ? WHERE id = ?", (new, old))
+        for table in tables:
+            db.execute(f"UPDATE {table} SET object_id = ? WHERE object_id = ?", (new, old))  # noqa: S608
+    db.commit()
+    db.execute("PRAGMA foreign_keys = ON")
+    return copy

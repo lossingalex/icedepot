@@ -174,3 +174,10 @@ When restored copies ended before they were downloaded, or S3 refused to restore
 #### Scenario: Copy ended
 - **WHEN** the restored copies of 2 files ended and the user presses the button
 - **THEN** the 2 files are in the open basket, the Restore page shows the price, and nothing is requested
+
+### Requirement: Ticked files are the files shown
+The tick boxes of the grids and the button of a file's page SHALL name each file by its key, SHA-256 and size. A file no longer recorded with that content SHALL NOT be added to the restore basket.
+
+#### Scenario: Sync while files are ticked
+- **WHEN** the user ticks `a.jpg`, a sync then gives its catalog id to `b.jpg`, and the user adds the ticked files
+- **THEN** the basket holds `a.jpg` and not `b.jpg`

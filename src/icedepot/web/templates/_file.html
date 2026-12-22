@@ -31,7 +31,7 @@
   <form method="post" action="/restore/add" hx-post="/restore/add" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="back" value="{{ back }}">
-    <input type="hidden" name="id" value="{{ item.id }}">
+    <input type="hidden" name="file" value="{{ item|file_reference }}">
     <button type="submit" class="button">{{ icon("download") }} Add to restore basket</button>
   </form>
   {% endif %}
