@@ -112,8 +112,8 @@ module = ["pypdfium2"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# osxphotos is a macOS-only extra, absent on Linux and Windows; its values are treated as Any.
-module = ["osxphotos", "osxphotos.*"]
+# osxphotos (with its photoscript) is a macOS-only extra, absent on Linux and Windows; its values are treated as Any.
+module = ["osxphotos", "osxphotos.*", "photoscript.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

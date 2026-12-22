@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+from pathlib import Path
 
 import pytest
+
+from icedepot.integrations.apple_photos import _ALBUM_ITEMS
 
 osxphotos = pytest.importorskip("osxphotos")
 
@@ -69,7 +72,12 @@ def test_export_names() -> None:
 
 def test_album_names() -> None:
     from osxphotos.photosalbum import PhotosAlbum
+    from photoscript import script_loader
 
     assert callable(PhotosAlbum.update)
-    assert callable(PhotosAlbum.photos)
     assert "name" in inspect.signature(PhotosAlbum.__init__).parameters
+    # apple_photos.add_to_album reads the ids of the album `PhotosAlbum.album` in one call.
+    assert "self.album = " in inspect.getsource(PhotosAlbum.__init__)
+    assert callable(script_loader.run_script)
+    script = Path(script_loader.__file__).with_name("photoscript.applescript")
+    assert f"on {_ALBUM_ITEMS}(id_)" in script.read_text(encoding="utf-8")
