@@ -2195,7 +2195,7 @@ def share_command(
 @app.command("snapshot")
 def snapshot_command() -> None:
     """Save a copy of the local catalog to the bucket now (archive runs do this by themselves).
-    Keeps the newest 30."""
+    Keeps the newest 10."""
     code = run_snapshot(status.overview)
     if code:
         raise typer.Exit(code=code)

@@ -58,9 +58,13 @@ jobs:
           enable-cache: true
       - name: Export the locked dependencies
         run: uv export --frozen --no-emit-project --format requirements-txt -o audit-requirements.txt
+      # One exception, allowed by the maintainer on 2026-12-22: CVE-2026-137940
+      # (GHSA-rr9w-vmjp-9cg9), a crash in Pillow's ImageMath, which IceDepot never uses. No
+      # fixed Pillow exists yet. Remove --ignore-vuln as soon as a fixed version is out.
       - name: pip-audit
         run: >-
           uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes
+          --ignore-vuln CVE-2026-137940
           -r audit-requirements.txt
 
   licenses:

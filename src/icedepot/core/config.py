@@ -35,8 +35,13 @@ def data_dir() -> Path:
     return Path(override) if override else Path(user_data_dir(APP_NAME, appauthor=False))
 
 
+def is_region(text: str) -> bool:
+    """True for text written like an AWS region name."""
+    return _REGION.match(text) is not None
+
+
 def validate_region(region: str) -> str:
-    if not _REGION.match(region):
+    if not is_region(region):
         raise ConfigError(f"{region!r} is not an AWS region name, such as us-east-1.")
     return region
 

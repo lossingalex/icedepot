@@ -14,6 +14,8 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from icedepot.core import config
+
 LIFECYCLE_RULE_IDS = frozenset(
     {
         "icedepot-abort-incomplete-uploads",
@@ -74,12 +76,52 @@ def _guard(check_id: str, title: str, run: Callable[[], Result]) -> Result:
         return Result(check_id, title, Status.WARNING, f"Could not check: {type(error).__name__}.")
 
 
-def _location(s3: Any, bucket: str, region: str) -> Result:
+def other_regions(s3: Any, owner: str, region: str) -> list[str]:
+    """The other regions where this account has an archive bucket, by its name. Names only.
+
+    Empty when the bucket of ``region`` exists too, or when the names cannot be listed (an
+    older setup stack does not allow it).
+    """
+    prefix = f"icedepot-{owner}-"
+    try:
+        names = [str(item.get("Name", "")) for item in s3.list_buckets().get("Buckets", [])]
+    except (ClientError, BotoCoreError):
+        return []
+    regions = sorted(
+        name.removeprefix(prefix)
+        for name in names
+        if name.startswith(prefix) and config.is_region(name.removeprefix(prefix))
+    )
+    return [] if region in regions else regions
+
+
+def _region_mismatch(regions: list[str], region: str) -> str:
+    where = " and ".join(regions)
+    intro = (
+        f"Your archive is in {where}"
+        if len(regions) == 1
+        else f"Your archive buckets are in {where}"
+    )
+    return (
+        f"{intro}, but IceDepot looks in {region}: the region saved in IceDepot or, when none "
+        f"is saved, the default region of your AWS settings. "
+        f"Run `icedepot setup aws --region {regions[0]}`, then check again."
+    )
+
+
+def _location(
+    s3: Any, bucket: str, region: str, elsewhere: Callable[[], list[str]] = list
+) -> Result:
+    """``elsewhere`` gives the other regions with an archive bucket; asked only when needed."""
     title = "Bucket exists in the expected region"
     try:
         s3.head_bucket(Bucket=bucket)
     except ClientError as error:
-        if _code(error) in {"404", "NoSuchBucket", "NotFound"}:
+        missing = _code(error) in {"404", "NoSuchBucket", "NotFound"}
+        # S3 can also answer "access denied" for a bucket the setup stack never made.
+        if (missing or _code(error) in _DENIED) and (regions := elsewhere()):
+            return Result("bucket", title, Status.PROBLEM, _region_mismatch(regions, region))
+        if missing:
             return Result(
                 "bucket",
                 title,
@@ -193,8 +235,8 @@ def _lifecycle(s3: Any, bucket: str) -> Result:
 
 def _restore_notification(s3: Any, bucket: str) -> Result:
     title = "Restore emails are set up"
-    config = s3.get_bucket_notification_configuration(Bucket=bucket)
-    for item in config.get("LambdaFunctionConfigurations", []):
+    events = s3.get_bucket_notification_configuration(Bucket=bucket)
+    for item in events.get("LambdaFunctionConfigurations", []):
         if RESTORE_EVENTS & set(item.get("Events", [])):
             return Result("restore-email", title, Status.OK)
     return Result(
@@ -277,9 +319,12 @@ def check_bucket(s3: Any, bucket: str, region: str, owner: str) -> list[Result]:
 
     If the bucket is missing, only that result is returned.
     """
+    account_s3 = s3  # listing bucket names takes no bucket owner
     s3 = _OwnedBucket(s3, owner)
     first = _guard(
-        "bucket", "Bucket exists in the expected region", lambda: _location(s3, bucket, region)
+        "bucket",
+        "Bucket exists in the expected region",
+        lambda: _location(s3, bucket, region, lambda: other_regions(account_s3, owner, region)),
     )
     if first.status is Status.PROBLEM:
         return [first]
