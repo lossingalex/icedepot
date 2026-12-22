@@ -12,7 +12,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, config, deletions, media, status, storage
+from icedepot.core import auth, catalog, config, deletions, marker, media, status, storage
 from tests import fakes
 
 runner = CliRunner()
@@ -124,8 +124,6 @@ def test_admin_role_refused_before_the_question(s3: Any, monkeypatch: pytest.Mon
 
 
 def test_lock_busy(s3: Any) -> None:
-    from icedepot.core import marker
-
     held = marker.acquire(s3, BUCKET, device="laptop")
     result = delete(KEY, answer="delete")
     assert result.exit_code == 1
@@ -183,3 +181,50 @@ def test_partly_deleted_is_said(s3: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     with catalog.open_read_only() as cat:
         found = cat.object_by_key(KEY, BUCKET)
         assert found is not None and found.status == catalog.STATUS_MISSING
+
+
+# --- remove-path (specs/remove-path) --------------------------------------------------
+
+
+def remove_path(*args: str, answer: str = "") -> Any:
+    return runner.invoke(cli.app, ["remove-path", *args], input=f"{answer}\n")
+
+
+def add_alias(rel_path: str = "IMG_1.jpg") -> None:
+    with catalog.open_catalog() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None
+        cat.add_alias(found.id, "phone", rel_path)
+
+
+def aliases() -> list[str]:
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None
+        return cat.alias_paths(found.id)
+
+
+def test_remove_one_path(s3: Any) -> None:
+    add_alias()
+    refused = remove_path(KEY, "phone/IMG_1.jpg", answer="n")
+    assert refused.exit_code == 1
+    assert "Nothing was changed." in refused.output
+    assert aliases() == ["phone/IMG_1.jpg"]
+    result = remove_path(KEY, "phone/IMG_1.jpg", answer="y")
+    assert result.exit_code == 0, result.output
+    assert f"The archived file {KEY} stays, with its path trips/IMG_1.jpg." in result.output
+    assert "Removed the path phone/IMG_1.jpg. Record: _deletions/" in result.output
+    assert aliases() == []
+    assert present(s3, KEY)
+
+
+def test_remove_path_refusals(s3: Any) -> None:
+    result = remove_path(KEY, "trips/IMG_1.jpg", "--yes")
+    assert result.exit_code == 1
+    assert "stored under" in result.output
+    add_alias()
+    marker.acquire(s3, BUCKET, device="laptop")
+    result = remove_path(KEY, "phone/IMG_1.jpg", "--yes")
+    assert result.exit_code == 1
+    assert "Nothing was changed." in result.output
+    assert aliases() == ["phone/IMG_1.jpg"]

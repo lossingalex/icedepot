@@ -1247,6 +1247,8 @@ def _print_rebuild(result: rebuild.RebuildResult, bucket: str) -> None:
     typer.echo(f"Manifests read: {result.manifests_read}.")
     typer.echo(f"Objects added from manifests: {result.objects_from_manifests}.")
     typer.echo(f"Other paths (aliases) added: {result.aliases}.")
+    if result.paths_removed:
+        typer.echo(f"Other paths left out, removed earlier: {result.paths_removed}.")
     typer.echo(f"Objects recovered from their metadata: {result.recovered}.")
     typer.echo(f"Thumbnails matched by content: {result.thumbnails_matched}.")
     typer.echo(f"Objects in the rebuilt catalog: {result.catalog.object_count(bucket)}.")
@@ -2491,3 +2493,7 @@ app.add_typer(photos_app, name="photos")
 from icedepot.cli.delete import delete_command  # noqa: E402 - uses the helpers above
 
 app.command("delete")(delete_command)
+
+from icedepot.cli.remove_path import remove_path_command  # noqa: E402 - uses the helpers above
+
+app.command("remove-path")(remove_path_command)
