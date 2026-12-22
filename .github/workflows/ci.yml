@@ -5,6 +5,10 @@
 # tags). Every run checks Linux and Windows with Python 3.11, 3.12 and 3.13. macOS runs in
 # its own workflow (macos.yml), on the same events, so a macOS job that GitHub never gives a
 # runner does not turn this workflow red.
+#
+# On a push to main, the `check` jobs are skipped when the merged pull request had the very
+# same files and passed (.github/already-checked.sh). The other jobs always run: new
+# advisories and the squashed commit itself are new even when the files are not.
 
 name: CI
 
@@ -25,8 +29,31 @@ env:
   OPENSPEC_TELEMETRY: "0"
 
 jobs:
+  # A squash merge usually puts on main the very files the pull request already checked.
+  already-checked:
+    name: already checked in the pull request?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/already-checked.sh ci.yml >> "$GITHUB_OUTPUT"
+
   check:
     name: check (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.skip != 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -43,6 +70,13 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
+      # Windows keeps temporary files on C:, where each write to disk waits far longer.
+      - name: Temporary files on the runner's own disk
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: uv run poe check
 
   audit:

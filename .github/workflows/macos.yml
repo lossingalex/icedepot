@@ -4,7 +4,9 @@
 # Python 3.11 to 3.13 each time. GitHub often gives macOS arm64 jobs no runner (a GitHub-wide
 # shortage since November 2026): the job is cancelled after about 15 minutes with no steps
 # run, and this run may show as failed. That is not a test failure: re-run this workflow
-# alone. For that reason these jobs are best left out of the required status checks.
+# alone. For that reason these jobs are best left out of the required status checks, and a
+# pull request may be merged while they wait. Their result is still followed to the end: on
+# main they run again unless they already passed in the pull request with the same files.
 
 name: macOS
 
@@ -25,8 +27,31 @@ env:
   OPENSPEC_TELEMETRY: "0"
 
 jobs:
+  # A squash merge usually puts on main the very files the pull request already checked.
+  already-checked:
+    name: already checked in the pull request?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/already-checked.sh macos.yml >> "$GITHUB_OUTPUT"
+
   check-macos:
     name: check (macos-latest, Python ${{ matrix.python }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.skip != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 20
     strategy:

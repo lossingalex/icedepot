@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import catalog
-from tests.browse_fixtures import BUCKET, COLLECTION, add, sample
+from tests.browse_fixtures import BUCKET, COLLECTION, add, many_rows, sample
 
 
 @pytest.fixture
@@ -92,6 +92,7 @@ def test_unknown_folder(authed: TestClient, shas: dict[str, str]) -> None:
 def test_pages(authed: TestClient) -> None:
     with catalog.open_catalog() as cat:
         cat.start_batch("b1", "Pictures/many", "many", bucket=BUCKET)
+        many_rows(cat)
         for number in range(250):
             add(cat, f"IMG_{number:04d}.jpg", collection="many")
     first = unescape(authed.get("/browse?collection=many").text)

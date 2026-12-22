@@ -46,6 +46,24 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip_aws)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def one_reading_of_boto_files() -> Iterator[None]:
+    """Let all boto3 sessions share one loader, so its AWS description files are read once.
+
+    Each new session reads and parses the same large JSON files again, which was more than a
+    quarter of the test time. Clients of one session share a loader in the same way, and it
+    only hands out these files: nothing about credentials, regions or requests is shared.
+    """
+    from functools import lru_cache
+
+    import botocore.session
+
+    with pytest.MonkeyPatch.context() as patch:
+        shared = lru_cache(maxsize=None)(botocore.session.create_loader)
+        patch.setattr(botocore.session, "create_loader", shared)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def isolated_aws(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

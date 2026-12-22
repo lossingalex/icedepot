@@ -95,3 +95,12 @@ def sample(cat: catalog.Catalog) -> dict[str, str]:
         ),
         "notes.txt": add(cat, "notes.txt", size=10, mtime="2019-07-25T08:00:00"),
     }
+
+
+def many_rows(cat: catalog.Catalog) -> None:
+    """For a test that adds hundreds of files: do not wait for the disk after each of them.
+
+    The rows are the same. Only a power cut during the test could tell the difference, and on
+    a slow disk (GitHub's Windows machines) the waits were most of the test time.
+    """
+    cat._db.execute("PRAGMA synchronous = OFF")

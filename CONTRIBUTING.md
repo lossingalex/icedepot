@@ -37,6 +37,10 @@ uv run poe check                    # format check, lint, type check, tests
 openspec validate --all --strict    # specs and open changes
 ```
 
+The tests run side by side, one process per CPU core. `uv run pytest` runs them in one process, which is easier to debug.
+
+macOS checks run in their own workflow. GitHub often has no free Mac, so a pull request may be merged while they wait, when all other checks pass and no macOS check has failed. Follow their result after the merge, and re-run the macOS workflow if GitHub dropped it.
+
 Tests never touch a real folder or a real AWS account: they use temporary folders and moto. Tests marked `aws` run against a real bucket only when you set `ICEDEPOT_TEST_BUCKET`.
 
 ## How to propose a change

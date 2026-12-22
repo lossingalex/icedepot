@@ -16,7 +16,7 @@ One Python package, started with `uvx icedepot`. The plan, roadmap and decisions
 |---|---|
 | `uv sync` | Set up: Python, the package and all dev tools, from `uv.lock` |
 | `uv run poe check` | **The one command**: format check, lint, type check, tests. CI runs exactly this |
-| `uv run pytest` | Tests, with coverage of `core/` (`-m "not slow"` to skip slow tests) |
+| `uv run pytest` | Tests in one process, with coverage of `core/` (`-m "not slow"` to skip slow tests, `-n auto` for one process per CPU core, as `poe check` does) |
 | `uv run ruff check` | Lint (`uv run poe fmt` formats the code) |
 | `uv run mypy src/icedepot/core` | Type check core (strict); `uv run mypy` checks all of `src/icedepot` |
 | `openspec validate --all --strict` | Validate the specs and open changes |
