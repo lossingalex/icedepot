@@ -169,6 +169,12 @@ def test_without_an_upload_time_the_whole_minimum_counts(cat: catalog.Catalog) -
     )
 
 
+@pytest.mark.parametrize("when", ["0001-01-01T00:00:00+07:00", "9999-12-31T23:00:00-07:00"])
+def test_an_impossible_time_counts_as_not_recorded(when: str) -> None:
+    assert archive_delete._parse_time(when) is None
+    assert deletions._moment(when) is None
+
+
 def test_region_without_prices(cat: catalog.Catalog) -> None:
     bucket = "icedepot-123456789012-eu-west-3"
     cat.add_object(

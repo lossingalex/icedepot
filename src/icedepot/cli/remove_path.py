@@ -52,7 +52,7 @@ def run_remove_path(
     if outcome.saved is not None:
         _print_saved(outcome.saved)
     for warning in outcome.warnings:
-        typer.echo(f"Warning: {warning}", err=True)
+        typer.echo(f"Warning: {printable(warning)}", err=True)
     return 0
 
 

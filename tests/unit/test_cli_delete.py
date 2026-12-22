@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.core import auth, catalog, config, deletions, marker, media, status, storage
+from icedepot.core import remove_path as core_remove_path
 from tests import fakes
 
 runner = CliRunner()
@@ -202,6 +203,23 @@ def aliases() -> list[str]:
         found = cat.object_by_key(KEY, BUCKET)
         assert found is not None
         return cat.alias_paths(found.id)
+
+
+def test_warnings_after_removing_a_path_are_printable(
+    s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_alias()
+    real = core_remove_path.run
+
+    def warned(*args: Any, **kwargs: Any) -> core_remove_path.Outcome:
+        outcome = real(*args, **kwargs)
+        outcome.warnings.append("odd name \x1b[2J in the bucket")
+        return outcome
+
+    monkeypatch.setattr(core_remove_path, "run", warned)
+    result = remove_path(KEY, "phone/IMG_1.jpg", answer="y")
+    assert result.exit_code == 0, result.output
+    assert "Warning: odd name \\x1b[2J in the bucket" in result.output
 
 
 def test_remove_one_path(s3: Any) -> None:

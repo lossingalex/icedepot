@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
 from html import escape, unescape
 
@@ -93,6 +94,24 @@ def test_page_of_a_photo(authed: TestClient, photo: int) -> None:
     assert "Add to restore basket" in text
     # The page itself needs no script.
     assert "<script" not in html
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="no time zone change on Windows")
+@pytest.mark.parametrize("zone", ["America/New_York", "UTC", "Asia/Bangkok"])
+def test_the_date_of_a_file_is_the_local_one(
+    authed: TestClient, monkeypatch: pytest.MonkeyPatch, zone: str
+) -> None:
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        with catalog.open_catalog() as cat:
+            cat.start_batch("b1", "/files", COLLECTION, bucket=BUCKET)
+            add(cat, "notes.txt", mtime="2019-07-02T12:00:00")
+        text = words(authed.get(f"/file?id={object_id('notes.txt')}").text)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert "Date Tue 2 Jul 2019" in text
 
 
 def test_part_for_the_viewer(authed: TestClient, photo: int) -> None:

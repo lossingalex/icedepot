@@ -1019,7 +1019,7 @@ def _save_snapshot(s3: object, bucket: str, held: marker.Held) -> snapshot.Saved
         return None
     except sync.SyncError as error:
         typer.echo(
-            f"Catalog snapshot not saved: {sync.snapshot_problem(error)}. "
+            f"Catalog snapshot not saved: {report.printable(sync.snapshot_problem(error))}. "
             "Run `icedepot snapshot` to save one.",
             err=True,
         )
@@ -1154,7 +1154,8 @@ def run_snapshot(overview: OverviewProvider = status.overview) -> int:
                 return 1
             except sync.SyncError as error:
                 typer.echo(
-                    f"Error: the catalog snapshot was not saved: {sync.snapshot_problem(error)}.",
+                    "Error: the catalog snapshot was not saved: "
+                    f"{report.printable(sync.snapshot_problem(error))}.",
                     err=True,
                 )
                 return 1
@@ -1241,7 +1242,7 @@ def _sync_before_archive(s3: object, bucket: str) -> None:
         result = sync.sync(s3, bucket)
     except sync.SyncError as error:
         typer.echo(
-            f"Warning: the catalog was not synced with the bucket: {error}. "
+            f"Warning: the catalog was not synced with the bucket: {report.printable(str(error))}. "
             "The archive goes on with this computer's catalog.",
             err=True,
         )
@@ -1260,7 +1261,7 @@ def run_sync(overview: OverviewProvider = status.overview) -> int:
     try:
         result = sync.sync(ready.connection.client("s3"), bucket)
     except sync.SyncError as error:
-        typer.echo(f"Error: {error}.", err=True)
+        typer.echo(f"Error: {report.printable(str(error))}.", err=True)
         return 1
     _print_sync(result)
     return 1 if result.action is sync.Action.BUSY else 0
@@ -1447,7 +1448,7 @@ def _sync_before_report(offline: bool, overview: OverviewProvider) -> None:
 
 
 def _print_stale(reason: str, bucket: str | None) -> None:
-    typer.echo(f"Warning: {reason} {sync.staleness_line(bucket)}", err=True)
+    typer.echo(f"Warning: {report.printable(reason)} {sync.staleness_line(bucket)}", err=True)
     typer.echo("")
 
 
