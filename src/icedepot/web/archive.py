@@ -45,7 +45,7 @@ from icedepot.core import (
 )
 from icedepot.core.processes import NO_WINDOW
 from icedepot.web.review_list import moving, row
-from icedepot.web.runner import NOT_SAVED, ArchiveRunner, Review
+from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -485,6 +485,7 @@ async def form_fields(request: Request, token: str) -> dict[str, str] | None:
     return None if fields is None else {name: values[0] for name, values in fields.items()}
 
 
+MAX_DIGITS = 12  # of the number of a review
 NO_FILE_TICKED = "Tick at least one file, or archive the whole folder."
 REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
 
@@ -525,7 +526,7 @@ def add_archive_routes(
         return RedirectResponse(url, status_code=303)
 
     def the_list() -> dict[str, object]:
-        rows = [row(review) for review in runner.reviews()]
+        rows = [row(review, runner.uploading(review.id)) for review in runner.reviews()]
         waits = runner.paused_by
         mark = hashlib.sha256(repr((rows, waits)).encode("utf-8", "surrogatepass")).hexdigest()
         return {
@@ -540,7 +541,8 @@ def add_archive_routes(
         """The review a page or a form names, or the one at work when it names none."""
         if not number:
             return runner.current
-        return runner.find(int(number)) if number.isascii() and number.isdigit() else None
+        known = number.isascii() and number.isdigit() and len(number) <= MAX_DIGITS
+        return runner.find(int(number)) if known else None
 
     def page_of(review: Review | None, more: str = "") -> RedirectResponse:
         return to(f"/archive/run?id={review.id}{more}" if review is not None else "/archive")
@@ -749,6 +751,7 @@ def add_archive_routes(
             if state.to_do_bytes
             else percent(state.done, state.to_do),
             "time_left": time_left(state.seconds_left),
+            "waits": runner.paused_by if review.agreed else "",
         }
 
     @app.get("/archive/run", response_class=HTMLResponse)
@@ -764,7 +767,7 @@ def add_archive_routes(
                 **run_context(review, state),
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
                 "others": len(runner.reviews()) - 1,
-                "not_saved": "" if review.saved_id is not None else NOT_SAVED,
+                "not_saved": not_saved(review, state),
                 "sign_in_steps": setup_guide.sign_in_steps(),
                 "speed_refused": speed == "invalid",
                 "speed_range": pacing.RANGE_TEXT,
@@ -850,7 +853,8 @@ def add_archive_routes(
         found = await named(request)
         if found is None:
             return REFUSED
-        runner.pause()
+        if found[1] is not None:
+            runner.pause(found[1].id)
         return page_of(found[1])
 
     @app.post("/archive/resume")
@@ -858,7 +862,8 @@ def add_archive_routes(
         found = await named(request)
         if found is None:
             return REFUSED
-        runner.resume()
+        if found[1] is not None:
+            runner.resume(found[1].id)
         return page_of(found[1])
 
     @app.post("/archive/speed")

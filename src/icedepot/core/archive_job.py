@@ -157,6 +157,8 @@ class State:
     # What happened to the catalog: the sync before the plan, a merge before the snapshot.
     catalog_notes: list[str] = field(default_factory=list)
     stop_requested: bool = False
+    # Some of what was read could not be saved for a restart.
+    unsaved: bool = False
     # The folder is looked at again just before the upload, and what was found when it is not
     # what the person agreed to any more.
     checking_again: bool = False
@@ -212,11 +214,12 @@ class State:
 
     @property
     def left_out(self) -> list[str]:
-        """Files the plan could not include: not hashed, or with a key too long."""
-        if self.hashes is None or self.plan is None:
+        """Files the plan could not include: not read, or with a key too long."""
+        if self.scan is None or self.hashes is None or self.plan is None:
             return []
         return (
-            [f"{item.rel_path}: changed while hashing" for item in self.hashes.changed]
+            [f"{item.rel_path}: {item.reason}" for item in self.scan.unreadable]
+            + [f"{item.rel_path}: changed while hashing" for item in self.hashes.changed]
             + [f"{item.rel_path}: {item.reason}" for item in self.hashes.unreadable]
             + [
                 f"{entry.rel_path}: key longer than 1,024 bytes"
@@ -225,11 +228,26 @@ class State:
         )
 
     @property
+    def nothing_read(self) -> bool:
+        """The review ended, and not one file of the folder could be read."""
+        return bool(self.left_out) and self.hashes is not None and not self.hashes.hashed
+
+    @property
     def not_archived(self) -> int:
         """How many files of the folder a finished upload did not archive."""
         if self.result is None:
             return 0
         return len(self.result.failures) + len(self.left_out)
+
+
+def _no_space(error: scanner.NotEnoughSpace, so: str) -> str:
+    return (
+        "Not enough free space to read the cloud-only files. They need "
+        f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
+        f"has {format_size(error.free)} free. {so} To archive this "
+        "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
+        "terminal: it waits between chunks while you free space."
+    )
 
 
 def fingerprint(archive_plan: plan.ArchivePlan) -> str:
@@ -306,7 +324,8 @@ class ArchiveJob:
         self.previews = previews
         # What an earlier run of this review read, and where to keep what this one reads.
         self.known: Mapping[str, reviews.Known] = {}
-        self.keep: Callable[[list[scanner.HashedFile]], None] | None = None
+        # (False: it could not be kept. It is given again with the next.)
+        self.keep: Callable[[list[scanner.HashedFile]], bool] | None = None
         self._stop = threading.Event()
         self.pacer = pacing.Pacer()
         self._ignore = list(ignore or [])
@@ -399,9 +418,10 @@ class ArchiveJob:
 
     # Plan (dry run).
 
-    def wait(self) -> None:
-        """Say that the job waits for its turn, until ``prepare`` is called."""
-        self._set(phase=Phase.WAITING)
+    def wait(self, stopped: bool = False) -> None:
+        """Say that the job waits for its turn, until ``prepare`` is called. ``stopped``: the
+        person stopped it in an earlier run."""
+        self._set(phase=Phase.STOPPED if stopped else Phase.WAITING)
 
     def prepare(
         self,
@@ -421,13 +441,7 @@ class ArchiveJob:
         except (Stopped, scanner.ReadingStopped):
             self._set(phase=Phase.STOPPED)
         except scanner.NotEnoughSpace as error:
-            self._fail(
-                "Not enough free space to read the cloud-only files. They need "
-                f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
-                f"has {format_size(error.free)} free. Nothing was read. To archive this "
-                "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
-                "terminal: it waits between chunks while you free space."
-            )
+            self._fail(_no_space(error, "Nothing was read."))
         except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
 
@@ -449,7 +463,19 @@ class ArchiveJob:
             return False
         changed = _same_folder(agreed, found)
         self._set(changed=changed)
-        return not changed
+        return not changed and self._room_for_downloads(found)
+
+    def _room_for_downloads(self, state: State) -> bool:
+        """Whether the disk has room for the cloud-only files the upload reads again."""
+        if state.scan is None or state.plan is None:
+            return False
+        files = [entry.file.file for entry in state.plan.with_action(plan.Action.UPLOAD)]
+        try:
+            scanner.check_free_space(replace(state.scan, files=files), self._disk_usage)
+        except scanner.NotEnoughSpace as error:
+            self._fail(_no_space(error, "Nothing was uploaded."))
+            return False
+        return True
 
     def read_so_far(self) -> dict[str, reviews.Known]:
         """What is known of the files read, for another job on the same folder."""
@@ -460,7 +486,9 @@ class ArchiveJob:
     def _hash(self, listing: scanner.ScanResult) -> scanner.HashResult:
         """Hash the files of ``listing`` that are not in ``known`` as they are now."""
         known = {
-            item.rel_path: scanner.HashedFile(item, found.sha256, item.size, item.mtime_ns)
+            item.rel_path: scanner.HashedFile(
+                item, found.sha256, item.size, item.mtime_ns, item.ctime_ns
+            )
             for item in listing.files
             if (found := self.known.get(item.rel_path)) is not None and found.fits(item)
         }
@@ -470,18 +498,22 @@ class ArchiveJob:
             hashed_bytes=sum(item.size for item in known.values()),
         )
         unsaved: list[scanner.HashedFile] = []
-        since = self._clock()
+        count, since = 0, self._clock()  # since the last time they were given to ``keep``
 
         def save() -> None:
-            nonlocal since
+            nonlocal count, since
             if self.keep is not None and unsaved:
-                self.keep(list(unsaved))
-            unsaved.clear()
-            since = self._clock()
+                kept = self.keep(list(unsaved))
+                if kept:
+                    unsaved.clear()
+                self._set(unsaved=not kept)
+            count, since = 0, self._clock()
 
         def one(done: scanner.HashedFile) -> None:
+            nonlocal count
             unsaved.append(done)
-            if len(unsaved) >= KEEP_FILES or self._clock() - since >= KEEP_SECONDS:
+            count += 1
+            if count >= KEEP_FILES or self._clock() - since >= KEEP_SECONDS:
                 save()
 
         def progress(done: scanner.ScannedFile) -> None:

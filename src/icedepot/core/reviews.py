@@ -33,7 +33,8 @@ _MIGRATIONS: tuple[str, ...] = (
         folder TEXT NOT NULL,
         names TEXT,
         collection TEXT,
-        previews TEXT NOT NULL
+        previews TEXT NOT NULL,
+        stopped INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE hashed (
         review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
@@ -41,6 +42,7 @@ _MIGRATIONS: tuple[str, ...] = (
         size INTEGER NOT NULL,
         mtime_ns INTEGER NOT NULL,
         sha256 TEXT NOT NULL,
+        ctime_ns INTEGER NOT NULL,
         PRIMARY KEY (review_id, rel_path)
     ) WITHOUT ROWID;
     """,
@@ -63,18 +65,22 @@ class Request:
 
 @dataclass(frozen=True)
 class Known:
-    """A file as it was read: its hash counts as long as the size and modified time stay."""
+    """A file as it was read: its hash counts as long as the size and the times stay."""
 
     size: int
     mtime_ns: int
     sha256: str
+    ctime_ns: int = 0
 
     @classmethod
     def of(cls, item: HashedFile) -> Known:
-        return cls(item.size, item.mtime_ns, item.sha256)
+        return cls(item.size, item.mtime_ns, item.sha256, item.ctime_ns)
 
     def fits(self, item: ScannedFile) -> bool:
-        return (item.size, item.mtime_ns) == (self.size, self.mtime_ns)
+        """Whether ``item`` is still the file that was read. A file that is only in the cloud
+        now may have another ctime: making it so changes it, and reading it would download it."""
+        same = (item.size, item.mtime_ns) == (self.size, self.mtime_ns)
+        return same and (item.cloud_only or item.ctime_ns == self.ctime_ns)
 
 
 def _previews_text(previews: media.Previews) -> str:
@@ -117,23 +123,66 @@ class Store:
         return int(added.lastrowid or 0)
 
     def reviews(self) -> dict[int, Request]:
-        """Every saved review by its number, the oldest first."""
+        """Every saved review by its number, the oldest first, without the damaged ones."""
+        return {number: found for number, _, found in self._rows() if found is not None}
+
+    def _rows(self) -> list[tuple[int, str, Request | None]]:
+        """(number, folder, request) of each review; None for one that makes no sense."""
         try:
             rows = self._db.execute(
                 "SELECT id, folder, names, collection, previews FROM reviews ORDER BY id"
             ).fetchall()
-            return {int(row[0]): _request(row[1:]) for row in rows}
-        except (sqlite3.Error, ValueError, TypeError) as error:
+        except sqlite3.Error as error:
             raise ReviewError(f"The saved reviews cannot be read: {error}.") from None
+        found: list[tuple[int, str, Request | None]] = []
+        for number, *row in rows:
+            try:
+                request = _request(tuple(row))
+            except (ValueError, TypeError):
+                request = None
+            found.append((int(number), str(row[0]), request))
+        return found
+
+    def drop_damaged(self) -> list[str]:
+        """Forget the reviews that make no sense to this IceDepot. Their folders."""
+        damaged = [(number, folder) for number, folder, found in self._rows() if found is None]
+        for number, _ in damaged:
+            self.remove(number)
+        return [folder for _, folder in damaged]
+
+    def stopped(self) -> set[int]:
+        """The reviews the person stopped: they do not go on by themselves."""
+        try:
+            rows = self._db.execute("SELECT id FROM reviews WHERE stopped").fetchall()
+        except sqlite3.Error as error:
+            raise ReviewError(f"The saved reviews cannot be read: {error}.") from None
+        return {int(row[0]) for row in rows}
+
+    def set_stopped(self, review_id: int, stopped: bool) -> None:
+        try:
+            with self._db:
+                self._db.execute(
+                    "UPDATE reviews SET stopped = ? WHERE id = ?", (stopped, review_id)
+                )
+        except sqlite3.Error as error:
+            raise ReviewError(f"The review cannot be saved: {error}.") from None
 
     def keep(self, review_id: int, items: Iterable[HashedFile]) -> None:
         """Save the hashes of files just read. Nothing is saved for a review that was removed."""
         try:
             with self._db:
                 self._db.executemany(
-                    "INSERT OR REPLACE INTO hashed SELECT id, ?, ?, ?, ? FROM reviews WHERE id = ?",
+                    "INSERT OR REPLACE INTO hashed "
+                    "SELECT id, ?, ?, ?, ?, ? FROM reviews WHERE id = ?",
                     [
-                        (item.file.rel_path, item.size, item.mtime_ns, item.sha256, review_id)
+                        (
+                            item.file.rel_path,
+                            item.size,
+                            item.mtime_ns,
+                            item.sha256,
+                            item.ctime_ns,
+                            review_id,
+                        )
                         for item in items
                     ],
                 )
@@ -144,12 +193,12 @@ class Store:
         """The files read so far, by path in the folder."""
         try:
             rows = self._db.execute(
-                "SELECT rel_path, size, mtime_ns, sha256 FROM hashed WHERE review_id = ?",
+                "SELECT rel_path, size, mtime_ns, sha256, ctime_ns FROM hashed WHERE review_id = ?",
                 (review_id,),
             ).fetchall()
         except sqlite3.Error as error:
             raise ReviewError(f"The saved reviews cannot be read: {error}.") from None
-        return {str(path): Known(size, mtime_ns, sha256) for path, size, mtime_ns, sha256 in rows}
+        return {str(path): Known(*rest) for path, *rest in rows}
 
     def remove(self, review_id: int) -> None:
         """Forget a review. The folder itself is not looked at."""

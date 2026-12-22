@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from icedepot.core import archive_job, cost, plan
-from icedepot.web.runner import Review
+from icedepot.web.runner import Review, not_saved
 
 Phase = archive_job.Phase
 
@@ -28,6 +28,8 @@ class Row:
     done: int = 0
     total: int = 0
     removable: bool = True
+    chosen: int = 0  # how many files were chosen, 0 for the whole folder
+    not_saved: str = ""
 
 
 WORKING = {"Uploading", "Paused", "Finishing"}
@@ -42,28 +44,38 @@ def _planned(state: archive_job.State) -> tuple[str, str]:
     if state.plan is None:  # never in this phase
         return "", ""
     new = state.plan.count(plan.Action.UPLOAD)
-    total = len(state.scan.files) if state.scan is not None else len(state.plan.entries)
+    read = len(state.plan.entries)
+    unread = len(state.left_out)
+    total = read - state.plan.count(plan.Action.KEY_TOO_LONG) + unread
+    missing = f" {files_text(unread)} could not be read or used." if unread else ""
     if not new:
         label = "Record the duplicates" if state.needs_work else "Make the report"
-        return f"{files_text(total)}, nothing new to upload", label
+        return f"{files_text(total)}, nothing new to upload.{missing}", label
     text = f"{files_text(new)} to upload, {archive_job.format_size(state.to_do_bytes)}"
     if total > new:
         text += f", of {files_text(total)}"
     estimate = state.estimate.estimate
     if estimate is None:
-        return text, "Archive"
-    text += f". Storage: {cost.format_money(estimate.per_month)} a month."
+        return f"{text}.{missing}", "Archive"
+    text += f". Storage: {cost.format_money(estimate.per_month)} a month.{missing}"
     return text, f"Archive for {cost.format_money(estimate.upload)}"
 
 
-def row(review: Review) -> Row:
+def row(review: Review, uploading: bool = False) -> Row:
+    """``uploading``: its upload has begun, be it only with the checks before it."""
     state = review.job.view()
     name = state.collection or review.request.collection or review.request.folder.name
     phase = state.phase
 
     def made(kind: str, word: str, text: str = "", **more: object) -> Row:
         folder = str(review.request.folder)
-        return Row(review.id, name or folder, folder, kind, word, text, state.shown, **more)  # type: ignore[arg-type]
+        given = {
+            "chosen": len(review.request.names or ()),
+            "not_saved": not_saved(review, state),
+            "removable": not uploading,
+            **more,
+        }
+        return Row(review.id, name or folder, folder, kind, word, text, state.shown, **given)  # type: ignore[arg-type]
 
     if state.checking_again and state.running:
         return made("restoring", "Checking", "Looking for changes since the review")
@@ -80,9 +92,14 @@ def row(review: Review) -> Row:
         if phase is Phase.FINISHING:
             word, text = "Finishing", "Making the report"
         counts = {"done": state.done, "total": state.to_do}
-        return made("restoring", word, text, removable=False, **counts)
+        return made("restoring", word, text, **counts)
+    if review.agreed and uploading:
+        return made("restoring", "Checking", "Asking AWS who is signed in")
     if review.agreed:
         return made("restoring", "Next", "Waits for its turn to upload")
+    if phase is Phase.PLANNED and state.nothing_read:
+        text = f"{files_text(len(state.left_out))}, and none could be read"
+        return made("failed", "Not read", text, again="Try again")
     if phase is Phase.PLANNED:
         text, label = _planned(state)
         if state.changed:

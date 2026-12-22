@@ -132,6 +132,60 @@ def test_two_presses_at_once_add_one_folder(folders: list[Path]) -> None:
     assert len(runner.reviews()) == 1 and saved() == ["one"]
 
 
+def unreadable(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Make files impossible to read, as online-only files are without a connection."""
+    original = archive_job.scanner.sha256_of
+
+    def read(path: Path, *more: Any) -> str:
+        if path.name in names:
+            raise OSError("no connection")
+        return original(path, *more)
+
+    monkeypatch.setattr(archive_job.scanner, "sha256_of", read)
+
+
+def test_files_that_cannot_be_read_are_said_in_the_list(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(folders[0] / "other.jpg", b"other")
+    unreadable(monkeypatch, "one.jpg", "two.jpg")
+    page = Page(ready(session))
+    add(page, *folders[:2])
+    text = page.text("/archive")
+    assert "1 file to upload, 5 bytes, of 2 files" in text
+    assert "1 file could not be read or used." in text
+    assert "Not read two 1 file, and none could be read" in text
+    assert "Make the report" not in text
+    assert "IceDepot archives the others only." in page.text("/archive/run?id=1")
+    overview = page.text("/")
+    assert "Try again two could not be read" in overview
+    assert "one waits for your answer" in overview
+    monkeypatch.undo()
+
+
+def test_chosen_files_are_said_in_the_list(folders: list[Path]) -> None:
+    page = Page(fakes.overview())
+    write(folders[0] / "other.jpg", b"other")
+    page.runner.plan(folders[0], None)
+    page.runner.plan(folders[0], None, names=("one.jpg",))
+    text = page.text("/archive")
+    assert text.count(str(folders[0])) == 2
+    assert text.count("(1 chosen file)") == 1
+
+
+def test_a_review_that_is_saved_in_part_says_so(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> None:
+        raise reviews.ReviewError("disk full")
+
+    monkeypatch.setattr(reviews.Store, "keep", full)
+    page = Page(fakes.overview())
+    add(page, folders[0])
+    assert web_runner.NOT_SAVED_WHOLE in page.text("/archive")
+    assert web_runner.NOT_SAVED_WHOLE in page.text("/archive/run?id=1")
+
+
 def test_overview_names_the_folders_that_wait(folders: list[Path]) -> None:
     page = Page(fakes.overview())
     assert "for your answer" not in page.text("/")
@@ -309,6 +363,9 @@ def test_a_failed_upload_holds_the_next_ones(folders: list[Path], session: boto3
     assert "The upload of one failed, so the next ones wait. Go on with the others" in text
     assert "Not uploaded" in text and "Waits for its turn to upload" in text
     assert held.work == []
+    assert "Uploads wait The upload of one failed" in page.text("/")
+    waiting = page.text(f"/archive/run?id={about(page, 'two')['id']}")
+    assert "The upload of one failed, so the next ones wait. Go on from your list" in waiting
 
     signed_in[0] = True
     page.runner._start = lambda work: work()
@@ -357,6 +414,7 @@ def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
 
     monkeypatch.setattr(storage, "upload", upload)
     page.runner._start = lambda work: work()
+    assert ("Uploads wait" if all_fail else "Try again 1 file of one not") in page.text("/")
     page.post("/archive/again", **about(page, "one"))
     assert "1 file to upload" in page.text("/archive") or all_fail
     page.post("/archive/upload", **about(page, "one"))
@@ -514,6 +572,45 @@ def test_an_interrupted_review_goes_on(
         assert len(store.known(number)) == 4
 
 
+def test_a_review_the_person_stopped_stays_stopped(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = Page(ready(session))
+    hashing = archive_job.scanner.hash_files
+
+    def stopped_there(listing: Any, **kwargs: Any) -> Any:
+        before.post("/archive/stop", id="1")
+        return hashing(listing, **kwargs)
+
+    monkeypatch.setattr(archive_job.scanner, "hash_files", stopped_there)
+    add(before, folders[0])
+    monkeypatch.setattr(archive_job.scanner, "hash_files", hashing)
+    add(before, folders[1])
+    assert phases(before) == {"one": Phase.STOPPED, "two": Phase.PLANNED}
+
+    held = Held()
+    after = restarted(ready(session), start=held)
+    held.run()
+    assert phases(after) == {"one": Phase.STOPPED, "two": Phase.PLANNED}
+    assert "You stopped it before" in after.text("/archive/run?id=1")
+    after.runner._start = lambda work: work()
+    after.post("/archive/again", **about(after, "one"))
+    assert phases(after)["one"] is Phase.PLANNED
+    assert phases(restarted(ready(session)))["one"] is Phase.PLANNED
+
+
+def test_a_review_that_makes_no_sense_leaves_the_list(folders: list[Path]) -> None:
+    add(Page(fakes.overview()), *folders[:2])
+    with sqlite3.connect(reviews.store_path()) as raw:
+        raw.execute("UPDATE reviews SET previews = '{\"photo_size\": 7}' WHERE id = 1")
+    raw.close()
+    page = restarted(fakes.overview())
+    assert phases(page) == {"two": Phase.PLANNED}
+    text = page.text("/archive")
+    assert web_runner.NOT_BROUGHT_BACK in text and str(folders[0]) in text
+    assert web_runner.NOT_BROUGHT_BACK not in restarted(fakes.overview()).text("/archive")
+
+
 def test_a_folder_gone_after_a_restart(folders: list[Path], tmp_path: Path) -> None:
     add(Page(fakes.overview()), *folders[:2])
     folders[0].rename(tmp_path / "moved")
@@ -552,6 +649,57 @@ def test_a_synced_catalog_holds_no_review(folders: list[Path], session: boto3.Se
 
 
 # --- The runner ---------------------------------------------------------------------
+
+
+def test_a_lone_failed_upload_is_on_the_overview(folders: list[Path]) -> None:
+    page = Page(fakes.overview())
+    add(page, folders[0])
+    page.post("/archive/upload", **about(page, "one"))
+    assert "Try again one was not uploaded" in page.text("/")
+
+
+def test_no_remove_once_an_upload_begins(folders: list[Path]) -> None:
+    seen: list[str] = []
+    ask = fakes.overview()
+
+    def overview() -> Any:
+        if page.runner.writing:
+            seen.append(page.text("/archive"))
+        return ask()
+
+    page = Page(overview)
+    add(page, folders[0])
+    page.post("/archive/upload", **about(page, "one"))
+    assert "Checking one Asking AWS who is signed in" in seen[0]
+    assert "Remove one from the list" not in seen[0]
+    assert "Remove one from the list" in page.text("/archive")
+
+
+def test_pause_and_resume_are_for_the_folder_they_name(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = Page(ready(session))
+    add(page, *folders[:2])
+    seen: list[bool] = []
+    upload = archive_job.archive.carry_out
+
+    def during(*given: Any, **more: Any) -> Any:
+        two = page.runner.find(2)
+        assert two is not None
+        for number, action in ((1, "pause"), (2, "pause"), (1, "resume"), (2, "resume")):
+            page.post(f"/archive/{action}", id=str(number))
+            seen.append(two.job.view().paused)
+        return upload(*given, **more)
+
+    monkeypatch.setattr(archive_job.archive, "carry_out", during)
+    page.post("/archive/upload", **about(page, "two"))
+    assert seen == [False, True, True, False]
+
+
+def test_a_number_that_is_too_long_is_no_review(folders: list[Path]) -> None:
+    page = Page(fakes.overview())
+    add(page, folders[0])
+    assert page.get(f"/archive/run?id={'1' * 5000}").headers["location"] == "/archive"
 
 
 def test_nothing_starts_after_the_end(folders: list[Path]) -> None:

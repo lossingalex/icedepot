@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from icedepot.core import archive_job, auth, media, pacing, scanner, status
+from icedepot.core import archive_job, auth, media, pacing, status
 from icedepot.core import reviews as saved
 
 OverviewProvider = Callable[[], status.Overview]
@@ -41,10 +41,25 @@ NOT_SAVED = (
     "This review could not be saved on this computer, so it is gone when IceDepot stops. The "
     "details are in the terminal window where IceDepot runs."
 )
+NOT_SAVED_WHOLE = (
+    "Some of what was read could not be saved on this computer, so IceDepot reads those files "
+    "again after a restart. The details are in the terminal window where IceDepot runs."
+)
+NOT_BROUGHT_BACK = (
+    "This IceDepot does not understand some saved reviews, so they left the list. Their files "
+    "were not touched. Add the folders again:"
+)
 NOT_READ = (
     "The reviews saved on this computer could not be read. The details are in the terminal "
     "window where IceDepot runs."
 )
+
+
+def not_saved(review: Review, state: archive_job.State) -> str:
+    """What the pages say about a review that a restart would lose, or ""."""
+    if review.saved_id is None:
+        return NOT_SAVED
+    return NOT_SAVED_WHOLE if state.unsaved else ""
 
 
 def start_thread(work: Callable[[], None]) -> None:
@@ -92,6 +107,7 @@ class ArchiveRunner:
         self._reader = False  # a reading thread is at work
         self._writer = False  # an upload, a sync or an audit is at work
         self._closed = False
+        self._stopping: set[int] = set()  # stopped by the person, not with the server
         self._limit: float | None = None
         self.paused_by = ""  # why the uploads still to come wait for the person
         self._paused_on: int | None = None  # the upload they wait for
@@ -151,8 +167,12 @@ class ArchiveRunner:
         """Bring back the reviews saved by an earlier run of IceDepot, and go on with them."""
 
         def bring_back(store: saved.Store) -> None:
+            lost = store.drop_damaged()
+            if lost:
+                self.problem = f"{NOT_BROUGHT_BACK} {', '.join(lost)}"
+            stopped = store.stopped()
             for saved_id, request in store.reviews().items():
-                self._new(request, saved_id)
+                self._new(request, saved_id, saved_id in stopped)
 
         if not self._save(bring_back):
             self.problem = NOT_READ
@@ -167,22 +187,19 @@ class ArchiveRunner:
         if self._limit is not None:
             job.set_speed_limit(self._limit)
         if saved_id is not None:
-            failed: list[bool] = []
-
-            def keep(items: list[scanner.HashedFile]) -> None:
-                if not failed and not self._save(lambda store: store.keep(saved_id, items)):
-                    failed.append(True)  # said once in the log, not for every file
-
-            job.keep = keep
+            job.keep = lambda items: self._save(lambda store: store.keep(saved_id, items))
         job.wait()
         return job
 
-    def _new(self, request: saved.Request, saved_id: int | None) -> Review:
+    def _new(self, request: saved.Request, saved_id: int | None, stopped: bool = False) -> Review:
         with self._guard:
             self._number += 1
             review = Review(self._number, request, self._job(request, saved_id), saved_id)
             self._reviews[review.id] = review
-            self._to_read.append(review.id)
+            if stopped:
+                review.job.wait(stopped=True)
+            else:
+                self._to_read.append(review.id)
             return review
 
     def plan(
@@ -223,8 +240,22 @@ class ArchiveRunner:
             job.known = review.job.read_so_far()
             self._reviews[number] = replace(review, job=job)
             self._to_read.append(number)
+        self._mark_stopped(review, False)
         self._read_next()
         return True
+
+    def _mark_stopped(self, review: Review, stopped: bool) -> None:
+        """Save whether the person stopped it: then it does not go on after a restart."""
+        saved_id = review.saved_id
+        if saved_id is not None:
+            self._save(lambda store: store.set_stopped(saved_id, stopped))
+
+    def _note_stop(self, review: Review) -> None:
+        with self._guard:
+            asked = review.id in self._stopping
+            self._stopping.discard(review.id)
+        if asked and review.job.view().phase is Phase.STOPPED:
+            self._mark_stopped(review, True)
 
     def remove(self, number: int) -> bool:
         """Take a folder off the list. False while it is uploaded. Its files, here and in the
@@ -270,6 +301,7 @@ class ArchiveRunner:
                 self._reading = number
                 review = self._reviews[number]
             self._guarded(review.job, lambda review=review: self._read(review))  # type: ignore[misc]
+            self._note_stop(review)
 
     def _read(self, review: Review) -> None:
         saved_id = review.saved_id
@@ -396,6 +428,7 @@ class ArchiveRunner:
         job.upload(lambda: overview, fresh=False)
 
     def _ended(self, review: Review, others_wait: bool) -> None:
+        self._note_stop(review)
         state = review.job.view()
         phase = state.phase
         # Not one file went up: the next folders would most likely end the same way.
@@ -425,6 +458,8 @@ class ArchiveRunner:
                 self._to_upload.remove(number)
                 self._reviews[number] = replace(self._reviews[number], agreed=False)
                 self._settle_pause()
+            if number in (self._reading, self._uploading) and number is not None:
+                self._stopping.add(number)
             active = [
                 self._reviews[one].job
                 for one in (self._reading, self._uploading)
@@ -433,13 +468,18 @@ class ArchiveRunner:
         for job in active:
             job.stop()
 
-    def pause(self) -> None:
-        review = self.find(self._uploading)
+    def uploading(self, number: int) -> bool:
+        with self._guard:
+            return self._uploading == number
+
+    def pause(self, number: int) -> None:
+        """Pause the upload of a folder. Nothing when it is not uploaded now."""
+        review = self.find(number)
         if review is not None:
             review.job.pause()
 
-    def resume(self) -> None:
-        review = self.find(self._uploading)
+    def resume(self, number: int) -> None:
+        review = self.find(number)
         if review is not None:
             review.job.resume()
 

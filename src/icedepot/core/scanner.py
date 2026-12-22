@@ -16,6 +16,7 @@ import os
 import queue
 import shutil
 import stat
+import sys
 import threading
 import time
 import unicodedata
@@ -129,6 +130,7 @@ class ScannedFile:
     size: int
     mtime_ns: int
     cloud_only: bool = False
+    ctime_ns: int = 0
 
     @property
     def io_path(self) -> Path:
@@ -175,12 +177,14 @@ class ScanResult:
 
 @dataclass(frozen=True)
 class HashedFile:
-    """A file and its SHA-256, with the size and modified time read at hashing time."""
+    """A file and its SHA-256, with the size and times read at hashing time. ``ctime_ns``
+    changes with any write, also when a program puts the modified time back (0 on Windows)."""
 
     file: ScannedFile
     sha256: str
     size: int
     mtime_ns: int
+    ctime_ns: int = 0
 
 
 @dataclass
@@ -199,6 +203,11 @@ class HashResult:
             if item.size:
                 groups[item.sha256].append(item)
         return [group for group in groups.values() if len(group) > 1]
+
+
+def _ctime_ns(st: os.stat_result) -> int:
+    """When the file was last written or changed. Windows gives its creation time instead."""
+    return 0 if sys.platform == "win32" else st.st_ctime_ns
 
 
 def is_cloud_only(st: object) -> bool:
@@ -405,6 +414,7 @@ def _scan_folder(
                     size=st.st_size,
                     mtime_ns=st.st_mtime_ns,
                     cloud_only=is_cloud_only(st),
+                    ctime_ns=_ctime_ns(st),
                 )
             )
     pending.extend(reversed(subfolders))
@@ -459,7 +469,9 @@ def _hash_one(
             hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
             return
     if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
-        hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
+        hashes.hashed.append(
+            HashedFile(item, digest, after.st_size, after.st_mtime_ns, _ctime_ns(after))
+        )
     else:
         hashes.changed.append(item)
 

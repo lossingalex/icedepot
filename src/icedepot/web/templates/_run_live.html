@@ -3,7 +3,7 @@
   {% if s.checking_again and s.running %}
     <p class="status">Checking that nothing changed since the review{% if s.to_hash > s.hashed %}: {{ (s.to_hash - s.hashed)|plural("file") }} to read again{% endif %}.</p>
   {% elif review.agreed and not s.running %}
-    <p class="status">Waiting for its turn to upload.</p>
+    <p class="status">Waiting for its turn to upload.{% if waits %} {{ waits }} <a href="/archive">Go on from your list</a>{% endif %}</p>
   {% elif s.phase == Phase.WAITING %}
     <p class="status">Waiting for its turn: the folders before it are read first. You can close this tab.</p>
   {% elif s.phase == Phase.SCANNING %}

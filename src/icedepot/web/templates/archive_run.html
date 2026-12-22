@@ -109,13 +109,14 @@
       <p class="reassure">{{ icon("lock") }} <span>Your local files were not changed: IceDepot only read them.</span></p>
 
     {% elif s.phase == Phase.STOPPED and not s.result %}
-      <p class="status">Stopped. Nothing was uploaded and nothing was changed.</p>
+      <p class="status">{% if s.scan %}Stopped. Nothing was uploaded and nothing was changed.{% else %}You stopped it before IceDepot was started again. What was done is kept.{% endif %}</p>
       <div class="actions">{{ go_on("Go on") }}{{ take_off() }}</div>
 
     {% elif s.phase == Phase.PLANNED %}
       {% set e = s.estimate.estimate %}
       {% if s.changed %}<p class="banner" role="alert">{{ s.changed }} Nothing was uploaded. Look at the numbers again before you go on.</p>{% endif %}
       <p>IceDepot found {{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}. Nothing has been uploaded yet.</p>
+      {% if s.left_out %}<div class="banner"><p>{{ s.left_out|length|plural("file") }} could not be read or used. {% if s.hashes.hashed %}IceDepot archives the others only.{% else %}There is nothing to archive until they can be read.{% endif %} The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}
       <div class="review">
         <div>
           <dl class="numbers">

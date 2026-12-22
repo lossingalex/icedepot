@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -71,8 +73,11 @@ def test_saved_text_that_is_not_a_review(tmp_path: Path) -> None:
     with reviews.open_store() as store:
         store.add(reviews.Request(tmp_path))
         store._db.execute("UPDATE reviews SET previews = '{\"other\": 1}'")
-        with pytest.raises(reviews.ReviewError, match="cannot be read"):
-            store.reviews()
+        good = store.add(reviews.Request(tmp_path / "good"))
+        assert list(store.reviews()) == [good]
+        assert store.drop_damaged() == [str(tmp_path)]
+        assert store.drop_damaged() == []
+        assert list(store.reviews()) == [good]
 
 
 # --- A job that goes on -------------------------------------------------------------
@@ -111,7 +116,7 @@ def reviewed(folder: Path) -> archive_job.ArchiveJob:
 def test_files_read_before_are_not_read_again(folder: Path, read: list[str]) -> None:
     kept: list[scanner.HashedFile] = []
     first = archive_job.ArchiveJob(folder)
-    first.keep = kept.extend
+    first.keep = lambda items: kept.extend(items) or True
     first.prepare(fakes.overview())
     assert sorted(item.file.rel_path for item in kept) == ["a.jpg", "b.jpg", "c.txt"]
 
@@ -135,9 +140,10 @@ def test_what_was_read_is_kept_when_a_review_is_stopped(
     kept: list[scanner.HashedFile] = []
     job = archive_job.ArchiveJob(folder)
 
-    def keep(items: list[scanner.HashedFile]) -> None:
+    def keep(items: list[scanner.HashedFile]) -> bool:
         kept.extend(items)
         job.stop()
+        return True
 
     job.keep = keep
     job.prepare(fakes.overview())
@@ -179,6 +185,66 @@ def test_check_again_with_a_change(folder: Path, change: str) -> None:
     assert found.changed == "1 file was changed, added or removed since the review."
     assert found.shown != shown
     # The person looks at the new plan, which is then the one that counts.
+    assert job.check_again(fakes.overview())
+
+
+def test_what_cannot_be_kept_is_given_again(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(archive_job, "KEEP_FILES", 1)
+    kept: list[str] = []
+    seen: list[bool] = []
+    job = archive_job.ArchiveJob(folder)
+
+    def keep(items: list[scanner.HashedFile]) -> bool:
+        seen.append(job.view().unsaved)
+        if len(seen) == 1:  # the disk is full for a moment
+            return False
+        kept.extend(item.file.rel_path for item in items)
+        return True
+
+    job.keep = keep
+    job.prepare(fakes.overview())
+    assert sorted(kept) == ["a.jpg", "b.jpg", "c.txt"]
+    assert seen[:2] == [False, True] and not job.view().unsaved
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not keep this time")
+def test_other_content_with_the_same_size_and_date_is_read_again(
+    folder: Path, read: list[str]
+) -> None:
+    job = reviewed(folder)
+    before = (folder / "a.jpg").stat()
+    time.sleep(0.02)  # more than one tick of the file system's clock
+    (folder / "a.jpg").write_bytes(b"other")
+    os.utime(folder / "a.jpg", ns=(before.st_atime_ns, before.st_mtime_ns))
+    read.clear()
+    assert not job.check_again(fakes.overview())
+    assert read == ["a.jpg"]
+    assert "1 file was changed" in job.view().changed
+
+
+def test_a_file_moved_to_the_cloud_is_not_downloaded_again() -> None:
+    def seen(cloud_only: bool, ctime_ns: int) -> scanner.ScannedFile:
+        return scanner.ScannedFile("a.jpg", Path("/x/a.jpg"), 3, 5, cloud_only, ctime_ns)
+
+    known = reviews.Known(3, 5, "a" * 64, 7)
+    assert known.fits(seen(False, 7))
+    assert not known.fits(seen(False, 8))
+    assert known.fits(seen(True, 8))
+
+
+def test_no_upload_without_room_for_its_downloads(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    free = [10**12]
+    job = archive_job.ArchiveJob(folder, disk_usage=lambda _: free[0])
+    monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
+    job.prepare(fakes.overview())
+    free[0] = 100
+    assert not job.check_again(fakes.overview())
+    found = job.view()
+    assert found.phase is Phase.FAILED and found.can_upload
+    assert "Not enough free space" in found.error and "Nothing was uploaded." in found.error
+    free[0] = 10**12
     assert job.check_again(fakes.overview())
 
 

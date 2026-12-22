@@ -17,7 +17,8 @@
           <p><span class="state {{ r.kind }}">{{ r.state }}</span> <a id="open-{{ r.id }}" href="/archive/run?id={{ r.id }}"><strong>{{ r.name }}</strong></a></p>
           <p>{{ r.text }}</p>
           {% if r.total %}<progress max="{{ r.total }}" value="{{ r.done }}" aria-label="{{ r.state }} {{ r.name }}"></progress>{% endif %}
-          <p class="mono hint">{{ r.folder }}</p>
+          <p class="mono hint">{{ r.folder }}{% if r.chosen %} ({{ r.chosen|plural("chosen file") }}){% endif %}</p>
+          {% if r.not_saved %}<p class="hint">{{ r.not_saved }}</p>{% endif %}
         </div>
         <div class="actions">
           {% if r.upload %}<form method="post" action="/archive/upload">{{ about(r) }}<input type="hidden" name="shown" value="{{ r.shown }}"><button type="submit" class="button" id="upload-{{ r.id }}">{{ r.upload }}<span class="sr-only">: {{ r.name }}</span></button></form>{% endif %}

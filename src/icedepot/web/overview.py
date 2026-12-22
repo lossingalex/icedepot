@@ -169,10 +169,11 @@ def read_restores(bucket: str, now: datetime) -> Restores:
 
 def reviewed(reviews: list[Review]) -> list[Todo]:
     """The folders that wait for the person's answer before they are uploaded."""
+    states = [(one, one.job.view()) for one in reviews if not one.agreed]
     waiting = [
         one
-        for one in reviews
-        if not one.agreed and one.job.view().phase is archive_job.Phase.PLANNED
+        for one, state in states
+        if state.phase is archive_job.Phase.PLANNED and not state.nothing_read
     ]
     if not waiting:
         return []
@@ -182,6 +183,29 @@ def reviewed(reviews: list[Review]) -> list[Todo]:
     return [
         Todo("archived", "Reviewed", f"{len(waiting)} folders wait for your answer", "/archive")
     ]
+
+
+def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
+    """Uploads that wait for the person, and folders that could not be archived."""
+    if paused_by:
+        return [Todo("failed", "Uploads wait", paused_by, "/archive")]
+    found = []
+    for one in reviews:
+        state = one.job.view()
+        name = one.request.folder.name or str(one.request.folder)
+        planned = state.phase is archive_job.Phase.PLANNED
+        if one.agreed:
+            continue
+        if planned and state.nothing_read:
+            text = f"{name} could not be read"
+        elif state.phase is archive_job.Phase.FAILED:
+            text = f"{name} {'was not uploaded' if state.can_upload else 'could not be read'}"
+        elif state.phase is archive_job.Phase.DONE and state.not_archived:
+            text = f"{files_text(state.not_archived)} of {name} not archived"
+        else:
+            continue
+        found.append(Todo("failed", "Try again", text, f"/archive/run?id={one.id}"))
+    return found
 
 
 def clean_up(review: Review) -> list[Todo]:
@@ -336,7 +360,7 @@ def add_overview_routes(
         found = read_archive(open_catalog, connection.bucket if connection else None)
         back = read_restores(found.bucket, datetime.now(UTC)) if found.bucket else Restores()
         folders = runner.reviews()
-        todo = list(back.todo) + reviewed(folders)
+        todo = list(back.todo) + held_up(folders, runner.paused_by) + reviewed(folders)
         for one in folders:
             todo += clean_up(one)
         if not runner.writing:

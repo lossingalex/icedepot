@@ -18,6 +18,20 @@ The list SHALL show for each folder its name, its path, its state in a word, how
 - **WHEN** the user types the path of the next folder while the list moves
 - **THEN** the field keeps what was typed
 
+### Requirement: Files that cannot be read are said
+The list SHALL say how many files of a folder could not be read, and how many were chosen when the user chose files. It SHALL NOT call a folder reviewed when none of its files could be read.
+
+#### Scenario: Online-only files without a connection
+- **WHEN** no file of a folder can be read
+- **THEN** the list says "Not read" and offers to try again, not to make a report
+
+### Requirement: The overview says what waits
+The overview SHALL name what waits for the user: folders to answer for, uploads that wait since one was stopped or failed, and folders that were not read, not uploaded or not archived whole. Each SHALL link to where to go on.
+
+#### Scenario: Sign-in ended with folders waiting
+- **WHEN** the first of three uploads fails because the sign-in has ended
+- **THEN** the overview says that the uploads wait and why, and links to the list
+
 ### Requirement: Nothing is uploaded without an answer
 IceDepot SHALL upload a folder only after the user pressed its button on a page that showed its review. When the review is another one by then, IceDepot SHALL upload nothing and SHALL say so. The answer SHALL NOT be saved: after a restart the user is asked again.
 
@@ -43,6 +57,13 @@ When an upload is stopped or fails and others wait, they SHALL wait until the us
 - **WHEN** the first of three uploads could not give its lock back and the second is refused because of it
 - **THEN** the third waits, and the page of the second links to the unlock page
 
+### Requirement: When a file counts as unchanged
+IceDepot SHALL use the saved hash of a file only while its size, its modified time and, except on Windows, the time of its last change are the same. For a file that is online-only by now the last one SHALL NOT be compared, so it is not downloaded for the comparison.
+
+#### Scenario: Other content, same date
+- **WHEN** a program changed the content of a file and put its modified time back
+- **THEN** the file is read again, and nothing is uploaded or called safe to delete from its old hash
+
 ### Requirement: Files that were not archived are said
 A folder with files that were not archived, because the upload failed or because they could not be read, SHALL NOT be shown as archived. The list SHALL say how many files were left out, offer to try the folder again, and keep it over a restart. When files failed and none went up, the uploads that wait SHALL wait as after a failure.
 
@@ -51,18 +72,22 @@ A folder with files that were not archived, because the upload failed or because
 - **THEN** the list says "Not archived" with the number of files and "Try again", and the next upload waits
 
 ### Requirement: Check before the upload
-Just before it uploads a folder, IceDepot SHALL list its files again, read those whose size or modified time changed, and plan again. When a file was changed, added or removed since the review, or more would be uploaded than the user agreed to, IceDepot SHALL upload nothing, show the new review with what changed, and wait for a new answer.
+Just before it uploads a folder, IceDepot SHALL list its files again, read those that changed, and plan again. When a file was changed, added or removed since the review, or more would be uploaded than the user agreed to, IceDepot SHALL upload nothing, show the new review with what changed, and wait for a new answer.
 
 #### Scenario: New photo in the folder
 - **WHEN** a photo was added to the folder between the review and the upload
 - **THEN** nothing is uploaded, and the page says that 1 file was changed, added or removed and shows the new numbers
 
+#### Scenario: No room for the downloads
+- **WHEN** the disk has no room for the online-only files the upload has to download
+- **THEN** nothing is uploaded and the page says how much space is needed
+
 #### Scenario: Nothing changed
-- **WHEN** every file has the size and modified time of the review
+- **WHEN** no file changed since the review
 - **THEN** no file is read again and the upload starts
 
 ### Requirement: The list is saved on this computer
-IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file whose size and modified time are the same. A folder that was archived whole SHALL be forgotten. When the file cannot be read or written, IceDepot SHALL say so and the page SHALL work without it.
+IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file that did not change. A folder that was archived whole SHALL be forgotten.
 
 #### Scenario: Restart after a review
 - **WHEN** IceDepot is stopped after a folder was reviewed, and started again
@@ -71,6 +96,20 @@ IceDepot SHALL save the folders of the list, and the hash of each file as it is 
 #### Scenario: Restart during a review
 - **WHEN** IceDepot is stopped after half of the files of a folder were read, and started again
 - **THEN** the review goes on, and reads the other half only
+
+### Requirement: Stopped folders stay stopped
+A folder the user stopped SHALL come back as stopped after a restart, and be read again only when the user asks.
+
+#### Scenario: Stopped by the user
+- **WHEN** the user stops the review of a folder, and IceDepot is started again
+- **THEN** the folder is in the list as stopped, and none of its files is read or downloaded
+
+### Requirement: Problems with the saved list
+When something cannot be read from the saved list or saved in it, IceDepot SHALL say so, keep the other folders and work without it. What could not be saved SHALL be tried again with the next files.
+
+#### Scenario: One folder makes no sense
+- **WHEN** a saved folder has settings this IceDepot does not know
+- **THEN** it leaves the list with a message that names it, and the others stay
 
 ### Requirement: The list never leaves this computer
 The saved list SHALL NOT be sent to the bucket. A catalog sync, a downloaded catalog snapshot and a catalog rebuild SHALL NOT add, change or remove a folder of the list.
