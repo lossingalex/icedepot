@@ -10,11 +10,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import archive_job, catalog, report, restore, sign_in, totals
+from icedepot.core import archive_job, catalog, report, restore, reviews, sign_in, totals
 from icedepot.core.auth import SignIn
 from icedepot.web import overview as web_overview
 from icedepot.web.app import create_app
-from icedepot.web.archive import ArchiveRunner
+from icedepot.web.runner import ArchiveRunner, Review
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.browse_fixtures import BUCKET, sample
@@ -238,15 +238,15 @@ def test_a_run_under_way_is_not_called_unfinished(tmp_path: Path) -> None:
 
 def test_safe_to_delete_comes_from_the_last_run(tmp_path: Path) -> None:
     job = archive_job.ArchiveJob(tmp_path / "Pictures", None)
-    assert web_overview.clean_up(None) == []
-    assert web_overview.clean_up(job) == []
+    review = Review(4, reviews.Request(tmp_path / "Pictures"), job)
+    assert web_overview.clean_up(review) == []
     safe = report.SafeFile("a.jpg", "data/a.jpg", 1_500_000, BUCKET)
     found = report.Report(tmp_path, "Pictures", BUCKET, safe=[safe, safe])
     job._set(report=found, phase=archive_job.Phase.DONE)
-    [todo] = web_overview.clean_up(job)
+    [todo] = web_overview.clean_up(review)
     assert todo.label == "Safe to delete"
     assert todo.text == "2 files, 3.0 MB, in Pictures"
-    assert todo.href == "/archive/run"
+    assert todo.href == "/archive/run?id=4"
 
 
 def item(key: str, state: str, ends: str | None = None) -> restore.Item:

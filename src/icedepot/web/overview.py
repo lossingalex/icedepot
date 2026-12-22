@@ -28,9 +28,11 @@ from icedepot.core import (
     totals,
 )
 from icedepot.web import human, look
-from icedepot.web.archive import ArchiveRunner, on_this_computer
+from icedepot.web.archive import on_this_computer
 from icedepot.web.audit import Auditor, AuditView
 from icedepot.web.catalog_sync import CatalogSyncer, SyncView
+from icedepot.web.review_list import files_text, left_out_text
+from icedepot.web.runner import ArchiveRunner, Review
 
 log = logging.getLogger(__name__)
 
@@ -76,10 +78,6 @@ class Line:
 
     kind: str
     text: str
-
-
-def files_text(count: int) -> str:
-    return f"{count:,} file" if count == 1 else f"{count:,} files"
 
 
 def year_bars(years: tuple[totals.Year, ...]) -> list[YearBar]:
@@ -166,15 +164,56 @@ def read_restores(bucket: str, now: datetime) -> Restores:
         return Restores()
 
 
-def clean_up(job: archive_job.ArchiveJob | None) -> list[Todo]:
-    """The files the last run of this server found safe to delete."""
-    state = job.view() if job is not None else None
-    found: report.Report | None = state.report if state is not None else None
-    if state is None or state.running or found is None or not found.safe:
+def reviewed(reviews: list[Review]) -> list[Todo]:
+    """The folders that wait for the person's answer before they are uploaded."""
+    states = [(one, one.job.view()) for one in reviews if not one.agreed]
+    waiting = [
+        one
+        for one, state in states
+        if state.phase is archive_job.Phase.PLANNED and not state.nothing_read
+    ]
+    if not waiting:
+        return []
+    if len(waiting) == 1:
+        name = waiting[0].request.folder.name or str(waiting[0].request.folder)
+        return [Todo("archived", "Reviewed", f"{name} waits for your answer", "/archive")]
+    return [
+        Todo("archived", "Reviewed", f"{len(waiting)} folders wait for your answer", "/archive")
+    ]
+
+
+def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
+    """Uploads that wait for the person, and folders that could not be archived."""
+    if paused_by:
+        return [Todo("failed", "Uploads wait", paused_by, "/archive")]
+    found = []
+    for one in reviews:
+        state = one.job.view()
+        name = one.request.folder.name or str(one.request.folder)
+        planned = state.phase is archive_job.Phase.PLANNED
+        if one.agreed:
+            continue
+        if planned and state.nothing_read:
+            text = f"{name} could not be read"
+        elif state.phase is archive_job.Phase.FAILED:
+            text = f"{name} {'was not uploaded' if state.can_upload else 'could not be read'}"
+        elif state.phase is archive_job.Phase.DONE and state.not_archived:
+            text = f"{left_out_text(state, state.not_archived)} of {name} not archived"
+        else:
+            continue
+        found.append(Todo("failed", "Try again", text, f"/archive/run?id={one.id}"))
+    return found
+
+
+def clean_up(review: Review) -> list[Todo]:
+    """The files a run of this server found safe to delete."""
+    state = review.job.view()
+    found: report.Report | None = state.report
+    if state.running or found is None or not found.safe:
         return []
     size = archive_job.format_size(found.safe_bytes)
     text = f"{files_text(len(found.safe))}, {size}, in {state.folder.name or state.folder}"
-    return [Todo("verified", "Safe to delete", text, "/archive/run")]
+    return [Todo("verified", "Safe to delete", text, f"/archive/run?id={review.id}")]
 
 
 def unfinished(batches: list[catalog.Batch]) -> list[Todo]:
@@ -317,8 +356,11 @@ def add_overview_routes(
         sync = syncer.view()
         found = read_archive(open_catalog, connection.bucket if connection else None)
         back = read_restores(found.bucket, datetime.now(UTC)) if found.bucket else Restores()
-        todo = list(back.todo) + clean_up(runner.job)
-        if not runner.busy:
+        folders = runner.reviews()
+        todo = list(back.todo) + held_up(folders, runner.paused_by) + reviewed(folders)
+        for one in folders:
+            todo += clean_up(one)
+        if not runner.writing:
             todo += unfinished(list(found.unfinished))
         runs = sorted(
             [*batch_runs(list(found.batches)), *back.runs], key=lambda run: run.when, reverse=True

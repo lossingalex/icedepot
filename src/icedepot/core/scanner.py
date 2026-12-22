@@ -16,6 +16,7 @@ import os
 import queue
 import shutil
 import stat
+import sys
 import threading
 import time
 import unicodedata
@@ -129,6 +130,7 @@ class ScannedFile:
     size: int
     mtime_ns: int
     cloud_only: bool = False
+    ctime_ns: int = 0
 
     @property
     def io_path(self) -> Path:
@@ -148,6 +150,7 @@ class Problem:
 
     rel_path: str
     reason: str
+    folder: bool = False  # a folder that could not be opened: its files are not known
 
 
 @dataclass
@@ -175,12 +178,14 @@ class ScanResult:
 
 @dataclass(frozen=True)
 class HashedFile:
-    """A file and its SHA-256, with the size and modified time read at hashing time."""
+    """A file and its SHA-256, with the size and times read at hashing time. ``ctime_ns``
+    changes with any write, also when a program puts the modified time back (0 on Windows)."""
 
     file: ScannedFile
     sha256: str
     size: int
     mtime_ns: int
+    ctime_ns: int = 0
 
 
 @dataclass
@@ -199,6 +204,11 @@ class HashResult:
             if item.size:
                 groups[item.sha256].append(item)
         return [group for group in groups.values() if len(group) > 1]
+
+
+def _ctime_ns(st: os.stat_result) -> int:
+    """When the file was last written or changed. Windows gives its creation time instead."""
+    return 0 if sys.platform == "win32" else st.st_ctime_ns
 
 
 def is_cloud_only(st: object) -> bool:
@@ -327,7 +337,7 @@ def scan(
         try:
             _scan_folder(folder_path, rel + "/", patterns, result, pending, seen)
         except OSError as error:
-            result.unreadable.append(Problem(rel, _reason(error)))
+            result.unreadable.append(Problem(rel, _reason(error), folder=True))
     return result
 
 
@@ -405,6 +415,7 @@ def _scan_folder(
                     size=st.st_size,
                     mtime_ns=st.st_mtime_ns,
                     cloud_only=is_cloud_only(st),
+                    ctime_ns=_ctime_ns(st),
                 )
             )
     pending.extend(reversed(subfolders))
@@ -459,7 +470,9 @@ def _hash_one(
             hashes.unreadable.append(Problem(item.rel_path, _reason(error)))
             return
     if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
-        hashes.hashed.append(HashedFile(item, digest, after.st_size, after.st_mtime_ns))
+        hashes.hashed.append(
+            HashedFile(item, digest, after.st_size, after.st_mtime_ns, _ctime_ns(after))
+        )
     else:
         hashes.changed.append(item)
 
@@ -536,8 +549,9 @@ def _next(
             continue
 
 
-def _put_back(parts: list[HashResult], index: int, _: int, part: HashResult) -> None:
-    parts[index] = part
+def _at(keep: Callable[[int, HashResult], None], index: int, _: int, part: HashResult) -> None:
+    """``keep`` the result of the one file of a second try, which is file ``index`` of all."""
+    keep(index, part)
 
 
 def hash_files(
@@ -546,6 +560,7 @@ def hash_files(
     disk_usage: Callable[[Path], int] | None = None,
     wait: Callable[[float], None] = time.sleep,
     stop: Callable[[], bool] | None = None,
+    hashed: Callable[[HashedFile], None] | None = None,
 ) -> HashResult:
     """SHA-256 of every scanned file. Checks free space first, before reading anything.
 
@@ -558,16 +573,23 @@ def hash_files(
     ``FAILED_RETRIES`` failures in a row the rest is not tried again. The result is in the order
     of the scan, whichever file was read first. ``progress`` is called in the calling thread,
     once per file, when the file was read or failed for the first time; what it raises ends the
-    hashing. When ``stop`` returns True the hashing ends with ReadingStopped, within a few
-    seconds even when a download hangs.
+    hashing. ``hashed`` is called in the same thread with each hash as it is known. When ``stop``
+    returns True the hashing ends with ReadingStopped, within a few seconds even when a download
+    hangs.
     """
     check_free_space(result, disk_usage)
     files = result.files
     parts = [HashResult() for _ in files]
     again: list[int] = []
 
-    def take(index: int, part: HashResult) -> None:
+    def keep(index: int, part: HashResult) -> None:
         parts[index] = part
+        if hashed is not None:
+            for item in part.hashed:
+                hashed(item)
+
+    def take(index: int, part: HashResult) -> None:
+        keep(index, part)
         if files[index].cloud_only and part.unreadable:
             again.append(index)
         if progress is not None:
@@ -578,7 +600,7 @@ def hash_files(
     for index in sorted(again):
         if failed == FAILED_RETRIES:
             break
-        _hash_side_by_side([files[index]], wait, partial(_put_back, parts, index), stop)
+        _hash_side_by_side([files[index]], wait, partial(_at, keep, index), stop)
         failed = failed + 1 if parts[index].unreadable else 0
     hashes = HashResult()
     for part in parts:

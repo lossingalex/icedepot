@@ -22,6 +22,7 @@ from starlette.requests import Request
 from icedepot.core import archive_job, auth, catalog, health, restore, status, sync
 from icedepot.web import human
 from icedepot.web.lock import LockWatch
+from icedepot.web.runner import Review
 
 log = logging.getLogger(__name__)
 
@@ -135,11 +136,12 @@ class RunPill:
     detail: str
     done: int = 0
     total: int = 0
+    id: int = 0
 
 
-def run_pill(job: archive_job.ArchiveJob | None) -> RunPill | None:
-    state = job.view() if job is not None else None
-    if state is None or not state.running:
+def run_pill(review: Review | None) -> RunPill | None:
+    state = review.job.view() if review is not None else None
+    if review is None or state is None or not state.running:
         return None
     phase = archive_job.Phase
     if state.phase is phase.UPLOADING:
@@ -148,12 +150,15 @@ def run_pill(job: archive_job.ArchiveJob | None) -> RunPill | None:
             f"{state.done} of {state.to_do} files",
             state.done,
             state.to_do,
+            review.id,
         )
+    if state.checking_again:
+        return RunPill("Checking for changes", state.folder.name, id=review.id)
     if state.phase is phase.HASHING:
         detail = f"{state.hashed} of {state.to_hash} files"
-        return RunPill("Reading files", detail, state.hashed, state.to_hash)
+        return RunPill("Reading files", detail, state.hashed, state.to_hash, review.id)
     title = "Finishing" if state.phase is phase.FINISHING else "Reading the folder"
-    return RunPill(title, state.folder.name)
+    return RunPill(title, state.folder.name, id=review.id)
 
 
 @dataclass(frozen=True)
@@ -203,7 +208,7 @@ class Shell:
     """The parts of one app the shell reads. Kept in ``app.state.shell``."""
 
     overview: LastOverview
-    job: Callable[[], archive_job.ArchiveJob | None]
+    review: Callable[[], Review | None]
     open_catalog: Callable[[], catalog.Catalog]
     locks: LockWatch
 
@@ -226,7 +231,7 @@ def context(request: Request) -> dict[str, Any]:
     if found is not None:
         values.update(
             health=health_line(found.overview.last),
-            run=run_pill(found.job()),
+            run=run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),
             lock=found.locks.sign,  # called only by the frame, so only pages look again

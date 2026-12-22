@@ -7,15 +7,15 @@ Defines the archive flow in the local web page: picking a folder, the plan with 
 ## Requirements
 
 ### Requirement: Archive page
-The local web app SHALL serve an archive page at `/archive` with a form that takes a folder path and an optional collection name. The page SHALL state that IceDepot never deletes, moves or trashes local files. When a run is under way, `/archive` SHALL send the user to that run's page.
+The local web app SHALL serve an archive page at `/archive` with a form that takes a folder path and an optional collection name. The page SHALL state that IceDepot never deletes, moves or trashes local files. Above the form it SHALL show the folders under review (specs/archive-reviews), when there are any.
 
 #### Scenario: Open the archive page
-- **WHEN** the user opens `/archive` with no run under way
+- **WHEN** the user opens `/archive` with an empty list
 - **THEN** the page shows the folder form and the never-deletes-local-files statement
 
 #### Scenario: Run under way
 - **WHEN** the user opens `/archive` while a plan or an upload runs
-- **THEN** the server redirects to the run's page
+- **THEN** the page shows the list with that folder, and the form to add another one
 
 ### Requirement: Folder browser
 The app SHALL offer its own folder browser at `/archive/browse` that lists the folders and the files inside a folder, starting at the user's home folder, with a link to the parent folder and a button that puts the shown folder in the archive form. Listing SHALL only read names. A path that is not a readable folder SHALL show a message instead of a listing.
@@ -44,7 +44,7 @@ On macOS the archive page SHALL offer a button that opens the system's folder di
 - **THEN** no folder dialog button is shown
 
 ### Requirement: Plan before any upload
-Submitting the folder form SHALL start a plan in the background (scan, hash and plan against the local catalog, as `icedepot archive --dry-run` does) and show its progress. When the sign-in is ready, the plan SHALL first sync the catalog with the bucket (specs/catalog-sync), as `icedepot archive` does; a sync that fails or is left for later SHALL be shown as a warning and the plan SHALL go on. Apart from that sync, it SHALL NOT upload or write anything to the bucket or the catalog.
+Submitting the folder form SHALL start a plan in the background (as `icedepot archive --dry-run` does) and show its progress. When the sign-in is ready, the plan SHALL first sync the catalog with the bucket (specs/catalog-sync), unless an upload is under way; a sync that fails or is left for later SHALL be shown as a warning and the plan SHALL go on. Apart from that sync, it SHALL NOT upload or write anything to the bucket or the catalog.
 
 #### Scenario: Plan runs
 - **WHEN** the user submits a folder
@@ -70,14 +70,14 @@ When the plan is ready, the page SHALL show the size and number of the files to 
 - **THEN** the page says how much space is needed and nothing is read
 
 ### Requirement: Confirm before uploading
-The plan page SHALL offer one button that starts the upload and names the number of files and the estimated price. Next to it the page SHALL show the size to upload, the bucket when known, and that Deep Archive bills each file for at least 180 days. Without that button press nothing SHALL be uploaded or written to the catalog. A "Start over" button SHALL drop the plan.
+The plan page SHALL offer one button that starts the upload and names the number of files and the estimated price. Next to it the page SHALL show the size to upload, the bucket when known, and that Deep Archive bills each file for at least 180 days. Without that button press nothing SHALL be uploaded or written to the catalog. A "Remove from the list" button SHALL drop the plan.
 
 #### Scenario: User confirms
 - **WHEN** the user presses the upload button on a plan
 - **THEN** the upload starts
 
 #### Scenario: User starts over
-- **WHEN** the user presses "Start over"
+- **WHEN** the user presses "Remove from the list"
 - **THEN** the plan is dropped, nothing is uploaded and the folder form is shown again
 
 ### Requirement: Checks before uploading from the page
@@ -103,11 +103,11 @@ A confirmed upload SHALL take the archive lock, keep it renewed, write the bucke
 - **THEN** the page shows five of ten files done and refreshes itself
 
 ### Requirement: Stop a page run
-While a plan or an upload runs, the page SHALL offer a button to stop it ("Stop", or "Stop after this file" during an upload). Stopping a plan SHALL end it and upload nothing. Stopping an upload SHALL end it after the current file: files already verified stay archived with their manifest, and the result SHALL say that archiving the same folder again carries on.
+While a plan or an upload runs, the page SHALL offer a button to stop it ("Stop", or "Stop after this file" during an upload). Stopping a plan SHALL end it and upload nothing. Stopping an upload SHALL end it after the current file: files already verified stay archived with their manifest, and the result SHALL say so. A stopped plan or upload SHALL have a button that goes on with the folder, without reading again the files already read.
 
 #### Scenario: Stop during upload
 - **WHEN** the user presses Stop after three of ten files
-- **THEN** the run ends, the three files stay archived and verified, and the page says archiving the folder again carries on
+- **THEN** the run ends, the three files stay archived and verified, and the page has a button to go on with the folder
 
 ### Requirement: Result on the page
 When an upload ends, the page SHALL show the summary: files archived and verified with their size, other paths recorded, files already archived, thumbnails made, files without a thumbnail, renamed files, files not archived with the reason, and the manifest key or why it was not written. It SHALL save a catalog snapshot as the command line does, and say that IceDepot did not delete anything.
@@ -127,13 +127,6 @@ After an upload the page SHALL show the safe-to-delete report built by the same 
 - **WHEN** the user follows the note link
 - **THEN** the browser receives the note as a plain-text attachment, and IceDepot writes no file
 
-### Requirement: One run at a time
-The server SHALL run at most one plan or upload at a time. A new plan or upload while one runs SHALL be refused with a message, and the running one SHALL go on.
-
-#### Scenario: Second plan refused
-- **WHEN** the user submits another folder while an upload runs
-- **THEN** the server refuses it and the upload goes on
-
 ### Requirement: Preview choices on the archive form
 The archive form SHALL have two boxes, ticked by default: make previews of photos and PDFs, and make video preview clips. Under the first it SHALL offer two sizes, 512 pixels (selected by default) and 1024 pixels, and under the second two lengths at 480p, 5 seconds (selected by default) and 10 seconds. The plan's cost estimate and the upload SHALL follow them. A size or length the form does not offer SHALL be refused with the form shown again.
 
@@ -146,7 +139,7 @@ The archive form SHALL have two boxes, ticked by default: make previews of photo
 - **THEN** the estimate names 1024 px photos and 10-second clips, the photo gets `p1024` and the video `clip480`
 
 ### Requirement: Pause and speed limit on the page
-While an upload runs, the page SHALL offer a "Pause" button next to "Stop", and once paused SHALL say the upload is paused and offer "Resume" instead. The confirmation step and the running upload SHALL offer a speed limit field in Mbit/s (empty for no limit). A valid value SHALL apply to the run at once; a value that is not a number from 0.1 to 10,000 SHALL leave the limit unchanged and the page SHALL say why. The page SHALL show the limit in force.
+While an upload runs, the page SHALL offer "Pause", and once paused SHALL say so and offer "Resume". The confirmation step and the running upload SHALL offer a speed limit field in Mbit/s (empty for no limit). A valid value SHALL apply at once, and to every upload until IceDepot stops; one that is not from 0.1 to 10,000 SHALL change nothing and the page SHALL say why. The page SHALL show the limit in force.
 
 #### Scenario: Pause and resume on the page
 - **WHEN** the user presses Pause during an upload, then Resume
@@ -315,8 +308,8 @@ Links and hidden files, which browsers may leave out, SHALL NOT count, and for a
 - **THEN** the folder is still found
 
 ### Requirement: Lock of a run that is over
-When a page run could not give its archive lock back, its page SHALL say that the archive is still locked and SHALL link to the unlock page.
+When a page run could not give its archive lock back, its page SHALL say so and SHALL link to the unlock page, in case the archive is still locked.
 
 #### Scenario: Release refused
 - **WHEN** an upload ends and S3 refuses to write `icedepot.json`
-- **THEN** the run page shows what was archived, says that the lock is still there, and links to the unlock page
+- **THEN** the run page shows what was archived, says that the lock could not be given back, and links to the unlock page

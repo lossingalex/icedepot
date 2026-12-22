@@ -54,7 +54,7 @@ from icedepot.core import (
     totals,
 )
 from icedepot.web.app import OverviewProvider, create_app
-from icedepot.web.archive import ArchiveRunner
+from icedepot.web.runner import ArchiveRunner
 from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
 
 app = typer.Typer(
@@ -151,6 +151,7 @@ def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
 
 
 RUN_WAIT_STEP_S = 0.5
+READ_WAIT_S = 10.0
 
 
 def end_page_run(runner: ArchiveRunner) -> None:
@@ -160,13 +161,21 @@ def end_page_run(runner: ArchiveRunner) -> None:
     its batch and releases the bucket lock. Ctrl+C again quits at once: the next archive run
     then finishes the records, and the lock clears by itself.
     """
+    writing = runner.writing
+    runner.stop()
     if not runner.busy:
+        return
+    if not writing:
+        typer.echo(
+            "A folder is still being read. IceDepot goes on with it the next time it starts."
+        )
+        with suppress(KeyboardInterrupt):
+            runner.wait(READ_WAIT_S)
         return
     typer.echo(
         "An archive run is still going. It stops after the current file, then writes its "
         "records and releases the bucket lock. Press Ctrl+C again to quit at once."
     )
-    runner.stop()
     minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
     try:
         while not runner.wait(RUN_WAIT_STEP_S):
@@ -253,6 +262,7 @@ def serve(
     settings = ServerSettings(port=sock.getsockname()[1])
     runner = make_runner()
     server = make_server(settings, runner=runner)
+    runner.load()
     if background:
         saved = _save_link(settings.launch_url)
         typer.echo(f"IceDepot {version('icedepot')} is running in the background.")

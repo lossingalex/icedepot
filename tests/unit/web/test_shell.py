@@ -11,9 +11,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import archive_job, auth, catalog, restore, status
+from icedepot.core import archive_job, auth, catalog, restore, reviews, status
 from icedepot.web import archive, shell
 from icedepot.web.app import create_app
+from icedepot.web.runner import Review
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.browse_fixtures import BUCKET, sample
@@ -144,31 +145,38 @@ def state(phase: archive_job.Phase, **values: object) -> archive_job.State:
     return archive_job.State(folder=Path("/x/2019"), collection="2019", phase=phase, **values)  # type: ignore[arg-type]
 
 
+def review(found: archive_job.State) -> Review:
+    return Review(3, reviews.Request(found.folder), Job(found))  # type: ignore[arg-type]
+
+
 def test_run_pill() -> None:
     phase = archive_job.Phase
 
     def pill(phase: archive_job.Phase, **values: object) -> shell.RunPill | None:
-        return shell.run_pill(Job(state(phase, **values)))  # type: ignore[arg-type]
+        return shell.run_pill(review(state(phase, **values)))
 
     assert shell.run_pill(None) is None
     assert pill(phase.PLANNED) is None
-    assert pill(phase.SCANNING) == shell.RunPill("Reading the folder", "2019")
+    assert pill(phase.SCANNING) == shell.RunPill("Reading the folder", "2019", id=3)
     assert pill(phase.HASHING, hashed=2, to_hash=9) == shell.RunPill(
-        "Reading files", "2 of 9 files", 2, 9
+        "Reading files", "2 of 9 files", 2, 9, 3
     )
     assert pill(phase.UPLOADING, done=3, to_do=8) == shell.RunPill(
-        "Uploading", "3 of 8 files", 3, 8
+        "Uploading", "3 of 8 files", 3, 8, 3
     )
     paused = pill(phase.UPLOADING, done=3, to_do=8, paused=True)
     assert paused is not None and paused.title == "Upload paused"
-    assert pill(phase.FINISHING) == shell.RunPill("Finishing", "2019")
+    assert pill(phase.FINISHING) == shell.RunPill("Finishing", "2019", id=3)
+    assert pill(phase.HASHING, checking_again=True) == shell.RunPill(
+        "Checking for changes", "2019", id=3
+    )
 
 
 def test_the_run_is_on_every_page() -> None:
     runner = archive.ArchiveRunner(fakes.overview())
-    runner.job = Job(state(archive_job.Phase.UPLOADING, done=3, to_do=8))  # type: ignore[assignment]
+    runner._reviews[3] = review(state(archive_job.Phase.UPLOADING, done=3, to_do=8))
     text = browser(fakes.overview(), runner).get("/browse").text
-    assert '<a id="run-pill" class="run-pill" href="/archive/run">' in text
+    assert '<a id="run-pill" class="run-pill" href="/archive/run?id=3">' in text
     assert "Uploading 3 of 8 files" in words(text)
     assert '<progress max="8" value="3"' in text
 

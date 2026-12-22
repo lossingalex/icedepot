@@ -1,0 +1,143 @@
+# archive-reviews Specification
+
+## Purpose
+
+Defines the list of folders under review on the archive page: how folders are added, read one after the other in the background and saved on this computer, and how the ones the user agreed to are checked again and uploaded one after the other.
+
+## Requirements
+
+### Requirement: Add folders to the list
+The archive page SHALL add each submitted folder, or chosen files of a folder, to a list, at any time, also while others are reviewed or uploaded. IceDepot SHALL review the folders of the list in the background, one after the other, in the order they were added. The same folder with the same choices SHALL NOT be listed twice: it SHALL be looked at again.
+
+#### Scenario: Three folders
+- **WHEN** the user adds three folders one after the other
+- **THEN** the page lists the three at once, the first being read and the others waiting, and each shows its result when its review ends
+
+#### Scenario: Added during an upload
+- **WHEN** the user adds a folder while another one is uploaded
+- **THEN** the upload goes on and the new folder is read meanwhile
+
+### Requirement: The list
+The list SHALL show for each folder its name, its path, its state in a word, how far it is, and once reviewed the files and size to upload and the storage price. A reviewed folder SHALL have a button that names the upload price and archives it. The list SHALL move without a click while something is under way, and SHALL keep what is typed in the form and the keyboard focus. Without JavaScript it SHALL have a link to refresh it instead.
+
+#### Scenario: Typing while a folder is read
+- **WHEN** the user types the path of the next folder while the list moves
+- **THEN** the field keeps what was typed
+
+### Requirement: Files that cannot be read are said
+The list SHALL say how many files of a folder could not be read, and how many were chosen when the user chose files. It SHALL NOT call a folder reviewed, or offer to make a report, when none of its files could be read.
+
+#### Scenario: Online-only files without a connection
+- **WHEN** no file of a folder can be read
+- **THEN** the list says "Not read" and offers to try again, not to make a report
+
+### Requirement: The overview says what waits
+The overview SHALL name what waits for the user: folders to answer for, uploads that wait since one was stopped or failed, and folders that were not read, not uploaded or not archived whole. Each SHALL link to where to go on.
+
+#### Scenario: Sign-in ended with folders waiting
+- **WHEN** the first of three uploads fails because the sign-in has ended
+- **THEN** the overview says that the uploads wait and why, and links to the list
+
+### Requirement: Nothing is uploaded without an answer
+IceDepot SHALL upload a folder only after the user pressed its button on a page that showed its review. When the review is another one by then, IceDepot SHALL upload nothing and SHALL say so. The answer SHALL NOT be saved: after a restart the user is asked again.
+
+#### Scenario: Old page
+- **WHEN** a folder was reviewed again and the user presses the button of a page opened before
+- **THEN** nothing is uploaded and the page leads to the new review
+
+### Requirement: Uploads one after the other
+IceDepot SHALL upload the folders agreed to one after the other, in the order of the answers, and SHALL never write to the bucket or the catalog for two of them, or for a sync or an audit beside them, at the same time. A review made during an upload SHALL leave out the catalog sync. The user SHALL be able to take back a folder that waits for its turn.
+
+#### Scenario: Two answers
+- **WHEN** the user presses the button of two folders
+- **THEN** the second waits, says so, and is uploaded when the first is done
+
+#### Scenario: Review during a long sync
+- **WHEN** a review is made while a sync writes a big catalog for longer than a few seconds
+- **THEN** the review waits for the catalog, up to about two minutes, instead of failing
+
+### Requirement: The computer stays awake for the whole list
+IceDepot SHALL keep the computer awake from the first folder it reads to the last one of the list, and from the first upload to the last one agreed to, also during the checks between two folders.
+
+#### Scenario: Three uploads overnight
+- **WHEN** the user agreed to three uploads and leaves the computer alone
+- **THEN** it does not go to sleep on its own before the third one ended
+
+### Requirement: Uploads wait after a stop or a failure
+When an upload is stopped or fails and others wait, they SHALL wait until the user presses "Go on with the others", or tries the failed one again, which SHALL then come first. The page SHALL say which upload they wait for. A folder that changed since its review, or cannot be read any more, SHALL NOT hold the others.
+
+#### Scenario: Not signed in
+- **WHEN** two folders were agreed to and the first upload fails because the sign-in has ended
+- **THEN** the second one waits, and nothing is tried without the user
+
+#### Scenario: Lock left behind
+- **WHEN** the first of three uploads could not give its lock back and the second is refused because of it
+- **THEN** the third waits, and the page of the second links to the unlock page
+
+### Requirement: When a file counts as unchanged
+IceDepot SHALL use the saved hash of a file only while its size, its modified time and, except on Windows, the time of its last change are the same. For a file that is online-only by now the last one SHALL NOT be compared, so it is not downloaded for the comparison.
+
+#### Scenario: Other content, same date
+- **WHEN** a program changed the content of a file and put its modified time back
+- **THEN** the file is read again, and nothing is uploaded or called safe to delete from its old hash
+
+### Requirement: Files that were not archived are said
+A folder with files that were not archived, because the upload failed or because they could not be read, SHALL NOT be shown as archived. The list SHALL say how many files were left out, offer to try the folder again, and keep it over a restart. When files failed and none went up, the uploads that wait SHALL wait as after a failure.
+
+#### Scenario: No file went up
+- **WHEN** the connection is lost and every file of a folder fails
+- **THEN** the list says "Not archived" with the number of files and "Try again", and the next upload waits
+
+### Requirement: Check before the upload
+Just before it uploads a folder, IceDepot SHALL list its files again, read those that changed, and plan again. When a file was changed, added or removed since the review, or more would be uploaded than the user agreed to, IceDepot SHALL upload nothing, show the new review with what changed, and wait for a new answer.
+
+#### Scenario: New photo in the folder
+- **WHEN** a photo was added to the folder between the review and the upload
+- **THEN** nothing is uploaded, and the page says that 1 file was changed, added or removed and shows the new numbers
+
+#### Scenario: No room for the downloads
+- **WHEN** the disk has no room for the online-only files the upload has to download
+- **THEN** nothing is uploaded and the page says how much space is needed
+
+#### Scenario: Nothing changed
+- **WHEN** no file changed since the review
+- **THEN** no file is read again and the upload starts
+
+### Requirement: The list is saved on this computer
+IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file that did not change. A folder that was archived whole SHALL be forgotten.
+
+#### Scenario: Restart after a review
+- **WHEN** IceDepot is stopped after a folder was reviewed, and started again
+- **THEN** the folder is in the list with its review, and none of its files was read again
+
+#### Scenario: Restart during a review
+- **WHEN** IceDepot is stopped after half of the files of a folder were read, and started again
+- **THEN** the review goes on, and reads the other half only
+
+### Requirement: Stopped folders stay stopped
+A folder the user stopped SHALL come back as stopped after a restart, and be read again only when the user asks.
+
+#### Scenario: Stopped by the user
+- **WHEN** the user stops the review of a folder, and IceDepot is started again
+- **THEN** the folder is in the list as stopped, and none of its files is read or downloaded
+
+### Requirement: Problems with the saved list
+When something cannot be read from the saved list or saved in it, IceDepot SHALL say so, keep the other folders and work without it. What could not be saved SHALL be tried again with the next files.
+
+#### Scenario: One folder makes no sense
+- **WHEN** a saved folder has settings this IceDepot does not know
+- **THEN** it leaves the list with a message that names it, and the others stay
+
+### Requirement: The list never leaves this computer
+The saved list SHALL NOT be sent to the bucket. A catalog sync, a downloaded catalog snapshot and a catalog rebuild SHALL NOT add, change or remove a folder of the list.
+
+#### Scenario: Sync with another computer
+- **WHEN** this computer takes over the catalog saved by another one
+- **THEN** its list is what it was before
+
+### Requirement: Remove from the list
+"Remove" SHALL take a folder off the list and forget its review, also while it is read, and SHALL NOT touch any local file or anything in the archive. A folder that is being uploaded SHALL NOT be removed: the page SHALL say to stop the upload first.
+
+#### Scenario: Remove a reviewed folder
+- **WHEN** the user presses Remove on a folder
+- **THEN** it leaves the list, its files are where they were, and nothing in the bucket changed

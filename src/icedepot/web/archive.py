@@ -2,14 +2,15 @@
 """The archive pages: pick a folder or files, see the plan and its cost, confirm, upload, read
 the report.
 
-specs/archive-page. The work itself is ``core.archive_job``; this module only starts it in a
-worker thread, one run at a time, and renders its state. Pages refresh themselves while work
+specs/archive-page and specs/archive-reviews. The work itself is ``core.archive_job``, started by
+``web.runner``; this module only renders its state. Pages refresh themselves while work
 runs, so no script is needed. Local files are only read: the folder browser lists folder
 and file names, and the note is sent to the browser to save, never written by IceDepot.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -18,7 +19,6 @@ import posixpath
 import re
 import subprocess
 import sys
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -42,28 +42,22 @@ from icedepot.core import (
     report,
     reveal,
     scanner,
-    status,
 )
 from icedepot.core.processes import NO_WINDOW
+from icedepot.web.review_list import left_out_text, moving, row
+from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
-OverviewProvider = Callable[[], status.Overview]
-Start = Callable[[Callable[[], None]], None]
 FolderPicker = Callable[[], str | None]
 FilesPicker = Callable[[], list[str]]
 DragReader = Callable[[], list[str]]
 OpenCatalog = Callable[[], catalog.Catalog]
-JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 
 log = logging.getLogger(__name__)
 
 MACOS = "darwin"
 WINDOWS = "win32"
-UNEXPECTED = (
-    "IceDepot stopped on an unexpected error. The details are in the terminal window where "
-    "IceDepot runs. Archiving the folder again carries on where it stopped."
-)
 OSASCRIPT = "/usr/bin/osascript"
 PICK_SCRIPT = 'POSIX path of (choose folder with prompt "Choose a folder to archive")'
 # One path per line: a name with a line break in it is refused later, as not found.
@@ -137,16 +131,6 @@ TOO_MANY_FILES = (
 )
 NOTE_NAME = "where-did-my-files-go.txt"
 REFRESH_SECONDS = 2
-
-
-def start_thread(work: Callable[[], None]) -> None:
-    """Run ``work`` in a daemon thread.
-
-    ``icedepot serve`` asks a run to stop and waits for it before it exits, so the run writes
-    its records and releases the bucket lock; a daemon thread never keeps the program alive
-    after a second Ctrl+C.
-    """
-    threading.Thread(target=work, name="icedepot-archive", daemon=True).start()
 
 
 def _run_dialog(command: list[str], timeout: float = PICK_TIMEOUT, **options: str) -> str:
@@ -231,131 +215,6 @@ def _logical_drives() -> int:
 def windows_drives(mask: int) -> list[str]:
     """The drive roots of a ``GetLogicalDrives`` mask: ``C:\\``, ``D:\\``..."""
     return [f"{chr(ord('A') + bit)}:\\" for bit in range(26) if mask >> bit & 1]
-
-
-class ArchiveRunner:
-    """The archive run of this server: at most one plan or upload at a time."""
-
-    def __init__(
-        self,
-        overview: OverviewProvider,
-        start: Start = start_thread,
-        new_job: JobFactory = archive_job.ArchiveJob,
-    ) -> None:
-        self._overview = overview
-        self._start = start
-        self._new_job = new_job
-        self._guard = threading.Lock()
-        self._busy = False
-        self._idle = threading.Event()
-        self._idle.set()
-        self.job: archive_job.ArchiveJob | None = None
-
-    @property
-    def busy(self) -> bool:
-        with self._guard:
-            return self._busy
-
-    def _run(self, job: archive_job.ArchiveJob, work: Callable[[], None]) -> None:
-        def guarded() -> None:
-            try:
-                work()
-            except Exception:  # never leave a run looking alive
-                # The page gets a fixed text; the error and its traceback go to the log only.
-                log.exception("Archive run stopped on an unexpected error")
-                job.fail(UNEXPECTED)
-            finally:
-                with self._guard:
-                    self._busy = False
-                    self._idle.set()
-
-        self._start(guarded)
-
-    def _claim(self) -> bool:
-        with self._guard:
-            if self._busy:
-                return False
-            self._busy = True
-            self._idle.clear()
-            return True
-
-    def run_other(self, work: Callable[[], None]) -> bool:
-        """Run other work on the catalog (a catalog sync) as this server's one run, so it never
-        overlaps a plan or an upload. False when a run is under way. ``work`` must not raise."""
-        if not self._claim():
-            return False
-
-        def guarded() -> None:
-            try:
-                work()
-            finally:
-                with self._guard:
-                    self._busy = False
-                    self._idle.set()
-
-        self._start(guarded)
-        return True
-
-    def plan(
-        self,
-        folder: Path,
-        collection: str | None,
-        previews: media.Previews = media.ALL_PREVIEWS,
-        names: tuple[str, ...] | None = None,
-    ) -> bool:
-        """Start a plan of ``folder``, or of its files ``names``. False when a run is under way."""
-        if not self._claim():
-            return False
-        job = self._new_job(folder, collection)
-        job.previews = previews
-        job.names = names
-        self.job = job
-        self._run(job, lambda: job.prepare(self._overview))
-        return True
-
-    def upload(self) -> bool:
-        """Start the upload of the current plan. False when there is none or a run is on."""
-        job = self.job
-        if job is None or not job.view().can_upload:
-            return False
-        if not self._claim():
-            return False
-        self._run(job, lambda: job.upload(self._overview))
-        return True
-
-    def stop(self) -> None:
-        if self.job is not None and self.busy:
-            self.job.stop()
-
-    def pause(self) -> None:
-        if self.job is not None and self.busy:
-            self.job.pause()
-
-    def resume(self) -> None:
-        if self.job is not None:
-            self.job.resume()
-
-    def set_speed_limit(self, text: str) -> str:
-        """Set the speed limit of the current job from a form. Returns why it was refused."""
-        if self.job is None:
-            return ""
-        try:
-            self.job.set_speed_limit(pacing.parse_mbit(text))
-        except ValueError as error:
-            return f"{error} The limit was not changed."
-        return ""
-
-    def wait(self, timeout: float | None = None) -> bool:
-        """Wait until no run is under way, at most ``timeout`` seconds. True when none is."""
-        return self._idle.wait(timeout)
-
-    def reset(self) -> bool:
-        """Drop the current plan or result. False while a run is under way."""
-        with self._guard:
-            if self._busy:
-                return False
-            self.job = None
-            return True
 
 
 def browse(path: Path) -> tuple[list[str], list[str], str]:
@@ -547,12 +406,23 @@ def time_left(seconds: float | None) -> str:
 
 def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     """Counts and lists the run page shows, worked out here to keep the template plain."""
+    result = state.result
+    failed = (
+        []
+        if result is None
+        else [f"{item.rel_path}: {item.outcome.value}, {item.detail}" for item in result.failures]
+        + state.left_out
+    )
     out: dict[str, dict[str, object]] = {
         "plan_counts": {},
         "plan_lists": {},
         "result_counts": {},
         "result_lists": {},
         "report_lists": {},
+        "words": {
+            "left_out": left_out_text(state, len(state.left_out)),
+            "not_archived": left_out_text(state, len(failed)),
+        },
     }
     archive_plan, listing, hashes = state.plan, state.scan, state.hashes
     if archive_plan is not None:
@@ -580,7 +450,6 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
         unreadable += [f"{i.rel_path}: {i.reason}" for i in hashes.unreadable]
         out["plan_lists"]["changed"] = [item.rel_path for item in hashes.changed]
     out["plan_lists"]["unreadable"] = unreadable
-    result = state.result
     if result is not None:
         out["result_counts"]["aliases"] = len(result.with_outcome(archive.Outcome.ALIAS))
         out["result_lists"] = {
@@ -597,10 +466,7 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
                 for item in result.without_thumbnail
             ],
             "renamed": [f"{item.rel_path} -> {item.key}" for item in result.renamed],
-            "not_archived": [
-                f"{item.rel_path}: {item.outcome.value}, {item.detail}" for item in result.failures
-            ]
-            + state.left_out,
+            "not_archived": failed,
         }
     found = state.report
     if found is not None:
@@ -626,6 +492,7 @@ async def form_fields(request: Request, token: str) -> dict[str, str] | None:
     return None if fields is None else {name: values[0] for name, values in fields.items()}
 
 
+MAX_DIGITS = 12  # of the number of a review
 NO_FILE_TICKED = "Tick at least one file, or archive the whole folder."
 REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
 
@@ -665,6 +532,35 @@ def add_archive_routes(
     def to(url: str) -> RedirectResponse:
         return RedirectResponse(url, status_code=303)
 
+    def the_list() -> dict[str, object]:
+        rows = [row(review, runner.uploading(review.id)) for review in runner.reviews()]
+        waits = runner.paused_by
+        mark = hashlib.sha256(repr((rows, waits)).encode("utf-8", "surrogatepass")).hexdigest()
+        return {
+            "rows": rows,
+            "moving": moving(rows),
+            "waits": waits,
+            "reviews_problem": runner.problem,
+            "mark": mark[:16],
+        }
+
+    def asked(number: str) -> Review | None:
+        """The review a page or a form names, or the one at work when it names none."""
+        if not number:
+            return runner.current
+        known = number.isascii() and number.isdigit() and len(number) <= MAX_DIGITS
+        return runner.find(int(number)) if known else None
+
+    def page_of(review: Review | None, more: str = "") -> RedirectResponse:
+        return to(f"/archive/run?id={review.id}{more}" if review is not None else "/archive")
+
+    async def named(request: Request) -> tuple[dict[str, str], Review | None] | None:
+        """The fields of a form about one review, and that review. None when it is refused."""
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return None
+        return fields, asked(fields["id"]) if fields.get("id") else None
+
     def form_page(
         request: Request,
         folder: str = "",
@@ -675,7 +571,8 @@ def add_archive_routes(
         files: list[str] | None = None,
         ticked: list[str] | None = None,
     ) -> HTMLResponse:
-        """The form. ``ticked`` are the chosen ``files`` with their box ticked (default: all)."""
+        """The list and the form. ``ticked`` are the chosen ``files`` with their box ticked
+        (default: all)."""
         return render(
             request,
             "archive.html",
@@ -691,7 +588,7 @@ def add_archive_routes(
                 "pick_label": pick_label,
                 "pick_files_label": pick_files_label,
                 "can_drop": can_drop,
-                "last_run": runner.job is not None,
+                **the_list(),
                 "recent": [] if folder else recent_folders(open_catalog),
                 "step": 1,
             },
@@ -711,9 +608,15 @@ def add_archive_routes(
 
     @app.get("/archive", response_class=HTMLResponse)
     def archive_page(request: Request, folder: str = "") -> Response:
-        if runner.busy:
-            return to("/archive/run")
         return form_page(request, folder, files=request.query_params.getlist("file"))
+
+    @app.get("/archive/list", response_class=HTMLResponse)
+    def list_part(request: Request, mark: str = "") -> Response:
+        """The list, for a page that shows ``mark``. Nothing when nothing changed."""
+        found = the_list()
+        if found["mark"] == mark:
+            return HTMLResponse("", headers={"HX-Reswap": "none"})
+        return render(request, "_reviews.html", {**found, "live": True})
 
     @app.get("/archive/browse", response_class=HTMLResponse)
     def browse_page(request: Request, path: str = "") -> HTMLResponse:
@@ -772,8 +675,6 @@ def add_archive_routes(
         fields = await form_fields(request, settings.token)
         if fields is None:
             return REFUSED
-        if runner.busy:
-            return to("/archive/run")
         try:
             items = dropped.from_page(fields.get("items", ""))
             paths = await run_in_threadpool(drag_reader)
@@ -831,34 +732,49 @@ def add_archive_routes(
                 raise scanner.ScanError(f"{missing} is not a folder or a file on this computer.")
         except scanner.ScanError as error:
             return form_page(request, folder, collection, str(error), 400, chosen, files)
-        if not runner.plan(target.folder, collection or None, chosen, target.names):
-            return render(request, "busy.html", {}, 409)
-        return to("/archive/run")
+        await run_in_threadpool(
+            runner.plan, target.folder, collection or None, chosen, target.names
+        )
+        return to("/archive")
 
-    def run_context(state: archive_job.State) -> dict[str, object]:
+    def live_mark(review: Review, state: archive_job.State) -> str:
+        """What the run page is at: when it changes, the whole page is asked for again."""
+        if state.running:
+            return "checking" if state.checking_again else state.phase.value
+        return "next" if review.agreed else state.phase.value
+
+    def is_live(review: Review, state: archive_job.State) -> bool:
+        return state.running or review.agreed or state.phase is archive_job.Phase.WAITING
+
+    def run_context(review: Review, state: archive_job.State) -> dict[str, object]:
         return {
             "s": state,
+            "review": review,
             "Phase": archive_job.Phase,
+            "live_mark": live_mark(review, state),
             "step": step_of(state),
             "hash_percent": percent(state.hashed_bytes, state.to_hash_bytes),
             "upload_percent": percent(state.sent_bytes, state.to_do_bytes)
             if state.to_do_bytes
             else percent(state.done, state.to_do),
             "time_left": time_left(state.seconds_left),
+            "waits": runner.paused_by if review.agreed else "",
         }
 
     @app.get("/archive/run", response_class=HTMLResponse)
-    def run_page(request: Request, speed: str = "", shown: str = "") -> Response:
-        job = runner.job
-        if job is None:
+    def run_page(request: Request, id: str = "", speed: str = "", shown: str = "") -> Response:
+        review = asked(id)
+        if review is None:
             return to("/archive")
-        state = job.view()
+        state = review.job.view()
         return render(
             request,
             "archive_run.html",
             {
-                **run_context(state),
-                "refresh": REFRESH_SECONDS if state.running or runner.busy else None,
+                **run_context(review, state),
+                "refresh": REFRESH_SECONDS if is_live(review, state) else None,
+                "others": len(runner.reviews()) - 1,
+                "not_saved": not_saved(review, state),
                 "sign_in_steps": setup_guide.sign_in_steps(),
                 "speed_refused": speed == "invalid",
                 "speed_range": pacing.RANGE_TEXT,
@@ -870,78 +786,117 @@ def add_archive_routes(
         )
 
     @app.get("/archive/run/live", response_class=HTMLResponse)
-    def live_part(request: Request, phase: str = "") -> Response:
+    def live_part(request: Request, id: str = "", phase: str = "") -> Response:
         """The part of the run page that moves. When the run reached another phase, the whole
         page is asked for again instead."""
-        job = runner.job
-        state = job.view() if job is not None else None
-        if state is None or not state.running or state.phase.value != phase:
+        review = asked(id)
+        state = review.job.view() if review is not None else None
+        if (
+            review is None
+            or state is None
+            or not is_live(review, state)
+            or live_mark(review, state) != phase
+        ):
             return Response(headers={"HX-Refresh": "true"})
-        return render(request, "_run_live.html", {**run_context(state), "live": True})
+        return render(request, "_run_live.html", {**run_context(review, state), "live": True})
 
     @app.post("/archive/show-folder")
     async def show_the_folder(request: Request) -> Response:
         """Show the archived folder in the system's file manager. The folder is the run's own:
         no path comes from the browser."""
-        if await form_fields(request, settings.token) is None:
+        found = await named(request)
+        if found is None:
             return REFUSED
-        job = runner.job
-        if job is None or not reveal.available(system):
+        _, review = found
+        if review is None or not reveal.available(system):
             return PlainTextResponse("There is no folder to show.\n", 404)
-        shown = await run_in_threadpool(show_folder, job.view().folder, system)
-        return to("/archive/run" if shown else "/archive/run?shown=no")
+        shown = await run_in_threadpool(show_folder, review.job.view().folder, system)
+        return page_of(review, "" if shown else "&shown=no")
 
     @app.post("/archive/upload")
     async def start_upload(request: Request) -> Response:
+        """Upload a reviewed folder. The form names the plan its page showed: when that is not
+        the plan of now, nothing is uploaded and the person is asked to look again."""
+        found = await named(request)
+        if found is None:
+            return REFUSED
+        fields, review = found
+        shown = fields.get("shown", "")
+        if review is None or not await run_in_threadpool(runner.upload, review.id, shown):
+            return render(request, "busy.html", {"review": review}, 409)
+        return to("/archive") if fields.get("from") == "list" else page_of(review)
+
+    @app.post("/archive/go-on")
+    async def go_on(request: Request) -> Response:
+        """Go on with the uploads that wait since one was stopped or failed."""
         if await form_fields(request, settings.token) is None:
             return REFUSED
-        if not runner.upload():
-            return render(request, "busy.html", {}, 409)
-        return to("/archive/run")
+        await run_in_threadpool(runner.go_on)
+        return to("/archive")
+
+    @app.post("/archive/again")
+    async def again(request: Request) -> Response:
+        """Go on reading a folder that was stopped, or that could not be read."""
+        found = await named(request)
+        if found is None:
+            return REFUSED
+        fields, review = found
+        if review is not None:
+            await run_in_threadpool(runner.again, review.id)
+        return to("/archive") if fields.get("from") == "list" else page_of(review)
 
     @app.post("/archive/stop")
     async def stop(request: Request) -> Response:
-        if await form_fields(request, settings.token) is None:
+        found = await named(request)
+        if found is None:
             return REFUSED
-        runner.stop()
-        return to("/archive/run")
+        _, review = found
+        if review is not None:
+            runner.stop(review.id)
+        return page_of(review)
 
     @app.post("/archive/pause")
     async def pause(request: Request) -> Response:
-        if await form_fields(request, settings.token) is None:
+        found = await named(request)
+        if found is None:
             return REFUSED
-        runner.pause()
-        return to("/archive/run")
+        if found[1] is not None:
+            runner.pause(found[1].id)
+        return page_of(found[1])
 
     @app.post("/archive/resume")
     async def resume(request: Request) -> Response:
-        if await form_fields(request, settings.token) is None:
+        found = await named(request)
+        if found is None:
             return REFUSED
-        runner.resume()
-        return to("/archive/run")
+        if found[1] is not None:
+            runner.resume(found[1].id)
+        return page_of(found[1])
 
     @app.post("/archive/speed")
     async def speed(request: Request) -> Response:
-        fields = await form_fields(request, settings.token)
-        if fields is None:
+        found = await named(request)
+        if found is None:
             return REFUSED
+        fields, review = found
         refused = runner.set_speed_limit(fields.get("speed_limit", ""))
-        if refused:
-            return to("/archive/run?speed=invalid")
-        return to("/archive/run")
+        return page_of(review, "&speed=invalid" if refused and review is not None else "")
 
-    @app.post("/archive/reset")
-    async def reset(request: Request) -> Response:
-        if await form_fields(request, settings.token) is None:
+    @app.post("/archive/remove")
+    async def remove(request: Request) -> Response:
+        """Take a folder off the list. Its files, here and in the archive, are not touched."""
+        found = await named(request)
+        if found is None:
             return REFUSED
-        if not runner.reset():
-            return render(request, "busy.html", {}, 409)
+        _, review = found
+        if review is not None and not await run_in_threadpool(runner.remove, review.id):
+            return render(request, "busy.html", {"review": review, "uploading": True}, 409)
         return to("/archive")
 
     @app.get("/archive/note")
-    def note() -> Response:
-        job = runner.job
-        result = job.view().report if job is not None else None
+    def note(id: str = "") -> Response:
+        review = asked(id)
+        result = review.job.view().report if review is not None else None
         if result is None:
             return PlainTextResponse("No safe-to-delete report yet.\n", 404)
         return Response(

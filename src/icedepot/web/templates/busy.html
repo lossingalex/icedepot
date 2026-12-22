@@ -1,7 +1,13 @@
 {% extends "base.html" %}
-{% block title %}IceDepot is busy{% endblock %}
+{% block title %}Nothing was changed: IceDepot{% endblock %}
 {% block content %}
-    <h1>IceDepot is busy</h1>
-    <p class="banner">IceDepot is already working on an archive, or there is no plan to upload. Only one archive runs at a time.</p>
-    <p><a href="/archive/run">See the current run</a></p>
+    <h1>Nothing was changed</h1>
+    {% if uploading %}
+    <p class="banner">This folder is being uploaded, so it stays on the list. Stop the upload first.</p>
+    {% elif review %}
+    <p class="banner">Nothing was uploaded: this review is not the one your page showed any more. Look at it again.</p>
+    {% else %}
+    <p class="banner">Nothing was uploaded: this folder is not on the list any more.</p>
+    {% endif %}
+    <p>{% if review %}<a class="button" href="/archive/run?id={{ review.id }}">Look at the review</a> {% endif %}<a class="button secondary" href="/archive">See the list</a></p>
 {% endblock %}

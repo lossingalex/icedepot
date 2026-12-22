@@ -15,12 +15,13 @@ the setting belongs to that thread). Local files are only read.
 from __future__ import annotations
 
 import enum
+import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from icedepot.core import (
     plan,
     readme,
     report,
+    reviews,
     scanner,
     snapshot,
     status,
@@ -51,12 +53,18 @@ from icedepot.core import (
 # No guess at the time left before this much of the upload is behind it: it would jump about.
 MIN_SECONDS_FOR_GUESS = 10.0
 MIN_SHARE_FOR_GUESS = 0.01
+# Hashes are handed to ``ArchiveJob.keep`` this many at a time, or after this many seconds.
+KEEP_FILES = 200
+KEEP_SECONDS = 5.0
+# How long a plan waits for a catalog that is being written to.
+CATALOG_WAIT_SECONDS = 120.0
 
 OverviewProvider = Callable[[], status.Overview]
 DiskUsage = Callable[[Path], int]
 
 
 class Phase(enum.Enum):
+    WAITING = "waiting"  # for its turn: nothing was done yet
     SCANNING = "scanning"
     HASHING = "hashing"
     PLANNED = "planned"
@@ -151,6 +159,12 @@ class State:
     # What happened to the catalog: the sync before the plan, a merge before the snapshot.
     catalog_notes: list[str] = field(default_factory=list)
     stop_requested: bool = False
+    # Some of what was read could not be saved for a restart.
+    unsaved: bool = False
+    # The folder is looked at again just before the upload, and what was found when it is not
+    # what the person agreed to any more.
+    checking_again: bool = False
+    changed: str = ""
     # Pause and speed limit of the upload (Mbit/s, None for no limit).
     paused: bool = False
     speed_limit: float | None = None
@@ -173,6 +187,7 @@ class State:
     hashes: scanner.HashResult | None = None
     plan: plan.ArchivePlan | None = None
     estimate: EstimateResult = field(default_factory=EstimateResult)
+    shown: str = ""  # changes with everything the person agrees to (``fingerprint``)
     region: str = ""
     bucket: str | None = None
     ready: bool = False
@@ -201,17 +216,79 @@ class State:
 
     @property
     def left_out(self) -> list[str]:
-        """Files the plan could not include: not hashed, or with a key too long."""
-        if self.hashes is None or self.plan is None:
+        """Files the plan could not include: not read, or with a key too long."""
+        if self.scan is None or self.hashes is None or self.plan is None:
             return []
         return (
-            [f"{item.rel_path}: changed while hashing" for item in self.hashes.changed]
+            [f"{item.rel_path}: {item.reason}" for item in self.scan.unreadable]
+            + [f"{item.rel_path}: changed while hashing" for item in self.hashes.changed]
             + [f"{item.rel_path}: {item.reason}" for item in self.hashes.unreadable]
             + [
                 f"{entry.rel_path}: key longer than 1,024 bytes"
                 for entry in self.plan.with_action(plan.Action.KEY_TOO_LONG)
             ]
         )
+
+    @property
+    def folders_left_out(self) -> bool:
+        """Whether some of ``left_out`` are folders, with an unknown number of files."""
+        return self.scan is not None and any(item.folder for item in self.scan.unreadable)
+
+    @property
+    def nothing_read(self) -> bool:
+        """The review ended, and not one file of the folder could be read."""
+        return bool(self.left_out) and self.hashes is not None and not self.hashes.hashed
+
+    @property
+    def not_archived(self) -> int:
+        """How many files (or folders in it) a finished upload did not archive."""
+        if self.result is None:
+            return 0
+        return len(self.result.failures) + len(self.left_out)
+
+
+def _no_space(error: scanner.NotEnoughSpace, so: str) -> str:
+    return (
+        "Not enough free space to read the cloud-only files. They need "
+        f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
+        f"has {format_size(error.free)} free. {so} To archive this "
+        "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
+        "terminal: it waits between chunks while you free space."
+    )
+
+
+def fingerprint(archive_plan: plan.ArchivePlan) -> str:
+    """A short text for exactly this plan: its files, their content and where each one goes."""
+    digest = hashlib.sha256(repr((archive_plan.bucket, archive_plan.collection)).encode())
+    for entry in archive_plan.entries:
+        row = (entry.rel_path, entry.action.value, entry.key, entry.file.size, entry.file.sha256)
+        digest.update(repr(row).encode("utf-8", "surrogatepass"))
+    return digest.hexdigest()[:32]
+
+
+def _same_folder(old: State, new: State) -> str:
+    """ "" when ``new``, planned just before the upload, asks for nothing beyond ``old``, which
+    the person agreed to. Otherwise what changed.
+
+    Files may have been archived in between by another run: then there is less to do, not more.
+    """
+    if old.plan is None or old.hashes is None or new.plan is None or new.hashes is None:
+        return "The folder could not be compared with its review."
+    before = {item.file.rel_path: item.sha256 for item in old.hashes.hashed}
+    after = {item.file.rel_path: item.sha256 for item in new.hashes.hashed}
+    count = sum(1 for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    if count:
+        files = "1 file was" if count == 1 else f"{count:,} files were"
+        return f"{files} changed, added or removed since the review."
+    if old.plan.bucket is not None and old.plan.bucket != new.plan.bucket:
+        return "The review was made for another bucket."
+    upload = plan.Action.UPLOAD
+    agreed = {entry.rel_path for entry in old.plan.with_action(upload)}
+    more = [entry for entry in new.plan.with_action(upload) if entry.rel_path not in agreed]
+    if more:
+        files = "1 more file" if len(more) == 1 else f"{len(more):,} more files"
+        return f"The archive changed since the review: {files} would be uploaded."
+    return ""
 
 
 def _work_entries(archive_plan: plan.ArchivePlan) -> list[plan.PlanEntry]:
@@ -220,6 +297,11 @@ def _work_entries(archive_plan: plan.ArchivePlan) -> list[plan.PlanEntry]:
         for entry in archive_plan.entries
         if entry.action not in (plan.Action.ALREADY_ARCHIVED, plan.Action.KEY_TOO_LONG)
     ]
+
+
+def _at_once(work: Callable[[], None]) -> bool:
+    work()
+    return True
 
 
 class ArchiveJob:
@@ -247,6 +329,10 @@ class ArchiveJob:
         self._sent_before = 0  # what the pacer had sent when the current file started
         self.names = names
         self.previews = previews
+        # What an earlier run of this review read, and where to keep what this one reads.
+        self.known: Mapping[str, reviews.Known] = {}
+        # (False: it could not be kept. It is given again with the next.)
+        self.keep: Callable[[list[scanner.HashedFile]], bool] | None = None
         self._stop = threading.Event()
         self.pacer = pacing.Pacer()
         self._ignore = list(ignore or [])
@@ -339,31 +425,145 @@ class ArchiveJob:
 
     # Plan (dry run).
 
-    def prepare(self, overview: OverviewProvider | None = None) -> None:
+    def wait(self, stopped: bool = False) -> None:
+        """Say that the job waits for its turn, until ``prepare`` is called. ``stopped``: the
+        person stopped it in an earlier run."""
+        self._set(phase=Phase.STOPPED if stopped else Phase.WAITING)
+
+    def prepare(
+        self,
+        overview: OverviewProvider | None = None,
+        *,
+        alone: Callable[[Callable[[], None]], bool] = _at_once,
+    ) -> None:
         """Scan, hash, plan and estimate. Writes nothing. Ends in PLANNED, FAILED or STOPPED.
 
         ``overview`` gives the bucket and its region when signed in; without one, or when
         not signed in, the region is found as ``icedepot archive --dry-run`` finds it.
+        Files in ``known`` with the same size and modified time are not read again. ``alone``
+        runs the catalog sync, or skips it (False) while other work writes to the catalog.
         """
         try:
-            self._prepare(overview)
+            self._prepare(overview, alone)
         except (Stopped, scanner.ReadingStopped):
             self._set(phase=Phase.STOPPED)
         except scanner.NotEnoughSpace as error:
-            self._fail(
-                "Not enough free space to read the cloud-only files. They need "
-                f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
-                f"has {format_size(error.free)} free. Nothing was read. To archive this "
-                "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
-                "terminal: it waits between chunks while you free space."
-            )
+            self._fail(_no_space(error, "Nothing was read."))
         except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
 
-    def _prepare(self, overview: OverviewProvider | None) -> None:
+    def check_again(self, overview: OverviewProvider) -> bool:
+        """Look at the folder again just before the upload, reading only files that changed.
+
+        True when there is nothing to upload that the person did not agree to. Otherwise the
+        job is back in review with a new plan and the reason in ``changed``, or it failed.
+        """
+        agreed = self.view()
+        self.known = self.read_so_far()
+        self._set(checking_again=True)
+        try:
+            self.prepare(overview)
+        finally:
+            self._set(checking_again=False)
+        found = self.view()
+        if found.phase is not Phase.PLANNED:
+            return False
+        changed = _same_folder(agreed, found)
+        self._set(changed=changed)
+        return not changed and self._room_for_downloads(found)
+
+    def _room_for_downloads(self, state: State) -> bool:
+        """Whether the disk has room for the cloud-only files the upload reads again."""
+        if state.scan is None or state.plan is None:
+            return False
+        files = [entry.file.file for entry in state.plan.with_action(plan.Action.UPLOAD)]
+        try:
+            scanner.check_free_space(replace(state.scan, files=files), self._disk_usage)
+        except scanner.NotEnoughSpace as error:
+            self._fail(_no_space(error, "Nothing was uploaded."))
+            return False
+        return True
+
+    def read_so_far(self) -> dict[str, reviews.Known]:
+        """What is known of the files read, for another job on the same folder."""
+        hashes = self.view().hashes
+        read = {i.file.rel_path: reviews.Known.of(i) for i in hashes.hashed} if hashes else {}
+        return {**self.known, **read}
+
+    def _hash(self, listing: scanner.ScanResult) -> scanner.HashResult:
+        """Hash the files of ``listing`` that are not in ``known`` as they are now."""
+        known = {
+            item.rel_path: scanner.HashedFile(
+                item, found.sha256, item.size, item.mtime_ns, item.ctime_ns
+            )
+            for item in listing.files
+            if (found := self.known.get(item.rel_path)) is not None and found.fits(item)
+        }
+        fresh = [item for item in listing.files if item.rel_path not in known]
+        self._set(
+            hashed=len(known),
+            hashed_bytes=sum(item.size for item in known.values()),
+        )
+        unsaved: list[scanner.HashedFile] = []
+        count, since = 0, self._clock()  # since the last time they were given to ``keep``
+
+        def save() -> None:
+            nonlocal count, since
+            if self.keep is not None and unsaved:
+                kept = self.keep(list(unsaved))
+                if kept:
+                    unsaved.clear()
+                self._set(unsaved=not kept)
+            count, since = 0, self._clock()
+
+        def one(done: scanner.HashedFile) -> None:
+            nonlocal count
+            unsaved.append(done)
+            count += 1
+            if count >= KEEP_FILES or self._clock() - since >= KEEP_SECONDS:
+                save()
+
+        def progress(done: scanner.ScannedFile) -> None:
+            with self._lock:
+                self._state.hashed += 1
+                self._state.hashed_bytes += done.size
+
+        try:
+            hashes = scanner.hash_files(
+                replace(listing, files=fresh),
+                progress=progress,
+                disk_usage=self._disk_usage,
+                stop=self._stop.is_set,
+                hashed=one,
+            )
+        finally:
+            save()
+        if known:
+            read = {item.file.rel_path: item for item in hashes.hashed}
+            found_now = {**known, **read}
+            hashes.hashed = [
+                found_now[item.rel_path] for item in listing.files if item.rel_path in found_now
+            ]
+        return hashes
+
+    def _prepare(
+        self, overview: OverviewProvider | None, alone: Callable[[Callable[[], None]], bool]
+    ) -> None:
         folder = self._state.folder
         name = plan.collection_name(folder, self._given_collection)
-        self._set(collection=name, phase=Phase.SCANNING)
+        with self._lock:
+            self._state.warnings.clear()
+            self._state.catalog_notes.clear()
+        self._set(
+            collection=name,
+            phase=Phase.SCANNING,
+            error="",
+            changed="",
+            sign_in=None,
+            problems=[],
+            lock_device="",
+            lock_left=False,
+        )
         listing = scanner.scan(folder, extra_ignore=self._ignore, names=self.names)
         self._set(
             scan=listing,
@@ -372,34 +572,22 @@ class ArchiveJob:
             phase=Phase.HASHING,
         )
 
-        def hashed_one(done: scanner.ScannedFile) -> None:
-            with self._lock:
-                self._state.hashed += 1
-                self._state.hashed_bytes += done.size
-
         if self._stop.is_set():
             raise Stopped
         with self._awake():
-            hashes = scanner.hash_files(
-                listing,
-                progress=hashed_one,
-                disk_usage=self._disk_usage,
-                stop=self._stop.is_set,
-            )
+            hashes = self._hash(listing)
         if self._stop.is_set():
             raise Stopped
         region, bucket, ready, connection = self._where(overview)
         if connection is not None and bucket is not None:
-            self._sync_first(connection, bucket)
-        with catalog.open_read_only() as archive_catalog:
-            planned_for = (
-                bucket if bucket is not None else local_bucket(archive_catalog.last_bucket())
-            )
-            archive_plan = plan.build_plan(hashes, name, archive_catalog, planned_for)
+            s3_connection, name_of_bucket = connection, bucket
+            alone(lambda: self._sync_first(s3_connection, name_of_bucket))
+        archive_plan = self._plan(hashes, name, bucket)
         work = _work_entries(archive_plan)
         self._set(
             hashes=hashes,
             plan=archive_plan,
+            shown=fingerprint(archive_plan),
             region=region,
             bucket=bucket,
             ready=ready,
@@ -410,6 +598,25 @@ class ArchiveJob:
             ),
             phase=Phase.PLANNED,
         )
+
+    def _plan(self, hashes: scanner.HashResult, name: str, bucket: str | None) -> plan.ArchivePlan:
+        """Compare with the catalog. A sync of this IceDepot can hold a big catalog for longer
+        than SQLite waits, so a busy one is tried again for a while."""
+        until = self._clock() + CATALOG_WAIT_SECONDS
+        while True:
+            try:
+                with catalog.open_read_only() as archive_catalog:
+                    planned_for = (
+                        bucket
+                        if bucket is not None
+                        else local_bucket(archive_catalog.last_bucket())
+                    )
+                    return plan.build_plan(hashes, name, archive_catalog, planned_for)
+            except catalog.CatalogBusy:
+                if self._clock() >= until:
+                    raise
+            if self._stop.is_set():
+                raise Stopped
 
     @staticmethod
     def _where(
@@ -451,19 +658,31 @@ class ArchiveJob:
 
     # Upload.
 
-    def upload(self, overview: OverviewProvider = status.overview) -> None:
-        """Carry out the plan after the checks. Ends in DONE, STOPPED or FAILED."""
+    def go(self) -> None:
+        """Forget an earlier ``stop``: from now on, a new one counts."""
+        self._stop.clear()
+        self._set(stop_requested=False)
+
+    def upload(self, overview: OverviewProvider = status.overview, *, fresh: bool = True) -> None:
+        """Carry out the plan after the checks. Ends in DONE, STOPPED or FAILED.
+
+        Not ``fresh``: a ``stop`` since ``go`` counts, also one made before this call.
+        """
         state = self.view()
         if not state.can_upload or state.plan is None or state.hashes is None:
             raise RuntimeError("upload() needs a plan not carried out yet: call prepare() first")
-        self._stop.clear()
+        if fresh:
+            self.go()
+        elif self._stop.is_set():
+            self._set(phase=Phase.STOPPED)
+            return
         self._set(
             phase=Phase.UPLOADING,
-            stop_requested=False,
             error="",
             sign_in=None,
             problems=[],
             lock_device="",
+            lock_left=False,
             done=0,
             done_bytes=0,
             last_file="",

@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from icedepot.core import audit, auth, catalog
-from icedepot.web.archive import ArchiveRunner
+from icedepot.web.runner import ArchiveRunner
 
 log = logging.getLogger(__name__)
 

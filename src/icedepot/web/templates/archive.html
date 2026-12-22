@@ -1,14 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Archive a folder or files: IceDepot{% endblock %}
+{% block head %}{% if moving %}{% include "_htmx.html" %}{% endif %}{% endblock %}
 {% macro hidden() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">{% endmacro %}
 {% block content %}
     <h1>Archive</h1>
     {% include "_stepper.html" %}
     {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+    {% if reviews_problem %}<p class="banner problem" role="alert">{{ reviews_problem }}</p>{% endif %}
+    {% include "_reviews.html" %}
+    {% if moving %}<noscript><p><a href="/archive">Refresh the list</a></p></noscript>{% endif %}
     {% if not folder %}
     <section class="choose" aria-labelledby="choose-title">
       {{ icon("folder-open") }}
-      <h2 id="choose-title">Choose what to archive</h2>
+      <h2 id="choose-title">{% if rows %}Add another folder{% else %}Choose what to archive{% endif %}</h2>
       <p>A folder with everything in it, or just some files.</p>
       {% if can_drop %}<p data-drop-hint hidden>Drag it here from the Finder, or use a button.</p>{% endif %}
       <div class="actions">
@@ -61,7 +65,6 @@
       <div class="actions">
         <button type="submit" class="button{% if not folder %} secondary{% endif %}">Review what will be archived</button>
         {% if folder %}<a class="button quiet" href="/archive">Choose something else</a>{% endif %}
-        {% if last_run %}<a class="button quiet" href="/archive/run">See the last run</a>{% endif %}
       </div>
     </form>
     {% if recent %}

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from icedepot.core import auth, sync
-from icedepot.web.archive import ArchiveRunner
+from icedepot.web.runner import ArchiveRunner
 
 # Syncs the catalog of a bucket, given the connection that reaches it.
 SyncFunction = Callable[[auth.Connection, str], sync.SyncResult]
