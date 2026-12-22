@@ -197,11 +197,15 @@ Each file in the folder browser SHALL have a box to tick, and a button SHALL put
 - **THEN** the archive form shows the folder and the two files
 
 ### Requirement: Archive chosen files from the page
-The archive form SHALL take a folder, the path of one file, or a folder with chosen files. With chosen files, the form SHALL list them, let the user untick each one, and link to archiving the whole folder. The plan SHALL then cover only those files. Files that cannot be archived together SHALL show the form again with the reason.
+The archive form SHALL take a folder, the path of one file, or a folder with chosen files. With chosen files, the form SHALL list them, let the user untick each one, and link to archiving the whole folder. The plan SHALL then cover only those files; with every file unticked, no plan SHALL be made and the form SHALL ask to tick at least one file or to archive the whole folder. Files that cannot be archived together SHALL show the form again with the reason.
 
 #### Scenario: One file
 - **WHEN** the user types the path of a file and asks for the plan
 - **THEN** the plan covers only that file, in the collection named after its folder
+
+#### Scenario: Every file unticked
+- **WHEN** the user unticks all the chosen files and asks for the plan
+- **THEN** no plan is made, and the form lists the files again and says to tick at least one file or archive the whole folder
 
 ### Requirement: Native file dialog
 On macOS and Windows the archive page SHALL offer a button that opens the system's file dialog, where several files can be chosen, with no shell. The chosen files SHALL be put in the form. Cancelling SHALL leave the form empty. Elsewhere the button SHALL not be shown and its route SHALL answer 404.
@@ -222,7 +226,7 @@ The archive pages SHALL show where the user is among four steps: Choose, Review,
 - **THEN** the page marks Review as the current step and Choose as done
 
 ### Requirement: Folders archived before
-The archive page SHALL list up to five folders of the last archived bucket that were archived before, the latest first, each with a link that puts it in the form. It SHALL list only folders that are still on this computer, and SHALL NOT look at network paths. The list SHALL only be shown while no folder is chosen.
+The archive page SHALL list up to five folders of the last archived bucket that were archived before, the latest first, each with a link that puts it in the form. It SHALL list only folders that are still on this computer, and SHALL NOT look at a path that can name another computer: a network share, on Windows any path without a drive letter, and on macOS and Linux the folders `/net` and `/Network`. The list SHALL only be shown while no folder is chosen.
 
 #### Scenario: Archive a folder again
 - **WHEN** a folder was archived and is still on this computer

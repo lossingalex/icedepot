@@ -30,7 +30,7 @@
       <input id="folder" name="folder" type="text" class="mono" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" spellcheck="false" required>
       {% if files %}
       <p>{{ files|length|plural("chosen file") }}, not the rest of the folder:</p>
-      <ul class="paths plain">{% for name in files %}<li><label class="option"><input type="checkbox" name="file" value="{{ name }}" checked> {{ name }}</label></li>{% endfor %}</ul>
+      <ul class="paths plain">{% for name in files %}<li><input type="hidden" name="offered" value="{{ name }}"><label class="option"><input type="checkbox" name="file" value="{{ name }}"{% if name in ticked %} checked{% endif %}> {{ name }}</label></li>{% endfor %}</ul>
       <p><a href="/archive?folder={{ folder|urlencode }}">Archive the whole folder instead</a></p>
       {% endif %}
       <details class="more"{% if collection or not previews.photos or not previews.clips or error %} open{% endif %}>

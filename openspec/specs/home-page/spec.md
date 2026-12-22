@@ -50,7 +50,7 @@ The overview SHALL show the number of files of each year (by capture date, else 
 - **THEN** the library opens with the files of 2019
 
 ### Requirement: To do list
-The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, files the last run found safe to delete, and uploads of folders on this computer that ended early. When nothing waits, it SHALL say so.
+The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, files the last run found safe to delete, and uploads of folders on this computer that ended early, with the folder and without choosing it in the form, since the run may have been for a few of its files. When nothing waits, it SHALL say so.
 
 #### Scenario: Restored files wait
 - **WHEN** 4 files of one request can be downloaded until Saturday
@@ -59,6 +59,10 @@ The overview SHALL list what waits for the user, each line leading to its page: 
 #### Scenario: Upload under way
 - **WHEN** an upload is running
 - **THEN** it is not listed as one that ended early
+
+#### Scenario: Upload of chosen files ended early
+- **WHEN** a run for three files of `Downloads` ended early
+- **THEN** the overview says to archive the same folder or files again, and its link does not offer the whole folder
 
 ### Requirement: Last runs and health lines
 The overview SHALL list the last archive runs and restore requests together, the newest first, and the files archived last with their thumbnails. It SHALL give one line each on the bucket checks, the catalog sync and the audit, leading to that part of the health page.

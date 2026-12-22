@@ -441,6 +441,20 @@ def test_archive_chosen_files_from_the_page(folder: Path, session: boto3.Session
     assert "Files safe to delete" in text
 
 
+def test_no_file_left_ticked_is_never_the_whole_folder(
+    folder: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    form = page.get(f"/archive?folder={quote(str(folder))}&file=a.jpg").text
+    assert '<input type="hidden" name="offered" value="a.jpg">' in form
+    response = page.post("/archive/plan", folder=str(folder), offered="a.jpg")
+    assert response.status_code == 400
+    assert web_archive.NO_FILE_TICKED in response.text
+    # The file is still offered, with its box as the person left it.
+    assert '<input type="checkbox" name="file" value="a.jpg">' in response.text
+    assert page.get("/archive/run").status_code == 303  # no plan was started
+
+
 def test_type_the_path_of_one_file(folder: Path, session: boto3.Session) -> None:
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder / "a.jpg"))
@@ -669,6 +683,37 @@ def test_recent_folders_are_local_and_still_there(
     found = web_archive.recent_folders(catalog.open_read_only)
     assert [recent.path for recent in found] == [str(here)]
     assert set(looked) == {str(tmp_path / "gone"), str(here)}
+
+
+@pytest.mark.parametrize(
+    ("system", "path", "local"),
+    [
+        ("win32", "C:\\Users\\me\\Pictures", True),
+        ("win32", "d:/photos", True),
+        ("win32", "\\\\server\\share", False),
+        ("win32", "\\??\\UNC\\server\\share", False),
+        ("win32", "\\\\?\\UNC\\server\\share", False),
+        ("win32", "/??/UNC/server/share", False),
+        ("win32", "C:relative", False),
+        ("win32", "C:\\\\server", False),
+        ("darwin", "/Users/me/Pictures", True),
+        ("darwin", "/Volumes/Disk/Pictures", True),
+        ("darwin", "/net/server/share", False),
+        ("darwin", "/NET/server", False),
+        ("darwin", "/Network/Servers/server", False),
+        ("darwin", "/Users/../net/server", False),
+        ("darwin", "/System/Volumes/Data/net/server", False),
+        ("linux", "/network-photos", True),
+        ("linux", "/net/server/share", False),
+        ("linux", "//server/share", False),
+        ("linux", "relative", False),
+        ("linux", "", False),
+    ],
+)
+def test_only_paths_that_name_no_other_computer_are_local(
+    system: str, path: str, local: bool
+) -> None:
+    assert web_archive.is_local_path(path, system) is local
 
 
 def test_recent_folders_without_a_readable_catalog() -> None:

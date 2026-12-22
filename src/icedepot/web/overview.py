@@ -179,14 +179,19 @@ def clean_up(job: archive_job.ArchiveJob | None) -> list[Todo]:
 
 
 def unfinished(batches: list[catalog.Batch]) -> list[Todo]:
-    """Uploads that ended without their last step, for folders still on this computer."""
+    """Uploads that ended without their last step, for folders still on this computer.
+
+    A run of a few chosen files records only their folder, so the link does not offer that
+    folder: it could hold much more than the person chose.
+    """
     sources = {batch.source: batch.collection for batch in batches}
     return [
         Todo(
             "restoring",
             "Not finished",
-            f"The upload of {collection} ended early. Archive it again to go on",
-            "/archive?" + urlencode({"folder": source}),
+            f"The upload of {collection} ended early. To go on, archive the same folder or "
+            f"files again, from {source}",
+            "/archive",
         )
         for source, collection in sources.items()
         if on_this_computer(source)
