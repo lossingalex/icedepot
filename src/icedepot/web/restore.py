@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import auth, browse, catalog, cost, download, restore, search, status
-from icedepot.web import gallery
+from icedepot.web import library
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -90,17 +90,15 @@ def _ids(fields: dict[str, list[str]]) -> list[int]:
 
 
 def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
-    """The files a form asked for: ticked ids, or a whole folder, month or search."""
+    """The files a form asked for: ticked ids, or a whole folder or search."""
     scope = _one(fields, "scope")
     if scope == "folder":
         return restore.folder_ids(cat, bucket, _one(fields, "collection"), _one(fields, "path"))
-    if scope == "month":
-        year, month = browse.parse_month(_one(fields, "month"))
-        return restore.month_ids(cat, bucket, year, month)
     if scope == "search":
-        values: dict[str, Any] = {name: _one(fields, name) for name in gallery.FIELDS}
-        values["type"] = [kind for kind in fields.get("type", []) if kind in gallery.KIND_LABELS]
-        return restore.search_ids(cat, bucket, gallery.make_query(values, 1))
+        values: dict[str, Any] = {name: _one(fields, name) for name in library.FIELDS}
+        values["state"] = ""
+        values["type"] = [kind for kind in fields.get("type", []) if kind in library.KIND_LABELS]
+        return restore.search_ids(cat, bucket, library.make_query(values, 1, {}))
     return _ids(fields)
 
 
@@ -177,7 +175,7 @@ def shown(problem: Exception, failed: str) -> str:
     return f"{failed}. {DETAILS}"
 
 
-ADD_REFUSED = "That folder, month or search cannot be added. Check it and try again.\n"
+ADD_REFUSED = "That folder or search cannot be added. Check it and try again.\n"
 ADD_FAILED = f"The restore basket could not be changed. {DETAILS}\n"
 
 

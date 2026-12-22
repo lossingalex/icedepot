@@ -22,9 +22,9 @@ from tests.unit.web.conftest import PORT
 STATIC = Path(shell.__file__).parent / "static"
 PAGES = (
     "/",
-    "/gallery",
-    "/timeline",
-    "/timeline?month=2019-07",
+    "/library",
+    "/library?q=zanzibar",
+    "/library?min_size=lots",
     "/browse",
     "/browse?collection=photos-2019",
     "/archive",
@@ -75,8 +75,7 @@ def test_every_page_has_the_frame_and_one_title(authed: TestClient, files: None,
     ("path", "place"),
     [
         ("/", "overview"),
-        ("/gallery", "library"),
-        ("/timeline", "library"),
+        ("/library", "library"),
         ("/share", "library"),
         ("/delete/path", "library"),
         ("/browse", "folders"),

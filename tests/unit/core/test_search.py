@@ -5,6 +5,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -269,6 +270,33 @@ def test_paging_and_total(cat: catalog.Catalog) -> None:
     assert results.total == 250
     assert len(results.items) == 50
     assert results.items[0].path == "200.jpg"
+
+
+def test_outline_and_keys(cat: catalog.Catalog) -> None:
+    add(cat, "photos/a.jpg", kind="photo", taken="2019-07-02T10:00:00", size=5)
+    add(cat, "photos/b.jpg", kind="photo", taken="2019-07-09T10:00:00")
+    add(cat, "photos/c.mov", kind="video", taken="2021-01-01T10:00:00")
+    add(cat, "photos/d.txt")
+    add(cat, "photos/late.jpg", status=STATUS_UPLOADING)
+    everything = search.search(cat, BUCKET, search.make_query())
+    outline = search.outline(cat, BUCKET, search.make_query())
+    assert sum(outline.kinds.values()) == everything.total
+    assert sum(count for _, count in outline.months) == everything.total
+    assert outline.size == sum(hit.size for hit in everything.items)
+    assert [key for key, _ in outline.months] == sorted(
+        {(hit.date or "")[:7] for hit in everything.items}, reverse=True
+    )
+    # The type filter narrows the months, not the counts of the types.
+    videos = search.outline(cat, BUCKET, search.make_query(kinds=["video"]))
+    assert videos.kinds == outline.kinds
+    assert sum(count for _, count in videos.months) == outline.kinds["video"]
+
+    one = everything.items[0].key
+    only = replace(search.make_query(), keys=frozenset({one, "data/none"}))
+    assert [hit.key for hit in search.search(cat, BUCKET, only).items] == [one]
+    assert sum(search.outline(cat, BUCKET, only).kinds.values()) == 1
+    nothing = search.outline(cat, None, search.make_query())
+    assert (nothing.months, nothing.size) == ([], 0)
 
 
 def test_hit_details_and_json(cat: catalog.Catalog) -> None:

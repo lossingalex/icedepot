@@ -251,7 +251,7 @@ def test_a_leftover_thumbnail_is_reported(s3: Any) -> None:
 
 def test_lightbox_links_to_the_delete_page() -> None:
     add_file()
-    response = Page().client.get("/gallery")
+    response = Page().client.get("/library")
     assert response.status_code == 200
     assert 'data-delete="/delete?id=' in response.text
     assert "data-delete-link" in response.text

@@ -1,41 +1,41 @@
-{# A grid of archived files (specs/archive-browsing). Expects `files` (browse.Page) and `links`; with `csrf`, tick boxes for the restore basket. #}
-{% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
-{% include "_restore_add.html" %}
-<ul class="grid" data-lightbox>
-  {% for item in files.items %}
-  <li class="tile {{ item.kind }}">
-    {% if item.still %}
-    <a href="/previews/{{ item.sha256 }}/{{ item.still }}"
-       data-kind="{{ item.kind }}"
-       data-still="/previews/{{ item.sha256 }}/{{ item.still }}"
-       {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
-       {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}
-       data-name="{{ item.name }}"
-       data-share="/share?id={{ item.id }}"
-       data-delete="/delete?id={{ item.id }}"
-       data-detail="{{ item.collection }}/{{ item.path }}: {{ item.size|size }}, {{ item.day }}">
-      {% if item.thumb %}
-      <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
-      {% else %}
-      <span class="placeholder icon"><img src="/static/icons/{{ item.icon }}.svg" alt="" width="64" height="64"></span>
-      {% endif %}
-      {% if item.kind == "video" %}<span class="badge" aria-hidden="true">&#9654;</span>{% endif %}
-      {% if item.motion %}<span class="badge">Live</span>{% endif %}
-    </a>
-    {% else %}
-    <span class="placeholder icon" title="No preview stored"><img src="/static/icons/{{ item.icon }}.svg" alt="{{ item.name }}" width="64" height="64"></span>
-    {% endif %}
-    <span class="caption">{{ item.name }}</span>
-    {% if csrf %}<label class="pick hint"><input type="checkbox" name="id" value="{{ item.id }}" form="restore-pick" aria-label="Tick {{ item.name }} for the restore basket"> Restore</label>{% endif %}
-  </li>
+{# A grid of archived files with its lightbox (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none; with `csrf`, tick boxes and the selection bar. #}
+<div data-lightbox>
+{% if groups %}
+  {% set seen = namespace(year="") %}
+  {% for group in groups %}
+  <section class="month" aria-labelledby="m{{ group.key }}">
+    <div class="month-head"{% if group.key[:4] != seen.year %} id="y{{ group.key[:4] }}"{% endif %}>
+      <h2 id="m{{ group.key }}">{{ group.title }}</h2>
+      <span class="hint">{{ group.total|plural("file") }}</span>
+      {% if csrf %}<button type="button" class="button quiet" data-select-month hidden>Select month</button>{% endif %}
+    </div>
+    {% set seen.year = group.key[:4] %}
+    <ul class="grid">
+      {% for item in group.items %}{% include "_tile.html" %}{% endfor %}
+    </ul>
+  </section>
   {% endfor %}
-</ul>
+{% else %}
+  <ul class="grid">
+    {% for item in files.items %}{% include "_tile.html" %}{% endfor %}
+  </ul>
+{% endif %}
+</div>
 {% if links.previous or links.next %}
-<p class="pages">
-  {% if links.previous %}<a href="{{ links.previous }}">Previous page</a>{% endif %}
-  <span>Files {{ files.offset + 1 }} to {{ files.offset + files.items|length }} of {{ files.total }}</span>
-  {% if links.next %}<a href="{{ links.next }}">Next page</a>{% endif %}
-</p>
+<nav class="pages" aria-label="Pages">
+  {% if links.previous %}<a class="button secondary" href="{{ links.previous }}">Previous page</a>{% endif %}
+  <span class="hint">Files {{ files.offset + 1 }} to {{ [files.offset + files.limit, files.total]|min }} of {{ files.total }}</span>
+  {% if links.next %}<a class="button secondary" href="{{ links.next }}">Next page</a>{% endif %}
+</nav>
+{% endif %}
+{% if csrf %}
+<form method="post" action="/restore/add" id="restore-pick" class="selection" data-selection>
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <strong aria-live="polite" data-selected>Selected files</strong>
+  <button type="submit" class="button">{{ icon("download") }} Add to restore basket</button>
+  <button type="reset" class="button quiet">Clear</button>
+</form>
 {% endif %}
 <dialog class="lightbox" aria-label="Preview">
   <div class="lightbox-body"></div>
@@ -43,8 +43,8 @@
   <p class="lightbox-controls">
     <button type="button" class="button secondary" data-action="previous">Previous</button>
     <button type="button" class="button secondary" data-action="next">Next</button>
-    <a class="button secondary" data-share-link href="/gallery">Share</a>
-    <a class="button secondary" data-delete-link href="/gallery">Delete</a>
+    <a class="button secondary" data-share-link href="/library">Share</a>
+    <a class="button secondary" data-delete-link href="/library">Delete</a>
     <button type="button" class="button" data-action="close">Close</button>
   </p>
 </dialog>

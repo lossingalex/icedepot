@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Folder view and timeline pages (specs/archive-browsing).
+"""The folder pages (specs/archive-browsing).
 
 They only read the local catalog; thumbnails and previews come through ``/previews/``.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlencode
@@ -16,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import browse, catalog
+from icedepot.core import browse, catalog, restore
 from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
@@ -36,23 +37,7 @@ def catalog_failed(error: catalog.CatalogError, page: str) -> str:
     return NO_CATALOG
 
 
-MONTH_NAMES = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
-
-def _page_number(text: str | None) -> int:
+def page_number(text: str | None) -> int:
     try:
         return max(1, int(text or "1"))
     except ValueError:
@@ -70,14 +55,23 @@ def _page_links(page: browse.Page, base: dict[str, str], path: str) -> dict[str,
     return links
 
 
-def month_name(item: browse.Month) -> str:
-    return f"{MONTH_NAMES[item.month - 1]} {item.year}"
-
-
 def here(request: Request) -> str:
     """This page's local address, to come back to after adding files to the restore basket."""
     query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "added"])
     return f"{request.url.path}?{query}" if query else request.url.path
+
+
+def restore_states(bucket: str | None) -> dict[str, restore.FileState]:
+    """The files being restored or ready, by key, from the local restore records. None are
+    shown when the records cannot be read: the archive can still be browsed."""
+    if bucket is None or not restore.store_path().exists():
+        return {}
+    try:
+        with restore.open_store() as store:
+            return restore.file_states(store, bucket, datetime.now(UTC))
+    except restore.RestoreError as error:
+        log.warning("The restore records cannot be read: %s", error)
+        return {}
 
 
 def restore_context(request: Request, csrf: str) -> dict[str, Any]:
@@ -105,7 +99,7 @@ def add_browse_routes(
     def folders_page(
         request: Request, collection: str = "", path: str = "", page: str = "1"
     ) -> HTMLResponse:
-        offset = (_page_number(page) - 1) * browse.PAGE_SIZE
+        offset = (page_number(page) - 1) * browse.PAGE_SIZE
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
@@ -113,6 +107,7 @@ def add_browse_routes(
                     found = browse.collections(cat, bucket)
                     return render(request, "folders.html", {"collections": found, "view": None})
                 view = browse.folder(cat, bucket, collection, path, offset=offset)
+                states = restore_states(bucket)
         except browse.NotFound as error:
             return render(request, "folders.html", {"error": str(error), "view": None}, 404)
         except catalog.CatalogError as error:
@@ -124,40 +119,9 @@ def add_browse_routes(
             "folders.html",
             {
                 "view": view,
+                "states": states,
                 "links": _page_links(view.files, base, "/browse"),
                 "scope": [("scope", "folder"), ("collection", collection), ("path", view.path)],
-                "all_label": "Add this whole folder to the restore basket",
-            },
-        )
-
-    @app.get("/timeline", response_class=HTMLResponse)
-    def timeline_page(request: Request, month: str = "", page: str = "1") -> HTMLResponse:
-        offset = (_page_number(page) - 1) * browse.PAGE_SIZE
-        try:
-            with open_catalog() as cat:
-                bucket = cat.last_bucket()
-                if not month:
-                    months = browse.timeline(cat, bucket)
-                    years: dict[int, list[tuple[browse.Month, str]]] = {}
-                    for item in months:
-                        years.setdefault(item.year, []).append((item, month_name(item)))
-                    return render(request, "timeline.html", {"years": years, "files": None})
-                year, number = browse.parse_month(month)
-                files = browse.month(cat, bucket, year, number, offset=offset)
-        except browse.BrowseError as error:
-            return render(request, "timeline.html", {"error": str(error), "files": None}, 400)
-        except catalog.CatalogError as error:
-            text = catalog_failed(error, "Timeline")
-            return render(request, "timeline.html", {"error": text, "files": None}, 503)
-        title = month_name(browse.Month(year, number, files.total))
-        return render(
-            request,
-            "timeline.html",
-            {
-                "files": files,
-                "title": title,
-                "links": _page_links(files, {"month": month.strip()}, "/timeline"),
-                "scope": [("scope", "month"), ("month", month.strip())],
-                "all_label": f"Add all of {title} to the restore basket",
+                "all_label": f"Add the whole folder ({view.total}) to the restore basket",
             },
         )

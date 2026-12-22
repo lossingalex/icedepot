@@ -141,6 +141,14 @@ def _text(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
+def _moment(text: str | None) -> datetime | None:
+    """The time in a record (``_text``), or None when it holds none that can be read."""
+    try:
+        return datetime.fromisoformat(text) if text else None
+    except ValueError:
+        return None
+
+
 class RestoreError(Exception):
     """A basket could not be changed, requested or checked. The message says why."""
 
@@ -724,6 +732,42 @@ def open_in_memory() -> Store:
 
 
 # Filling from a folder, a month or a search
+
+
+@dataclass(frozen=True)
+class FileState:
+    """Where the restore of one archived file stands. A file without one is just archived."""
+
+    state: str  # REQUESTED (being restored) or READY
+    until: str | None = None  # when the restored copy ends, or by when it should be ready
+    basket_id: str = ""
+
+
+def file_states(store: Store, bucket: str, now: datetime) -> dict[str, FileState]:
+    """The files of ``bucket`` being restored or ready, by key, from the local records only.
+
+    A restored copy past its end is not listed: the file is just archived again. When a file
+    is in several requests, a ready copy wins, then the latest end.
+    """
+    found: dict[str, FileState] = {}
+    for basket in store.requested(bucket):
+        for item in basket.items:
+            if item.state == READY:
+                ends = _moment(item.expires_at)
+                if ends is not None and ends <= now:
+                    continue
+                state = FileState(READY, item.expires_at, basket.id)
+            elif item.state == REQUESTED:
+                state = FileState(REQUESTED, basket.ready_by, basket.id)
+            else:
+                continue
+            old = found.get(item.key)
+            if old is None or (state.state == READY, state.until or "") > (
+                old.state == READY,
+                old.until or "",
+            ):
+                found[item.key] = state
+    return found
 
 
 def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> list[int]:

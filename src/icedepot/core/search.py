@@ -9,8 +9,9 @@ reads the catalog.
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -44,6 +45,8 @@ class Query:
     camera: str | None = None
     collection: str | None = None
     statuses: tuple[str, ...] = (STATUS_VERIFIED,)
+    # Only these keys, such as the files being restored. None for no such limit.
+    keys: frozenset[str] | None = None
     sort: str = "newest"
     limit: int = DEFAULT_LIMIT
     offset: int = 0
@@ -113,6 +116,15 @@ class Results:
             "limit": self.limit,
             "items": [asdict(item) for item in self.items],
         }
+
+
+@dataclass(frozen=True)
+class Outline:
+    """How the files of a search spread over types and months, whatever its page."""
+
+    kinds: dict[str, int]  # files of each type, without the search's own type filter
+    months: list[tuple[str, int]]  # ("2019-07", files), newest first
+    size: int  # bytes of all files found
 
 
 def _choices(values: tuple[str, ...]) -> str:
@@ -214,14 +226,8 @@ _ORDER = {
 }
 
 
-def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
-    """The files of ``bucket`` that match ``query``, and how many match in all.
-
-    With no bucket, nothing is found (as for every catalog lookup).
-    """
-    query.check()
-    if bucket is None:
-        return Results(bucket=None, total=0, offset=query.offset, limit=query.limit)
+def _source(bucket: str, query: Query) -> tuple[str, list[object], bool]:
+    """FROM and WHERE of a search, their values, and whether words are matched."""
     where = ["o.bucket = ?"]
     match = match_expression(query.words)
     if match is None:
@@ -258,8 +264,43 @@ def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
     if query.collection:
         where.append("o.collection = ?")
         params.append(query.collection)
-    sort = query.sort if match is not None or query.sort != "best" else "newest"
+    if query.keys is not None:
+        where.append("o.key IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(sorted(query.keys)))
     source = f"FROM {tables} LEFT JOIN media m ON m.object_id = o.id WHERE {' AND '.join(where)}"
+    return source, params, match is not None
+
+
+def outline(cat: Catalog, bucket: str | None, query: Query) -> Outline:
+    """The types and months of all files that match ``query``. Its page is not looked at."""
+    query.check()
+    kinds = dict.fromkeys(KINDS, 0)
+    months: dict[str, int] = {}
+    size = 0
+    if bucket is not None:
+        source, params, _ = _source(bucket, replace(query, kinds=()))
+        for kind, month, files, total in cat.query(
+            f"SELECT {KIND_SQL}, substr({WHEN_SQL}, 1, 7), count(*), sum(o.size) {source} "
+            "GROUP BY 1, 2",
+            params,
+        ):
+            kinds[kind] += int(files)
+            if not query.kinds or kind in query.kinds:
+                months[month or ""] = months.get(month or "", 0) + int(files)
+                size += int(total)
+    return Outline(kinds, sorted(months.items(), reverse=True), size)
+
+
+def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
+    """The files of ``bucket`` that match ``query``, and how many match in all.
+
+    With no bucket, nothing is found (as for every catalog lookup).
+    """
+    query.check()
+    if bucket is None:
+        return Results(bucket=None, total=0, offset=query.offset, limit=query.limit)
+    source, params, matched = _source(bucket, query)
+    sort = query.sort if matched or query.sort != "best" else "newest"
     total = int(cat.query(f"SELECT count(*) {source}", params)[0][0])
     # The page's ids first, sorted with nothing else computed; then their details.
     ids = [

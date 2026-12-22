@@ -1,39 +1,54 @@
 {% extends "base.html" %}
 {% block title %}{% if view %}{{ view.collection }}{% if view.path %}/{{ view.path }}{% endif %}: {% endif %}Folders: IceDepot{% endblock %}
 {% block width %} wide{% endblock %}
+{% macro card(folder, collection) %}
+        <li><a class="folder" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': collection})|urlencode }}">
+          {% if folder.cover %}<img src="/previews/{{ folder.cover }}/s256" alt="" loading="lazy" width="256" height="256">{% else %}<span class="cover">{{ icon("folder") }}</span>{% endif %}
+          <strong>{{ folder.name }}</strong>
+          <span class="hint">{{ folder.files|plural("file") }}, {{ folder.size|size }}</span>
+        </a></li>
+{% endmacro %}
 {% block content %}
     {% if error %}
       <h1>Folders</h1>
-      <p class="banner">{{ error }}</p>
+      <p class="banner" role="alert">{{ error }}</p>
       <p><a href="/browse">All collections</a></p>
     {% elif view %}
-      <h1 class="crumbs">
-        <a href="/browse">Collections</a>
-        {% for name, path in view.parents %}
-          / {% if loop.last %}<span aria-current="location">{{ name }}</span>{% else %}<a href="/browse?{{ {'collection': view.collection, 'path': path}|urlencode }}">{{ name }}</a>{% endif %}
+      <nav class="crumbs" aria-label="Path">
+        <a href="/browse">Folders</a>
+        {% for name, path in view.parents[:-1] %}
+          <span aria-hidden="true">/</span> <a href="/browse?{{ {'collection': view.collection, 'path': path}|urlencode }}">{{ name }}</a>
         {% endfor %}
-      </h1>
+      </nav>
+      <h1>{{ view.parents[-1][0] }}</h1>
+      <p class="lede">{{ view.total|plural("file") }}{% if view.folders %}, with {{ view.folders|length|plural("folder") }}{% endif %}</p>
+      {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+      <div class="toolbar">{% include "_restore_add.html" %}</div>
       {% if view.folders %}
-      <ul class="folders">
-        {% for f in view.folders %}
-        <li><a href="/browse?{{ {'collection': view.collection, 'path': f.path}|urlencode }}">{{ f.name }}/</a> <span class="hint">{{ f.files|plural("file") }}, {{ f.size|size }}</span></li>
-        {% endfor %}
+      <ul class="folder-cards">
+        {% for f in view.folders %}{{ card(f, view.collection) }}{% endfor %}
       </ul>
       {% endif %}
       {% if view.files.total %}
-        {% set files = view.files %}{% include "_grid.html" %}
+        {% if view.folders %}<h2>Files in this folder</h2>{% endif %}
+        {% set files = view.files %}{% set captions = true %}{% include "_grid.html" %}
       {% endif %}
     {% else %}
-      <h1>Collections</h1>
+      <h1>Folders</h1>
       {% if collections %}
-      <ul class="folders">
-        {% for c in collections %}
-        <li><a href="/browse?{{ {'collection': c.name}|urlencode }}">{{ c.name }}/</a> <span class="hint">{{ c.files|plural("file") }}, {{ c.size|size }}</span></li>
-        {% endfor %}
+      <p class="lede">Your archive as it was on your computer.</p>
+      <ul class="folder-cards">
+        {% for c in collections %}{{ card(c, c.name) }}{% endfor %}
       </ul>
       {% else %}
-      <p>Nothing is archived yet. <a href="/archive">Archive a folder</a></p>
+      <div class="empty">
+        {{ icon("folder") }}
+        <h2>Nothing is archived yet</h2>
+        <p>Each folder you archive shows up here, with its subfolders.</p>
+        <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
+      </div>
       {% endif %}
     {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/lightbox.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/lightbox.js" defer></script>
+  <script src="/static/selection.js" defer></script>{% endblock %}

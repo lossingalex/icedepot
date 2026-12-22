@@ -165,6 +165,6 @@ def test_without_csrf_is_refused() -> None:
 
 def test_lightbox_has_a_share_button() -> None:
     object_id = add_file(variants=(media.GRID, media.P512))
-    text = Page().client.get("/gallery").text
+    text = Page().client.get("/library").text
     assert f'data-share="/share?id={object_id}"' in text
     assert "data-share-link" in text

@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{% if values.q %}{{ values.q }}: {% endif %}Library: IceDepot{% endblock %}
+{% block width %} wide{% endblock %}
+{% block content %}
+    <h1>Library</h1>
+    {% if files is not none and collections %}
+    <p class="lede" aria-live="polite">{{ files.total|plural("file") }}{% if files.total %}, {{ size|size }}{% endif %}{% if values.q %} for <q>{{ values.q }}</q>{% endif %}</p>
+    {% endif %}
+    {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+    {% if collections or error %}
+    <form class="search" method="get" action="/library" role="search">
+      <div class="search-box">
+        <label class="sr-only" for="q">Search names, folders, dates and cameras</label>
+        <span class="with-icon">{{ icon("search") }}<input type="search" id="q" name="q" value="{{ values.q }}" placeholder="Search: samui 2019"></span>
+        <button type="submit" class="button">Search</button>
+      </div>
+      {% for kind in values.type %}<input type="hidden" name="type" value="{{ kind }}">{% endfor %}
+      {% if values.state %}<input type="hidden" name="state" value="{{ values.state }}">{% endif %}
+      {% if chips %}
+      <ul class="chips" aria-label="Show">
+        {% for chip in chips %}
+        <li><a class="chip" href="{{ chip.url }}"{% if chip.on %} aria-current="true"{% endif %}>{{ chip.label }} <span>{{ chip.count }}</span></a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <details class="more"{% if more or values.sort or error %} open{% endif %}>
+        <summary>{{ icon("sliders-horizontal") }} More filters and order</summary>
+        <div class="filters">
+          <label>Taken from <input type="date" name="from" value="{{ values.from }}"></label>
+          <label>to <input type="date" name="to" value="{{ values.to }}"></label>
+          <label>Collection
+            <select name="collection">
+              <option value="">All</option>
+              {% for name in collections %}
+              <option value="{{ name }}"{% if name == values.collection %} selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Camera <input type="text" name="camera" value="{{ values.camera }}" placeholder="iPhone" size="12"></label>
+          <label>Smallest size <input type="text" name="min_size" value="{{ values.min_size }}" placeholder="500KB" size="8"></label>
+          <label>Largest size <input type="text" name="max_size" value="{{ values.max_size }}" placeholder="1GB" size="8"></label>
+          <label>Order
+            <select name="sort">
+              <option value="">{{ "Best match" if values.q else "Newest first" }}</option>
+              {% for sort, label in sorts.items() if label != ("Best match" if values.q else "Newest first") %}
+              <option value="{{ sort }}"{% if sort == values.sort %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit" class="button secondary">Apply</button>
+          <a class="button quiet" href="/library">Clear all</a>
+        </div>
+      </details>
+    </form>
+    {% endif %}
+    {% if error %}
+    <p class="banner" role="alert">{{ error }}</p>
+    {% elif files.total %}
+    {% if scope %}<div class="toolbar">{% include "_restore_add.html" %}</div>{% endif %}
+    <div class="library{% if years %} with-years{% endif %}">
+      {% if years %}
+      <nav class="years" aria-label="Years">
+        <ul>{% for year in years %}<li><a href="{{ year.url }}">{{ year.year }}</a></li>{% endfor %}</ul>
+      </nav>
+      {% endif %}
+      <div>
+        {% set captions = not groups %}
+        {% include "_grid.html" %}
+      </div>
+    </div>
+    {% elif collections %}
+    <div class="empty">
+      {{ icon("search") }}
+      <h2>No archived file matches</h2>
+      <p>Try fewer words, or take a filter off.</p>
+      <p class="actions"><a class="button secondary" href="/library">Show the whole library</a></p>
+    </div>
+    {% else %}
+    <div class="empty">
+      {{ icon("images") }}
+      <h2>Nothing is archived yet</h2>
+      <p>Archived photos, videos and files show up here with their previews, so you can look through them without a restore.</p>
+      <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
+    </div>
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/lightbox.js" defer></script>
+  <script src="/static/selection.js" defer></script>{% endblock %}
