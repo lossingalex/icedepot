@@ -331,6 +331,10 @@ class CatalogError(Exception):
     """The catalog cannot be opened or used."""
 
 
+class CatalogBusy(CatalogError):
+    """Another connection is writing to the catalog."""
+
+
 def bucket_region(bucket: str) -> str | None:
     """The region in IceDepot's bucket name, icedepot-<account>-<region>; None for another name."""
     match = _ICEDEPOT_BUCKET.match(bucket)
@@ -1222,7 +1226,7 @@ def _explain(error: sqlite3.Error, path: Path | None) -> CatalogError:
             "Move it away to start a new catalog."
         )
     if code is not None and code & 0xFF in (SQLITE_BUSY, SQLITE_LOCKED):
-        return CatalogError(
+        return CatalogBusy(
             f"{path} is in use by another IceDepot or another program. "
             "Close it and try again. Do not move or delete the catalog."
         )

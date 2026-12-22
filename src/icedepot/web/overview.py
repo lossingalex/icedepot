@@ -31,6 +31,7 @@ from icedepot.web import human, look
 from icedepot.web.archive import on_this_computer
 from icedepot.web.audit import Auditor, AuditView
 from icedepot.web.catalog_sync import CatalogSyncer, SyncView
+from icedepot.web.review_list import files_text, left_out_text
 from icedepot.web.runner import ArchiveRunner, Review
 
 log = logging.getLogger(__name__)
@@ -77,10 +78,6 @@ class Line:
 
     kind: str
     text: str
-
-
-def files_text(count: int) -> str:
-    return f"{count:,} file" if count == 1 else f"{count:,} files"
 
 
 def year_bars(years: tuple[totals.Year, ...]) -> list[YearBar]:
@@ -201,7 +198,7 @@ def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
         elif state.phase is archive_job.Phase.FAILED:
             text = f"{name} {'was not uploaded' if state.can_upload else 'could not be read'}"
         elif state.phase is archive_job.Phase.DONE and state.not_archived:
-            text = f"{files_text(state.not_archived)} of {name} not archived"
+            text = f"{left_out_text(state, state.not_archived)} of {name} not archived"
         else:
             continue
         found.append(Todo("failed", "Try again", text, f"/archive/run?id={one.id}"))

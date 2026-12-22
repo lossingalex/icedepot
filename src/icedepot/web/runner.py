@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from icedepot.core import archive_job, auth, media, pacing, status
+from icedepot.core import archive_job, auth, awake, media, pacing, status
 from icedepot.core import reviews as saved
 
 OverviewProvider = Callable[[], status.Overview]
@@ -290,6 +290,11 @@ class ArchiveRunner:
         self._start(self._read_all)
 
     def _read_all(self) -> None:
+        # One block for all folders: a computer left alone could sleep between two of them.
+        with awake.keep_awake():
+            self._read_each()
+
+    def _read_each(self) -> None:
         while True:
             with self._guard:
                 self._reading = None
@@ -354,10 +359,11 @@ class ArchiveRunner:
             return False
 
         def guarded() -> None:
-            try:
-                work()
-            finally:
-                self._free()
+            with awake.keep_awake():  # an upload may wait for it
+                try:
+                    work()
+                finally:
+                    self._free()
 
         self._start(guarded)
         return True
@@ -401,11 +407,16 @@ class ArchiveRunner:
         self._start(self._upload_all)
 
     def _upload_all(self) -> None:
+        with awake.keep_awake():  # also during the checks between two folders
+            self._upload_each()
+            self._free()
+
+    def _upload_each(self) -> None:
         while True:
             with self._guard:
                 self._uploading = None
                 if not self._to_upload or self.paused_by or self._closed:
-                    break
+                    return
                 number = self._to_upload.pop(0)
                 self._uploading = number
                 review = self._reviews[number]
@@ -415,7 +426,6 @@ class ArchiveRunner:
                 lambda job=review.job, alone=alone: self._upload(job, alone),  # type: ignore[misc]
             )
             self._ended(review, others_wait=not alone)
-        self._free()
 
     def _upload(self, job: archive_job.ArchiveJob, alone: list[bool]) -> None:
         """Check the folder again, then upload it. ``alone`` is filled when what went wrong is

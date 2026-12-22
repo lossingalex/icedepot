@@ -375,7 +375,7 @@ def test_unreadable_subfolder_is_reported(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(scanner.os, "scandir", refuse)
     result = scanner.scan(tmp_path)
     assert rel_paths(result) == ["a.jpg"]
-    assert result.unreadable == [scanner.Problem("locked", "Permission denied")]
+    assert result.unreadable == [scanner.Problem("locked", "Permission denied", folder=True)]
 
 
 def test_unreadable_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

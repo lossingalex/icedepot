@@ -490,6 +490,7 @@ def test_last_drag_on_a_real_mac(tmp_path: Path) -> None:
       const out = $.NSFileHandle.fileHandleWithStandardOutput;
       out.writeData(line.dataUsingEncoding($.NSUTF8StringEncoding));
       $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(120));
+      delay(120);  // the loop ends at once when nothing is attached to it
     }
     """
     for form in ("path", "number"):  # Finder may give either

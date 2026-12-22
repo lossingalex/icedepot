@@ -38,6 +38,15 @@
       <p class="hint">{% if s.speed_limit %}Uploads are limited to {{ '%g'|format(s.speed_limit) }} Mbit/s.{% else %}No speed limit.{% endif %}</p>
     </details>
 {% endmacro %}
+{% macro plan_listings() %}
+      {{ listing("Renamed so nothing archived is overwritten", plan_lists.renamed) }}
+      {{ listing("Not archived, key longer than 1,024 bytes: shorten the path", plan_lists.too_long) }}
+      {{ listing("Skipped", plan_lists.skipped) }}
+      {{ listing("Cloud-only, downloaded to be read", plan_lists.cloud_only) }}
+      {{ listing("Cannot be read", plan_lists.unreadable) }}
+      {{ listing("Changed while reading, not included: try again later", plan_lists.changed) }}
+      {{ listing("Ignored", plan_lists.ignored) }}
+{% endmacro %}
 {% block content %}
     {% set titles = {1: "Archive", 2: "Review", 3: "Upload", 4: "Clean up"} %}
     <p class="crumbs"><a href="/archive">{% if others %}Your list, {{ others|plural("other folder") }}{% else %}Add another folder{% endif %}</a></p>
@@ -115,8 +124,12 @@
     {% elif s.phase == Phase.PLANNED %}
       {% set e = s.estimate.estimate %}
       {% if s.changed %}<p class="banner" role="alert">{{ s.changed }} Nothing was uploaded. Look at the numbers again before you go on.</p>{% endif %}
+      {% if s.nothing_read %}
+      <div class="banner"><p>{{ words.left_out }}, and none could be read. There is nothing to archive until they can be. The list below says why.</p><div class="actions">{{ go_on("Read them again") }}{{ take_off() }}</div></div>
+      {{ plan_listings() }}
+      {% else %}
       <p>IceDepot found {{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}. Nothing has been uploaded yet.</p>
-      {% if s.left_out %}<div class="banner"><p>{{ s.left_out|length|plural("file") }} could not be read or used. {% if s.hashes.hashed %}IceDepot archives the others only.{% else %}There is nothing to archive until they can be read.{% endif %} The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}
+      {% if s.left_out %}<div class="banner"><p>{{ words.left_out }} could not be read or used. IceDepot archives the others only. The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}
       <div class="review">
         <div>
           <dl class="numbers">
@@ -128,13 +141,7 @@
           <svg class="shares" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">{% for part in composition %}<rect class="{{ part.kind }}" x="{{ part.start }}" y="0" width="{{ part.width }}" height="4"/>{% endfor %}</svg>
           <ul class="legend">{% for part in composition %}<li class="{{ part.kind }}">{{ part.label }}, {{ part.size|size }}</li>{% endfor %}</ul>
           {% endif %}
-          {{ listing("Renamed so nothing archived is overwritten", plan_lists.renamed) }}
-          {{ listing("Not archived, key longer than 1,024 bytes: shorten the path", plan_lists.too_long) }}
-          {{ listing("Skipped", plan_lists.skipped) }}
-          {{ listing("Cloud-only, downloaded to be read", plan_lists.cloud_only) }}
-          {{ listing("Cannot be read", plan_lists.unreadable) }}
-          {{ listing("Changed while reading, not included: try again later", plan_lists.changed) }}
-          {{ listing("Ignored", plan_lists.ignored) }}
+          {{ plan_listings() }}
           {% if plan_counts.upload %}{{ speed_form() }}{% endif %}
         </div>
         <section class="card cost" aria-labelledby="cost-title">
@@ -172,6 +179,7 @@
           {% if not s.ready %}<p class="hint">IceDepot checks your AWS sign-in and the bucket when you press the button.</p>{% endif %}
         </section>
       </div>
+      {% endif %}
 
     {% else %}
       {% set r = s.result %}
@@ -181,7 +189,7 @@
         <div class="actions">{{ go_on("Go on with this folder") }}</div>
       {% endif %}
       {% if result_lists.not_archived %}
-        <p class="banner">Not archived, left in place: {{ result_lists.not_archived|length|plural("file") }}. Files already archived are not uploaded again.</p>
+        <p class="banner">Not archived, left in place: {{ words.not_archived }}. Files already archived are not uploaded again.</p>
         {% if s.phase == Phase.DONE %}<div class="actions">{{ go_on("Try this folder again") }}</div>{% endif %}
         {{ listing("Files not archived", result_lists.not_archived) }}
       {% endif %}

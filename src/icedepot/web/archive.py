@@ -44,7 +44,7 @@ from icedepot.core import (
     scanner,
 )
 from icedepot.core.processes import NO_WINDOW
-from icedepot.web.review_list import moving, row
+from icedepot.web.review_list import left_out_text, moving, row
 from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -406,12 +406,23 @@ def time_left(seconds: float | None) -> str:
 
 def details(state: archive_job.State) -> dict[str, dict[str, object]]:
     """Counts and lists the run page shows, worked out here to keep the template plain."""
+    result = state.result
+    failed = (
+        []
+        if result is None
+        else [f"{item.rel_path}: {item.outcome.value}, {item.detail}" for item in result.failures]
+        + state.left_out
+    )
     out: dict[str, dict[str, object]] = {
         "plan_counts": {},
         "plan_lists": {},
         "result_counts": {},
         "result_lists": {},
         "report_lists": {},
+        "words": {
+            "left_out": left_out_text(state, len(state.left_out)),
+            "not_archived": left_out_text(state, len(failed)),
+        },
     }
     archive_plan, listing, hashes = state.plan, state.scan, state.hashes
     if archive_plan is not None:
@@ -439,7 +450,6 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
         unreadable += [f"{i.rel_path}: {i.reason}" for i in hashes.unreadable]
         out["plan_lists"]["changed"] = [item.rel_path for item in hashes.changed]
     out["plan_lists"]["unreadable"] = unreadable
-    result = state.result
     if result is not None:
         out["result_counts"]["aliases"] = len(result.with_outcome(archive.Outcome.ALIAS))
         out["result_lists"] = {
@@ -456,10 +466,7 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
                 for item in result.without_thumbnail
             ],
             "renamed": [f"{item.rel_path} -> {item.key}" for item in result.renamed],
-            "not_archived": [
-                f"{item.rel_path}: {item.outcome.value}, {item.detail}" for item in result.failures
-            ]
-            + state.left_out,
+            "not_archived": failed,
         }
     found = state.report
     if found is not None:

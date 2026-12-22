@@ -19,7 +19,7 @@ The list SHALL show for each folder its name, its path, its state in a word, how
 - **THEN** the field keeps what was typed
 
 ### Requirement: Files that cannot be read are said
-The list SHALL say how many files of a folder could not be read, and how many were chosen when the user chose files. It SHALL NOT call a folder reviewed when none of its files could be read.
+The list SHALL say how many files of a folder could not be read, and how many were chosen when the user chose files. It SHALL NOT call a folder reviewed, or offer to make a report, when none of its files could be read.
 
 #### Scenario: Online-only files without a connection
 - **WHEN** no file of a folder can be read
@@ -45,6 +45,17 @@ IceDepot SHALL upload the folders agreed to one after the other, in the order of
 #### Scenario: Two answers
 - **WHEN** the user presses the button of two folders
 - **THEN** the second waits, says so, and is uploaded when the first is done
+
+#### Scenario: Review during a long sync
+- **WHEN** a review is made while a sync writes a big catalog for longer than a few seconds
+- **THEN** the review waits for the catalog, up to about two minutes, instead of failing
+
+### Requirement: The computer stays awake for the whole list
+IceDepot SHALL keep the computer awake from the first folder it reads to the last one of the list, and from the first upload to the last one agreed to, also during the checks between two folders.
+
+#### Scenario: Three uploads overnight
+- **WHEN** the user agreed to three uploads and leaves the computer alone
+- **THEN** it does not go to sleep on its own before the third one ended
 
 ### Requirement: Uploads wait after a stop or a failure
 When an upload is stopped or fails and others wait, they SHALL wait until the user presses "Go on with the others", or tries the failed one again, which SHALL then come first. The page SHALL say which upload they wait for. A folder that changed since its review, or cannot be read any more, SHALL NOT hold the others.

@@ -7,3 +7,4 @@
 - [x] 1.5 Tried in a browser: three folders, typing during a refresh, two uploads, a restart in the middle of a review, phone and dark
 - [x] 1.6 README, docs/SPEC.md and CHANGELOG
 - [x] 1.7 `uv run poe check` and `openspec validate --all --strict` pass
+- [x] 1.8 One keep-awake over all folders, and a plan that waits for a busy catalog, with tests

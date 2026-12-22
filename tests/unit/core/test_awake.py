@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -139,6 +140,49 @@ def test_windows_clears_the_state_when_the_block_raises() -> None:
     with pytest.raises(KeyboardInterrupt), keep_awake("win32", set_state=calls):
         raise KeyboardInterrupt
     assert calls.flags[-1] == awake.ES_CONTINUOUS
+
+
+def test_a_block_inside_another_changes_nothing() -> None:
+    start = Starter()
+    with keep_awake("darwin", start=start):
+        with keep_awake("darwin", start=start) as inner:
+            assert inner == awake.Awake(awake.State.ON)
+        assert start.process.returncode is None  # the outer block still holds
+    assert len(start.commands) == 1
+    assert start.process.returncode is not None
+    with keep_awake("darwin", start=start):  # and the next one starts anew
+        assert len(start.commands) == 2
+
+
+def test_windows_state_holds_until_the_outer_block_ends() -> None:
+    calls = WindowsCalls()
+    with keep_awake("win32", set_state=calls):
+        with pytest.raises(ValueError), keep_awake("win32", set_state=calls):
+            raise ValueError
+        assert len(calls.flags) == 1
+    assert len(calls.flags) == 2
+
+
+def test_a_block_inside_a_failed_one_says_why() -> None:
+    start = Starter(error=FileNotFoundError(2, "No such file or directory"))
+    with keep_awake("darwin", start=start), keep_awake("darwin", start=start) as inner:
+        assert inner.state is awake.State.FAILED and "could not be started" in inner.detail
+    assert len(start.commands) == 1
+
+
+def test_blocks_of_two_threads_are_apart() -> None:
+    first, second = Starter(), Starter()
+
+    def other() -> None:
+        with keep_awake("darwin", start=second):
+            pass
+
+    with keep_awake("darwin", start=first):
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        assert first.process.returncode is None
+    assert len(second.commands) == 1
 
 
 def test_windows_refused() -> None:

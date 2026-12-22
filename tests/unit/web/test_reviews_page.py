@@ -9,13 +9,15 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
 
-from icedepot.core import archive_job, auth, catalog, marker, reviews, storage
+from icedepot.core import archive_job, auth, awake, catalog, marker, reviews, storage
 from icedepot.web import runner as web_runner
 from tests import fakes
 from tests.s3_checksums import BUCKET
@@ -161,6 +163,101 @@ def test_files_that_cannot_be_read_are_said_in_the_list(
     assert "Try again two could not be read" in overview
     assert "one waits for your answer" in overview
     monkeypatch.undo()
+
+
+def test_a_folder_where_nothing_could_be_read_has_no_report_to_make(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unreadable(monkeypatch, "one.jpg")
+    page = Page(ready(session))
+    add(page, folders[0])
+    text = page.text("/archive/run?id=1")
+    assert "1 file, and none could be read" in text
+    assert "Read them again" in text and "one.jpg: " in text
+    assert "Make the report" not in text and "/archive/upload" not in text
+    monkeypatch.undo()
+
+
+def test_a_subfolder_that_cannot_be_opened_is_not_called_a_file(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(folders[0] / "sub" / "deep.jpg", b"deep")
+    original = archive_job.scanner._scan_folder
+
+    def scan(folder: Path, *more: Any) -> None:
+        if folder.name == "sub":
+            raise PermissionError(13, "Permission denied")
+        original(folder, *more)
+
+    monkeypatch.setattr(archive_job.scanner, "_scan_folder", scan)
+    page = Page(ready(session))
+    add(page, folders[0])
+    assert "1 file or folder could not be read or used." in page.text("/archive")
+    assert "1 file or folder could not be read or used." in page.text("/archive/run?id=1")
+    page.post("/archive/upload", **about(page, "one"))
+    assert "1 file or folder not archived, left in place" in page.text("/archive")
+    assert "1 file or folder of one not archived" in page.text("/")
+
+
+def test_files_archived_by_an_earlier_upload_count_as_archived(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(folders[0] / "other.jpg", b"other")
+    unreadable(monkeypatch, "other.jpg")
+    page = Page(ready(session))
+    add(page, folders[0])
+    page.post("/archive/upload", **about(page, "one"))
+    assert "Not all archived" in page.text("/archive")
+    page.post("/archive/again", id="1")
+    assert "nothing new to upload" in page.text("/archive")
+    page.post("/archive/upload", **about(page, "one"))  # makes the report
+    text = page.text("/archive")
+    assert "Not all archived" in text and "1 file not archived" in text
+    monkeypatch.undo()
+
+
+class Awake:
+    """Notes what happens while the computer is kept awake, and when it is not."""
+
+    def __init__(self) -> None:
+        self.on = False
+        self.log: list[tuple[str, bool]] = []
+
+    @contextmanager
+    def block(self) -> Iterator[awake.Awake]:
+        self.log.append(("on", self.on))
+        self.on = True
+        try:
+            yield awake.Awake(awake.State.ON)
+        finally:
+            self.on = False
+
+
+def test_the_computer_stays_awake_from_the_first_folder_to_the_last(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, held = Awake(), Held()
+    monkeypatch.setattr(awake, "keep_awake", kept.block)
+    overview = ready(session)
+    asked: list[bool] = []
+
+    def ask() -> Any:
+        asked.append(kept.on)
+        return overview()
+
+    page = Page(ask, start=held)
+    add(page, *folders)
+    asked.clear()
+    held.run()  # reads the three
+    assert kept.log == [("on", False)] and asked and all(asked)
+    for name in ("one", "two", "three"):
+        page.post("/archive/upload", **about(page, name))
+    asked.clear()
+    kept.log.clear()
+    held.run()
+    assert len(data_keys(session)) == 3
+    assert kept.log == [("on", False)] and asked and all(asked)
+    assert not kept.on
 
 
 def test_chosen_files_are_said_in_the_list(folders: list[Path]) -> None:

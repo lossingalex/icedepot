@@ -150,6 +150,7 @@ class Problem:
 
     rel_path: str
     reason: str
+    folder: bool = False  # a folder that could not be opened: its files are not known
 
 
 @dataclass
@@ -336,7 +337,7 @@ def scan(
         try:
             _scan_folder(folder_path, rel + "/", patterns, result, pending, seen)
         except OSError as error:
-            result.unreadable.append(Problem(rel, _reason(error)))
+            result.unreadable.append(Problem(rel, _reason(error), folder=True))
     return result
 
 

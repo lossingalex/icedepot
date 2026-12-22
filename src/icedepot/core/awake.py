@@ -6,14 +6,16 @@ systems are not supported yet. Only idle sleep is prevented: the screen can stil
 and closing a laptop's lid can still put it to sleep. Keep-awake never stops the work: when it
 cannot be turned on, the block runs anyway and the caller is told why.
 
-Do not nest blocks: on Windows, leaving an inner block clears the setting for the outer one.
-On Windows the setting belongs to the calling thread, so enter the block in the thread that
-does the work.
+A block inside another one of the same thread changes nothing: it gives the result of the outer
+one, which holds until it ends itself. So a queue can keep the computer awake over all its work,
+also between two pieces that ask for it on their own. On Windows the setting belongs to the
+calling thread, so enter the block in the thread that does the work.
 """
 
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -56,6 +58,14 @@ class Process(Protocol):
 
     def wait(self, timeout: float | None = None) -> int: ...
 
+
+class _Held(threading.local):
+    """What the block this thread is in did, None outside of any block."""
+
+    result: Awake | None = None
+
+
+_held = _Held()
 
 StartProcess = Callable[[list[str]], Process]
 SetExecutionState = Callable[[int], int]
@@ -148,6 +158,19 @@ def keep_awake(
     Yields what happened. Never raises for keep-awake itself; errors from the block are
     passed on unchanged after keep-awake has ended. ``system`` is ``sys.platform``.
     """
+    if _held.result is not None:
+        yield _held.result
+        return
+    with _turned_on(system, start, set_state) as result:
+        _held.result = result
+        try:
+            yield result
+        finally:
+            _held.result = None
+
+
+@contextmanager
+def _turned_on(system: str, start: StartProcess, set_state: SetExecutionState) -> Iterator[Awake]:
     if system == MACOS:
         with _macos(start) as awake:
             yield awake

@@ -56,6 +56,8 @@ MIN_SHARE_FOR_GUESS = 0.01
 # Hashes are handed to ``ArchiveJob.keep`` this many at a time, or after this many seconds.
 KEEP_FILES = 200
 KEEP_SECONDS = 5.0
+# How long a plan waits for a catalog that is being written to.
+CATALOG_WAIT_SECONDS = 120.0
 
 OverviewProvider = Callable[[], status.Overview]
 DiskUsage = Callable[[Path], int]
@@ -228,13 +230,18 @@ class State:
         )
 
     @property
+    def folders_left_out(self) -> bool:
+        """Whether some of ``left_out`` are folders, with an unknown number of files."""
+        return self.scan is not None and any(item.folder for item in self.scan.unreadable)
+
+    @property
     def nothing_read(self) -> bool:
         """The review ended, and not one file of the folder could be read."""
         return bool(self.left_out) and self.hashes is not None and not self.hashes.hashed
 
     @property
     def not_archived(self) -> int:
-        """How many files of the folder a finished upload did not archive."""
+        """How many files (or folders in it) a finished upload did not archive."""
         if self.result is None:
             return 0
         return len(self.result.failures) + len(self.left_out)
@@ -575,11 +582,7 @@ class ArchiveJob:
         if connection is not None and bucket is not None:
             s3_connection, name_of_bucket = connection, bucket
             alone(lambda: self._sync_first(s3_connection, name_of_bucket))
-        with catalog.open_read_only() as archive_catalog:
-            planned_for = (
-                bucket if bucket is not None else local_bucket(archive_catalog.last_bucket())
-            )
-            archive_plan = plan.build_plan(hashes, name, archive_catalog, planned_for)
+        archive_plan = self._plan(hashes, name, bucket)
         work = _work_entries(archive_plan)
         self._set(
             hashes=hashes,
@@ -595,6 +598,25 @@ class ArchiveJob:
             ),
             phase=Phase.PLANNED,
         )
+
+    def _plan(self, hashes: scanner.HashResult, name: str, bucket: str | None) -> plan.ArchivePlan:
+        """Compare with the catalog. A sync of this IceDepot can hold a big catalog for longer
+        than SQLite waits, so a busy one is tried again for a while."""
+        until = self._clock() + CATALOG_WAIT_SECONDS
+        while True:
+            try:
+                with catalog.open_read_only() as archive_catalog:
+                    planned_for = (
+                        bucket
+                        if bucket is not None
+                        else local_bucket(archive_catalog.last_bucket())
+                    )
+                    return plan.build_plan(hashes, name, archive_catalog, planned_for)
+            except catalog.CatalogBusy:
+                if self._clock() >= until:
+                    raise
+            if self._stop.is_set():
+                raise Stopped
 
     @staticmethod
     def _where(

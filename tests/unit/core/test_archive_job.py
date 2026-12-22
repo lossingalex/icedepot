@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,62 @@ def test_prepare_of_a_missing_folder_fails(tmp_path: Path) -> None:
     assert state.phase is Phase.FAILED
     assert state.error
     assert not state.can_upload
+
+
+@contextmanager
+def busy_catalog(monkeypatch: pytest.MonkeyPatch) -> Iterator[sqlite3.Connection]:
+    """A catalog another connection is writing to."""
+    monkeypatch.setattr(catalog, "BUSY_TIMEOUT_S", 0.01)
+    catalog.open_catalog().close()
+    with closing(sqlite3.connect(catalog.catalog_path(), isolation_level=None)) as holder:
+        holder.execute("BEGIN EXCLUSIVE")
+        yield holder
+
+
+def test_prepare_waits_for_a_catalog_that_is_written_to(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[None] = []
+    original = catalog.open_read_only
+    with busy_catalog(monkeypatch) as holder:
+
+        def third_time(*given: Path) -> catalog.Catalog:
+            opened.append(None)
+            if len(opened) == 3:
+                holder.execute("ROLLBACK")
+            return original(*given)
+
+        monkeypatch.setattr(catalog, "open_read_only", third_time)
+        job = ArchiveJob(folder, keep_awake=AwakeCounter())
+        job.prepare()
+    assert job.view().phase is Phase.PLANNED and len(opened) == 3
+
+
+def test_prepare_does_not_wait_for_a_busy_catalog_for_ever(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_job, "CATALOG_WAIT_SECONDS", 0.05)
+    with busy_catalog(monkeypatch):
+        job = ArchiveJob(folder, keep_awake=AwakeCounter())
+        job.prepare()
+    state = job.view()
+    assert state.phase is Phase.FAILED and "in use" in state.error
+
+
+def test_stop_while_waiting_for_a_busy_catalog(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = catalog.open_read_only
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+
+    def stopped(*given: Path) -> catalog.Catalog:
+        job.stop()
+        return original(*given)
+
+    with busy_catalog(monkeypatch):
+        monkeypatch.setattr(catalog, "open_read_only", stopped)
+        job.prepare()
+    assert job.view().phase is Phase.STOPPED
 
 
 def test_prepare_not_enough_space(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:

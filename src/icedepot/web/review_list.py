@@ -39,6 +39,13 @@ def files_text(count: int) -> str:
     return "1 file" if count == 1 else f"{count:,} files"
 
 
+def left_out_text(state: archive_job.State, count: int) -> str:
+    """``count`` files, some of them folders that could not be opened."""
+    if not state.folders_left_out:
+        return files_text(count)
+    return "1 file or folder" if count == 1 else f"{count:,} files or folders"
+
+
 def _planned(state: archive_job.State) -> tuple[str, str]:
     """(what the review found, the label of the button that archives it)"""
     if state.plan is None:  # never in this phase
@@ -47,7 +54,7 @@ def _planned(state: archive_job.State) -> tuple[str, str]:
     read = len(state.plan.entries)
     unread = len(state.left_out)
     total = read - state.plan.count(plan.Action.KEY_TOO_LONG) + unread
-    missing = f" {files_text(unread)} could not be read or used." if unread else ""
+    missing = f" {left_out_text(state, unread)} could not be read or used." if unread else ""
     if not new:
         label = "Record the duplicates" if state.needs_work else "Make the report"
         return f"{files_text(total)}, nothing new to upload.{missing}", label
@@ -98,7 +105,7 @@ def row(review: Review, uploading: bool = False) -> Row:
     if review.agreed:
         return made("restoring", "Next", "Waits for its turn to upload")
     if phase is Phase.PLANNED and state.nothing_read:
-        text = f"{files_text(len(state.left_out))}, and none could be read"
+        text = f"{left_out_text(state, len(state.left_out))}, and none could be read"
         return made("failed", "Not read", text, again="Try again")
     if phase is Phase.PLANNED:
         text, label = _planned(state)
@@ -106,8 +113,9 @@ def row(review: Review, uploading: bool = False) -> Row:
             return made("restoring", "Changed", f"{state.changed} {text}", upload=label)
         return made("archived", "Reviewed", text, upload=label)
     if phase is Phase.DONE and state.not_archived:
-        text = f"{files_text(state.not_archived)} not archived, left in place"
-        word = "Not all archived" if state.result and state.result.archived else "Not archived"
+        text = f"{left_out_text(state, state.not_archived)} not archived, left in place"
+        some = (state.result and state.result.archived) or (state.report and state.report.safe)
+        word = "Not all archived" if some else "Not archived"
         return made("failed", word, text, again="Try again")
     if phase is Phase.DONE:
         safe = state.report.safe if state.report is not None else []
