@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Archive {{ s.collection or s.folder.name }}: IceDepot{% endblock %}
 {% block head %}{% if refresh %}{% if s.running %}<noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>
-  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "selfRequestsOnly": true}'>{% else %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}{% endif %}{% endblock %}
+  {% include "_htmx.html" %}{% else %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}{% endif %}{% endblock %}
 {% macro listing(title, lines) -%}
   {% if lines %}
   <details>
@@ -220,4 +220,3 @@
       <ul class="warnings">{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
     {% endif %}
 {% endblock %}
-{% block scripts %}{% if s.running %}<script src="/static/htmx.min.js" defer></script>{% endif %}{% endblock %}

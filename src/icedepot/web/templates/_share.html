@@ -1,0 +1,31 @@
+{# Making a share link (specs/share-links), on its own page or in the sheet of the viewer (`part`). #}
+<{{ "h2" if part else "h1" }}>Share {{ item.name if item else "a file" }}</{{ "h2" if part else "h1" }}>
+{% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+{% if item %}<p class="hint"><code>{{ item.key }}</code></p>{% endif %}
+{% if item and link %}
+  <p>Send this link to the people you want to share {{ "the file" if link.is_original else "its preview" }} with. It works until <strong>{{ link.expires_at|moment }}</strong>.{% if shortened_text %} {{ shortened_text }}{% endif %}</p>
+  <div class="copy-row">
+    <input type="text" class="share-link mono" id="share-link" value="{{ link.url }}" readonly aria-label="Share link">
+    <button type="button" class="button needs-js" data-copy="share-link">{{ icon("copy") }} <span>Copy link</span></button>
+  </div>
+  <p class="hint">{{ cost_text }} IceDepot does not keep the link: copy it now.</p>
+{% elif item %}
+  <form method="post" action="/share" hx-post="/share" hx-target="#sheet-body" hx-disabled-elt="find button" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ item.id }}">
+    <fieldset class="picks">
+      <legend>What to share</legend>
+      {% if item.has_preview %}
+      <label class="pick-card"><input type="radio" name="what" value="preview"{% if preview %} checked{% endif %}> <span><strong>A preview</strong><span class="hint">A smaller version, ready now. No restore needed.</span></span></label>
+      {% endif %}
+      <label class="pick-card"><input type="radio" name="what" value="original"{% if not preview %} checked{% endif %}> <span><strong>The file itself</strong><span class="hint">{{ "Full quality. Its restored copy is ready." if item.ready else "Full quality. It must be restored first." }}</span></span></label>
+    </fieldset>
+    <label for="hours">The link works for</label>
+    <select id="hours" name="hours">
+      {% for h in hour_choices %}<option value="{{ h }}"{% if h == chosen_hours %} selected{% endif %}>{{ h|plural("hour") }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="button">{{ icon("link") }} Make the link</button>
+    <p class="busy" role="status">Asking AWS for the link.</p>
+  </form>
+  <p class="hint">{{ cost_text }}</p>
+{% endif %}

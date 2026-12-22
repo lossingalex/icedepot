@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name if file else "No such file" }}: IceDepot{% endblock %}
+{% block width %} wide{% endblock %}
+{% block content %}
+    <p class="crumbs"><a href="/library">Library</a></p>
+    <h1>{{ item.name if file else "File not found" }}</h1>
+    {% if added %}<p class="notice" role="status">Added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+    {% if file %}
+    <div class="file-page">
+      <div class="file-media">
+        {% if item.clip or (item.motion and item.motion.clip) %}
+        {% set film = item if item.clip else item.motion %}
+        <video controls playsinline preload="none" poster="/previews/{{ item.sha256 }}/{{ item.still }}" src="/previews/{{ film.sha256 }}/{{ film.clip }}"></video>
+        {% elif item.still %}
+        <img src="/previews/{{ item.sha256 }}/{{ item.still }}" alt="{{ item.name }}">
+        {% else %}
+        <p class="no-preview"><img src="/static/icons/{{ item.icon }}.svg" alt="" width="96" height="96"> No preview is stored for this file.</p>
+        {% endif %}
+      </div>
+      <section aria-label="About this file">{% include "_file.html" %}</section>
+    </div>
+    {% else %}
+    {% include "_file.html" %}
+    {% endif %}
+{% endblock %}

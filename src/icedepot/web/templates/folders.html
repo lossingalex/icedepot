@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{% if view %}{{ view.collection }}{% if view.path %}/{{ view.path }}{% endif %}: {% endif %}Folders: IceDepot{% endblock %}
+{% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block width %} wide{% endblock %}
 {% macro card(folder, collection) %}
         <li><a class="folder" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': collection})|urlencode }}">
@@ -50,5 +51,6 @@
       {% endif %}
     {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/lightbox.js" defer></script>
+{% block scripts %}<script src="/static/viewer.js" defer></script>
+  <script src="/static/copy.js" defer></script>
   <script src="/static/selection.js" defer></script>{% endblock %}

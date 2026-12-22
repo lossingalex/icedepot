@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import html
 import logging
+import re
+import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import boto3
@@ -13,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import auth, catalog, config, media, storage
+from icedepot.core import auth, catalog, config, media, restore, storage
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -110,7 +113,8 @@ def test_link_to_the_preview(s3: Any) -> None:
     text = html.unescape(response.text)
     assert f"https://{BUCKET}.s3.{REGION}.amazonaws.com/_thumbs/" in text
     assert "X-Amz-Expires=" in text
-    assert "about 5 hours from now." in text
+    assert re.search(r"It works until <strong>[^<]+, \d\d:\d\d</strong>\.", text)
+    assert 'data-copy="share-link"' in text
     assert "IceDepot does not keep the link" in text
 
 
@@ -163,8 +167,47 @@ def test_without_csrf_is_refused() -> None:
     assert response.status_code == 403
 
 
-def test_lightbox_has_a_share_button() -> None:
+def test_the_file_has_a_share_button() -> None:
     object_id = add_file(variants=(media.GRID, media.P512))
-    text = Page().client.get("/library").text
-    assert f'data-share="/share?id={object_id}"' in text
-    assert "data-share-link" in text
+    text = Page().client.get(f"/file?id={object_id}").text
+    assert f'href="/share?id={object_id}" data-sheet' in text
+
+
+def chosen(text: str) -> list[str]:
+    return re.findall(r'name="what" value="(\w+)" checked', text)
+
+
+def test_the_choice_that_works_now_comes_first() -> None:
+    object_id = add_file()
+    page = Page()
+    assert chosen(page.client.get(f"/share?id={object_id}").text) == ["preview"]
+    with catalog.open_read_only() as cat, restore.open_store() as store:
+        store.add(cat, BUCKET, [object_id])
+        basket = store.open_basket(BUCKET)
+        ends = datetime.now(UTC) + timedelta(days=2)
+        with sqlite3.connect(restore.store_path()) as db:
+            db.execute("UPDATE baskets SET requested_at = ?", (datetime.now(UTC).isoformat(),))
+            db.execute(
+                "UPDATE items SET state = ?, expires_at = ? WHERE basket_id = ?",
+                (restore.READY, ends.isoformat(), basket.id),
+            )
+    text = page.client.get(f"/share?id={object_id}").text
+    assert chosen(text) == ["original"]
+    assert "Its restored copy is ready." in text
+
+
+def test_part_for_the_viewer(s3: Any) -> None:
+    """The viewer gets the form and the link without the frame of a page."""
+    object_id = add_file()
+    page = Page(moto_connect)
+    page.client.headers["HX-Request"] = "true"
+    form = page.client.get(f"/share?id={object_id}")
+    assert "<html" not in form.text
+    assert "<h2>Share IMG_1.jpg</h2>" in form.text
+    assert 'hx-target="#sheet-body"' in form.text
+    made = page.post(object_id, what="preview")
+    assert "<html" not in made.text
+    assert "X-Amz-Expires=" in made.text
+    # The checks of a full request apply to a part too.
+    refused = page.client.post("/share", data={"csrf": "wrong", "id": str(object_id)})
+    assert refused.status_code == 403

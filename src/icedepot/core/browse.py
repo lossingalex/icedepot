@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from icedepot.core import file_icons, live_photos, media
-from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+from icedepot.core.catalog import STATUS_VERIFIED, Catalog, MediaRecord
 from icedepot.core.search import WHEN_SQL
 
 PAGE_SIZE = 200
@@ -225,6 +225,36 @@ def items(cat: Catalog, ids: list[int]) -> list[Item]:
         elif item.kind != media.VIDEO:
             result.append(replace(item, motion=found.get(other) or others.get(other)))
     return result
+
+
+@dataclass(frozen=True)
+class Details:
+    """All the catalog knows about one file, for the page of that file."""
+
+    item: Item
+    media: MediaRecord | None = None
+    other_paths: tuple[str, ...] = ()
+    archived_at: str | None = None  # when its archive run started
+
+    @property
+    def folder(self) -> str:
+        return self.item.path.rpartition("/")[0]
+
+
+def details(cat: Catalog, bucket: str | None, object_id: int) -> Details:
+    """One verified file of ``bucket``. Raises NotFound when it is not one."""
+    found = cat.object_by_id(object_id)
+    if found is None or found.status != STATUS_VERIFIED or found.bucket != bucket:
+        raise NotFound("This file is not in the archive.")
+    # On its own page, the video of a Live Photo is shown too.
+    item = next(iter(items(cat, [object_id])), None) or _build(cat, [object_id])[object_id]
+    batch = cat.batch(found.batch_id) if found.batch_id else None
+    return Details(
+        item=item,
+        media=cat.media_for(object_id),
+        other_paths=tuple(cat.alias_paths(object_id)),
+        archived_at=batch.started_at if batch else None,
+    )
 
 
 def folder(

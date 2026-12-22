@@ -109,7 +109,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Feature | Priority | Notes |
 |---|---|---|
 | Photo grid thumbnail (256 px WebP) for JPEG, PNG, HEIC, WebP, TIFF | Must | Pillow for JPEG, PNG, WebP, TIFF. HEIC through macOS Quick Look, on macOS only (no GPL code: see 6). |
-| Photo preview (512 px WebP, or 1024 px when chosen) for the lightbox | Must | Configurable per archive: thumbnails only, or thumbnails plus previews of either size (512 px by default). Archives from before 2026-12-19 hold 1600 px previews, still shown. |
+| Photo preview (512 px WebP, or 1024 px when chosen) for the viewer | Must | Configurable per archive: thumbnails only, or thumbnails plus previews of either size (512 px by default). Archives from before 2026-12-19 hold 1600 px previews, still shown. |
 | Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | macOS Quick Look on macOS; on Windows and Linux an ffmpeg the user installed (or the opt-in `video` extra), run as a separate process. |
 | Video preview clip (480p, H.264 MP4, the first 5 s, or 10 s when chosen) playable without restore | Should | About 1 MB per video (2 MB for 10 s). Off or on per batch. |
 | RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Backlog (14). |
@@ -121,7 +121,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Feature | Priority | Notes |
 |---|---|---|
 | Folder view (collections and original paths) | Must | |
-| Library: grid with lightbox (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
+| Library: grid with a full screen viewer (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
 | Filters: date range, type, size, camera, collection, restore status | Must | |
@@ -218,7 +218,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 
 ```
             Browser tab (http://127.0.0.1:<random port>)
-            Jinja2 pages + HTMX + vendored gallery JS (no Node build)
+            Jinja2 pages + HTMX + small scripts of its own (no Node build)
                               │  cookie session, CSRF, Host/Origin checks
 ┌─────────────────────────────▼───────────────────────────────────────┐
 │ icedepot (one Python process, started by `uvx icedepot`)            │
@@ -257,7 +257,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | AWS | boto3 with the CRT extra (`boto3[crt]`) / s3transfer | Most complete AWS SDK; multipart, checksums, restore. The CRT extra is required to read `aws login` sessions (awscrt 0.30.0 or newer) and for CRC64NVME checksums. |
 | Web | FastAPI + Uvicorn, Jinja2, HTMX | No JavaScript build chain; easy for contributors. HTMX only for live progress and dialogs: every page works without JavaScript. |
 | Look | One hand-written style sheet; vendored Instrument Sans, JetBrains Mono (OFL) and Lucide icons (ISC) | Decided 2026-12-22: the glacier palette, with coral only for ready, green only for verified or safe, red only for deleting and problems. |
-| Lightbox | A small script of IceDepot's own | Works offline; no CDN calls; no dependency. |
+| Viewer | A small script of IceDepot's own | Works offline; no CDN calls; no dependency. |
 | Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
 | Images | Pillow; rawpy (optional extra) | HEIC thumbnails through macOS Quick Look only; none on Windows and Linux for now. No GPL code in the default install (`pillow-heif` ships x265, GPL). |
 | PDFs | pypdfium2 (PDFium) | First page only, drawn in a separate `python -I` process with a time limit. Apache-2.0 or BSD-3-Clause, no GPL code. |

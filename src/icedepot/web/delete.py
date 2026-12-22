@@ -21,8 +21,20 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import archive_delete, auth, catalog, cost, marker, remove_path, sync
+from icedepot.core import (
+    archive_delete,
+    auth,
+    browse,
+    catalog,
+    cost,
+    file_icons,
+    marker,
+    remove_path,
+    sync,
+)
 from icedepot.web.archive import REFUSED, form_fields
+from icedepot.web.file import object_id as read_id
+from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -91,13 +103,6 @@ WARNINGS = (
 )
 
 
-def _object_id(text: str | None) -> int | None:
-    try:
-        return int(text or "")
-    except ValueError:
-        return None
-
-
 def add_delete_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -113,8 +118,9 @@ def add_delete_routes(
     def render(request: Request, context: dict[str, Any], code: int = 200) -> HTMLResponse:
         return templates.TemplateResponse(
             request,
-            "delete.html",
+            "_delete.html" if wants_part(request) else "delete.html",
             {
+                "part": wants_part(request),
                 "version": version("icedepot"),
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
@@ -139,11 +145,15 @@ def add_delete_routes(
             except (archive_delete.DeleteError, cost.PriceError) as error:
                 log.warning("Delete page: %s", error)
                 return None
+            shown = next(iter(browse.items(cat, [object_id])), None)
+            picture = (shown.thumb or shown.still) if shown else None
         item = deletion.items[0]
         return {
             "stale": sync.staleness_line(found.bucket),
             "id": object_id,
             "name": found.rel_path.rsplit("/", 1)[-1],
+            "thumb": f"/previews/{found.sha256}/{picture}" if picture else None,
+            "type_icon": file_icons.icon_for(found.rel_path),
             "deletion": deletion,
             "item": item,
             "lines": archive_delete.summary_lines(deletion),
@@ -153,7 +163,7 @@ def add_delete_routes(
     @app.get("/delete", response_class=HTMLResponse)
     def delete_page(request: Request, id: str = "") -> HTMLResponse:
         try:
-            context = planned(_object_id(id))
+            context = planned(read_id(id))
         except catalog.CatalogError as error:
             log.warning("Delete page: catalog not read: %s", error)
             return render(request, {"error": NO_CATALOG}, 503)
@@ -202,7 +212,7 @@ def add_delete_routes(
         if fields is None:
             return REFUSED
         try:
-            context = await run_in_threadpool(planned, _object_id(fields.get("id")))
+            context = await run_in_threadpool(planned, read_id(fields.get("id")))
         except catalog.CatalogError as error:
             log.warning("Delete page: catalog not read: %s", error)
             return render(request, {"error": NO_CATALOG}, 503)
@@ -216,7 +226,7 @@ def add_delete_routes(
         result = outcome.result
         if result.failed and not result.deleted:
             problem = STOPPED if result.partly else REFUSED_KEPT
-            return render(request, {**context, "error": problem}, 500)
+            return render(request, {**context, "error": problem, "changed": True}, 500)
         # The video of a Live Photo is deleted after its photo, so it can stop the run alone.
         records_kept = result.failed and len(result.deleted) + len(result.not_done) == len(
             context["deletion"].items
@@ -275,7 +285,7 @@ def add_delete_routes(
         fields = await form_fields(request, settings.token)
         if fields is None:
             return REFUSED
-        object_id = _object_id(fields.get("id"))
+        object_id = read_id(fields.get("id"))
         path = fields.get("path", "")
         if object_id is None:
             return render(request, {"error": NO_FILE}, 404)

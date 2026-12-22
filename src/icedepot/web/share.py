@@ -18,8 +18,10 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import auth, catalog, previews, share
+from icedepot.core import auth, catalog, previews, restore, share
 from icedepot.web.archive import REFUSED, form_fields
+from icedepot.web.browse import restore_states
+from icedepot.web.file import object_id, wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -53,13 +55,6 @@ def _hours(text: str | None) -> int | None:
     return hours if share.MIN_HOURS <= hours <= share.MAX_HOURS else None
 
 
-def _object_id(text: str | None) -> int | None:
-    try:
-        return int(text or "")
-    except ValueError:
-        return None
-
-
 def add_share_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -73,8 +68,9 @@ def add_share_routes(
     def render(request: Request, context: dict[str, Any], code: int = 200) -> HTMLResponse:
         return templates.TemplateResponse(
             request,
-            "share.html",
+            "_share.html" if wants_part(request) else "share.html",
             {
+                "part": wants_part(request),
                 "version": version("icedepot"),
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
@@ -86,31 +82,34 @@ def add_share_routes(
             code,
         )
 
-    def describe(object_id: int | None) -> dict[str, Any] | None:
+    def describe(number: int | None) -> dict[str, Any] | None:
         """The file to share: key, name and whether it has a preview. Raises CatalogError."""
-        if object_id is None:
+        if number is None:
             return None
         with open_catalog() as cat:
-            found = cat.object_by_id(object_id)
+            found = cat.object_by_id(number)
             if found is None or found.status != catalog.STATUS_VERIFIED:
                 return None
+            state = restore_states(found.bucket).get(found.key)
             return {
                 "id": found.id,
                 "key": found.key,
                 "name": found.rel_path.rsplit("/", 1)[-1],
                 "has_preview": previews.best_variant(cat, found.id) is not None,
+                "ready": state is not None and state.state == restore.READY,
             }
 
     @app.get("/share", response_class=HTMLResponse)
     def share_page(request: Request, id: str = "") -> HTMLResponse:
         try:
-            item = describe(_object_id(id))
+            item = describe(object_id(id))
         except catalog.CatalogError as error:
             log.warning("Share page: catalog not read: %s", error)
             return render(request, {"item": None, "error": NO_CATALOG}, 503)
         if item is None:
             return render(request, {"item": None, "error": NO_FILE}, 404)
-        return render(request, {"item": item})
+        # What can be shared at once comes first: the original only when its copy is ready.
+        return render(request, {"item": item, "preview": item["has_preview"] and not item["ready"]})
 
     def make(item: dict[str, Any], hours: int, preview: bool) -> tuple[share.ShareLink | None, str]:
         """The link, or None and the fixed text to show."""
@@ -144,7 +143,7 @@ def add_share_routes(
         if fields is None:
             return REFUSED
         try:
-            item = await run_in_threadpool(describe, _object_id(fields.get("id")))
+            item = await run_in_threadpool(describe, object_id(fields.get("id")))
         except catalog.CatalogError as error:
             log.warning("Share page: catalog not read: %s", error)
             return render(request, {"item": None, "error": NO_CATALOG}, 503)
@@ -164,7 +163,6 @@ def add_share_routes(
             {
                 **context,
                 "link": link,
-                "end_text": share.end_text(link),
                 "shortened_text": share.shortened_text(link),
             },
         )

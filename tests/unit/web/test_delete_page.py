@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -249,12 +250,34 @@ def test_a_leftover_thumbnail_is_reported(s3: Any) -> None:
     assert not present(s3, KEY) and present(s3, THUMB) and not in_catalog()
 
 
-def test_lightbox_links_to_the_delete_page() -> None:
-    add_file()
-    response = Page().client.get("/library")
-    assert response.status_code == 200
-    assert 'data-delete="/delete?id=' in response.text
-    assert "data-delete-link" in response.text
+def test_the_file_links_to_the_delete_page() -> None:
+    object_id = add_file()
+    text = Page().client.get(f"/file?id={object_id}").text
+    assert f'href="/delete?id={object_id}" data-sheet' in text
+
+
+def test_shows_the_picture_of_what_goes() -> None:
+    object_id = add_file()
+    text = Page().client.get(f"/delete?id={object_id}").text
+    assert re.search(r'<img src="/previews/[0-9a-f]{64}/p512" alt=""', text)
+
+
+def test_part_for_the_viewer(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    page.client.headers["HX-Request"] = "true"
+    form = page.client.get(f"/delete?id={object_id}")
+    assert "<html" not in form.text
+    assert "<h2>Delete from the archive</h2>" in form.text
+    # The word is asked for in the viewer too, and nothing changed: its page stays.
+    refused = page.post(object_id, confirm="no")
+    assert refused.status_code == 400
+    assert "data-changed" not in refused.text
+    assert present(s3, KEY) and in_catalog()
+    done = page.post(object_id)
+    assert "<html" not in done.text
+    assert "data-changed" in done.text
+    assert not present(s3, KEY)
 
 
 # --- One path only (specs/remove-path) ------------------------------------------------

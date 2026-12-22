@@ -1,44 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Delete from the archive: IceDepot{% endblock %}
 {% block content %}
-    <h1>Delete from the archive</h1>
-    {% if error %}<p class="banner">{{ error }}</p>{% endif %}
-    {% if path_removed %}<p class="notice" role="status">The path <code>{{ path_removed }}</code> is no longer recorded. The archived file stays.</p>{% endif %}
-    {% if done %}
-      <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {% if with_video %}the video of its Live Photo and {% endif %}{{ removed }}.</p>
-      {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
-    {% elif item %}
-      {% if item.aliases %}
-      <h2>Remove only one path</h2>
-      <p>This file was found in {{ (item.aliases|length + 1)|plural("place") }} and is stored once, as <code>{{ item.path }}</code>. You can take another place out of the records: the archived file stays, and so do your local files.</p>
-      <ul class="paths">
-        {% for path in item.aliases %}
-        <li><form method="post" action="/delete/path" class="inline">
-          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <input type="hidden" name="id" value="{{ id }}">
-          <input type="hidden" name="path" value="{{ path }}">
-          <code>{{ path }}</code> <button type="submit" class="button secondary">Remove this path</button>
-        </form></li>
-        {% endfor %}
-      </ul>
-      <h2>Delete the file, with every path</h2>
-      {% endif %}
-      <p><strong>{{ name }}</strong> ({{ item.size|size }})<br><code>{{ item.key }}</code></p>
-      <ul>
-        {% for line in lines %}<li>{{ line }}</li>{% endfor %}
-      </ul>
-      <p>{{ charge_text }}</p>
-      {% if stale %}<p class="hint">{{ stale }} Use <a href="/">Sync now on the home page</a> to bring in what other computers recorded before you delete.</p>{% endif %}
-      {% if deletion.items|length > 1 %}<p><strong>This is a Live Photo:</strong> its short video is deleted with it.</p>{% endif %}
-      <p>Every version of {{ "these files and of their" if deletion.items|length > 1 else "this file and of its" }} thumbnails and previews is removed from the bucket, and {{ "their" if deletion.items|length > 1 else "its" }} catalog records too. This cannot be undone. Your local files are not touched.</p>
-      <p class="hint">Deleting works through the IceDepotAdmin role, which needs a sign-in with MFA in the last 12 hours.</p>
-      <form method="post" action="/delete" class="stack">
-        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-        <input type="hidden" name="id" value="{{ id }}">
-        <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
-        <input type="text" id="confirm" name="confirm" autocomplete="off" required>
-        <button type="submit" class="button danger">{{ icon("trash-2") }} Delete for good</button>
-      </form>
-    {% endif %}
-    <p><a href="/library">Back to the library</a></p>
+    <p class="crumbs">{% if id and not done %}<a href="/file?id={{ id }}">Back to the file</a>{% else %}<a href="/library">Library</a>{% endif %}</p>
+    {% include "_delete.html" %}
 {% endblock %}
