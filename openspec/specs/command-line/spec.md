@@ -300,7 +300,7 @@ A command that keeps the computer awake SHALL print one line the first time: tha
 - **THEN** the output gives the reason and the same hint, and the command goes on
 
 ### Requirement: Stopping the server during a page run
-When `icedepot serve` stops (Ctrl+C) while a page run is under way, it SHALL ask the run to stop after the current file and wait for it, so that the manifest is written, the batch finished and the archive lock released. It SHALL print that it waits and that Ctrl+C again quits at once. A second Ctrl+C SHALL quit at once, saying that the next archive run finishes the records and that the lock clears by itself.
+When `icedepot serve` stops (Ctrl+C) while a page run is under way, it SHALL ask the run to stop after the current file and wait for it, so that its records are written and the archive lock released. It SHALL print that, and that Ctrl+C again quits at once. When a folder is only being read, it SHALL say that IceDepot goes on with it the next time it starts, and end within 10 seconds. A second Ctrl+C SHALL quit at once, saying what happens to the records and the lock.
 
 #### Scenario: Ctrl+C during a page upload
 - **WHEN** the user presses Ctrl+C in the terminal while the page uploads files
@@ -309,6 +309,10 @@ When `icedepot serve` stops (Ctrl+C) while a page run is under way, it SHALL ask
 #### Scenario: Ctrl+C twice
 - **WHEN** the user presses Ctrl+C again while IceDepot waits for the run
 - **THEN** IceDepot quits at once and says the next archive run finishes the records and the lock clears by itself
+
+#### Scenario: Ctrl+C while a folder is read
+- **WHEN** the user presses Ctrl+C while the page reads a folder and uploads nothing
+- **THEN** IceDepot says it goes on with it the next time it starts, and stops
 
 ### Requirement: Unfinished runs in the archive output
 `icedepot archive FOLDER` SHALL say which earlier runs it finished (see archive-upload, "Finish runs left unfinished") and which it could not, also when there is nothing to upload.
