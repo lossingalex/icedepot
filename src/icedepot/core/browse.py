@@ -227,6 +227,12 @@ def items(cat: Catalog, ids: list[int]) -> list[Item]:
     return result
 
 
+def by_key(cat: Catalog, bucket: str, keys: list[str]) -> dict[str, Item]:
+    """The items of ``keys`` that are still in the catalog, by key, for their pictures."""
+    ids = [found.id for key in keys if (found := cat.object_by_key(key, bucket)) is not None]
+    return {item.key: item for item in _build(cat, ids).values()}
+
+
 @dataclass(frozen=True)
 class Details:
     """All the catalog knows about one file, for the page of that file."""

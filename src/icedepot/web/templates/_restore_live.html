@@ -1,0 +1,9 @@
+{# A download under way (specs/restore-downloads): replaced every 2 seconds by htmx when there is JavaScript. Expects `job`, `percent`, `id`. #}
+<div class="live" id="restore-live" role="status" hx-get="/restore/{{ id }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
+  {% include "_ring.html" %}
+  <div>
+    <p class="big">Downloading</p>
+    <p>{{ job.progress.files_done }} of {{ job.progress.files_total|plural("file") }}, {{ job.progress.bytes_done|size }} of {{ job.progress.bytes_total|size }}. Each file is checked against the archive as it arrives.</p>
+    {% if job.progress.current %}<p class="hint">Now: {{ job.progress.current }}</p>{% endif %}
+  </div>
+</div>

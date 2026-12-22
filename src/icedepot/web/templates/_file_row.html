@@ -1,0 +1,5 @@
+{# The picture and name of a file in a list (specs/restore-requests). Expects `item` (restore.Item) and `files` (browse.Item by key). #}
+{% set known = files.get(item.key) %}
+{% if known and known.thumb %}<img class="thumb" src="/previews/{{ known.sha256 }}/{{ known.thumb }}" alt="" loading="lazy" width="44" height="44">
+{% else %}<img class="thumb type" src="/static/icons/{{ known.icon if known else 'unknown' }}.svg" alt="" width="44" height="44">{% endif %}
+<span class="row-name">{% if known %}<a href="/file?id={{ known.id }}">{{ item.path.rsplit("/", 1)[-1] }}</a>{% else %}{{ item.path.rsplit("/", 1)[-1] }}{% endif %}<span class="hint">{{ item.collection }}/{{ item.path }}</span></span>

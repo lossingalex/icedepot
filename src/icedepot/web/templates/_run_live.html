@@ -1,15 +1,9 @@
 {# The moving part of a running archive (specs/archive-page): replaced every 2 seconds by htmx when there is JavaScript. Expects `s`, `Phase`, `hash_percent`, `upload_percent`, `time_left`; `live` when it is sent on its own. #}
 <div id="run-live" class="live" hx-get="/archive/run/live?phase={{ s.phase.value }}" hx-trigger="every 2s" hx-swap="outerHTML">
-  {% macro ring(value, label) %}
-  <div class="ring" role="progressbar" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ value }}">
-    <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52"/><circle class="bar" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="{{ value }} 100" transform="rotate(-90 60 60)"/></svg>
-    <strong>{{ value }}%</strong>
-  </div>
-  {% endmacro %}
   {% if s.phase == Phase.SCANNING %}
     <p class="status">Reading the folder.</p>
   {% elif s.phase == Phase.HASHING %}
-    {{ ring(hash_percent, "Reading files") }}
+    {% set percent, ring_label = hash_percent, "Reading files" %}{% include "_ring.html" %}
     <div>
       <p class="big">{{ s.hashed }} of {{ s.to_hash|plural("file") }}</p>
       <p>Reading every file to check its content (SHA-256). {{ s.hashed_bytes|size }} of {{ s.to_hash_bytes|size }}.</p>
@@ -17,7 +11,7 @@
       <p class="hint">Nothing is uploaded at this step.</p>
     </div>
   {% elif s.phase == Phase.UPLOADING %}
-    {{ ring(upload_percent, "Uploading") }}
+    {% set percent, ring_label = upload_percent, "Uploading" %}{% include "_ring.html" %}
     <div>
       {% if s.paused %}
       <p class="big">Paused</p>

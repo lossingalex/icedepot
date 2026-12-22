@@ -1,64 +1,106 @@
 {% extends "base.html" %}
-{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
-{% block title %}{% if basket %}{{ basket.id }}: {% endif %}Restore: IceDepot{% endblock %}
+{% block head %}{% if job and job.running %}<noscript><meta http-equiv="refresh" content="3"></noscript>
+  {% include "_htmx.html" %}{% endif %}{% endblock %}
+{% block title %}{{ name if basket else "No such restore" }}: IceDepot{% endblock %}
+{% macro hidden() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">{% endmacro %}
+{% macro check(kind) %}
+        <form method="post" action="/restore/{{ basket.id }}/check">{{ hidden() }}<button type="submit" class="button {{ kind }}">{{ icon("refresh-cw") }} Check with S3 now</button></form>
+{% endmacro %}
+{% macro stage(title, text, look) %}
+      <li class="{{ look }}"{% if look in ("now", "act") %} aria-current="step"{% endif %}><strong>{{ title }}</strong><span>{{ text }}</span></li>
+{% endmacro %}
 {% block content %}
+    <p class="crumbs"><a href="/restore">Restore</a></p>
     {% if not basket %}
-      <h1>Restore</h1>
-      <p class="banner">{{ error }}</p>
+      <h1>No such restore</h1>
+      <p class="banner" role="alert">{{ error }}</p>
     {% else %}
-      <h1><a href="/restore">Restore</a> / <span aria-current="location">{{ basket.id }}</span></h1>
-      {% if error %}<p class="banner">{{ error }}</p>{% endif %}
+      {% set st = standing %}
+      <h1>{{ name }}</h1>
+      <p class="lede">Requested {{ basket.requested_at|moment }}. {{ basket.tier }}, copy kept {{ basket.days|plural("day") }}, {{ basket.bytes|size }}.</p>
+      {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
       {% if moved and moved|int %}<p class="notice" role="status">Free-download mode: {{ moved|int|plural("file") }} kept in the restore basket for next month's free downloads.</p>{% endif %}
-      <p><strong>{{ basket.state|capitalize }}.</strong> {{ basket.files|plural("file") }}, {{ basket.bytes|size }}, {{ basket.tier }} tier, copy kept {{ basket.days|plural("day") }}.</p>
-      <ul class="counts">
-        {% for state, count in counts.items() if count %}<li>{{ count }} {{ state }}</li>{% endfor %}
-      </ul>
-      <p>Requested {{ basket.requested_at }} (UTC). Should be ready by {{ basket.ready_by }}.{% if basket.earliest_expiry %} The first restored copy expires {{ basket.earliest_expiry }}.{% endif %}</p>
-      <p class="hint">Last checked with S3: {{ basket.checked_at or "never" }}. Basket file: {{ basket.basket_key }}.</p>
-      <form method="post" action="/restore/{{ basket.id }}/check">
-        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-        <button type="submit" class="button secondary">Check with S3 now</button>
-      </form>
-      <h2>Download</h2>
+      <ol class="timeline" aria-label="Progress">
+        {{ stage("Requested", basket.requested_at|day, "done") }}
+        {{ stage("Restoring", "by " ~ basket.ready_by|moment if st.restoring else "done", "now" if st.restoring else "done") }}
+        {% if st.ready %}{{ stage("Ready", "until " ~ st.ends|moment if st.ends else "to download", "act") }}
+        {% elif st.step == "ended" and not st.downloaded %}{{ stage("Failed" if st.failed and not st.ended else "Ended", "", "") }}
+        {% else %}{{ stage("Ready", "", "done" if st.downloaded and not st.restoring else "") }}{% endif %}
+        {{ stage("Downloaded", (st.downloaded ~ " of " ~ basket.files) if st.downloaded else "", "done" if st.step == "downloaded" else "") }}
+      </ol>
       {% if job and job.running %}
-      <p class="notice" role="status">Downloading: {{ job.progress.files_done }} of {{ job.progress.files_total|plural("file") }}, {{ job.progress.bytes_done|size }} of {{ job.progress.bytes_total|size }}.{% if job.progress.current %} Now: {{ job.progress.current }}.{% endif %} This page refreshes by itself.</p>
+        {% set ring_label = "Downloading" %}{% include "_restore_live.html" %}
       {% else %}
-      {% if job and job.error %}<p class="banner">{{ job.error }}</p>{% endif %}
+      {% if job and job.error %}<p class="banner" role="alert">{{ job.error }}</p>{% endif %}
       {% if job and job.result %}{% set r = job.result %}
       <div class="notice" role="status">
-        <p>{{ r.verified|length|plural("file") }} downloaded and verified, {{ r.already|length + r.done_before }} already there, {{ r.damaged|length }} damaged, {{ r.failed|length }} failed, {{ r.not_ready }} not ready, {{ r.waiting|length }} kept for next month. {{ r.fetched|size }} downloaded into {{ r.folder }}.</p>
+        <p>{{ r.verified|length|plural("file") }} downloaded and verified, {{ r.fetched|size }}, into {{ r.folder }}.{% if r.already or r.done_before %} {{ (r.already|length + r.done_before)|plural("file") }} already there.{% endif %}{% if r.damaged %} {{ r.damaged|length|plural("damaged copy", "damaged copies") }}.{% endif %}{% if r.failed %} {{ r.failed|length }} failed.{% endif %}{% if r.not_ready %} {{ r.not_ready }} not ready yet.{% endif %}{% if r.waiting %} {{ r.waiting|length }} kept for next month.{% endif %}</p>
         {% if r.damaged %}<p>Damaged copies (SHA-256 differs from the archive) are left where they are: delete them yourself.</p>{% endif %}
         {% if r.renamed %}<p>{{ r.renamed|length|plural("file") }} got a new name, because Windows does not allow some characters in names (each became _). The archive keeps the original names.</p>
         <ul>{% for key, path in r.renamed %}<li>{{ key }}: {{ path }}</li>{% endfor %}</ul>{% endif %}
         {% if r.waiting %}<p>Free-download mode: the other files wait for next month's free downloads, from {{ r.next_month }}. The restored copies may expire before then.</p>{% endif %}
       </div>
       {% endif %}
-      {% if counts.ready %}
-      <form method="post" action="/restore/{{ basket.id }}/download" class="stack">
-        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-        <label>Folder to download into <input type="text" name="folder" value="{{ folder }}" size="60" required></label>
-        <label class="option"><input type="checkbox" name="free_only" value="yes"> Free-download mode: stop at this month's free downloads ({{ free_left|gb }} left, counting only IceDepot's downloads on this computer).</label>
-        <p class="hint">Each file is checked against its SHA-256 from the archive. IceDepot never replaces a file already in the folder: a different file with the same name gets "(restored)" added to the new copy's name.</p>
-        <button type="submit" class="button">Download and verify</button>
-      </form>
-      {% else %}
-      <p>No restored copy is ready to download yet.</p>
+      {% if st.step == "ready" %}
+      <section class="ready-panel tall" aria-labelledby="next-title">
+        <h2 id="next-title">{% if st.ready == basket.files %}{{ "The file is" if st.ready == 1 else "All " ~ st.ready ~ " files are" }} ready to download{% else %}{{ st.ready|plural("file") }} ready to download{% endif %}</h2>
+        <p>Each file is checked against the archive as it arrives. A file already in the folder is never replaced: a different one with the same name gets "(restored)" added to the new copy's name.</p>
+        <form method="post" action="/restore/{{ basket.id }}/download" class="stack">
+          {{ hidden() }}
+          <label for="folder">Folder to download into</label>
+          <input type="text" id="folder" name="folder" class="mono" value="{{ folder }}" spellcheck="false" required>
+          <label class="option"><input type="checkbox" name="free_only" value="yes"> Free-download mode: stop at this month's free downloads ({{ free_left|gb }} left, counting only IceDepot's downloads on this computer).</label>
+          <button type="submit" class="button">{{ icon("download") }} Download and verify {{ st.ready|plural("file") }}, {{ st.bytes|size }}</button>
+        </form>
+      </section>
+      {% if st.restoring %}<div class="actions">{{ check("secondary") }}<p class="hint">{{ st.restoring|plural("file") }} still restoring.</p></div>{% endif %}
+      {% elif st.step == "restoring" %}
+      <section class="card next">
+        <h2>S3 is restoring {{ st.restoring|plural("file") }}</h2>
+        <p>{{ "It" if st.restoring == 1 else "They" }} should be ready by <strong>{{ basket.ready_by|moment }}</strong>. You can close IceDepot: AWS sends you an email when it is done, if you confirmed the email subscription of your setup.</p>
+        <div class="actions">{{ check("") }}<p class="hint">{% if basket.checked_at %}Last checked {{ basket.checked_at|ago }}{% else %}Not checked yet{% endif %}</p></div>
+      </section>
+      {% elif st.step == "downloaded" %}
+      <section class="success">
+        {{ icon("shield-check") }}
+        <div>
+          <h2>{{ "The file is" if basket.files == 1 else "All " ~ basket.files ~ " files are" }} downloaded and verified</h2>
+          <p>The archive keeps the originals. The restored copy ends by itself.</p>
+        </div>
+      </section>
+      {% endif %}
+      {% if st.again %}
+      <section class="card next">
+        <h2>{% if st.ended %}{{ st.ended|plural("restored copy", "restored copies") }} ended{% if st.failed %}, {% endif %}{% endif %}{% if st.failed %}{{ st.failed|plural("file") }} could not be restored{% endif %}</h2>
+        <p>The archived originals are still there. Put these files back in the basket to see the price of a new restore.</p>
+        <form method="post" action="/restore/{{ basket.id }}/again">{{ hidden() }}<button type="submit" class="button{% if st.ready or st.restoring %} secondary{% endif %}">{{ icon("plus") }} Put {{ st.again|length|plural("file") }} back in the basket</button></form>
+      </section>
+      {% endif %}
+      {% if show_label and st.downloaded %}
+      <form method="post" action="/restore/{{ basket.id }}/show-folder">{{ hidden() }}<button type="submit" class="button{% if st.step != 'downloaded' %} secondary{% endif %}">{{ icon("folder-open") }} {{ show_label }}</button></form>
+      {% if show_failed %}<p class="banner" role="alert">The folder could not be shown. Is it still in the same place?</p>{% endif %}
       {% endif %}
       {% endif %}
-      <table class="restore-items">
-        <thead><tr><th>File</th><th>Size</th><th>State</th><th>Download</th></tr></thead>
-        <tbody>
-          {% for item in basket.items[:shown] %}
-          <tr>
-            <td>{{ item.collection }}/{{ item.path }}</td>
-            <td>{{ item.size|size }}</td>
-            <td>{{ item.state }}{% if item.state == "ready" and item.expires_at %} until {{ item.expires_at }}{% endif %}{% if item.error %} <span class="hint">({{ item.error }})</span>{% endif %}</td>
-            <td>{% set d = downloads.get(item.key) %}{% if d %}{{ d.state }} <span class="hint">{{ d.path }}{% if d.error %} ({{ d.error }}){% endif %}</span>{% else %}-{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <h2>Files</h2>
+      <ul class="rows">
+        {% for item in items %}
+        {% set step = steps[item.key] %}{% set d = downloads.get(item.key) %}
+        <li>{% include "_file_row.html" %}
+          <span class="hint">{{ item.size|size }}</span>
+          <span class="state {{ {'downloaded': 'verified', 'ready': 'ready', 'restoring': 'restoring', 'failed': 'failed'}.get(step, '') }}">{{ step|capitalize }}</span>
+          {% if d or item.error %}<span class="row-more hint">{% if d %}{% if d.state != "verified" %}{{ d.state|capitalize }}: {% endif %}{{ d.path }}{% if d.error %} ({{ d.error }}){% endif %}{% endif %}{% if item.error %} {{ item.error }}{% endif %}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
       {% if basket.files > shown %}<p class="hint">And {{ (basket.files - shown)|plural("more file") }}.</p>{% endif %}
+      <details>
+        <summary>Details of this restore</summary>
+        <ul class="summary">
+          <li>Id: <code>{{ basket.id }}</code></li>
+          <li>Basket file: <code>{{ basket.basket_key }}</code></li>
+          <li>Last checked with S3: {{ basket.checked_at|moment if basket.checked_at else "not yet" }}</li>
+        </ul>
+        {% if st.step not in ("restoring", "ready") %}{{ check("secondary") }}{% endif %}
+      </details>
     {% endif %}
-    <p><a href="/restore">Back to the restore basket</a></p>
 {% endblock %}
