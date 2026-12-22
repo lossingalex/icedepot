@@ -13,14 +13,12 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot.core import auth, status
-from icedepot.web import archive
+from icedepot.web import archive, look
 from icedepot.web.audit import Auditor
-from icedepot.web.catalog_sync import CatalogSyncer
+from icedepot.web.catalog_sync import CatalogSyncer, SyncView
+from icedepot.web.look import look_answer
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
-
-# Whether the signed-in IAM user has MFA; None when IceDepot cannot tell.
-MfaCheck = Callable[[auth.Connection], bool | None]
 
 
 def add_health_routes(
@@ -29,30 +27,50 @@ def add_health_routes(
     settings: ServerSettings,
     overview: Callable[[], status.Overview],
     *,
+    aws: look.Look,
     syncer: CatalogSyncer,
     auditor: Auditor,
-    mfa_on: MfaCheck,
 ) -> None:
     csrf = csrf_token(settings.token)
 
+    def parts(seen: look.Seen, sync: SyncView) -> dict[str, object]:
+        return {
+            "overview": seen.overview,
+            "mfa": seen.mfa,
+            "audit": auditor.view(),
+            "csrf": csrf,
+            "csrf_field": CSRF_FIELD,
+        }
+
+    @app.get("/health/aws", response_class=HTMLResponse)
+    def fill_in(request: Request, mark: str = "") -> Response:
+        """The parts of the health page that wait for AWS, for a page that shows ``mark``."""
+        return look_answer(
+            request,
+            templates,
+            aws,
+            syncer,
+            "_health_aws.html",
+            mark,
+            lambda seen, sync: {**parts(seen, sync), "first": mark.startswith("0")},
+        )
+
     @app.get("/health", response_class=HTMLResponse)
-    def health_page(request: Request) -> HTMLResponse:
-        current = overview()
-        connection = current.connection
-        if connection.state is auth.SignIn.READY:
+    def health_page(request: Request, wait: str = "", check: str = "") -> HTMLResponse:
+        seen = aws.result(bool(check)) if wait else aws.open(bool(check))
+        connection = seen.connection
+        if connection is not None:
             syncer.start_once(connection)
+        sync = syncer.view()
         return templates.TemplateResponse(
             request,
             "health.html",
             {
-                "overview": current,
+                **parts(seen, sync),
+                "seen": seen,
                 "connection": connection,
-                "mfa": mfa_on(connection),
-                "sync": syncer.view(),
-                "audit": auditor.view(),
+                "sync": sync,
                 "busy": request.query_params.get("busy") == "1",
-                "csrf": csrf,
-                "csrf_field": CSRF_FIELD,
             },
         )
 

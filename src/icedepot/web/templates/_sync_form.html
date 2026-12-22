@@ -1,0 +1,9 @@
+{# The Sync now button, for a ready sign-in. Expects `seen`, `sync`, `csrf`, `csrf_field`; `oob` when htmx swaps it into the page. #}
+<div id="sync-now"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if seen.signed_in and not sync.running %}
+  <form method="post" action="/catalog/sync">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="button secondary">{{ icon("refresh-cw") }} Sync now</button>
+  </form>
+  {% endif %}
+</div>

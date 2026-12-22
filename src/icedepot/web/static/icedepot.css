@@ -162,6 +162,8 @@ img, svg, video { max-width: 100%; }
 .dot.ok { background: #3ccf84; }
 .dot.warning { background: var(--amber); }
 .dot.problem { background: #ff6b7d; }
+.dot.waiting { background: var(--glacier); }
+.waits { display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .top-health { display: none; }
 main { padding: 26px clamp(20px, 3.2vw, 44px) 64px; min-width: 0; }
 .page { max-width: 760px; }
@@ -475,6 +477,9 @@ form.search { margin: 0 0 8px; }
 .choose p { margin-inline: auto; color: var(--muted); }
 .choose .actions, .choose form { justify-content: center; margin-bottom: 0; }
 .choose form { display: flex; flex-wrap: wrap; gap: 10px; }
+.drop-over { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; pointer-events: none; background: color-mix(in srgb, var(--ice-well) 88%, transparent); outline: 3px dashed var(--glacier); outline-offset: -14px; }
+.drop-over p { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 20px; font-weight: 600; color: var(--ice-ink); }
+.drop-over .icon { width: 32px; height: 32px; }
 .stack > .more { margin: 0; }
 .well { display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--radius-card); background: var(--well); }
 .well > p { margin: 4px 0 0; }
@@ -631,8 +636,10 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
   .cards { grid-template-columns: minmax(0, 1fr); }
   .total .big { font-size: 25px; }
 }
+@keyframes waiting { from { opacity: 0.25; transform: scale(0.8); } to { opacity: 1; transform: scale(1.25); } }
 @media (prefers-reduced-motion: no-preference) {
   .button, .nav a, .run-pill, .foot a { transition: background-color 0.15s, color 0.15s; }
+  .dot.waiting { animation: waiting 1.1s ease-in-out infinite alternate; }
 }
 @media print {
   .side, .main-nav { display: none; }

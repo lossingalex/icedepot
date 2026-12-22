@@ -4,7 +4,10 @@
 import inspect
 import os
 import sys
+import threading
+import time
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -176,7 +179,7 @@ def test_cloud_only_files_are_counted(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_not_enough_space_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = cloud_scan(tmp_path, monkeypatch)
 
-    def no_reads(path: Path) -> str:
+    def no_reads(path: Path, stopped: object) -> str:
         raise AssertionError("a file was read")
 
     monkeypatch.setattr(scanner, "sha256_of", no_reads)
@@ -224,7 +227,7 @@ def test_file_changed_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     result = scanner.scan(tmp_path)
     real = scanner.sha256_of
 
-    def change_during_read(target: Path) -> str:
+    def change_during_read(target: Path, stopped: object) -> str:
         digest = real(target)
         target.write_bytes(b"abcd")
         return digest
@@ -438,6 +441,171 @@ def test_file_deleted_before_hashing(tmp_path: Path) -> None:
     assert hashes.hashed == []
 
 
+# Several files read at the same time
+
+
+def _flag_cloud(result: scanner.ScanResult, prefix: str = "cloud") -> scanner.ScanResult:
+    result.files = [
+        replace(item, cloud_only=item.rel_path.startswith(prefix)) for item in result.files
+    ]
+    return result
+
+
+def _many(tmp_path: Path, count: int, local: int = 0) -> scanner.ScanResult:
+    for number in range(count):
+        write(tmp_path / f"cloud-{number:02}.jpg", b"%d" % number)
+    for number in range(local):
+        write(tmp_path / f"disk-{number:02}.jpg", b"d%d" % number)
+    return _flag_cloud(scanner.scan(tmp_path))
+
+
+def _plenty(_: Path) -> int:
+    return 10**12
+
+
+def test_cloud_only_files_are_read_side_by_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, scanner.CLOUD_READS)
+    real = scanner.sha256_of
+    # Passes only when all of them are being read at the same time.
+    together = threading.Barrier(scanner.CLOUD_READS, timeout=20)
+
+    def download(target: Path, stopped: object) -> str:
+        together.wait()
+        return real(target)
+
+    monkeypatch.setattr(scanner, "sha256_of", download)
+    hashes = scanner.hash_files(result, disk_usage=_plenty)
+    assert len(hashes.hashed) == scanner.CLOUD_READS
+    assert hashes.unreadable == []
+
+
+def test_never_more_reads_at_once_than_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 40, local=12)
+    real = scanner.sha256_of
+    guard = threading.Lock()
+    now = {"cloud": 0, "disk": 0}
+    most = {"cloud": 0, "disk": 0}
+
+    def count(target: Path, stopped: object) -> str:
+        kind = target.name.split("-")[0]
+        with guard:
+            now[kind] += 1
+            most[kind] = max(most[kind], now[kind])
+        time.sleep(0.002)
+        try:
+            return real(target)
+        finally:
+            with guard:
+                now[kind] -= 1
+
+    monkeypatch.setattr(scanner, "sha256_of", count)
+    assert len(scanner.hash_files(result, disk_usage=_plenty).hashed) == 52
+    assert 1 < most["cloud"] <= scanner.CLOUD_READS
+    assert most["disk"] == 1
+
+
+def test_results_are_in_scan_order_whichever_is_read_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 8, local=3)
+    real = scanner.sha256_of
+
+    def last_first(target: Path, stopped: object) -> str:
+        if target.name.startswith("cloud"):
+            time.sleep(0.02 * (8 - int(target.stem.split("-")[1])))
+        return real(target)
+
+    monkeypatch.setattr(scanner, "sha256_of", last_first)
+    seen: list[str] = []
+    threads: set[int] = set()
+
+    def progress(item: scanner.ScannedFile) -> None:
+        seen.append(item.rel_path)
+        threads.add(threading.get_ident())
+
+    hashes = scanner.hash_files(result, progress=progress, disk_usage=_plenty)
+    names = [item.rel_path for item in result.files]
+    assert [item.file.rel_path for item in hashes.hashed] == names
+    assert seen != names
+    assert sorted(seen) == names
+    assert threads == {threading.get_ident()}
+
+
+def test_a_refused_download_is_tried_again_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 6)
+    real = scanner.sha256_of
+    calls: list[str] = []
+
+    def busy(target: Path, stopped: object) -> str:
+        calls.append(target.name)
+        if target.name == "cloud-05.jpg" or calls.count(target.name) == 1:
+            raise TimeoutError(60, "Operation timed out")
+        return real(target)
+
+    monkeypatch.setattr(scanner, "sha256_of", busy)
+    seen: list[str] = []
+    hashes = scanner.hash_files(
+        result, progress=lambda item: seen.append(item.rel_path), disk_usage=_plenty
+    )
+    names = [item.rel_path for item in result.files]
+    assert [item.file.rel_path for item in hashes.hashed] == names[:5]
+    assert hashes.unreadable == [scanner.Problem("cloud-05.jpg", "Operation timed out")]
+    assert calls[6:] == names
+    assert seen == names
+
+
+def test_stopping_ends_every_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _many(tmp_path, 30)
+    started: list[str] = []
+
+    def endless(target: Path, stopped: threading.Event) -> str:
+        started.append(target.name)
+        if target.name == "cloud-00.jpg":
+            return "0" * 64
+        assert stopped.wait(20)
+        raise scanner.ReadingStopped
+
+    class Stop(Exception):
+        pass
+
+    def progress(_: scanner.ScannedFile) -> None:
+        raise Stop
+
+    monkeypatch.setattr(scanner, "sha256_of", endless)
+    with pytest.raises(Stop):
+        scanner.hash_files(result, progress=progress, disk_usage=_plenty)
+    assert len(started) <= scanner.CLOUD_READS + 1
+    assert not [t for t in threading.enumerate() if t.name == "icedepot-read"]
+
+
+def test_a_read_that_was_stopped_gives_no_hash(tmp_path: Path) -> None:
+    path = write(tmp_path / "a.jpg", b"abc")
+    stopped = threading.Event()
+    assert scanner.sha256_of(path, stopped) == ABC_SHA256
+    stopped.set()
+    with pytest.raises(scanner.ReadingStopped):
+        scanner.sha256_of(path, stopped)
+
+
+def test_an_unexpected_error_in_a_read_is_not_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 3)
+
+    def broken(target: Path, stopped: object) -> str:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(scanner, "sha256_of", broken)
+    with pytest.raises(RuntimeError, match="a bug"):
+        scanner.hash_files(result, disk_usage=_plenty)
+
+
 # Windows: files in use and long paths
 
 
@@ -453,7 +621,7 @@ def test_file_in_use_is_tried_again(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     real = scanner.sha256_of
     calls: list[Path] = []
 
-    def busy_once(target: Path) -> str:
+    def busy_once(target: Path, stopped: object) -> str:
         calls.append(target)
         if len(calls) == 1:
             raise _in_use()
@@ -475,7 +643,7 @@ def test_file_kept_in_use_is_reported_in_plain_words(
     result = scanner.scan(tmp_path)
     real = scanner.sha256_of
 
-    def a_always_busy(target: Path) -> str:
+    def a_always_busy(target: Path, stopped: object) -> str:
         if target.name == "a.jpg":
             raise _in_use()
         return real(target)
@@ -496,7 +664,7 @@ def test_other_read_errors_are_not_tried_again(
     write(tmp_path / "a.jpg", b"abc")
     result = scanner.scan(tmp_path)
 
-    def denied(target: Path) -> str:
+    def denied(target: Path, stopped: object) -> str:
         raise PermissionError(13, "Permission denied")
 
     waits: list[float] = []

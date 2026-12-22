@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+// Dropping a folder or files on the archive page (specs/archive-page). A browser gives a page the
+// names of what was dropped, not where it is: the names are sent to IceDepot, which finds the real
+// folder. No file is read or sent. Without this script the buttons and the path field do the same.
+(function () {
+  "use strict";
+
+  var MOST_NAMES = 2000;
+  var form = document.querySelector("form[data-drop]");
+  var over = document.querySelector("[data-drop-over]");
+  if (!form || !over || !window.DataTransferItem || !DataTransferItem.prototype.webkitGetAsEntry) {
+    return;
+  }
+  var inside = 0;
+  var sending = false;
+
+  function hasFiles(event) {
+    var types = event.dataTransfer ? event.dataTransfer.types : [];
+    return Array.prototype.indexOf.call(types, "Files") >= 0;
+  }
+
+  function show(on) {
+    if (!on) {
+      inside = 0;
+    }
+    over.hidden = !on;
+  }
+
+  // The names in a folder. A browser gives them in parts, until an empty one.
+  function namesIn(folder) {
+    return new Promise(function (resolve, reject) {
+      var reader = folder.createReader();
+      var names = [];
+      (function next() {
+        reader.readEntries(function (part) {
+          part.forEach(function (entry) {
+            names.push(entry.name);
+          });
+          if (part.length && names.length < MOST_NAMES) {
+            next();
+          } else {
+            resolve(names.slice(0, MOST_NAMES));
+          }
+        }, reject);
+      })();
+    });
+  }
+
+  function describe(entry) {
+    if (!entry.isDirectory) {
+      return { name: entry.name };
+    }
+    return namesIn(entry).then(function (names) {
+      return { name: entry.name, inside: names };
+    });
+  }
+
+  function send(items) {
+    form.elements.items.value = JSON.stringify(items);
+    form.submit();
+  }
+
+  document.addEventListener("dragenter", function (event) {
+    if (hasFiles(event)) {
+      event.preventDefault();
+      inside += 1;
+      show(true);
+    }
+  });
+  document.addEventListener("dragleave", function (event) {
+    if (hasFiles(event)) {
+      inside -= 1;
+      if (inside <= 0) {
+        show(false);
+      }
+    }
+  });
+  document.addEventListener("dragover", function (event) {
+    if (hasFiles(event)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  });
+  document.addEventListener("drop", function (event) {
+    if (!hasFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    show(false);
+    if (sending) {
+      return;
+    }
+    sending = true;
+    // Only readable now, before the event ends.
+    var entries = Array.prototype.map
+      .call(event.dataTransfer.items, function (item) {
+        return item.kind === "file" ? item.webkitGetAsEntry() : null;
+      })
+      .filter(Boolean);
+    // An empty list makes IceDepot ask for the folder another way.
+    Promise.all(entries.map(describe)).then(send, function () {
+      send([]);
+    });
+  });
+  // Back to this page with the Back button.
+  window.addEventListener("pageshow", function () {
+    sending = false;
+    show(false);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-drop-hint]"), function (hint) {
+    hint.hidden = false;
+  });
+})();

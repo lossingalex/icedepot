@@ -1,0 +1,11 @@
+{# What the health page gets as AWS answers: each part replaces the one on the page. The audit form comes only once, so a ticked box stays ticked. #}
+{% with poll = "/health/aws?" %}{% include "_aws_poll.html" %}{% endwith %}
+{% include "_aws_note.html" %}
+{% include "_card_sign_in.html" %}
+{% include "_card_bucket.html" %}
+{% include "_catalog_line.html" %}
+{% include "_sync_form.html" %}
+{% if first or seen.over and not seen.signed_in %}{% include "_audit_form.html" %}{% endif %}
+{% with following = sync.running or audit.running %}{% include "_follow.html" %}{% endwith %}
+{% include "_frame_health.html" %}
+<p class="lede" id="health-lede" hx-swap-oob="true"><span class="dot {{ shell.health.kind }}"></span> {{ shell.health.title }}</p>

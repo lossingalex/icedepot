@@ -10,6 +10,7 @@
       {{ icon("folder-open") }}
       <h2 id="choose-title">Choose what to archive</h2>
       <p>A folder with everything in it, or just some files.</p>
+      {% if can_drop %}<p data-drop-hint hidden>Drag it here from the Finder, or use a button.</p>{% endif %}
       <div class="actions">
         {% if pick_label %}
         <form method="post" action="/archive/pick">
@@ -23,6 +24,10 @@
         {% endif %}
       </div>
     </section>
+    {% endif %}
+    {% if can_drop %}
+    <form method="post" action="/archive/drop" data-drop hidden>{{ hidden() }}<input type="hidden" name="items"></form>
+    <div class="drop-over" data-drop-over hidden><p>{{ icon("folder-open") }} Drop a folder or files to choose them</p></div>
     {% endif %}
     <form method="post" action="/archive/plan" class="stack">
       {{ hidden() }}
@@ -70,3 +75,4 @@
     {% endif %}
     <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It reads them, copies them to Deep Archive and verifies every one. Nothing is uploaded until you confirm the cost.</span></p>
 {% endblock %}
+{% block scripts %}{% if can_drop %}<script src="/static/drop.js" defer></script>{% endif %}{% endblock %}

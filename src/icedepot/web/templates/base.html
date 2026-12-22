@@ -15,7 +15,7 @@
     <header class="side">
       <a class="brand" href="/">{{ icon("icedepot-mark", "mark") }} IceDepot</a>
       {% if shell.health %}
-      <a class="top-health" href="/health"><span class="dot {{ shell.health.kind }}"></span> Health<span class="sr-only">: {{ shell.health.title }}</span></a>
+      {% with where = "top" %}{% include "_shell_health.html" %}{% endwith %}
       {% endif %}
       <nav class="main-nav" aria-label="Main">
         <ul class="nav">
@@ -31,11 +31,7 @@
       {% include "_run_pill.html" %}
       {% if shell.health %}
       <div class="foot">
-        <a href="{{ '/' if shell.health.kind == 'unknown' else '/health' }}">
-          <strong><span class="dot {{ shell.health.kind }}"></span> {{ shell.health.title }}</strong>
-          {% if shell.health.detail %}{{ shell.health.detail }}{% endif %}
-          {% if shell.synced %}<br>Catalog synced {{ shell.synced }}{% endif %}
-        </a>
+        {% with where = "side" %}{% include "_shell_health.html" %}{% endwith %}
         <p class="version">IceDepot {{ shell.version }}</p>
       </div>
       {% endif %}

@@ -1,0 +1,22 @@
+{# The bucket checks. Expects `seen`, `connection`, `overview`; `oob` when htmx swaps it into the page. #}
+<section class="card" id="bucket" aria-labelledby="bucket-title"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <h2 id="bucket-title">Bucket</h2>
+  {% if seen.signed_in %}<p class="mono">{{ connection.bucket }}</p>{% endif %}
+  {% if seen.error and not (overview and overview.results) %}
+  <p class="problem">The bucket could not be checked.</p>
+  {% elif connection is not none and not seen.signed_in %}
+  <p class="hint">The bucket is checked when you are signed in.</p>
+  {% elif seen.step < 2 %}
+  <p class="waits"><span class="dot waiting"></span> {% if seen.late %}AWS takes longer than usual. Still asking…{% else %}Checking the bucket…{% endif %}</p>
+  {% else %}
+  <ul class="checks">
+    {% for r in overview.results %}
+    <li class="check {{ r.status.value|lower }}">
+      <span class="label">{{ r.status.value }}</span> {{ r.title }}
+      {% if r.advice %}<p class="advice">{{ r.advice }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
+  {% endif %}
+</section>

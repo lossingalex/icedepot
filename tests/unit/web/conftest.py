@@ -4,11 +4,18 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from icedepot.web import look
 from icedepot.web.app import create_app
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 
 PORT = 50123
+
+
+@pytest.fixture(autouse=True)
+def look_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pages have the whole answer of the (fake) AWS at once, unless a test gives a thread."""
+    monkeypatch.setattr(look, "start_thread", lambda work: work())
 
 
 @pytest.fixture

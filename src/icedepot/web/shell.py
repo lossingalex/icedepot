@@ -69,9 +69,12 @@ class LastOverview:
 
     def __call__(self) -> status.Overview:
         found = self._provider()
+        self.keep(found)
+        return found
+
+    def keep(self, found: status.Overview) -> None:
         with self._guard:
             self._last = found
-        return found
 
     @property
     def last(self) -> status.Overview | None:

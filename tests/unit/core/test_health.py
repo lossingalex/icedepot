@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from typing import Any
 
@@ -440,3 +441,23 @@ def test_every_call_names_the_bucket_owner() -> None:
     assert calls
     for name, kwargs in calls:
         assert kwargs.get("ExpectedBucketOwner") == ACCOUNT, name
+
+
+def test_independent_checks_run_at_the_same_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    together = threading.Barrier(7, timeout=20)
+
+    def slow(name: str) -> Any:
+        def check(*_: object) -> health.Result:
+            together.wait()  # passes only when all seven are being asked
+            return health.Result(name, name, health.Status.OK)
+
+        return check
+
+    names = ["_public_access", "_encryption", "_ownership", "_versioning", "_lifecycle"]
+    names += ["_restore_notification", "_overwrite_protection"]
+    for name in names:
+        monkeypatch.setattr(health, name, slow(name))
+    found = health.Result("bucket", "bucket", health.Status.OK)
+    monkeypatch.setattr(health, "_location", lambda *_: found)
+    results = health.check_bucket(None, "icedepot-1", "eu-west-3", "1")
+    assert [result.id for result in results] == ["bucket", *names]

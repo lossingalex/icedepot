@@ -94,7 +94,7 @@ def run(
 def test_dry_run_reads_no_file(
     folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(scanner, "sha256_of", lambda _: pytest.fail("a file was read"))
+    monkeypatch.setattr(scanner, "sha256_of", lambda *_: pytest.fail("a file was read"))
     assert run(folder, None, dry_run=True) == 0
     out = capsys.readouterr().out
     assert "Chunked mode: 4 files to read, 125 bytes, in 3 chunks of at most 50 bytes" in out
@@ -144,7 +144,7 @@ def test_second_run_reads_nothing_again(
 ) -> None:
     assert run(folder, session) == 0
     capsys.readouterr()
-    monkeypatch.setattr(scanner, "sha256_of", lambda _: pytest.fail("a file was read"))
+    monkeypatch.setattr(scanner, "sha256_of", lambda *_: pytest.fail("a file was read"))
     assert run(folder, session) == 0
     out = capsys.readouterr().out
     assert (

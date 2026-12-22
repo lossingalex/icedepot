@@ -3,7 +3,8 @@
 
 Read-only (safety rule 2): files are listed with ``os.scandir`` and opened for reading only.
 Listing never reads file content, so cloud-only files are not downloaded by a scan. Hashing
-reads every file, so it first checks that the cloud-only files fit on the disk.
+reads every file, so it first checks that the cloud-only files fit on the disk. Reading a
+cloud-only file waits for its download, so several of them are read at the same time.
 """
 
 from __future__ import annotations
@@ -12,8 +13,10 @@ import enum
 import fnmatch
 import hashlib
 import os
+import queue
 import shutil
 import stat
+import threading
 import time
 import unicodedata
 from collections import defaultdict
@@ -81,11 +84,19 @@ CHUNK_SIZE = 1024 * 1024
 # (an antivirus scan or a sync app often lets go quickly).
 READ_TRIES = 3
 READ_RETRY_SECONDS = 2.0
+# Cloud-only files read, so downloaded, at the same time. macOS and the sync app put what is
+# over their own limit in a queue (Apple lets an app set it from 1 to 128). Google gives an app
+# about 1,600 downloads per minute and user: 8 small files at once stay under that.
+CLOUD_READS = 8
 FREE_SPACE_HEADROOM = 10**9  # 1 GB kept free after downloading cloud-only files
 
 
 class ScanError(Exception):
     """The chosen folder cannot be scanned at all."""
+
+
+class ReadingStopped(Exception):
+    """Raised in a reading thread when the others ended early: its result is not needed."""
 
 
 class NotEnoughSpace(Exception):
@@ -408,15 +419,23 @@ def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 
-def sha256_of(path: Path) -> str:
+def sha256_of(path: Path, stopped: threading.Event | None = None) -> str:
+    """The SHA-256 of a file. Raises ReadingStopped between two chunks once ``stopped`` is set."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while chunk := handle.read(CHUNK_SIZE):
+            if stopped is not None and stopped.is_set():
+                raise ReadingStopped
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def _hash_one(item: ScannedFile, hashes: HashResult, wait: Callable[[float], None]) -> None:
+def _hash_one(
+    item: ScannedFile,
+    hashes: HashResult,
+    wait: Callable[[float], None],
+    stopped: threading.Event | None = None,
+) -> None:
     path = item.io_path
     for attempt in range(1, READ_TRIES + 1):
         try:
@@ -424,7 +443,7 @@ def _hash_one(item: ScannedFile, hashes: HashResult, wait: Callable[[float], Non
             if not stat.S_ISREG(before.st_mode):
                 hashes.unreadable.append(Problem(item.rel_path, "no longer a regular file"))
                 return
-            digest = sha256_of(path)
+            digest = sha256_of(path, stopped)
             after = os.stat(path, follow_symlinks=False)
             break
         except OSError as error:
@@ -439,6 +458,70 @@ def _hash_one(item: ScannedFile, hashes: HashResult, wait: Callable[[float], Non
         hashes.changed.append(item)
 
 
+def _hash_side_by_side(
+    files: Sequence[ScannedFile],
+    wait: Callable[[float], None],
+    take: Callable[[int, HashResult], None],
+) -> None:
+    """Hash ``files`` in threads and give each result to ``take``, in the calling thread, as it
+    comes: cloud-only files ``CLOUD_READS`` at a time, and the files of this computer one at a
+    time beside them (a hard disk reads several files at once more slowly than one by one).
+
+    When ``take`` or a file raises, or Ctrl+C is pressed, the threads end before the error goes on.
+    """
+    cloud: queue.SimpleQueue[int] = queue.SimpleQueue()
+    local: queue.SimpleQueue[int] = queue.SimpleQueue()
+    for index, item in enumerate(files):
+        (cloud if item.cloud_only else local).put_nowait(index)
+    done: queue.SimpleQueue[tuple[int, HashResult | BaseException]] = queue.SimpleQueue()
+    stopped = threading.Event()
+
+    def read(waiting: queue.SimpleQueue[int]) -> None:
+        while not stopped.is_set():
+            try:
+                index = waiting.get_nowait()
+            except queue.Empty:
+                return
+            part = HashResult()
+            try:
+                _hash_one(files[index], part, wait, stopped)
+            except BaseException as error:  # raised again in the calling thread
+                done.put_nowait((index, error))
+                return
+            done.put_nowait((index, part))
+
+    lanes = [cloud] * min(CLOUD_READS, cloud.qsize()) + [local] * min(1, local.qsize())
+    # Daemon threads: a download that hangs never keeps the program alive after Ctrl+C.
+    threads = [
+        threading.Thread(target=read, args=(lane,), name="icedepot-read", daemon=True)
+        for lane in lanes
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        for _ in files:
+            index, part = _next(done)
+            if isinstance(part, BaseException):
+                raise part
+            take(index, part)
+    finally:
+        stopped.set()
+        for thread in threads:
+            if thread.ident is not None:  # started
+                thread.join()
+
+
+def _next(
+    done: queue.SimpleQueue[tuple[int, HashResult | BaseException]],
+) -> tuple[int, HashResult | BaseException]:
+    """The next result. Waits in short steps: on Windows, Ctrl+C is only seen between them."""
+    while True:
+        try:
+            return done.get(timeout=0.5)
+        except queue.Empty:
+            continue
+
+
 def hash_files(
     result: ScanResult,
     progress: Callable[[ScannedFile], None] | None = None,
@@ -450,11 +533,36 @@ def hash_files(
     A file whose size or modified time changes while it is read gets no hash and is
     reported as changed. A file another program holds closed to others (Windows) is tried
     again ``READ_TRIES`` times in all, ``wait`` seconds apart, then reported as in use.
+
+    Several cloud-only files are read at once. One that cannot be read then is tried once more
+    at the end, alone, in case its download was refused because of the others. The result is
+    in the order of the scan, whichever file was read first. ``progress`` is called in the
+    calling thread, once per file, when the file is done; what it raises ends the hashing.
     """
     check_free_space(result, disk_usage)
-    hashes = HashResult()
-    for item in result.files:
-        _hash_one(item, hashes, wait)
+    files = result.files
+    parts = [HashResult() for _ in files]
+    again: list[int] = []
+
+    def finished(index: int, part: HashResult) -> None:
+        parts[index] = part
         if progress is not None:
-            progress(item)
+            progress(files[index])
+
+    def take(index: int, part: HashResult) -> None:
+        if files[index].cloud_only and part.unreadable:
+            again.append(index)
+        else:
+            finished(index, part)
+
+    _hash_side_by_side(files, wait, take)
+    for index in sorted(again):
+        part = HashResult()
+        _hash_one(files[index], part, wait)
+        finished(index, part)
+    hashes = HashResult()
+    for part in parts:
+        hashes.hashed += part.hashed
+        hashes.changed += part.changed
+        hashes.unreadable += part.unreadable
     return hashes

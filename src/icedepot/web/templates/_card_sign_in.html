@@ -1,0 +1,22 @@
+{# Who is signed in. Expects `seen`, `connection`, `overview`, `mfa`; `oob` when htmx swaps it into the page. #}
+<section class="card" id="sign-in" aria-labelledby="sign-in-title"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <h2 id="sign-in-title">Sign-in</h2>
+  {% if connection is none %}
+  <p class="waits">{% if seen.error %}Your sign-in could not be checked.{% else %}<span class="dot waiting"></span> Asking AWS who is signed in…{% endif %}</p>
+  {% elif not seen.signed_in %}
+  <p class="hint">Not signed in to your archive.</p>
+  {% else %}
+  <dl class="facts">
+    <div><dt>User</dt><dd>{{ connection.identity.name }}</dd></div>
+    <div><dt>Account</dt><dd class="mono">{{ connection.identity.account_id }}</dd></div>
+    <div><dt>Region</dt><dd>{{ connection.region }}</dd></div>
+    {% if mfa is not none %}<div><dt>MFA</dt><dd>{% if mfa %}On{% else %}Not on yet. Deleting from the archive needs it: see <a href="/setup">the setup steps</a>.{% endif %}</dd></div>{% endif %}
+  </dl>
+  {% set d = overview.sign_in_duration %}
+  {% if d %}
+  <p class="sign-in-duration">{{ d.sentence }}</p>
+  {% if d.advice %}<p class="sign-in-advice hint">{{ d.advice }}</p>{% endif %}
+  {% endif %}
+  {% if not seen.over %}<p class="waits"><span class="dot waiting"></span> Asking AWS about your sign-in…</p>{% endif %}
+  {% endif %}
+</section>
