@@ -94,6 +94,17 @@ def _print_summary(summary: photos_import.Summary, chunk: list[photos_import.Pho
         typer.echo(f"{cli.plural(summary.items - len(chunk), 'item')} will wait for the next run.")
 
 
+def _print_edited(count: int, edited: bool) -> None:
+    from icedepot.cli import main as cli
+
+    if not count or edited:
+        return
+    typer.echo(
+        f"Edited in Photos: {cli.plural(count, 'item')}. The archive keeps the original and the "
+        "edits as an .AAE file, not the edited picture. Add --edited to keep that too."
+    )
+
+
 def _print_bursts(bursts: list[photos_import.PhotoItem]) -> None:
     from icedepot.cli import main as cli
 
@@ -149,8 +160,11 @@ def run_import(
             f'"{photos_import.ARCHIVED_ALBUM}".'
         )
         return 0
+    chosen = photos_import.failed_last(chosen, photos_import.read_failures(config.data_dir()))
     chunk = photos_import.take_chunk(chosen, int(chunk_gb * photos_import.GB))
-    _print_summary(photos_import.summarize(chosen), chunk)
+    summary = photos_import.summarize(chosen)
+    _print_summary(summary, chunk)
+    _print_edited(summary.edited, edited)
     if dry_run:
         typer.echo("")
         typer.echo("Dry run: nothing was exported, archived or changed in Photos.")
@@ -184,6 +198,7 @@ def run_import(
     if not any(one.files for one in exported):
         typer.echo("")
         typer.echo("Error: no item could be exported, so nothing was archived.", err=True)
+        _remember([one.item.uuid for one in exported], [])
         _print_staging(folder)
         return 1
     typer.echo("")
@@ -192,15 +207,21 @@ def run_import(
     if decision is None:
         _print_staging(folder)
         return 1
-    added = _add_to_album(library, decision)
+    refused = _add_to_album(library, decision)
     _print_left_out(decision)
+    failed = photos_import.failed_items(exported, decision)
+    if refused is None:  # the album step failed for all of them: they are not to blame
+        _remember(failed, [])
+    else:
+        done = [one.item.uuid for one in decision.add if one.item.uuid not in refused]
+        _remember([*failed, *sorted(refused)], done)
     if keep_staging:
         _print_staging(folder)
     else:
         _clean_staging(folder, decision)
     if len(chunk) < len(chosen):
         typer.echo("Run the same command again to export and archive the next chunk.")
-    return 1 if code or decision.left_out or not added else 0
+    return 1 if code or decision.left_out or refused is None or refused else 0
 
 
 def _decide(
@@ -223,28 +244,53 @@ def _decide(
     return photos_import.album_decision(exported, safe)
 
 
-def _add_to_album(library: PhotosLibrary, decision: photos_import.AlbumDecision) -> bool:
+def _remember(failed: list[str], done: list[str]) -> None:
+    """Try ``failed`` after the other items next time."""
+    try:
+        photos_import.save_failures(config.data_dir(), failed, done)
+    except OSError as error:
+        typer.echo(
+            f"Warning: could not save which items failed ({error}), so the next run tries "
+            "them first again.",
+            err=True,
+        )
+
+
+def _add_to_album(library: PhotosLibrary, decision: photos_import.AlbumDecision) -> set[str] | None:
+    """Add the decided items; the uuids Photos did not take, or None when the step failed."""
     from icedepot.cli import main as cli
 
     album = photos_import.ARCHIVED_ALBUM
     if not decision.add:
-        return True
+        return set()
     typer.echo("")
     try:
-        library.add_to_album([one.item.uuid for one in decision.add], album)
+        not_added = set(library.add_to_album([one.item.uuid for one in decision.add], album))
     except PhotosError as error:
         typer.echo(f"Error: {error}", err=True)
         typer.echo(
             "The items are archived; run the same command again to add them to the album.",
             err=True,
         )
-        return False
-    typer.echo(f'Added {cli.plural(len(decision.add), "item")} to the Photos album "{album}".')
-    typer.echo(
-        "Delete them in Photos yourself when you are ready: deleting there also removes them "
-        "from iCloud on every device. IceDepot never deletes them."
-    )
-    return True
+        return None
+    added = [one for one in decision.add if one.item.uuid not in not_added]
+    if added:
+        typer.echo(f'Added {cli.plural(len(added), "item")} to the Photos album "{album}".')
+    if not_added:
+        typer.echo(
+            f"Photos did not add {cli.plural(len(not_added), 'item')} to the album (a shared "
+            "item, or one not saved to the library); keep them in Photos:",
+            err=True,
+        )
+        for one in decision.add:
+            if one.item.uuid in not_added:
+                typer.echo(f"  {printable(one.item.filename)}", err=True)
+    if added:
+        typer.echo(
+            "Delete them in Photos yourself when you are ready: deleting there also removes "
+            "them from iCloud on every device. IceDepot never deletes them."
+        )
+    return not_added
 
 
 def _print_left_out(decision: photos_import.AlbumDecision) -> None:
@@ -332,7 +378,12 @@ def import_command(
         ),
     ] = None,
     edited: Annotated[
-        bool, typer.Option("--edited", help="Also export the edited version of edited items.")
+        bool,
+        typer.Option(
+            "--edited",
+            help="Also export the edited version of edited items (the edits themselves are "
+            "always kept, as an .AAE file).",
+        ),
     ] = False,
     collection: Annotated[
         str, typer.Option("--collection", help="Collection name in the archive.")

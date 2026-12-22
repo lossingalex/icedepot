@@ -110,6 +110,8 @@ class OsxPhotosLibrary:
                 download_missing=True,
                 edited=is_edited,
                 live_photo=True,
+                # The edits Photos applies to the original, as a small .AAE file beside it.
+                export_aae=not is_edited,
                 overwrite=False,
                 # The RAW file of a RAW+JPEG pair, beside the original with the same stem.
                 raw_photo=not is_edited,
@@ -121,20 +123,36 @@ class OsxPhotosLibrary:
                 raise ExportError(f"Photos could not export it: {error}") from error
             if results.error:
                 raise ExportError(f"Photos could not export it: {results.error}")
-            written += [Path(path) for path in [*results.exported, *results.sidecar_xmp_written]]
+            written += [
+                Path(path)
+                for path in [
+                    *results.exported,
+                    *results.sidecar_xmp_written,
+                    *results.aae_written,
+                ]
+            ]
         return written
 
-    def add_to_album(self, uuids: Sequence[str], album: str) -> None:
+    def add_to_album(self, uuids: Sequence[str], album: str) -> list[str]:
+        """Add the items with ``PhotosAlbum.update``, then read the album back.
+
+        ``update`` skips shared and unsaved "Shared with you" items without a word and only
+        logs other failures, so the album is read back: the uuids not in it are returned.
+        """
         from osxphotos.photosalbum import PhotosAlbum
 
         photos = [self._by_uuid()[uuid] for uuid in uuids if uuid in self._by_uuid()]
         try:
-            PhotosAlbum(album).add_list(photos)
+            target = PhotosAlbum(album)
+            target.update(photos)
+            present = {_short_uuid(photo.uuid) for photo in target.photos()}
         except Exception as error:  # AppleScript errors come in many kinds
             raise PhotosError(
-                f"Could not add the items to the album {album!r}: {error}. In System Settings "
-                "> Privacy & Security > Automation, let your terminal app control Photos."
+                f"Could not add the items to the album {album!r}: {error}. If Photos asked for "
+                "permission, allow your terminal app in System Settings > Privacy & Security > "
+                "Automation."
             ) from error
+        return [uuid for uuid in uuids if _short_uuid(uuid) not in present]
 
 
 # A RAW file is often 3 to 6 times the size of its JPEG. When the RAW is not on this Mac
@@ -172,3 +190,8 @@ def _shown(frame: Any) -> bool:
         return True
     info = getattr(frame, "_info", None)
     return isinstance(info, dict) and info.get("burstPickType") == 0
+
+
+def _short_uuid(uuid: object) -> str:
+    """A Photos uuid without the ``/L0/001`` suffix that AppleScript ids can carry."""
+    return str(uuid).split("/", 1)[0]

@@ -53,9 +53,12 @@ class Database:
 
 
 class Results:
-    def __init__(self, exported: list[str], xmp: list[str], error: list[Any]) -> None:
+    def __init__(
+        self, exported: list[str], xmp: list[str], error: list[Any], aae: list[str] | None = None
+    ) -> None:
         self.exported = exported
         self.sidecar_xmp_written = xmp
+        self.aae_written = aae or []
         self.error = error
 
 
@@ -87,16 +90,29 @@ def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             if options.options["live_photo"]:
                 files.append(f"{dest}/{stem}.mov")
             xmp = [f"{dest}/{filename}.xmp"] if options.options["sidecar"] else []
-            return Results(files, xmp, [])
+            aae = options.options["export_aae"] and self.photo.hasadjustments
+            return Results(files, xmp, [], [f"{dest}/{stem}.AAE"] if aae else [])
 
     class PhotosAlbum:
+        """Only the names osxphotos 0.78.3 has (tests/unit/test_osxphotos_names.py)."""
+
         def __init__(self, name: str) -> None:
             self.name = name
 
-        def add_list(self, photos: list[Photo]) -> None:
+        def update(self, photos: list[Photo]) -> None:
             if calls.get("album_fails"):
                 raise RuntimeError("not allowed")
-            calls["albums"].append((self.name, [photo.uuid for photo in photos]))
+            # Like osxphotos: shared items are skipped without a word.
+            kept = [photo.uuid for photo in photos if photo.uuid not in calls.get("shared", ())]
+            calls["albums"].append((self.name, kept))
+
+        def photos(self) -> list[Any]:
+            return [
+                types.SimpleNamespace(uuid=f"{uuid}/L0/001")
+                for name, uuids in calls["albums"]
+                if name == self.name
+                for uuid in uuids
+            ]
 
     exporter_module.ExportOptions = ExportOptions  # type: ignore[attr-defined]
     exporter_module.PhotoExporter = PhotoExporter  # type: ignore[attr-defined]
@@ -142,6 +158,7 @@ def test_export_original_live_video_sidecar_and_edited(
         "IMG_0001 (2).HEIC",
         "IMG_0001 (2).mov",
         "IMG_0001 (2).HEIC.xmp",
+        "IMG_0001 (2).AAE",
         f"IMG_0001 (2){EDITED_SUFFIX}.jpeg",
         f"IMG_0001 (2){EDITED_SUFFIX}.mov",
     ]
@@ -149,12 +166,14 @@ def test_export_original_live_video_sidecar_and_edited(
     assert original[2] == {
         "download_missing": True,
         "edited": False,
+        "export_aae": True,
         "live_photo": True,
         "overwrite": False,
         "raw_photo": True,
         "sidecar": 2,
     }
     assert edited[2]["edited"] is True and edited[2]["sidecar"] == 0
+    assert edited[2]["export_aae"] is False
     library.export(second, tmp_path, "ABC", edited=True)
     assert fake_osxphotos["exports"][-1][1] == f"ABC{EDITED_SUFFIX}.jpeg"
 
@@ -175,11 +194,18 @@ def test_export_errors(fake_osxphotos: dict[str, Any], tmp_path: Path) -> None:
 
 def test_add_to_album(fake_osxphotos: dict[str, Any]) -> None:
     library = apple_photos.open_library()
-    library.add_to_album(["u2", "missing", "u1"], "IceDepot: archived")
+    # "missing" is no longer in the library: it is not added, and is returned.
+    assert library.add_to_album(["u2", "missing", "u1"], "IceDepot: archived") == ["missing"]
     assert fake_osxphotos["albums"] == [("IceDepot: archived", ["u2", "u1"])]
     fake_osxphotos["album_fails"] = True
-    with pytest.raises(PhotosError, match="let your terminal app control Photos"):
+    with pytest.raises(PhotosError, match=r"not allowed.*Automation"):
         library.add_to_album(["u1"], "IceDepot: archived")
+
+
+def test_items_photos_does_not_take_are_returned(fake_osxphotos: dict[str, Any]) -> None:
+    fake_osxphotos["shared"] = {"u1"}
+    library = apple_photos.open_library()
+    assert library.add_to_album(["u1", "u2"], "IceDepot: archived") == ["u1"]
 
 
 def test_raw_photo_exported_with_the_original_only(

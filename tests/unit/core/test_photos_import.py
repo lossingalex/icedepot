@@ -264,3 +264,53 @@ def test_a_burst_never_goes_to_the_album() -> None:
     assert [(one.item.uuid, reason) for one, reason in decision.left_out] == [
         ("burst", photos_import.BURST_LEFT_OUT)
     ]
+
+
+# Edits and failed items (M5/M6 audit, L1 and L6)
+
+
+def test_an_edited_item_needs_its_edited_version_when_asked(tmp_path: Path) -> None:
+    one = item("e", "IMG_0001.JPG", edited=True)
+    library = FakeLibrary([one], no_edited={"e"})
+    [plain] = photos_import.export_chunk(library, [one], tmp_path / "a", edited=False)
+    assert plain.problem is None
+    assert "2019/2019-07-14/IMG_0001.AAE" in plain.files
+    [asked] = photos_import.export_chunk(library, [one], tmp_path / "b", edited=True)
+    assert asked.problem == "the edited version was not exported"
+
+
+def test_the_edits_file_does_not_stand_for_the_raw_file(tmp_path: Path) -> None:
+    one = item("r", "IMG_0001.JPG", edited=True, has_raw=True)
+    library = FakeLibrary([one], no_raw={"r"})
+    [result] = photos_import.export_chunk(library, [one], tmp_path, edited=False)
+    assert result.problem == "the RAW file of this RAW+JPEG pair was not exported"
+
+
+def test_failed_items_go_last_by_how_often() -> None:
+    items = [item(uuid) for uuid in ("a", "b", "c", "d")]
+    ordered = photos_import.failed_last(items, {"a": 2, "b": 1, "gone": 9})
+    assert [one.uuid for one in ordered] == ["c", "d", "b", "a"]
+
+
+def test_failures_are_counted_and_forgotten(tmp_path: Path) -> None:
+    assert photos_import.read_failures(tmp_path) == {}
+    photos_import.save_failures(tmp_path, [], ["a"])
+    assert list(tmp_path.iterdir()) == []  # nothing to remember, nothing written
+    photos_import.save_failures(tmp_path, ["a", "b"], [])
+    photos_import.save_failures(tmp_path, ["a"], ["b"])
+    assert photos_import.read_failures(tmp_path) == {"a": 2}
+
+
+@pytest.mark.parametrize("text", ["not json", "[1]", '{"a": "x", "b": 0}'])
+def test_a_damaged_failures_file_is_ignored(tmp_path: Path, text: str) -> None:
+    (tmp_path / photos_import.FAILED_FILE).write_text(text, encoding="utf-8")
+    assert photos_import.read_failures(tmp_path) == {}
+
+
+def test_a_declined_chunk_blames_only_failed_exports() -> None:
+    kept = photos_import.Exported(item("kept"), files=["a/IMG_1.JPG"])
+    failed = photos_import.Exported(item("failed"), problem="nothing was exported")
+    both = photos_import.album_decision([kept, failed], set())
+    assert photos_import.failed_items([kept, failed], both) == ["failed"]
+    alone = photos_import.album_decision([kept], set())
+    assert photos_import.failed_items([kept], alone) == ["kept"]
