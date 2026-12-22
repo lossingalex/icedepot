@@ -52,6 +52,10 @@ say("Attempting to open your default browser.\nIf the browser does not open, ope
     "following URL:\n\n" + PAGE + "\n")
 if mode == "waits":
     time.sleep(60)
+if mode == "gives up":  # once the test lets it
+    while not os.path.exists(log + ".end"):
+        time.sleep(0.02)
+    sys.exit(255)
 if mode == "fails":
     say("\naws: [ERROR]: An error occurred (AccessDenied)\n")
     sys.exit(254)

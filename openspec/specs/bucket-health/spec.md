@@ -78,7 +78,7 @@ The local web interface SHALL have a health page at `/health` that joins, in thi
 
 #### Scenario: Not signed in
 - **WHEN** no session is found
-- **THEN** the page shows the `aws login` command and a link to the setup page, and no check
+- **THEN** the page links to the sign-in page and to the setup page, and no check
 
 ### Requirement: Checks at the same time
 Once the bucket is found in the expected region, the other checks SHALL be asked at the same time. Their results SHALL keep their order, and a check that fails SHALL not stop the others.

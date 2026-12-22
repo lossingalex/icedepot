@@ -160,6 +160,18 @@ def test_it_does_not_wait_for_ever(running: Any) -> None:
     assert running("waits", limit=0.5).end().problem is Problem.TIMED_OUT
 
 
+@pytest.mark.parametrize(("seconds", "problem"), [(599, Problem.FAILED), (601, Problem.TIMED_OUT)])
+def test_the_command_gives_up_by_itself(
+    running: Any, log: Path, seconds: float, problem: Problem
+) -> None:
+    now = [0.0]
+    login = running("gives up", clock=lambda: now[0])
+    wait_for(lambda: login.run.view().page)
+    now[0] = seconds
+    (log.parent / "cli.log.end").touch()
+    assert login.end().problem is problem
+
+
 def test_a_command_that_cannot_start(tmp_path: Path) -> None:
     cli = aws_login.Cli((str(tmp_path / "missing"),), (2, 44, 7))
     assert LoginRun(cli, "eu-west-3").run() == View(running=False, problem=Problem.FAILED)

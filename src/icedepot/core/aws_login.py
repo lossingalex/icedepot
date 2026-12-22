@@ -43,7 +43,8 @@ MIN_VERSION = (2, 32, 0)
 # From this version on, the AWS CLI notes the region of a sign-in, and it is renewed there.
 NOTES_REGION = (2, 39, 0)
 VERSION_SECONDS = 30.0  # the first start of a new AWS CLI can be slow
-# The AWS CLI itself waits 10 minutes for the browser.
+# The AWS CLI itself waits 10 minutes for the browser, then ends with an error like any other.
+CLI_WAITS_SECONDS = 10 * 60.0
 LIMIT_SECONDS = 11 * 60.0
 # A line without its end, unchanged for this long, is a question.
 QUESTION_SECONDS = 1.0
@@ -285,11 +286,13 @@ class Question:
 
 @dataclass(frozen=True)
 class View:
-    """A moment of a run. ``page`` is AWS's sign-in page, for a browser that did not open."""
+    """A moment of a run. ``page`` is AWS's sign-in page, for a browser that did not open.
+    ``answered``: the person answered the question, and the command saves."""
 
     running: bool = True
     page: str = ""
     question: Question | None = None
+    answered: bool = False
     problem: Problem | None = None
 
     @property
@@ -337,7 +340,7 @@ class LoginRun:
             if self._view.question != question or self._answer is not None:
                 return False
             self._answer = replace_it
-            self._view = replace(self._view, question=None)
+            self._view = replace(self._view, question=None, answered=True)
             return True
 
     def arguments(self) -> list[str]:
@@ -370,7 +373,8 @@ class LoginRun:
         """Read what the command says until it ends. Why it did not sign in, or None."""
         said: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(target=_read, args=(process, said), daemon=True).start()
-        until = self._clock() + self._limit
+        started = self._clock()
+        until = started + self._limit
         text = ""
         answered = False
         quiet_since = self._clock()
@@ -409,7 +413,7 @@ class LoginRun:
                 log.warning("aws login asked something IceDepot does not know: no answer")
                 _close(process)
                 text = ""
-        return self._outcome(process)
+        return self._outcome(process, self._clock() - started)
 
     def _learn(self, text: str) -> None:
         found = _PAGE.search(text)
@@ -423,7 +427,7 @@ class LoginRun:
                     question = Question(known["old"], known["new"])
                     self._view = replace(self._view, question=question)
 
-    def _outcome(self, process: subprocess.Popen[bytes]) -> Problem | None:
+    def _outcome(self, process: subprocess.Popen[bytes], seconds: float) -> Problem | None:
         try:
             code = process.wait(END_SECONDS)
         except subprocess.TimeoutExpired:
@@ -432,7 +436,7 @@ class LoginRun:
             return Problem.KEPT
         if code == 0:
             return None
-        return Problem.FAILED
+        return Problem.TIMED_OUT if seconds >= CLI_WAITS_SECONDS else Problem.FAILED
 
 
 def _open_question(text: str) -> bool:

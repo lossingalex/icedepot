@@ -17,8 +17,8 @@
     </form>
   </div>
 {% elif not a.over %}
-  <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.CHECKING %}Signed in. Asking AWS who you are…{% elif a.page %}Waiting for you to sign in on AWS's page. Come back here when it says you are done.{% else %}Opening AWS's page in your browser…{% endif %}</p>
-  {% if a.step != Step.CHECKING %}
+  <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.CHECKING %}Signed in. Asking AWS who you are…{% elif a.answered %}Saving your answer…{% elif a.page %}Waiting for you to sign in on AWS's page. Come back here when it says you are done.{% else %}Opening AWS's page in your browser…{% endif %}</p>
+  {% if a.step != Step.CHECKING and not a.answered %}
   {% if a.page %}<p class="hint">No page opened? <a href="{{ a.page }}" target="_blank" rel="noopener noreferrer">Open AWS's sign-in page</a>. It must be a browser on this computer.</p>{% endif %}
   <p class="hint">Region: {{ regions[a.region] }} ({{ a.region }}). To choose another one, cancel first.</p>
   <form method="post" action="/sign-in/cancel" class="actions">

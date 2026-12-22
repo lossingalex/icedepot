@@ -179,6 +179,18 @@ def test_asks_before_it_replaces_another_sign_in(
     assert config.load().region == (None if keep else "eu-west-3")
 
 
+def test_the_page_says_that_the_answer_is_saved(made: Any) -> None:
+    page = made("replaces slowly")
+    where = page.begin()
+    page.until(lambda attempt: attempt.question)
+    [live] = re.findall(r'hx-get="([^"]+)"', page.text(where))
+    page.post("/sign-in/answer", run="1", old=OLD, new=NEW, replace="yes")
+    text = page.client.get(live).text  # something new to show
+    assert "Saving your answer" in text and "No page opened?" not in text
+    page.until(lambda attempt: attempt.over)
+    assert "You are signed in" in page.text(where)
+
+
 @pytest.mark.parametrize(
     ("mode", "message"),
     [("fails", "The sign-in did not work"), ("unknown", "The sign-in did not work")],

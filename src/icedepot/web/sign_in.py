@@ -53,6 +53,7 @@ class Attempt:
     profile: aws_login.Profile | None = None
     page: str = ""
     question: Question | None = None
+    answered: bool = False
     problem: Problem | None = None
     connection: auth.Connection | None = None
     region_kept: bool = True
@@ -64,7 +65,8 @@ class Attempt:
     @property
     def mark(self) -> str:
         """Changes whenever the page has something new to show."""
-        return f"{self.step.value}{'p' if self.page else ''}{'q' if self.question else ''}"
+        known = (("p", self.page), ("q", self.question), ("a", self.answered))
+        return self.step.value + "".join(letter for letter, there in known if there)
 
 
 def start_thread(work: Callable[[], None]) -> None:
@@ -104,7 +106,7 @@ class SignInDesk:
         if attempt is None or run is None or attempt.step is not Step.BROWSER:
             return attempt
         seen = run.view()
-        return replace(attempt, page=seen.page, question=seen.question)
+        return replace(attempt, page=seen.page, question=seen.question, answered=seen.answered)
 
     def begin(self, region: str) -> Attempt:
         """Start a sign-in, unless one runs. Raises ValueError for an unknown region."""
