@@ -70,6 +70,13 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
+      # Windows keeps temporary files on C:, where each write to disk waits far longer.
+      - name: Temporary files on the runner's own disk
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: uv run poe check
 
   audit:

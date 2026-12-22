@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from icedepot.core import catalog, media, restore
 from icedepot.web import library
-from tests.browse_fixtures import BUCKET, add, sample
+from tests.browse_fixtures import BUCKET, add, many_rows, sample
 
 
 @pytest.fixture
@@ -100,6 +100,7 @@ def test_empty_catalog(authed: TestClient) -> None:
 def test_pages_and_years(authed: TestClient) -> None:
     with catalog.open_catalog() as cat:
         cat.start_batch("b1", "Pictures/many", "many", bucket=BUCKET)
+        many_rows(cat)
         for number in range(250):
             year = 2024 if number < 210 else 2022
             taken = f"{year}-05-01T10:{number // 60:02d}:{number % 60:02d}"

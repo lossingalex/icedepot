@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.core import catalog
-from tests.browse_fixtures import BUCKET, COLLECTION, add, sample
+from tests.browse_fixtures import BUCKET, COLLECTION, add, many_rows, sample
 
 runner = CliRunner()
 
@@ -47,6 +47,7 @@ def test_one_folder(archived: dict[str, str]) -> None:
 def test_all_files_of_a_large_folder() -> None:
     with catalog.open_catalog() as cat:
         cat.start_batch("b1", "Pictures/many", "many", bucket=BUCKET)
+        many_rows(cat)
         for number in range(1100):
             add(cat, f"IMG_{number:04d}.jpg", collection="many")
     result = runner.invoke(cli.app, ["folders", "many"])

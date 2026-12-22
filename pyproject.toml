@@ -160,7 +160,7 @@ fmt = { cmd = "ruff format", help = "Format the code" }
 lint = { cmd = "ruff check", help = "Lint the code" }
 type = { cmd = "mypy", help = "Type check (strict for core)" }
 # One process per CPU core. `uv run pytest` alone runs them in one process, for debugging.
-test = { cmd = "pytest -n auto", help = "Run the tests side by side, with coverage of core" }
+test = { cmd = "pytest -n auto --dist loadgroup", help = "Run the tests side by side, with coverage of core" }
 
 [tool.poe.tasks.check]
 help = "Format check, lint, type check and tests, exactly as CI runs them"

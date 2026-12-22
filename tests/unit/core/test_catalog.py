@@ -9,6 +9,7 @@ import pytest
 
 from icedepot.core import catalog
 from icedepot.core.catalog import STATUS_VERIFIED, CatalogError
+from tests.browse_fixtures import many_rows
 from tests.s3_checksums import BUCKET
 
 SHA_A = "a" * 64
@@ -223,6 +224,7 @@ def make_hot_journal(folder: Path) -> Path:
     """A catalog and its leftover journal, as after an IceDepot that stopped while writing."""
     source = folder / "source"
     with catalog.open_catalog(source) as cat:
+        many_rows(cat)
         for number in range(300):
             add(cat, f"data/photos/{number}.jpg", f"{number:064x}")
     writer = sqlite3.connect(source / "catalog.sqlite", isolation_level=None)
@@ -591,6 +593,7 @@ def test_bytes_from_a_newer_icedepot_are_refused(tmp_path: Path) -> None:
 
 def test_damaged_bytes_are_refused(tmp_path: Path) -> None:
     with catalog.open_catalog(tmp_path / "app") as cat:
+        many_rows(cat)
         for number in range(300):
             add(cat, f"data/photos/{number:04}-{'x' * 200}.jpg")
         image = bytearray(cat.image())

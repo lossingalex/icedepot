@@ -425,6 +425,7 @@ SPEED_QUERIES = {
 
 
 @pytest.mark.slow
+@pytest.mark.xdist_group("large-catalog")  # one process, so it is built once
 @pytest.mark.parametrize("name", SPEED_QUERIES)
 def test_find_any_file_in_under_a_second(large_catalog: Path, name: str) -> None:
     started = time.perf_counter()
@@ -436,6 +437,7 @@ def test_find_any_file_in_under_a_second(large_catalog: Path, name: str) -> None
 
 
 @pytest.mark.slow
+@pytest.mark.xdist_group("large-catalog")  # one process, so it is built once
 def test_large_catalog_finds_the_right_file(large_catalog: Path) -> None:
     with catalog.open_read_only(large_catalog) as cat:
         results = search.search(cat, BUCKET, make_query(words="IMG_054321"))
