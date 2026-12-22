@@ -14,7 +14,7 @@ from typing import Any
 import boto3
 import pytest
 
-from icedepot.core import archive_job, auth, catalog, marker, reviews
+from icedepot.core import archive_job, auth, catalog, marker, reviews, storage
 from icedepot.web import runner as web_runner
 from tests import fakes
 from tests.s3_checksums import BUCKET
@@ -300,6 +300,47 @@ def test_a_failed_upload_holds_the_next_ones(folders: list[Path], session: boto3
     assert "the next ones wait" not in page.text("/archive")
     page.post("/archive/upload", **about(page, "one"))
     assert data_keys(session) == ["data/one/one.jpg", "data/two/two.jpg"]
+
+
+@pytest.mark.parametrize("all_fail", [True, False])
+def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch, all_fail: bool
+) -> None:
+    write(folders[0] / "other.jpg", b"other")
+    page = Page(ready(session))
+    add(page, *folders[:2])
+    held = Held()
+    page.runner._start = held
+    for name in ("one", "two"):
+        page.post("/archive/upload", **about(page, name))
+    upload = storage.upload
+
+    def refused(s3: Any, bucket: str, key: str, *given: Any, **more: Any) -> Any:
+        if all_fail or key.endswith("other.jpg"):
+            raise storage.StorageError("no answer")
+        return upload(s3, bucket, key, *given, **more)
+
+    monkeypatch.setattr(storage, "upload", refused)
+    held.run()
+    text = page.text("/archive")
+    if all_fail:
+        assert "Not archived one 2 files not archived, left in place" in text
+        assert "The upload of one failed, so the next ones wait" in text
+        assert data_keys(session) == []
+    else:
+        assert "Not all archived one 1 file not archived, left in place" in text
+        assert data_keys(session) == ["data/one/one.jpg", "data/two/two.jpg"]
+    assert "Try this folder again" in page.text(f"/archive/run?id={about(page, 'one')['id']}")
+    assert "one" in saved()  # also there after a restart
+
+    monkeypatch.setattr(storage, "upload", upload)
+    page.runner._start = lambda work: work()
+    page.post("/archive/again", **about(page, "one"))
+    assert "1 file to upload" in page.text("/archive") or all_fail
+    page.post("/archive/upload", **about(page, "one"))
+    assert "data/one/other.jpg" in data_keys(session)
+    assert "2 files safe to delete here" in page.text("/archive")
+    assert "one" not in saved()
 
 
 def test_a_lock_left_by_the_first_upload_stops_the_queue(

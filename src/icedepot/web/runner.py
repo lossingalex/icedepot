@@ -208,13 +208,15 @@ class ArchiveRunner:
         return review.id
 
     def again(self, number: int) -> bool:
-        """Look at a folder again: one that was stopped, failed or waits for an answer. Files
-        already read are not read again unless they changed."""
+        """Look at a folder again: one that was stopped, failed, was not archived whole, or
+        waits for an answer. Files already read are not read again unless they changed."""
         with self._guard:
             review = self._reviews.get(number)
             if review is None or review.agreed or self.working_on(number):
                 return False
-            if review.job.view().phase not in (Phase.STOPPED, Phase.FAILED, Phase.PLANNED):
+            state = review.job.view()
+            looked_at = state.phase in (Phase.STOPPED, Phase.FAILED, Phase.PLANNED)
+            if not looked_at and not (state.phase is Phase.DONE and state.not_archived):
                 return False
             job = self._job(review.request, review.saved_id)
             job.known = review.job.read_so_far()
@@ -392,15 +394,20 @@ class ArchiveRunner:
         job.upload(lambda: overview, fresh=False)
 
     def _ended(self, review: Review, others_wait: bool) -> None:
-        phase = review.job.view().phase
+        state = review.job.view()
+        phase = state.phase
+        # Not one file went up: the next folders would most likely end the same way.
+        result = state.result
+        nothing = result is not None and bool(result.failures) and not result.archived
+        failed = phase is Phase.FAILED or (phase is Phase.DONE and nothing)
         with self._guard:
             self._reviews[review.id] = replace(review, agreed=False)
-            stopped = phase is Phase.STOPPED or (phase is Phase.FAILED and others_wait)
+            stopped = phase is Phase.STOPPED or (failed and others_wait)
             if stopped and self._to_upload:
                 name = review.request.folder.name or str(review.request.folder)
                 how = "was stopped" if phase is Phase.STOPPED else "failed"
                 self.paused_by = f"The upload of {name} {how}, so the next ones wait."
-        if phase is Phase.DONE:
+        if phase is Phase.DONE and not state.not_archived:
             self._forget(review)
 
     # Steering.

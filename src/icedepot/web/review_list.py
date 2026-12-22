@@ -30,6 +30,9 @@ class Row:
     removable: bool = True
 
 
+WORKING = {"Uploading", "Paused", "Finishing"}
+
+
 def files_text(count: int) -> str:
     return "1 file" if count == 1 else f"{count:,} files"
 
@@ -85,6 +88,10 @@ def row(review: Review) -> Row:
         if state.changed:
             return made("restoring", "Changed", f"{state.changed} {text}", upload=label)
         return made("archived", "Reviewed", text, upload=label)
+    if phase is Phase.DONE and state.not_archived:
+        text = f"{files_text(state.not_archived)} not archived, left in place"
+        word = "Not all archived" if state.result and state.result.archived else "Not archived"
+        return made("failed", word, text, again="Try again")
     if phase is Phase.DONE:
         safe = state.report.safe if state.report is not None else []
         text = f"{files_text(len(safe))} safe to delete here" if safe else "Open it for the details"
@@ -98,5 +105,4 @@ def row(review: Review) -> Row:
 
 def moving(rows: list[Row]) -> bool:
     """Whether a row can change by itself, so the page has to ask again."""
-    still = {"Reviewed", "Changed", "Archived", "Stopped", "Not uploaded", "Not read"}
-    return any(one.state not in still for one in rows)
+    return any(one.state in {"Waiting", "Reading", "Checking", "Next"} | WORKING for one in rows)

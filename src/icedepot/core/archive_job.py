@@ -224,6 +224,13 @@ class State:
             ]
         )
 
+    @property
+    def not_archived(self) -> int:
+        """How many files of the folder a finished upload did not archive."""
+        if self.result is None:
+            return 0
+        return len(self.result.failures) + len(self.left_out)
+
 
 def fingerprint(archive_plan: plan.ArchivePlan) -> str:
     """A short text for exactly this plan: its files, their content and where each one goes."""

@@ -43,6 +43,13 @@ When an upload is stopped or fails and others wait, they SHALL wait until the us
 - **WHEN** the first of three uploads could not give its lock back and the second is refused because of it
 - **THEN** the third waits, and the page of the second links to the unlock page
 
+### Requirement: Files that were not archived are said
+A folder with files that were not archived, because the upload failed or because they could not be read, SHALL NOT be shown as archived. The list SHALL say how many files were left out, offer to try the folder again, and keep it over a restart. When files failed and none went up, the uploads that wait SHALL wait as after a failure.
+
+#### Scenario: No file went up
+- **WHEN** the connection is lost and every file of a folder fails
+- **THEN** the list says "Not archived" with the number of files and "Try again", and the next upload waits
+
 ### Requirement: Check before the upload
 Just before it uploads a folder, IceDepot SHALL list its files again, read those whose size or modified time changed, and plan again. When a file was changed, added or removed since the review, or more would be uploaded than the user agreed to, IceDepot SHALL upload nothing, show the new review with what changed, and wait for a new answer.
 
@@ -55,7 +62,7 @@ Just before it uploads a folder, IceDepot SHALL list its files again, read those
 - **THEN** no file is read again and the upload starts
 
 ### Requirement: The list is saved on this computer
-IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file whose size and modified time are the same. A folder that was archived SHALL be forgotten. When the file cannot be read or written, IceDepot SHALL say so and the page SHALL work without it.
+IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file whose size and modified time are the same. A folder that was archived whole SHALL be forgotten. When the file cannot be read or written, IceDepot SHALL say so and the page SHALL work without it.
 
 #### Scenario: Restart after a review
 - **WHEN** IceDepot is stopped after a folder was reviewed, and started again
