@@ -715,8 +715,24 @@ def test_upload_while_another_computer_holds_the_lock(folder: Path, session: bot
     page.post("/archive/plan", folder=str(folder))
     page.post("/archive/upload")
     text = page.text("/archive/run")
-    assert "If IceDepot is not running on other-mac, run icedepot unlock" in text
+    assert "If IceDepot is not working on other-mac any more, you can remove its lock" in text
     assert data_keys(session) == []
+
+
+def test_a_lock_that_could_not_be_given_back(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+
+    def refused(*_: object) -> bool:
+        raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")
+
+    monkeypatch.setattr(marker.Held, "release", refused)
+    page.post("/archive/upload")
+    html = page.get("/archive/run").text
+    assert "The archive is still locked by this run, which is over." in html
+    assert 'href="/unlock">remove its lock</a>' in html
 
 
 def test_some_files_fail(folder: Path, session: boto3.Session) -> None:

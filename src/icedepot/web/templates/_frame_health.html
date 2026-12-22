@@ -1,5 +1,6 @@
-{# The frame's health lines, swapped into the page once the look is over. #}
+{# The frame's health lines and lock sign, swapped into the page once the look is over. #}
 {% if seen.over %}
 {% with where = "top" %}{% include "_shell_health.html" %}{% endwith %}
 {% with where = "side" %}{% include "_shell_health.html" %}{% endwith %}
+{% include "_lock_sign.html" %}
 {% endif %}

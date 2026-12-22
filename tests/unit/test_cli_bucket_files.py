@@ -260,7 +260,7 @@ def test_lost_lock_and_failed_release_are_reported(
     folder = folder_with_files(tmp_path)
     monkeypatch.setattr(marker.Held, "release", lambda *_: False)
     lost = archive_folder(folder)
-    assert "The archive lock was taken over by another run" in lost.output
+    assert "The archive lock was taken over or removed" in lost.output
 
     def fail(*_: Any) -> bool:
         raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")
@@ -317,6 +317,22 @@ def test_unlock_removes_a_stale_lock(session: boto3.Session) -> None:
     assert "Archive lock removed." in result.output
     assert stored_marker(session)["lock"] is None
     assert stored_marker(session)["catalog"] == catalog
+
+
+def test_a_lock_renewed_before_the_answer_stays(
+    session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_marker(session, locked_by("laptop", datetime.now(UTC) + timedelta(minutes=5)))
+
+    def renew_and_agree(_: str) -> bool:
+        put_marker(session, locked_by("laptop", datetime.now(UTC) + timedelta(minutes=15)))
+        return True
+
+    monkeypatch.setattr(cli, "_ask", renew_and_agree)
+    result = runner.invoke(cli.app, ["unlock"])
+    assert result.exit_code == 1
+    assert "IceDepot is still working there" in result.output
+    assert stored_marker(session)["lock"]["device"] == "laptop"
 
 
 def test_unlock_said_no(session: boto3.Session) -> None:

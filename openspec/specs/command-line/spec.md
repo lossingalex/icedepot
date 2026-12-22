@@ -259,7 +259,7 @@ When the local catalog holds any record, `icedepot rebuild-catalog` SHALL ask be
 - **THEN** no snapshot is saved and the command exits with 1
 
 ### Requirement: Unlock command
-`icedepot unlock` SHALL show the lock in `icedepot.json` and, after the user confirms (`--yes` skips the question), write the file again without the lock. With no lock it SHALL say so and exit with 0. When the file is unreadable, it SHALL offer to replace it with a new one. When its layout is newer, it SHALL change nothing and exit with 1.
+`icedepot unlock` SHALL show the lock in `icedepot.json` and, after the user confirms (`--yes` skips the question), write the file again without the lock. When the lock changed between the question and the answer, it SHALL change nothing, say why and exit with 1. With no lock it SHALL say so and exit with 0. When the file is unreadable, it SHALL offer to replace it with a new one. When its layout is newer, it SHALL change nothing and exit with 1.
 
 #### Scenario: Stale lock removed
 - **WHEN** a lock held by `laptop` is in `icedepot.json` and the user runs `icedepot unlock` and answers yes
@@ -268,6 +268,10 @@ When the local catalog holds any record, `icedepot rebuild-catalog` SHALL ask be
 #### Scenario: User says no
 - **WHEN** the user answers no
 - **THEN** `icedepot.json` is unchanged and the command exits with 1
+
+#### Scenario: Renewed before the answer
+- **WHEN** `laptop` renews its lock while the question is on the screen, and the user answers yes
+- **THEN** the lock stays, and the command says IceDepot is still working on `laptop` and exits with 1
 
 ### Requirement: Keep the computer awake during long commands
 `icedepot archive FOLDER` SHALL keep the computer awake while it hashes the files and builds the plan, and again while it uploads, verifies, prints the report and saves the snapshot. It SHALL NOT keep it awake while it waits for the answer to the confirmation question. `icedepot archive FOLDER --dry-run` and `icedepot scan FOLDER --hash` SHALL keep it awake while they hash, and `icedepot rebuild-catalog` while it reads the bucket. Keep-awake SHALL NOT change any command's exit status.
@@ -479,3 +483,10 @@ When `icedepot report` does not sync (not signed in, offline, `--offline`, the s
 #### Scenario: Not signed in
 - **WHEN** the user runs `icedepot report FOLDER` while not signed in
 - **THEN** the report is printed from the local catalog, with a line giving the time of the last sync and the warning
+
+### Requirement: Lock in the status
+`icedepot status` SHALL name the computer that holds the archive lock, since when and until when, while the lock has not expired. A lock alone SHALL NOT change the exit status.
+
+#### Scenario: Another computer is archiving
+- **WHEN** `laptop` holds the lock and the user runs `icedepot status`
+- **THEN** the output names `laptop` and the command exits with 0 when the bucket is healthy

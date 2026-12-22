@@ -60,6 +60,7 @@ BUSY = (
     "Nothing was deleted: an archive run holds the bucket's lock (on this computer or "
     "another one). Try again when it is done."
 )
+PATH_BUSY = BUSY.replace("deleted", "changed")
 NOT_DONE = (
     "Nothing was deleted: the deletion record could not be written. "
     "The details are in the terminal window where IceDepot runs."
@@ -128,6 +129,7 @@ def add_delete_routes(
                 "version": version("icedepot"),
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
+                "locked": context.get("error") in (BUSY, PATH_BUSY),
                 "confirm_word": archive_delete.CONFIRM_WORD,
                 **context,
             },
@@ -276,7 +278,7 @@ def add_delete_routes(
             )
         except marker.MarkerError as error:
             log.warning("Remove path: lock not taken: %s", error)
-            return BUSY.replace("deleted", "changed"), 409, False
+            return PATH_BUSY, 409, False
         except (remove_path.RemovePathError, catalog.CatalogError) as error:
             log.warning("Remove path: %s", error)
             return PATH_NOT_REMOVED, 500, False

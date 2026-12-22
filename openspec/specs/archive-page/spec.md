@@ -89,7 +89,7 @@ Before uploading, the page run SHALL check, as `icedepot archive` does, that the
 
 #### Scenario: Bucket locked by another computer
 - **WHEN** another computer holds the archive lock
-- **THEN** the page names that computer, says how to remove a stale lock, and nothing is uploaded
+- **THEN** the page names that computer, links to the unlock page for a lock left behind, and nothing is uploaded
 
 #### Scenario: Plan made for another bucket
 - **WHEN** the plan was made for one bucket and the sign-in at upload uses another
@@ -313,3 +313,10 @@ Links and hidden files, which browsers may leave out, SHALL NOT count, and for a
 #### Scenario: Hidden files
 - **WHEN** the dropped folder holds `.DS_Store` and the browser does not name it
 - **THEN** the folder is still found
+
+### Requirement: Lock of a run that is over
+When a page run could not give its archive lock back, its page SHALL say that the archive is still locked and SHALL link to the unlock page.
+
+#### Scenario: Release refused
+- **WHEN** an upload ends and S3 refuses to write `icedepot.json`
+- **THEN** the run page shows what was archived, says that the lock is still there, and links to the unlock page

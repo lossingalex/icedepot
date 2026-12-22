@@ -4,6 +4,8 @@
 No AWS call: setup makes none, and status gets a fake overview.
 """
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ from typer.testing import CliRunner
 
 from icedepot import setup_guide
 from icedepot.cli import main as cli
-from icedepot.core import catalog, config, sign_in, status, totals
+from icedepot.core import catalog, config, marker, sign_in, status, totals
 from icedepot.core.auth import SignIn
 from tests import browse_fixtures, fakes
 
@@ -219,6 +221,19 @@ def test_status_says_whether_mfa_is_on(
     assert cli.run_status(ready, mfa_on=lambda connection: mfa) == 0
     output = capsys.readouterr().out
     assert said in output if said else "MFA" not in output
+
+
+@pytest.mark.parametrize(("minutes", "shown"), [(10, True), (-1, False)])
+def test_status_names_who_holds_the_lock(
+    capsys: pytest.CaptureFixture[str], minutes: int, shown: bool
+) -> None:
+    now = datetime.now(UTC)
+    since, until = (marker.format_time(now + timedelta(minutes=m)) for m in (-5, minutes))
+    lock = marker.Lock("0badf00d", "laptop", since, until)
+    ready = replace(fakes.overview(SignIn.READY, fakes.all_ok())(), lock=lock)
+    assert cli.run_status(lambda: ready, mfa_on=lambda _: None) == 0
+    output = capsys.readouterr().out
+    assert (f"The archive is locked by laptop since {since}" in output) is shown
 
 
 def test_saving_the_region_keeps_the_setup_marks(tmp_path: Path) -> None:

@@ -2,8 +2,9 @@
 """What every page shows around its content: navigation, badges, the run under way and a line
 on the archive's health (specs/web-design).
 
-It never reaches AWS: the health line repeats the last check a page made (``LastOverview``),
-and the badges read the local restore records only.
+No page waits for AWS here: the health line repeats the last check a page made
+(``LastOverview``), the lock sign what was last read (``LockWatch``, which reads again in the
+background), and the badges read the local restore records only.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from starlette.requests import Request
 
 from icedepot.core import archive_job, auth, catalog, health, restore, status, sync
 from icedepot.web import human
+from icedepot.web.lock import LockWatch
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +46,14 @@ PLACES = (
     Place("folders", "Folders", "/browse", "folder", ("/browse",)),
     Place("archive", "Archive", "/archive", "upload", ("/archive",)),
     Place("restore", "Restore", "/restore", "download", ("/restore",)),
-    Place("health", "Health", "/health", "shield-check", ("/health", "/setup"), only_wide=True),
+    Place(
+        "health",
+        "Health",
+        "/health",
+        "shield-check",
+        ("/health", "/setup", "/unlock"),
+        only_wide=True,
+    ),
 )
 FROM_THE_LIBRARY = ("/file", "/share", "/delete")
 
@@ -62,8 +71,9 @@ def place_of(path: str) -> str:
 class LastOverview:
     """Calls the real overview, and keeps its last answer for the pages that must not wait."""
 
-    def __init__(self, provider: OverviewProvider) -> None:
+    def __init__(self, provider: OverviewProvider, locks: LockWatch | None = None) -> None:
         self._provider = provider
+        self._locks = locks
         self._guard = threading.Lock()
         self._last: status.Overview | None = None
 
@@ -75,6 +85,8 @@ class LastOverview:
     def keep(self, found: status.Overview) -> None:
         with self._guard:
             self._last = found
+        if self._locks is not None:
+            self._locks.keep(found)
 
     @property
     def last(self) -> status.Overview | None:
@@ -193,6 +205,7 @@ class Shell:
     overview: LastOverview
     job: Callable[[], archive_job.ArchiveJob | None]
     open_catalog: Callable[[], catalog.Catalog]
+    locks: LockWatch
 
     def synced(self) -> str:
         """When the catalog last matched the bucket, such as ``5 min ago``."""
@@ -216,5 +229,6 @@ def context(request: Request) -> dict[str, Any]:
             run=run_pill(found.job()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),
+            lock=found.locks.sign,  # called only by the frame, so only pages look again
         )
     return {"shell": values}

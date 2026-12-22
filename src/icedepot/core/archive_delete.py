@@ -618,7 +618,7 @@ def release_lock(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -
             "minutes, or run `icedepot unlock`."
         )
     if not released:
-        return "The archive lock was taken over by another run meanwhile; it was left as it is."
+        return "The archive lock was taken over or removed meanwhile; it was left as it is."
     sync.note_released(bucket, held, saved)
     return None
 
