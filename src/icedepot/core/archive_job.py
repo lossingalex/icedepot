@@ -345,7 +345,7 @@ class ArchiveJob:
         """
         try:
             self._prepare(overview)
-        except Stopped:
+        except (Stopped, scanner.ReadingStopped):
             self._set(phase=Phase.STOPPED)
         except scanner.NotEnoughSpace as error:
             self._fail(
@@ -374,13 +374,18 @@ class ArchiveJob:
             with self._lock:
                 self._state.hashed += 1
                 self._state.hashed_bytes += done.size
-            if self._stop.is_set():
-                raise Stopped
 
         if self._stop.is_set():
             raise Stopped
         with self._awake():
-            hashes = scanner.hash_files(listing, progress=hashed_one, disk_usage=self._disk_usage)
+            hashes = scanner.hash_files(
+                listing,
+                progress=hashed_one,
+                disk_usage=self._disk_usage,
+                stop=self._stop.is_set,
+            )
+        if self._stop.is_set():
+            raise Stopped
         region, bucket, ready, connection = self._where(overview)
         if connection is not None and bucket is not None:
             self._sync_first(connection, bucket)

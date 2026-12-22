@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 import sys
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from icedepot import web
 from icedepot.core import dropped, scanner
 from icedepot.core.dropped import DropError, Item
 
@@ -18,6 +20,12 @@ def write(path: Path, content: bytes = b"x") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
     return path
+
+
+def seen(path: Path) -> Item:
+    """What a browser gives for a dropped file."""
+    found = path.stat()
+    return Item(path.name, None, found.st_size, found.st_mtime_ns // 10**6)
 
 
 @pytest.fixture
@@ -40,8 +48,45 @@ def test_names_match_whatever_their_unicode_form(tmp_path: Path) -> None:
 
 def test_several_files(tmp_path: Path) -> None:
     paths = [write(tmp_path / name) for name in ("a.jpg", "b.jpg")]
-    items = [Item("b.jpg"), Item("a.jpg")]
+    items = [seen(path) for path in reversed(paths)]
     assert dropped.match(items, [str(path) for path in paths]) == paths[::-1]
+
+
+def test_a_file_of_the_same_name_from_another_drag_is_refused(tmp_path: Path) -> None:
+    path = write(tmp_path / "IMG_0001.jpg", b"photo")
+    item = seen(path)
+    rounded = replace(item, modified=item.modified + 1)  # as some browsers do
+    assert dropped.match([rounded], [str(path)]) == [path]
+    for other in (replace(item, size=4), replace(item, modified=item.modified - 5000)):
+        with pytest.raises(DropError, match="for certain"):
+            dropped.match([other], [str(path)])
+
+
+def test_a_folder_with_more_than_the_browser_saw_is_refused(folder: Path) -> None:
+    with pytest.raises(DropError, match="for certain"):
+        dropped.match([Item("2019", ("a.jpg",))], [str(folder)])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+def test_what_browsers_leave_out_does_not_count(folder: Path) -> None:
+    write(folder / ".DS_Store")
+    write(folder / "Icon\r")
+    (folder / "link").symlink_to(folder / "a.jpg")
+    names = ("a.jpg", "trip")
+    # Some leave out hidden files or links, others do not.
+    for more in ((), (".DS_Store",), ("link", "Icon\r"), (".DS_Store", ".localized")):
+        assert dropped.match([Item("2019", (*names, *more))], [str(folder)]) == [folder]
+
+
+def test_a_folder_with_too_many_names_to_send(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = (Path(web.__file__).parent / "static" / "drop.js").read_text(encoding="utf-8")
+    assert f"MOST_NAMES = {dropped.MOST_NAMES};" in script
+    monkeypatch.setattr(dropped, "MOST_NAMES", 1)
+    assert dropped.match([Item("2019", ("a.jpg",))], [str(folder)]) == [folder]
+    with pytest.raises(DropError):
+        dropped.match([Item("2019", ("c.jpg",))], [str(folder)])
 
 
 @pytest.mark.parametrize(
@@ -82,7 +127,7 @@ def test_an_empty_folder(tmp_path: Path) -> None:
 def test_a_link_to_a_folder_keeps_its_own_path(folder: Path) -> None:
     link = folder.parent / "shortcut"
     link.symlink_to(folder)
-    assert dropped.match([Item("shortcut", ("a.jpg",))], [str(link)]) == [link]
+    assert dropped.match([Item("shortcut", ("a.jpg", "trip"))], [str(link)]) == [link]
 
 
 @pytest.mark.parametrize("item", [Item("2019 alias"), Item("2019 alias", ("a.jpg",))])
@@ -94,9 +139,10 @@ def test_a_finder_alias_is_explained(tmp_path: Path, item: Item) -> None:
 
 def test_a_cloud_only_file_is_not_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = write(tmp_path / "film.mov")
+    item = seen(path)
     monkeypatch.setattr(scanner, "is_cloud_only", lambda _: True)
     monkeypatch.setattr(Path, "open", lambda *_: pytest.fail("a file was read"))
-    assert dropped.match([Item("film.mov")], [str(path)]) == [path]
+    assert dropped.match([item], [str(path)]) == [path]
 
 
 def test_a_folder_that_cannot_be_listed(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,15 +154,30 @@ def test_a_folder_that_cannot_be_listed(folder: Path, monkeypatch: pytest.Monkey
         dropped.match([Item("2019", ("a.jpg",))], [str(folder)])
 
 
+def test_a_folder_that_cannot_be_reached(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Python's is_file and is_dir let this error through."""
+
+    def denied(*_: object, **__: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(dropped.os, "stat", denied)
+    for item in (Item("2019", ("a.jpg",)), Item("2019")):
+        with pytest.raises(DropError, match="cannot be opened"):
+            dropped.match([item], [str(folder)])
+
+
 def test_from_page() -> None:
-    text = json.dumps([{"name": "2019", "inside": ["a.jpg"]}, {"name": "b.jpg"}])
-    assert dropped.from_page(text) == [Item("2019", ("a.jpg",)), Item("b.jpg")]
+    file = {"name": "b.jpg", "size": 3, "modified": 1766422800000}
+    text = json.dumps([{"name": "2019", "inside": ["a.jpg"]}, file])
+    items = [Item("2019", ("a.jpg",)), Item("b.jpg", None, 3, 1766422800000)]
+    assert dropped.from_page(text) == items
 
 
 @pytest.mark.parametrize(
     "text",
     [
         *("", "{", "[]", "{}", "3", "[3]", '[{"name": ""}]', '[{"name": 1}]', "[" * 100_000),
+        *('[{"name": "a"}]', '[{"name": "a", "size": 1, "modified": 1.5}]'),
         *('[{"name": "a", "inside": "b"}]', '[{"name": "a", "inside": [1]}]'),
     ],
 )

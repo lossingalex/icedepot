@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Dropping a folder or files on the archive page (specs/archive-page). A browser gives a page the
-// names of what was dropped, not where it is: the names are sent to IceDepot, which finds the real
-// folder. No file is read or sent. Without this script the buttons and the path field do the same.
+// names of what was dropped, not where it is: the names, and the size and time of a dropped file, are
+// sent to IceDepot, which finds the real folder. No file is read or sent. Without this script the buttons and the path field do the same.
 (function () {
   "use strict";
 
@@ -48,7 +48,11 @@
 
   function describe(entry) {
     if (!entry.isDirectory) {
-      return { name: entry.name };
+      return new Promise(function (resolve, reject) {
+        entry.file(function (file) {
+          resolve({ name: entry.name, size: file.size, modified: Math.round(file.lastModified) });
+        }, reject);
+      });
     }
     return namesIn(entry).then(function (names) {
       return { name: entry.name, inside: names };

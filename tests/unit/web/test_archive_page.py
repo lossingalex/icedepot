@@ -373,6 +373,16 @@ def dropped_on(page: Page, *items: dict[str, Any]) -> Any:
     return page.post("/archive/drop", items=json.dumps(items))
 
 
+def file_seen(path: Path) -> dict[str, Any]:
+    """What drop.js sends for a file."""
+    found = path.stat()
+    return {
+        "name": path.name,
+        "size": found.st_size,
+        "modified": found.st_mtime_ns // 10**6,
+    }
+
+
 def test_drop_a_folder(folder: Path) -> None:
     page = Page(fakes.overview(), system="darwin", last_drag=lambda: [str(folder)])
     html = page.get("/archive").text
@@ -385,7 +395,7 @@ def test_drop_a_folder(folder: Path) -> None:
 def test_drop_files(folder: Path) -> None:
     dragged = [str(folder / "a.jpg"), str(folder / "c.txt")]
     page = Page(fakes.overview(), system="darwin", last_drag=lambda: dragged)
-    response = dropped_on(page, {"name": "a.jpg"}, {"name": "c.txt"})
+    response = dropped_on(page, *(file_seen(Path(path)) for path in dragged))
     assert response.headers["location"].endswith("2019&file=a.jpg&file=c.txt")
 
 
@@ -402,7 +412,7 @@ def test_drop_that_is_not_certain_asks(folder: Path) -> None:
 def test_drop_a_folder_and_a_file(folder: Path) -> None:
     dragged = [str(folder / "trip"), str(folder / "a.jpg")]
     page = Page(fakes.overview(), system="darwin", last_drag=lambda: dragged)
-    response = dropped_on(page, {"name": "trip", "inside": ["b.jpg"]}, {"name": "a.jpg"})
+    response = dropped_on(page, {"name": "trip", "inside": ["b.jpg"]}, file_seen(folder / "a.jpg"))
     assert response.status_code == 400
     assert "Give one folder, or files of one folder" in response.text
 

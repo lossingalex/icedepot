@@ -22,6 +22,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from icedepot.core import local_paths
@@ -88,6 +89,11 @@ READ_RETRY_SECONDS = 2.0
 # over their own limit in a queue (Apple lets an app set it from 1 to 128). Google gives an app
 # about 1,600 downloads per minute and user: 8 small files at once stay under that.
 CLOUD_READS = 8
+# When this many second tries in a row fail, the sync app itself is the problem (offline, signed
+# out): the other files that failed are reported without a second try.
+FAILED_RETRIES = 3
+# How long an ended hashing waits for reads under way. One that hangs is left alone.
+END_SECONDS = 3.0
 FREE_SPACE_HEADROOM = 10**9  # 1 GB kept free after downloading cloud-only files
 
 
@@ -96,7 +102,7 @@ class ScanError(Exception):
 
 
 class ReadingStopped(Exception):
-    """Raised in a reading thread when the others ended early: its result is not needed."""
+    """The hashing was asked to stop, or ended early: no result is given."""
 
 
 class NotEnoughSpace(Exception):
@@ -462,12 +468,15 @@ def _hash_side_by_side(
     files: Sequence[ScannedFile],
     wait: Callable[[float], None],
     take: Callable[[int, HashResult], None],
+    stop: Callable[[], bool] | None = None,
 ) -> None:
     """Hash ``files`` in threads and give each result to ``take``, in the calling thread, as it
     comes: cloud-only files ``CLOUD_READS`` at a time, and the files of this computer one at a
     time beside them (a hard disk reads several files at once more slowly than one by one).
 
-    When ``take`` or a file raises, or Ctrl+C is pressed, the threads end before the error goes on.
+    When ``stop`` says so (asked twice a second, also during long downloads), ReadingStopped is
+    raised. Then, or when ``take`` or a file raises or Ctrl+C is pressed, the threads start no
+    other file, and have ``END_SECONDS`` to end before the error goes on.
     """
     cloud: queue.SimpleQueue[int] = queue.SimpleQueue()
     local: queue.SimpleQueue[int] = queue.SimpleQueue()
@@ -500,26 +509,35 @@ def _hash_side_by_side(
         for thread in threads:
             thread.start()
         for _ in files:
-            index, part = _next(done)
+            index, part = _next(done, stop)
             if isinstance(part, BaseException):
                 raise part
             take(index, part)
     finally:
         stopped.set()
+        until = time.monotonic() + END_SECONDS
         for thread in threads:
             if thread.ident is not None:  # started
-                thread.join()
+                thread.join(max(0.0, until - time.monotonic()))
 
 
 def _next(
     done: queue.SimpleQueue[tuple[int, HashResult | BaseException]],
+    stop: Callable[[], bool] | None,
 ) -> tuple[int, HashResult | BaseException]:
-    """The next result. Waits in short steps: on Windows, Ctrl+C is only seen between them."""
+    """The next result. Waits in short steps: ``stop`` is asked, and on Windows Ctrl+C is seen,
+    only between them."""
     while True:
+        if stop is not None and stop():
+            raise ReadingStopped
         try:
             return done.get(timeout=0.5)
         except queue.Empty:
             continue
+
+
+def _put_back(parts: list[HashResult], index: int, _: int, part: HashResult) -> None:
+    parts[index] = part
 
 
 def hash_files(
@@ -527,6 +545,7 @@ def hash_files(
     progress: Callable[[ScannedFile], None] | None = None,
     disk_usage: Callable[[Path], int] | None = None,
     wait: Callable[[float], None] = time.sleep,
+    stop: Callable[[], bool] | None = None,
 ) -> HashResult:
     """SHA-256 of every scanned file. Checks free space first, before reading anything.
 
@@ -535,31 +554,32 @@ def hash_files(
     again ``READ_TRIES`` times in all, ``wait`` seconds apart, then reported as in use.
 
     Several cloud-only files are read at once. One that cannot be read then is tried once more
-    at the end, alone, in case its download was refused because of the others. The result is
-    in the order of the scan, whichever file was read first. ``progress`` is called in the
-    calling thread, once per file, when the file is done; what it raises ends the hashing.
+    at the end, alone, in case its download was refused because of the others; after
+    ``FAILED_RETRIES`` failures in a row the rest is not tried again. The result is in the order
+    of the scan, whichever file was read first. ``progress`` is called in the calling thread,
+    once per file, when the file was read or failed for the first time; what it raises ends the
+    hashing. When ``stop`` returns True the hashing ends with ReadingStopped, within a few
+    seconds even when a download hangs.
     """
     check_free_space(result, disk_usage)
     files = result.files
     parts = [HashResult() for _ in files]
     again: list[int] = []
 
-    def finished(index: int, part: HashResult) -> None:
+    def take(index: int, part: HashResult) -> None:
         parts[index] = part
+        if files[index].cloud_only and part.unreadable:
+            again.append(index)
         if progress is not None:
             progress(files[index])
 
-    def take(index: int, part: HashResult) -> None:
-        if files[index].cloud_only and part.unreadable:
-            again.append(index)
-        else:
-            finished(index, part)
-
-    _hash_side_by_side(files, wait, take)
+    _hash_side_by_side(files, wait, take, stop)
+    failed = 0
     for index in sorted(again):
-        part = HashResult()
-        _hash_one(files[index], part, wait)
-        finished(index, part)
+        if failed == FAILED_RETRIES:
+            break
+        _hash_side_by_side([files[index]], wait, partial(_put_back, parts, index), stop)
+        failed = failed + 1 if parts[index].unreadable else 0
     hashes = HashResult()
     for part in parts:
         hashes.hashed += part.hashed

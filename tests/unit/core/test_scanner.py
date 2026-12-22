@@ -556,8 +556,66 @@ def test_a_refused_download_is_tried_again_alone(
     names = [item.rel_path for item in result.files]
     assert [item.file.rel_path for item in hashes.hashed] == names[:5]
     assert hashes.unreadable == [scanner.Problem("cloud-05.jpg", "Operation timed out")]
-    assert calls[6:] == names
-    assert seen == names
+    assert calls[6:] == names  # one at a time, in order
+    assert sorted(seen) == names  # each once, not again for its second try
+
+
+def test_second_tries_end_when_every_download_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 12)
+    calls: list[str] = []
+
+    def offline(target: Path, stopped: object) -> str:
+        calls.append(target.name)
+        raise TimeoutError(60, "Operation timed out")
+
+    monkeypatch.setattr(scanner, "sha256_of", offline)
+    hashes = scanner.hash_files(result, disk_usage=_plenty)
+    assert len(calls) == 12 + scanner.FAILED_RETRIES
+    assert [problem.rel_path for problem in hashes.unreadable] == [
+        item.rel_path for item in result.files
+    ]
+
+
+@pytest.mark.parametrize("stop_after", [9, 13])  # among the first reads, then the second tries
+def test_stop_is_seen_while_every_download_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_after: int
+) -> None:
+    result = _many(tmp_path, 12)
+    calls: list[str] = []
+
+    def offline(target: Path, stopped: object) -> str:
+        calls.append(target.name)
+        time.sleep(0.01)
+        raise TimeoutError(60, "Operation timed out")
+
+    monkeypatch.setattr(scanner, "sha256_of", offline)
+    with pytest.raises(scanner.ReadingStopped):
+        scanner.hash_files(result, disk_usage=_plenty, stop=lambda: len(calls) >= stop_after)
+    assert len(calls) <= stop_after + scanner.CLOUD_READS
+
+
+def test_a_download_that_hangs_does_not_hold_up_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _many(tmp_path, 2)
+    reading, let_go = threading.Event(), threading.Event()
+
+    def hangs(target: Path, stopped: object) -> str:
+        reading.set()
+        let_go.wait(30)
+        raise scanner.ReadingStopped
+
+    monkeypatch.setattr(scanner, "sha256_of", hangs)
+    monkeypatch.setattr(scanner, "END_SECONDS", 0.05)
+    since = time.monotonic()
+    try:
+        with pytest.raises(scanner.ReadingStopped):
+            scanner.hash_files(result, disk_usage=_plenty, stop=reading.is_set)
+        assert time.monotonic() - since < 10
+    finally:
+        let_go.set()
 
 
 def test_stopping_ends_every_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
