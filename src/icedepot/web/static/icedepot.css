@@ -409,6 +409,7 @@ dialog.sheet::backdrop { background: rgba(2, 12, 16, 0.6); }
 .delete-what img { flex: none; border-radius: 10px; object-fit: cover; }
 .delete-what p { margin: 0; min-width: 0; }
 .danger-box { padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--red-line); border-radius: var(--radius-card); background: var(--red-well); }
+.danger-box > p, .option { overflow-wrap: anywhere; }
 .danger-box > p > strong { color: var(--red-ink); }
 .danger-box ul { margin: 0; }
 @media (scripting: none) { .needs-js { display: none; } }

@@ -121,10 +121,14 @@ def parse_time(value: object) -> datetime:
         raise ValueError(f"{value!r} is not a UTC time such as 2026-12-17T14:00:00Z") from None
 
 
+def plain_name(text: str) -> str:
+    """A computer's name kept to at most 63 plain characters, or ``unknown computer``."""
+    return _DEVICE_CHARS.sub("", text).strip()[:63].strip() or UNKNOWN_DEVICE
+
+
 def device_name(node: str | None = None) -> str:
-    """This computer's network name, kept to plain characters, or ``unknown computer``."""
-    name = _DEVICE_CHARS.sub("", platform.node() if node is None else node).strip()[:63]
-    return name.strip() or UNKNOWN_DEVICE
+    """This computer's network name, as plain text."""
+    return plain_name(platform.node() if node is None else node)
 
 
 def _app_version() -> str:
@@ -221,7 +225,8 @@ def _catalog(block: object) -> CatalogInfo | None:
         raise ValueError("catalog generation is not a whole number")
     saved_at = _text(block, "saved_at")
     parse_time(saved_at)
-    return CatalogInfo(generation, _text(block, "snapshot"), _text(block, "device"), saved_at)
+    device = plain_name(_text(block, "device"))
+    return CatalogInfo(generation, _text(block, "snapshot"), device, saved_at)
 
 
 def _lock(block: object) -> Lock | None:
@@ -229,9 +234,9 @@ def _lock(block: object) -> Lock | None:
         return None
     if not isinstance(block, dict):
         raise ValueError("lock is not an object")
-    lock = Lock(
-        _text(block, "id"), _text(block, "device"), _text(block, "since"), _text(block, "expires")
-    )
+    # Whoever can write to the bucket chose this name, and it is printed in terminals.
+    device = plain_name(_text(block, "device"))
+    lock = Lock(_text(block, "id"), device, _text(block, "since"), _text(block, "expires"))
     parse_time(lock.since)
     parse_time(lock.expires)
     return lock
@@ -302,8 +307,9 @@ def is_ours(lock: Lock) -> bool:
 
 
 LOST_LOCK = (
-    "Stopped: another run took over the archive lock, so this one uploads nothing more. What it "
-    "verified is kept. Archive the folder again when the other run is done, to carry on."
+    "Stopped: the archive lock was taken over by another run, or removed from another computer, "
+    "so this one uploads nothing more. What it verified is kept. Archive the folder again to "
+    "carry on, once no other run is at work."
 )
 
 

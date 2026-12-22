@@ -204,6 +204,7 @@ def test_lock_busy(s3: Any) -> None:
     response = Page(connect=moto_connect, admin=lambda _connection: s3).post(object_id)
     assert response.status_code == 409
     assert delete_page.BUSY.replace("'", "&#39;") in response.text
+    assert '<a href="/unlock">look at the lock</a>' in response.text
     assert present(s3, KEY) and in_catalog()
     held.release()
 

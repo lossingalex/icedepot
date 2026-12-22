@@ -51,7 +51,7 @@ class SyncError(Exception):
 
 
 class LockLost(SyncError):
-    """The archive lock was taken over by another run: no snapshot was saved."""
+    """The archive lock was taken over or removed: no snapshot was saved."""
 
 
 class Action(enum.Enum):
@@ -434,7 +434,7 @@ def _under_lock(
         )
     elif not released:
         result.warnings.append(
-            "The archive lock was taken over by another computer meanwhile; "
+            "The archive lock was taken over or removed from another computer meanwhile; "
             "the next sync checks again"
         )
     elif not note_released(bucket, held, saved, folder=folder, clock=clock):
@@ -513,7 +513,7 @@ def _keep_copy(local: catalog.Catalog, clock: Clock) -> Path | None:
 
 
 LOCK_LOST = (
-    "the archive lock was taken over by another run while this one worked, so no catalog "
+    "the archive lock was taken over or removed while this run worked, so no catalog "
     "snapshot was saved. The next sync brings the catalogs together"
 )
 

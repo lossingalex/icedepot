@@ -145,6 +145,8 @@ class State:
     sign_in: auth.SignIn | None = None
     problems: list[health.Result] = field(default_factory=list)
     lock_device: str = ""
+    # The run is over, but its own lock could not be given back.
+    lock_left: bool = False
     warnings: list[str] = field(default_factory=list)
     # What happened to the catalog: the sync before the plan, a merge before the snapshot.
     catalog_notes: list[str] = field(default_factory=list)
@@ -622,13 +624,13 @@ class ArchiveJob:
         except marker.MarkerError as error:
             minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
             self._warn(
-                f"Archive lock not released: {error}. It clears by itself within {minutes} "
-                "minutes, or sooner with Archive locked in the menu."
+                f"Archive lock not released: {error}. It clears by itself within {minutes} minutes."
             )
+            self._set(lock_left=True)
             return
         if not released:
             self._warn(
-                "The archive lock was taken over by another run while this one worked. "
+                "The archive lock was taken over or removed while this run worked. "
                 "It was left as it is."
             )
 

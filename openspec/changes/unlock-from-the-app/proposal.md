@@ -19,7 +19,8 @@ When a run is stopped halfway, its lock stays in the bucket for up to 15 minutes
 - `bucket-files`: removing a lock, on the page and on the command line.
 - `web-design`: the lock sign in the frame.
 - `command-line`: `unlock` and `status`.
-- `archive-page`: a run refused because of the lock leads to the unlock page.
+- `archive-page`: a run refused because of the lock, or that could not give its lock back, leads to the unlock page.
+- `archive-delete`: the same for a delete refused because of the lock.
 
 ## Impact
 

@@ -260,7 +260,7 @@ def test_lost_lock_and_failed_release_are_reported(
     folder = folder_with_files(tmp_path)
     monkeypatch.setattr(marker.Held, "release", lambda *_: False)
     lost = archive_folder(folder)
-    assert "The archive lock was taken over by another run" in lost.output
+    assert "The archive lock was taken over or removed" in lost.output
 
     def fail(*_: Any) -> bool:
         raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")

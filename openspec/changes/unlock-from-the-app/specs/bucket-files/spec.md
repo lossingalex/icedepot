@@ -11,6 +11,13 @@ IceDepot SHALL remove a lock on the person's demand only when it is still the on
 - **WHEN** another run has taken a new lock since the page was shown
 - **THEN** that lock stays, and the page shows it instead
 
+### Requirement: Computer names from the bucket
+A computer's name read from `icedepot.json` SHALL be kept to at most 63 letters, digits, spaces, dots, hyphens and underscores before IceDepot shows or prints it.
+
+#### Scenario: Name with terminal codes
+- **WHEN** the name in the lock holds escape characters
+- **THEN** `icedepot status` and the pages show it without them
+
 ### Requirement: Unlock page
 The local web interface SHALL have a page that shows the computer that holds the lock, since when, when it was last renewed and when it clears by itself, and that says what happens when IceDepot is still working on that computer. It SHALL remove the lock only after the person ticks a box saying that it is not. For the lock of this app's own work, an expired lock or no lock, it SHALL say so and offer nothing to remove.
 

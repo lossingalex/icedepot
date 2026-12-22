@@ -33,7 +33,12 @@ ReadLock = Callable[[auth.Connection], marker.Lock | None]
 # A page that opens later than this after the last read starts a new one, for the next page.
 READ_AGAIN_SECONDS = 60.0
 
-NOT_SIGNED_IN = "Not signed in, so IceDepot cannot see the lock. The Health page says what to do."
+NOT_READY = {
+    auth.SignIn.OFFLINE: "AWS cannot be reached, so IceDepot cannot see the lock.",
+    auth.SignIn.ROOT: "You are signed in as the root user, which IceDepot never uses.",
+    auth.SignIn.SETUP_MISSING: "The IceDepot setup is not done in this account yet.",
+}
+NOT_SIGNED_IN = "Not signed in, so IceDepot cannot see the lock."
 NOT_READ = "The lock could not be read. The details are in the terminal window where IceDepot runs."
 DAMAGED = (
     "The file that holds the lock, icedepot.json, cannot be read. Run icedepot unlock in a "
@@ -73,6 +78,7 @@ class LockWatch:
         self._guard = threading.Lock()
         self._connection: auth.Connection | None = None
         self._lock: marker.Lock | None = None
+        self._removed = ""
         self._at = 0.0
         self._reading = False
 
@@ -84,8 +90,15 @@ class LockWatch:
 
     def saw(self, lock: marker.Lock | None) -> None:
         with self._guard:
-            self._lock = lock
+            # A read that began before a lock was removed may end after it.
+            self._lock = None if lock is not None and lock.id == self._removed else lock
             self._at = self._clock()
+
+    def removed(self, lock_id: str) -> None:
+        """The person removed this lock. An id is never used again."""
+        with self._guard:
+            self._removed = lock_id
+        self.saw(None)
 
     def sign(self) -> marker.Lock | None:
         """The lock to show: held by another run and not expired. When the last read is old,
@@ -153,10 +166,13 @@ def add_lock_routes(
         context = {"csrf": csrf, "csrf_field": CSRF_FIELD, "standing": standing, **more}
         return templates.TemplateResponse(request, "unlock.html", context, code)
 
-    def signed_in() -> auth.Connection | None:
+    def signed_in() -> auth.Connection | Standing:
+        """The connection, or what the page says without one."""
         connection = connect()
-        ready = connection.state is auth.SignIn.READY and connection.bucket is not None
-        return connection if ready else None
+        if connection.state is auth.SignIn.READY and connection.bucket is not None:
+            return connection
+        problem = NOT_READY.get(connection.state, NOT_SIGNED_IN)
+        return Standing(problem=f"{problem} The Health page says what to do.")
 
     def look(connection: auth.Connection) -> Standing:
         try:
@@ -173,15 +189,15 @@ def add_lock_routes(
     @app.get("/unlock", response_class=HTMLResponse)
     def unlock_page(request: Request) -> HTMLResponse:
         connection = signed_in()
-        if connection is None:
-            return render(request, Standing(problem=NOT_SIGNED_IN))
+        if isinstance(connection, Standing):
+            return render(request, connection)
         return render(request, look(connection))
 
     def remove(fields: dict[str, str]) -> tuple[Standing, int, dict[str, Any]]:
         """Remove the lock the page showed. What to show, the status code and the message."""
         connection = signed_in()
-        if connection is None:
-            return Standing(problem=NOT_SIGNED_IN), 409, {}
+        if isinstance(connection, Standing):
+            return connection, 409, {}
         if fields.get("sure") != "on":
             return look(connection), 400, {"error": NOT_SURE}
         try:
@@ -199,7 +215,7 @@ def add_lock_routes(
         except marker.MarkerError as error:
             log.warning("Unlock: %s", error)
             return look(connection), 500, {"error": NOT_REMOVED}
-        locks.saw(None)
+        locks.removed(fields.get("lock", ""))
         return Standing(), 200, {"done": True}
 
     @app.post("/unlock", response_class=HTMLResponse)

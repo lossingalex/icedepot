@@ -187,8 +187,14 @@ def test_the_lock_cannot_be_read(s3: Any) -> None:
     assert "The lock could not be read." in page.text("/unlock")
     refused = page.send({"csrf": page.csrf, "lock": "a", "expires": "b", "sure": "on"})
     assert refused.status_code == 500 and "The lock was not removed." in refused.text
-    signed_out = Page(connect=lambda: auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))
-    assert "Not signed in" in signed_out.text("/unlock")
+    for state, says in (
+        (auth.SignIn.NOT_SIGNED_IN, "Not signed in, so"),
+        (auth.SignIn.OFFLINE, "AWS cannot be reached"),
+        (auth.SignIn.ROOT, "signed in as the root user"),
+        (auth.SignIn.SETUP_MISSING, "setup is not done"),
+    ):
+        signed_out = Page(connect=lambda state=state: auth.Connection(state, REGION))  # type: ignore[misc]
+        assert says in signed_out.text("/unlock")
     assert signed_out.send({"csrf": signed_out.csrf, "sure": "on"}).status_code == 409
 
 
@@ -236,6 +242,18 @@ def test_an_old_sign_is_read_again_in_the_background() -> None:
     assert at.watch.sign() == found
     at.work.pop()()
     assert at.watch.sign() == found and not at.work  # kept, and not asked at each page
+
+
+def test_a_read_that_began_before_an_unlock_does_not_bring_the_lock_back() -> None:
+    found = lock()
+    at = Watch(found)
+    at.watch.keep(with_lock(found))
+    at.watch.removed(found.id)
+    at.watch.saw(found)
+    assert at.watch.sign() is None
+    another = lock(lock_id="another")
+    at.watch.saw(another)
+    assert at.watch.sign() == another
 
 
 def test_signed_out_asks_nothing() -> None:

@@ -1,3 +1,12 @@
+## ADDED Requirements
+
+### Requirement: Lock of a run that is over
+When a page run could not give its archive lock back, its page SHALL say that the archive is still locked and SHALL link to the unlock page.
+
+#### Scenario: Release refused
+- **WHEN** an upload ends and S3 refuses to write `icedepot.json`
+- **THEN** the run page shows what was archived, says that the lock is still there, and links to the unlock page
+
 ## MODIFIED Requirements
 
 ### Requirement: Checks before uploading from the page

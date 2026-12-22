@@ -215,6 +215,7 @@
       {% if r.manifest_error %}<p class="banner">The batch manifest was not written: {{ r.manifest_error }}.</p>{% endif %}
     {% endif %}
 
+    {% if s.lock_left %}<p class="banner">The archive is still locked by this run, which is over. You can <a href="/unlock">remove its lock</a> now, or wait until it clears by itself.</p>{% endif %}
     {% for line in s.catalog_notes %}<p class="hint">{{ line }}</p>{% endfor %}
     {% if s.warnings %}
       <ul class="warnings">{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>

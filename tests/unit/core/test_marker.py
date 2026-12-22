@@ -166,6 +166,16 @@ def test_constant_conflicts_end_as_busy(s3: Any, monkeypatch: pytest.MonkeyPatch
         marker.acquire(s3, BUCKET, device="studio")
 
 
+def test_a_name_in_the_bucket_is_kept_to_plain_characters(s3: Any) -> None:
+    """Anyone who can write to the bucket chooses it, and it is printed in terminals."""
+    planted = "mac\x1b[2J\x1b]0;x\x07 " + "a" * 200
+    put(s3, document(lock=lock_of(planted, START)))
+    lock = marker.load(s3, BUCKET).marker.lock
+    assert lock is not None
+    assert lock.device == marker.plain_name(planted)
+    assert lock.device.startswith("mac2J0x aaa") and len(lock.device) == 63
+
+
 def test_renew_pushes_the_expiry(s3: Any) -> None:
     clock = FakeClock()
     held = marker.acquire(s3, BUCKET, device="studio", clock=clock)

@@ -341,7 +341,7 @@ The archive is used from more than one computer (for example a desktop and a lap
 - `icedepot.json` at the bucket root holds the generation number and device name of the latest snapshot.
 - On start, the app compares its local generation with the bucket. Bucket newer: download the snapshot. Local newer (a session that ended before its snapshot): upload it.
 - Both changed: never pick one silently. Rebuild the file list from the manifests, merge tags, notes and favorites by most recent change, and tell the user.
-- One writer at a time: a job that changes the archive first writes a short-lived lock in `icedepot.json` (device, time), using S3 conditional writes. Another computer that sees the lock opens read-only until it clears or expires. The lock lasts 15 minutes and is renewed every 5 minutes while the job runs. `icedepot unlock` removes a lock left by a job that stopped, after asking.
+- One writer at a time: a job that changes the archive first writes a short-lived lock in `icedepot.json` (device, time), using S3 conditional writes. Another computer that sees the lock opens read-only until it clears or expires. The lock lasts 15 minutes and is renewed every 5 minutes while the job runs. `icedepot unlock`, or the unlock page that the sign in the menu leads to, removes a lock left by a job that stopped, after asking. Only the lock that was shown is removed: one that was renewed since stays.
 
 ---
 

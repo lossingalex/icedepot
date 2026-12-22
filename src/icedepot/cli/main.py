@@ -1034,7 +1034,7 @@ def _save_snapshot(s3: object, bucket: str, held: marker.Held) -> snapshot.Saved
 
 
 def _print_lost_lock() -> int:
-    """Say that another run took the lock over. Returns the exit code."""
+    """Say that this run lost its lock. Returns the exit code."""
     typer.echo(marker.LOST_LOCK, err=True)
     return 1
 
@@ -1117,7 +1117,7 @@ def _release(held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> No
         return
     if not released:
         typer.echo(
-            "The archive lock was taken over by another run while this one worked "
+            "The archive lock was taken over or removed while this run worked "
             "(it could not be renewed in time). It was left as it is.",
             err=True,
         )
