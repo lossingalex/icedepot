@@ -356,6 +356,11 @@ class RecentFolder:
 _DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/](?![\\/])")
 # Folders where macOS and Linux connect to the computer named by the next part of the path.
 _AUTOMOUNTS = ("/net/", "/network/", "/system/volumes/data/net/")
+MAX_LINKS = 40
+
+
+def _is_automount(path: str) -> bool:
+    return f"{path}/".lower().startswith(_AUTOMOUNTS)
 
 
 def is_local_path(source: str, system: str = sys.platform) -> bool:
@@ -366,7 +371,42 @@ def is_local_path(source: str, system: str = sys.platform) -> bool:
         return _DRIVE_PATH.match(source) is not None
     if not source.startswith("/") or source.replace("\\", "/").startswith("//"):
         return False
-    return not f"{posixpath.normpath(source)}/".lower().startswith(_AUTOMOUNTS)
+    return not _is_automount(posixpath.normpath(source))
+
+
+def without_links(source: str) -> str | None:
+    """The full path that ``source`` leads to on macOS and Linux, with every link followed.
+
+    None when a link leads into a folder where the system connects to other computers: on a
+    Mac, ``/Volumes/Macintosh HD`` is a link to ``/``. Links are followed one part at a time,
+    and nothing inside such a folder is ever looked at.
+    """
+    here, links = "/", 0
+    parts = source.split("/")[::-1]
+    while parts:
+        part = parts.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            here = posixpath.dirname(here)
+            continue
+        there = posixpath.join(here, part)
+        if _is_automount(there):
+            return None
+        try:
+            target = os.readlink(there)
+        except OSError:  # not a link, or not there
+            here = there
+            continue
+        except ValueError:  # not a path
+            return None
+        links += 1
+        if links > MAX_LINKS:
+            return None
+        if target.startswith("/"):
+            here = "/"
+        parts += target.split("/")[::-1]
+    return here
 
 
 def on_this_computer(source: str) -> bool:
@@ -376,7 +416,10 @@ def on_this_computer(source: str) -> bool:
     local paths are looked at: looking at a network path would connect to the computer it
     names.
     """
-    return is_local_path(source) and os.path.isdir(source)
+    if not is_local_path(source):
+        return False
+    folder = source if sys.platform == WINDOWS else without_links(source)
+    return folder is not None and os.path.isdir(folder)
 
 
 def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:

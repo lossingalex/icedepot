@@ -40,7 +40,17 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, cost, deletions, live_photos, marker, snapshot, storage, sync
+from icedepot.core import (
+    catalog,
+    cost,
+    deletions,
+    live_photos,
+    marker,
+    media,
+    snapshot,
+    storage,
+    sync,
+)
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, ArchivedObject, Catalog
 from icedepot.core.plan import is_key_of
 
@@ -89,6 +99,7 @@ class Planned:
     thumbs_kept: bool = False  # another file of the bucket has the same content
     refused: tuple[str, ...] = ()  # recorded keys that are not its standard ones: kept
     live_of: str = ""  # the path of its photo, for the video of a Live Photo planned with it
+    video_kept: str = ""  # the key of its Live Photo video, when that one is not deleted
 
 
 @dataclass(frozen=True)
@@ -207,6 +218,7 @@ def plan(
     found += [video for video, _photo in videos]
     live_of = {video.id: f"{photo.collection}/{photo.rel_path}" for video, photo in videos}
     ids = {obj.id for obj in found}
+    kept_videos = _kept_videos(cat, ids)
     taken: set[str] = set()
     items = []
     for obj in found:
@@ -248,6 +260,7 @@ def plan(
                 thumbs_kept=kept and bool(standard),
                 refused=refused,
                 live_of=live_of.get(obj.id, ""),
+                video_kept=kept_videos.get(obj.id, ""),
             )
         )
     return DeletePlan(bucket, tuple(items), minimum, prices is not None)
@@ -270,6 +283,18 @@ def _live_videos(
         if video is not None:
             videos.append((video, by_id[photo_id]))
     return videos
+
+
+def _kept_videos(cat: Catalog, ids: set[int]) -> dict[int, str]:
+    """The key of the video shown with each photo of ``ids`` that is not deleted with it: it is
+    stored under another name, or is also another photo's."""
+    kept = {}
+    for own_id, other_id in live_photos.partners(cat, ids).items():
+        details = None if other_id in ids else cat.media_for(other_id)
+        other = cat.object_by_id(other_id)
+        if other is not None and details is not None and details.kind == media.VIDEO:
+            kept[own_id] = other.key
+    return kept
 
 
 def _minimum_days() -> int:
@@ -617,6 +642,10 @@ def summary_lines(deletion: DeletePlan) -> list[str]:
             )
         if item.live_of:
             lines.append(f"  the video of the Live Photo {item.live_of}, deleted with it")
+        if item.video_kept:
+            lines.append(
+                f"  its short video, {item.video_kept}, is not deleted: it stays in the archive"
+            )
         lines.extend(f"  also recorded at {alias}" for alias in item.aliases)
         if item.thumbs:
             lines.append(f"  with its {things(len(item.thumbs))}")

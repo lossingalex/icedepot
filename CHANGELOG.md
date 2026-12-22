@@ -78,5 +78,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Apple Photos import checks its album with one call to Photos instead of one per item ever imported, so a large library no longer slows this step down with each chunk. The edits file of an edited item is no longer reported as kept, "not found", after the staging folder was cleaned.
 - Small fixes in the web app and the terminal: the page of a file without a capture date no longer shows its date one day early west of UTC; a date outside the calendar in the catalog no longer breaks a page; the page for a missing file under `/static/` is not kept by the browser; every sync message in the terminal shows control characters as escapes.
 - Unticking every chosen file on the archive page no longer plans the whole folder, and the overview's line for an upload that ended early no longer offers the whole folder of a few chosen files. The pages look for earlier folders at plain local paths only.
+- The delete plan now says when the short video of a Live Photo stays in the archive. The pages no longer follow a link into a network folder when they check whether an earlier folder is still on this computer.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main
