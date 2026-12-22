@@ -198,6 +198,8 @@ def test_read_back(s3: Any, cat: catalog.Catalog) -> None:
         (gzip.compress(b"x" * 100)[:-10], "cut short"),
         (gzip.compress(b"not a database" * 100), "not a usable IceDepot catalog"),
     ],
+    # gzip writes the time into its header, so names made from the bodies would change.
+    ids=["not gzip", "cut short", "not a catalog"],
 )
 def test_read_refuses_bad_snapshots(s3: Any, body: bytes, message: str) -> None:
     key = snapshot.snapshot_key(MOMENT)
