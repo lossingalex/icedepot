@@ -1,0 +1,69 @@
+{# How far a sign-in is (specs/aws-sign-in): asked for again every second by htmx until it is over. Expects `attempt`, `Step`, `Problem`, `person`, `profile`, `csrf`, `csrf_field`; `live` and `seen` when it is sent on its own. #}
+{% macro fields() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="run" value="{{ attempt.number }}">{% endmacro %}
+{% macro again() %}<div class="actions"><a class="button" href="/sign-in">{{ icon("refresh-cw") }} Try again</a></div>{% endmacro %}
+{% set a = attempt %}
+<div id="sign-in-live"{% if not a.over %} hx-get="/sign-in/live?run={{ a.number }}&amp;mark={{ a.mark }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
+{% if a.question %}
+  <div class="banner">
+    <p><strong>Replace the sign-in of this computer?</strong></p>
+    <p>You signed in as <strong>{{ person(a.question.new) }}</strong>. The AWS profile "{{ profile.name }}" of this computer is signed in as <strong>{{ person(a.question.old) }}</strong>. Other programs that use this profile would then work as {{ person(a.question.new) }} too.</p>
+    <form method="post" action="/sign-in/answer" class="actions">
+      {{ fields() }}
+      <input type="hidden" name="old" value="{{ a.question.old }}">
+      <input type="hidden" name="new" value="{{ a.question.new }}">
+      <button type="submit" class="button" name="replace" value="yes">Replace it</button>
+      <button type="submit" class="button secondary" name="replace" value="no">Keep the old sign-in</button>
+    </form>
+  </div>
+{% elif not a.over %}
+  <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.CHECKING %}Signed in. Asking AWS who you are…{% elif a.page %}Waiting for you to sign in on AWS's page. Come back here when it says you are done.{% else %}Opening AWS's page in your browser…{% endif %}</p>
+  {% if a.step != Step.CHECKING %}
+  {% if a.page %}<p class="hint">No page opened? <a href="{{ a.page }}" target="_blank" rel="noopener noreferrer">Open AWS's sign-in page</a>. It must be a browser on this computer.</p>{% endif %}
+  <form method="post" action="/sign-in/cancel" class="actions">
+    {{ fields() }}
+    <button type="submit" class="button quiet">Cancel</button>
+  </form>
+  {% endif %}
+{% elif a.problem == Problem.NO_CLI %}
+  <p class="banner">IceDepot signs in with the AWS CLI, AWS's own free program, and did not find it on this computer.</p>
+  {% include "_cli_steps.html" %}
+{% elif a.problem == Problem.OLD_CLI %}
+  <p class="banner">The AWS CLI of this computer is version {{ a.cli.text }}. Signing in needs {{ min_version }} or newer. Install the new one over it like this:</p>
+  {% include "_cli_steps.html" %}
+{% elif a.problem == Problem.OTHER_KIND %}
+  <div class="banner">
+    <p><strong>Nothing was changed.</strong> AWS on this computer (profile "{{ profile.name }}") is already set up another way: {{ profile.other_kind }}. IceDepot leaves that as it is, because other programs may need it.</p>
+    <p>To keep both, start IceDepot with a profile of its own: set the environment variable <code>AWS_PROFILE</code> to <code>icedepot</code>, without any AWS access key variables, start IceDepot again from there, then sign in here.</p>
+  </div>
+{% elif a.problem == Problem.KEPT %}
+  <p class="notice">The old sign-in was kept. Nothing was changed.</p>
+  {{ again() }}
+{% elif a.problem == Problem.CANCELLED %}
+  <p class="notice">The sign-in was cancelled. Nothing was changed. You can close AWS's page.</p>
+  {{ again() }}
+{% elif a.problem == Problem.TIMED_OUT %}
+  <p class="banner">Nobody signed in for 10 minutes, so IceDepot stopped waiting. Nothing was changed.</p>
+  {{ again() }}
+{% elif a.problem %}
+  <p class="banner problem">The sign-in did not work. If you closed AWS's page or it showed an error, try again. If it goes on, run <code>aws login</code> in a terminal: it says more.</p>
+  {{ again() }}
+{% else %}
+  {% if not a.region_kept %}<p class="banner">The region could not be saved in the IceDepot settings. The details are in the terminal window where IceDepot runs.</p>{% endif %}
+  {% set c = a.connection %}
+  {% if c.state == SignIn.READY %}
+  <section class="success">
+    {{ icon("shield-check") }}
+    <div><h2>You are signed in</h2><p>As {{ c.identity.name }}, in account {{ c.identity.account_id }}, region {{ c.region }}.</p></div>
+  </section>
+  <div class="actions"><a class="button" href="/archive">{{ icon("upload") }} Go to Archive</a> <a class="button secondary" href="/">Open the overview</a></div>
+  {% elif c.state == SignIn.NOT_SIGNED_IN %}
+  <p class="banner problem">The AWS CLI signed in, but IceDepot cannot use it.{% if c.detail %} {{ c.detail }}{% endif %}</p>
+  {{ again() }}
+  {% else %}
+  {% with connection = c %}{% include "_sign_in.html" %}{% endwith %}
+  {{ again() }}
+  {% endif %}
+{% endif %}
+</div>
+{% if live and a.over and not a.problem %}{% with oob = true %}{% include "_frame_health.html" %}{% endwith %}{% endif %}

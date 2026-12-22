@@ -119,6 +119,15 @@ class Look:
         self._ended.wait()
         return self.now()
 
+    def renew(self) -> Seen:
+        """The whole answer of a look that starts now: after a sign-in, one that was already
+        under way may say who was signed in before."""
+        with self._guard:
+            under_way = self._seen is not None and not self._seen.over
+        if under_way:
+            self._ended.wait()
+        return self.result(again=True)
+
     def _now(self, seen: Seen) -> Seen:
         late = not seen.over and self._clock() - self._since >= LATE_SECONDS
         return replace(seen, late=late) if late else seen

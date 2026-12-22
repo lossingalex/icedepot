@@ -2,7 +2,8 @@
 """The FastAPI app for the local web interface."""
 
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from icedepot.core import archive_job, auth, catalog, cost, health, reveal, search, status
@@ -38,6 +40,7 @@ from icedepot.web.overview import add_overview_routes
 from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
 from icedepot.web.setup import add_setup_routes
+from icedepot.web.sign_in import SignInDesk, add_sign_in_routes
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
@@ -132,6 +135,7 @@ def create_app(
     mfa_on: look.MfaCheck = status.mfa_on,
     steps: look.Steps | None = None,
     start_look: look.Start | None = None,
+    desk: SignInDesk | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -145,9 +149,18 @@ def create_app(
     own audit function. `show_folder` opens a folder in the system's file manager.
     `mfa_on` asks AWS whether the signed-in user has MFA. `steps` gives the overview step by
     step, for the pages that fill in as AWS answers (by default the steps of `overview`), and
-    `start_look` runs that work; tests may run it at once.
+    `start_look` runs that work; tests may run it at once. `desk` signs in with the AWS CLI;
+    tests pass one with a stand-in for it. The server stops it when it ends.
     """
-    app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def until_stopped(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await run_in_threadpool(app.state.desk.close)
+
+    app = FastAPI(
+        title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None, lifespan=until_stopped
+    )
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     if steps is None:
         whole = overview
@@ -180,6 +193,16 @@ def create_app(
     )
     add_health_routes(app, templates, settings, overview, aws=aws, syncer=syncer, auditor=auditor)
     add_lock_routes(app, templates, settings, locks, connect=connect)
+
+    def signed_in() -> None:
+        """Someone else may be signed in now: ask AWS again, and let the previews sign in again."""
+        source.forget()
+        aws.renew()
+
+    desk = desk or SignInDesk(connect)
+    desk.on_signed_in(signed_in)
+    app.state.desk = desk
+    add_sign_in_routes(app, templates, settings, desk, aws, system=system)
     add_setup_routes(app, templates, settings, overview, mfa_on)
     archive.add_archive_routes(
         app,

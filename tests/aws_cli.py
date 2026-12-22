@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A stand-in for the AWS CLI. It talks like ``aws login`` of AWS CLI 2.32 to 2.44 (texts taken
+from its source), opens nothing and asks nobody. Run with ``-I``: it needs only Python.
+
+The first argument says how it behaves; the rest is what IceDepot passes. It writes the
+arguments, and what it read as an answer, to the file named by ``ICEDEPOT_TEST_CLI_LOG``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from icedepot.core.aws_login import Cli
+
+OLD = "arn:aws:iam::123456789012:user/someone"
+NEW = "arn:aws:iam::123456789012:user/icedepot"
+PAGE = "https://eu-west-3.signin.aws.amazon.com/v1/authorize?response_type=code&state=1234"
+
+SCRIPT = r"""
+import json, os, subprocess, sys, time
+mode, *given = sys.argv[1:]
+log = os.environ.get("ICEDEPOT_TEST_CLI_LOG")
+
+def note(**what):
+    if log:
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(json.dumps(what) + "\n")
+
+def say(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+def ask(text):
+    say(text)
+    answer = sys.stdin.readline()
+    note(answer=answer)
+    if not answer:
+        sys.exit(255)
+    return answer.strip()
+
+note(arguments=given, prompt=os.environ.get("AWS_CLI_AUTO_PROMPT"), pid=os.getpid(),
+     tty=sys.stdin.isatty())
+if given == ["--version"]:
+    say(mode + "\n")
+    sys.exit(0)
+say("Attempting to open your default browser.\nIf the browser does not open, open the "
+    "following URL:\n\n" + PAGE + "\n")
+if mode == "waits":
+    time.sleep(60)
+if mode == "fails":
+    say("\naws: [ERROR]: An error occurred (AccessDenied)\n")
+    sys.exit(254)
+if mode == "replaces":
+    say("\nProfile default is already configured to use session " + OLD)
+    if ask(". Do you want to overwrite it to use " + NEW + " instead? (y/n): ") != "y":
+        sys.exit(0)
+if mode == "unknown":
+    ask("\nWhat is your favourite colour? [blue]: ")
+if mode == "browser":  # the browser lives on with the command's output still open
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+say("\nUpdated profile default to use " + NEW + " credentials.\n")
+"""
+
+
+def stand_in(folder: Path, mode: str, version: tuple[int, int, int] = (2, 44, 7)) -> Cli:
+    script = folder / "aws_stand_in.py"
+    names = f"PAGE, OLD, NEW = {PAGE!r}, {OLD!r}, {NEW!r}\n"
+    script.write_text(names + SCRIPT, encoding="utf-8")
+    return Cli((sys.executable, "-I", str(script), mode), version)
+
+
+def said(log: Path) -> list[dict[str, object]]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def wait_for(ready: object, seconds: float = 15.0) -> None:
+    """Wait until ``ready()`` is true."""
+    until = time.monotonic() + seconds
+    while not ready():  # type: ignore[operator]
+        assert time.monotonic() < until, "it never happened"
+        time.sleep(0.02)
+
+
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        found = subprocess.run(  # noqa: S603
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return str(pid) in found.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True

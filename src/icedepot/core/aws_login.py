@@ -1,0 +1,451 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Sign in with the AWS CLI's own ``aws login``, started from the app (specs/aws-sign-in).
+
+``aws login`` opens AWS's page in the browser, waits for the answer on 127.0.0.1 and keeps the
+sign-in in the AWS CLI's files. IceDepot only starts it, with a region from a fixed list, and
+reads its messages to know how far it is. No password, code or key ever passes through here, and
+the messages are never logged: only the exit code is.
+
+The command never waits for an answer nobody can give. The region is passed to it, its input is
+no terminal, so it leaves out what it only asks in one (checked in the source of AWS CLI
+2.44.7), and its offer to set up AI coding tools is switched off as well. One question is left:
+whether to replace the sign-in the AWS profile already has. It is passed on to the person. Any
+other question gets no answer, which ends the command.
+"""
+
+from __future__ import annotations
+
+import enum
+import functools
+import logging
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import botocore.session
+from botocore.exceptions import BotoCoreError
+
+from icedepot.core import auth, config
+from icedepot.core.processes import NO_WINDOW
+
+log = logging.getLogger(__name__)
+
+MIN_VERSION = (2, 32, 0)
+VERSION_SECONDS = 30.0  # the first start of a new AWS CLI can be slow
+# The AWS CLI itself waits 10 minutes for the browser.
+LIMIT_SECONDS = 11 * 60.0
+# A line without its end, unchanged for this long, is a question.
+QUESTION_SECONDS = 1.0
+END_SECONDS = 5.0
+KEPT_OUTPUT = 20_000  # characters
+
+WINDOWS = "win32"
+# Where AWS's installers and Homebrew put the command: a server started by the system in the
+# background has a shorter PATH than a terminal.
+_USUAL_PLACES = {
+    "darwin": ("/usr/local/bin/aws", "/opt/homebrew/bin/aws", "~/.local/bin/aws"),
+    "linux": ("/usr/local/bin/aws", "~/.local/bin/aws", "/snap/bin/aws"),
+    WINDOWS: (r"C:\Program Files\Amazon\AWSCLIV2\aws.exe",),
+}
+_VERSION = re.compile(r"^aws-cli/(\d+)\.(\d+)\.(\d+)")
+_PAGE = re.compile(
+    r"https://(?:(?:[a-z0-9-]+\.)?signin\.(?:[a-z0-9-]+\.)?(?:amazonaws|aws\.amazon)\.com"
+    r"|[a-z0-9-]+\.oauth\.signin\.aws)/[^\s\"'<>]+"
+)
+_REPLACE = re.compile(
+    r"already configured to use session (?P<old>arn:\S+?)\.\s+Do you want to overwrite it to use "
+    r"(?P<new>arn:\S+) instead\?"
+)
+# What a profile holds when it signs in another way, in the order the AWS CLI looks. Such a
+# profile would not use the new sign-in, and old AWS CLIs do not say so.
+_OTHER_KINDS = (
+    ("web_identity_token_file", "Web Identity"),
+    ("sso_role_name", "IAM Identity Center"),
+    ("sso_account_id", "IAM Identity Center"),
+    ("aws_access_key_id", "access key"),
+    ("role_arn", "assumed role"),
+    ("credential_process", "credential process"),
+)
+
+
+class Problem(enum.Enum):
+    """Why nobody is signed in."""
+
+    NO_CLI = "no-cli"
+    OLD_CLI = "old-cli"
+    OTHER_KIND = "other-kind"  # the profile signs in another way
+    KEPT = "kept"  # the person kept the sign-in the profile has
+    CANCELLED = "cancelled"
+    TIMED_OUT = "timed-out"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Cli:
+    """The AWS CLI of this computer. ``command`` starts it."""
+
+    command: tuple[str, ...]
+    version: tuple[int, int, int]
+
+    @property
+    def text(self) -> str:
+        return ".".join(str(part) for part in self.version)
+
+    @property
+    def new_enough(self) -> bool:
+        return self.version >= MIN_VERSION
+
+
+def find(system: str = sys.platform) -> str | None:
+    """The full path of the ``aws`` command, or None.
+
+    On Windows only ``aws.exe`` counts: a ``.cmd`` would be run by a shell. A path that is not
+    full is refused, because Windows also looks in the current folder.
+    """
+    name = "aws.exe" if system == WINDOWS else "aws"
+    places = [os.path.expanduser(place) for place in _USUAL_PLACES.get(system, ())]
+    for place in (shutil.which(name), *places):
+        if place is None or not os.path.isabs(place) or not os.path.isfile(place):
+            continue
+        if _in_current_folder(place) or not os.access(place, os.X_OK):
+            continue
+        return place
+    return None
+
+
+def _in_current_folder(place: str) -> bool:
+    try:
+        return Path(place).parent == Path.cwd()
+    except OSError:  # the current folder is gone
+        return False
+
+
+def read_version(command: tuple[str, ...]) -> Cli | None:
+    """Ask the AWS CLI for its version. None when it does not answer like one."""
+    try:
+        done = subprocess.run(  # noqa: S603 - a full path and a fixed argument, no shell
+            [*command, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=VERSION_SECONDS,
+            stdin=subprocess.DEVNULL,
+            env=environment(),
+            creationflags=NO_WINDOW,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        log.warning("The AWS CLI could not be asked for its version: %s", type(error).__name__)
+        return None
+    # Version 1 wrote it to stderr with old Pythons.
+    found = _VERSION.match(done.stdout.strip() or done.stderr.strip())
+    if found is None:
+        return None
+    major, minor, patch = (int(part) for part in found.groups())
+    return Cli(command, (major, minor, patch))
+
+
+def installed() -> Cli | None:
+    place = find()
+    return read_version((place,)) if place is not None else None
+
+
+def environment(given: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of the AWS CLI: this one, without anything that asks or pages."""
+    return {
+        **(os.environ if given is None else given),
+        "AWS_CLI_AUTO_PROMPT": "off",
+        "AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED": "true",
+        "AWS_PAGER": "",
+    }
+
+
+# Regions.
+
+
+@functools.cache
+def regions() -> dict[str, str]:
+    """Every region of AWS (without those of China and governments) that this IceDepot knows, by
+    code, with its name. It comes with IceDepot: nothing is asked of AWS."""
+    data = botocore.session.get_session().get_component("data_loader").load_data("endpoints")
+    [found] = [part["regions"] for part in data["partitions"] if part["partition"] == "aws"]
+    names = {str(code): str(region["description"]) for code, region in found.items()}
+    return dict(sorted(names.items(), key=lambda item: item[1]))
+
+
+@dataclass(frozen=True)
+class Profile:
+    """What the AWS profile of this computer says, without any secret. ``session`` is who
+    ``aws login`` signed in last (an ARN). ``other_kind`` names the other way to sign in that
+    the profile is set up for, "" for none."""
+
+    name: str = "default"
+    region: str | None = None
+    session: str | None = None
+    other_kind: str = ""
+
+
+def read_profile() -> Profile:
+    """The profile ``aws login`` would use: the one of AWS_PROFILE, or ``default``."""
+    session = botocore.session.get_session()
+    name = str(session.profile or "default")
+    try:
+        values = session.full_config.get("profiles", {}).get(name, {})
+    except BotoCoreError:  # the AWS settings cannot be read: the AWS CLI will say so
+        return Profile(name)
+    region, signed_in = values.get("region"), values.get("login_session")
+    return Profile(
+        name,
+        region if isinstance(region, str) else None,
+        signed_in if isinstance(signed_in, str) else None,
+        _other_kind(values),
+    )
+
+
+def _other_kind(values: Mapping[str, object]) -> str:
+    if os.environ.get("AWS_ACCESS_KEY_ID"):  # goes before every profile
+        return "access key"
+    return next((kind for key, kind in _OTHER_KINDS if key in values), "")
+
+
+def person(arn: str) -> str:
+    """A sign-in in words: the user's name and the account."""
+    identity = auth.Identity(arn.split(":")[4] if arn.count(":") >= 5 else "", arn)
+    return f"{identity.name} (AWS account {identity.account_id})"
+
+
+def known_region(profile: Profile) -> str | None:
+    """The region of the archive as this computer knows it, when it is in the list."""
+    try:
+        saved = config.load().region
+    except config.ConfigError:
+        saved = None
+    found = saved or _aws_region(profile)
+    return found if found in regions() else None
+
+
+def _aws_region(profile: Profile) -> str | None:
+    """The region of the AWS settings, as boto3 reads them."""
+    return os.environ.get("AWS_DEFAULT_REGION") or profile.region
+
+
+def keep_region(region: str) -> None:
+    """Save the region in IceDepot's settings, unless it already works with that one. Raises
+    config.ConfigError or OSError."""
+    if region not in regions():
+        raise config.ConfigError(f"{region!r} is not a region IceDepot knows.")
+    saved = config.load()
+    in_use = saved.region or _aws_region(read_profile()) or config.DEFAULT_REGION
+    if in_use != region:
+        config.save(replace(saved, region=region))
+
+
+# The run.
+
+
+@dataclass(frozen=True)
+class Question:
+    """The profile belongs to ``old``; the browser signed in ``new``."""
+
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
+class View:
+    """A moment of a run. ``page`` is AWS's sign-in page, for a browser that did not open."""
+
+    running: bool = True
+    page: str = ""
+    question: Question | None = None
+    problem: Problem | None = None
+
+    @property
+    def signed_in(self) -> bool:
+        return not self.running and self.problem is None
+
+
+class LoginRun:
+    """One ``aws login``. ``run`` blocks until it ends; the other methods are for other
+    threads."""
+
+    def __init__(
+        self,
+        cli: Cli,
+        region: str,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        limit: float = LIMIT_SECONDS,
+    ) -> None:
+        if region not in regions():
+            raise ValueError("not a region of the list")
+        self._cli = cli
+        self._region = region
+        self._clock = clock
+        self._limit = limit
+        self._guard = threading.Lock()
+        self._view = View()
+        self._cancelled = threading.Event()
+        self._answer: bool | None = None
+
+    def view(self) -> View:
+        with self._guard:
+            return self._view
+
+    def _set(self, **values: object) -> None:
+        with self._guard:
+            self._view = replace(self._view, **values)  # type: ignore[arg-type]
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def answer(self, question: Question, replace_it: bool) -> bool:
+        """Answer the question that was shown. False when it is not asked (any more)."""
+        with self._guard:
+            if self._view.question != question or self._answer is not None:
+                return False
+            self._answer = replace_it
+            self._view = replace(self._view, question=None)
+            return True
+
+    def arguments(self) -> list[str]:
+        return [*self._cli.command, "login", "--region", self._region, "--color", "off"]
+
+    def run(self) -> View:
+        try:
+            process = subprocess.Popen(  # noqa: S603 - fixed arguments, no shell
+                self.arguments(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=environment(),
+                creationflags=NO_WINDOW,
+            )
+        except OSError as error:
+            log.warning("aws login could not be started: %s", type(error).__name__)
+            self._set(running=False, problem=Problem.FAILED)
+            return self.view()
+        try:
+            problem = self._follow(process)
+        finally:
+            _end(process)
+        if problem is Problem.FAILED:
+            log.warning("aws login ended with exit code %s", process.returncode)
+        self._set(running=False, question=None, problem=problem)
+        return self.view()
+
+    def _follow(self, process: subprocess.Popen[bytes]) -> Problem | None:
+        """Read what the command says until it ends. Why it did not sign in, or None."""
+        said: queue.Queue[bytes | None] = queue.Queue()
+        threading.Thread(target=_read, args=(process, said), daemon=True).start()
+        until = self._clock() + self._limit
+        text = ""
+        asked = ""  # the unfinished line already dealt with
+        quiet_since = self._clock()
+        while True:
+            if process.poll() is None:  # what already ended counts as it ended
+                if self._cancelled.is_set():
+                    return Problem.CANCELLED
+                if self._clock() >= until:
+                    return Problem.TIMED_OUT
+            with self._guard:
+                answer = self._answer if asked else None
+            if answer is not None and process.stdin is not None:
+                _write(process, b"y\n" if answer else b"n\n")
+                asked = ""
+            try:
+                piece = said.get(timeout=0.2)
+            except queue.Empty:
+                if process.poll() is not None:
+                    # It has ended. The browser it opened may still hold its output open.
+                    break
+                piece = b""
+            if piece is None:
+                break
+            if piece:
+                text = (text + piece.decode("utf-8", "replace"))[-KEPT_OUTPUT:]
+                quiet_since = self._clock()
+                self._learn(text)
+                continue
+            line = _open_question(text)
+            if line and line != asked and self._clock() - quiet_since >= QUESTION_SECONDS:
+                asked = line
+                self._ask(process, text)
+        return self._outcome(process)
+
+    def _learn(self, text: str) -> None:
+        found = _PAGE.search(text)
+        if found is not None and text[found.end() : found.end() + 1]:  # the whole address
+            self._set(page=found.group())
+
+    def _ask(self, process: subprocess.Popen[bytes], text: str) -> None:
+        """Pass the one known question on. Anything else gets no answer."""
+        known = next(reversed(list(_REPLACE.finditer(text))), None)
+        if known is not None and self._answer is None:
+            self._set(question=Question(known["old"], known["new"]))
+            return
+        log.warning("aws login asked something IceDepot does not know: it gets no answer")
+        _close(process)
+
+    def _outcome(self, process: subprocess.Popen[bytes]) -> Problem | None:
+        try:
+            code = process.wait(END_SECONDS)
+        except subprocess.TimeoutExpired:
+            return Problem.FAILED
+        if self._answer is False:
+            return Problem.KEPT
+        if code == 0:
+            return None
+        return Problem.FAILED
+
+
+def _open_question(text: str) -> str:
+    """The unfinished last line, when it ends like a question."""
+    line = text.rsplit("\n", 1)[-1]
+    return line if line.rstrip().endswith((":", "?", "]", ")")) else ""
+
+
+def _read(process: subprocess.Popen[bytes], said: queue.Queue[bytes | None]) -> None:
+    if process.stdout is not None:
+        with process.stdout:
+            while piece := os.read(process.stdout.fileno(), 4096):
+                said.put_nowait(piece)
+    said.put_nowait(None)
+
+
+def _write(process: subprocess.Popen[bytes], line: bytes) -> None:
+    try:
+        if process.stdin is not None:
+            process.stdin.write(line)
+            process.stdin.flush()
+    except OSError:  # it ended meanwhile
+        pass
+
+
+def _close(process: subprocess.Popen[bytes]) -> None:
+    try:
+        if process.stdin is not None:
+            process.stdin.close()
+    except OSError:
+        pass
+
+
+def _end(process: subprocess.Popen[bytes]) -> None:
+    """Make sure the command is gone."""
+    _close(process)
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(END_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()

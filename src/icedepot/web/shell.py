@@ -52,7 +52,7 @@ PLACES = (
         "Health",
         "/health",
         "shield-check",
-        ("/health", "/setup", "/unlock"),
+        ("/health", "/setup", "/unlock", "/sign-in"),
         only_wide=True,
     ),
 )

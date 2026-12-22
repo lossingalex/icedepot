@@ -117,10 +117,9 @@ def test_no_secret_on_any_page(state: SignIn, path: str) -> None:
 
 
 @pytest.mark.parametrize("path", ["/", "/health"])
-def test_not_signed_in_shows_the_sign_in_command(path: str) -> None:
+def test_not_signed_in_leads_to_the_sign_in_page(path: str) -> None:
     text = page(fakes.overview(SignIn.NOT_SIGNED_IN), path)
-    assert '<code id="aws-login">aws login</code>' in text
-    assert 'data-copy="aws-login"' in text
+    assert '<a class="button" href="/sign-in">Sign in to AWS</a>' in text
     assert 'href="/setup"' in text
 
 

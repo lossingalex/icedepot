@@ -237,7 +237,7 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .notice { background: var(--ice-well); border-color: transparent; color: var(--ice-ink); }
 .banner { background: var(--amber-well); border-color: var(--amber-line); color: var(--amber-ink); }
 .banner.problem { background: var(--red-well); border-color: var(--red-line); color: var(--red-ink); }
-.notice a, .banner a { color: inherit; font-weight: 600; }
+.notice a:not(.button), .banner a:not(.button) { color: inherit; font-weight: 600; }
 .notice > :last-child { margin-bottom: 0; }
 .reassure { display: flex; gap: 9px; align-items: flex-start; background: var(--well); border-radius: var(--radius); padding: 11px 13px; font-size: 13.5px; color: var(--muted); max-width: 76ch; }
 .reassure .icon { color: var(--glacier); width: 16px; height: 16px; margin-top: 2px; }

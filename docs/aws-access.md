@@ -13,9 +13,11 @@ This page explains, in plain words, the sign-ins and roles that the IceDepot set
 
 ## How IceDepot connects
 
-1. You run `aws login` and sign in, in your browser, as your IceDepot user. If it asks for a region, give the region where you created the setup stack, which is where your bucket lives. You can see it in the AWS console at the top right, next to your account name, and at the end of your bucket name. Give its code, for example `ap-southeast-2` for Sydney or `us-east-1` for N. Virginia.
+1. You press **Sign in to AWS** in IceDepot and choose the region of your archive. IceDepot starts AWS's own command, `aws login`, and AWS's page opens in your browser: sign in there as your IceDepot user. IceDepot never sees what you type. If this computer is already signed in to AWS as someone else, IceDepot asks before it replaces that.
 
-   After you sign in, the AWS CLI may ask whether to set up AWS skills and an MCP server for AI coding agents. IceDepot does not need it: answer no. That setup would connect AI coding tools on your computer to this AWS sign-in, which can reach your archive. You can set it up later with `aws configure agent-toolkit` if you ever want it.
+   You can also run `aws login` yourself in a terminal. If it asks for a region, give the region where you created the setup stack, which is where your bucket lives. You can see it in the AWS console at the top right, next to your account name, and at the end of your bucket name. Give its code, for example `ap-southeast-2` for Sydney or `us-east-1` for N. Virginia.
+
+   In a terminal, the AWS CLI may ask after you sign in whether to set up AWS skills and an MCP server for AI coding agents. IceDepot does not need it: answer no. That setup would connect AI coding tools on your computer to this AWS sign-in, which can reach your archive. You can set it up later with `aws configure agent-toolkit` if you ever want it.
 
 2. IceDepot reads that sign-in and **switches to IceDepotUser by itself**. You never switch roles by hand for everyday work, and IceDepot never uses your sign-in's own rights directly.
 3. Uploading, browsing and restoring all go through IceDepotUser. None of this needs MFA.

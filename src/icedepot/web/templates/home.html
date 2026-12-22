@@ -77,5 +77,4 @@
     {% with following = sync.running %}{% include "_follow.html" %}{% endwith %}
     {% with poll = "/overview/aws?" ~ {"bucket": shown_bucket}|urlencode ~ "&" %}{% include "_aws_poll.html" %}{% endwith %}
 {% endblock %}
-{% block scripts %}{% if archive.recent %}<script src="/static/viewer.js" defer></script>{% endif %}
-  <script src="/static/copy.js" defer></script>{% endblock %}
+{% block scripts %}{% if archive.recent %}<script src="/static/viewer.js" defer></script>{% endif %}{% endblock %}

@@ -8,7 +8,7 @@
   <p><a class="button secondary" href="/library">Back to the library</a></p>
 {% else %}
   <{{ head }}{% if changed or path_removed %} data-changed{% endif %}>Delete from the archive</{{ head }}>
-  {% if error %}<p class="banner" role="alert">{{ error }}{% if locked %} If no IceDepot is at work, <a href="/unlock">look at the lock</a>: it may be left behind.{% endif %}</p>{% endif %}
+  {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}{% if locked %} If no IceDepot is at work, <a href="/unlock">look at the lock</a>: it may be left behind.{% endif %}</p>{% endif %}
   {% if path_removed %}<p class="notice" role="status">The path <code>{{ path_removed }}</code> is no longer recorded. The archived file stays.</p>{% endif %}
   {% if item %}
   <div class="delete-what">

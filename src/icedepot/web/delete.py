@@ -46,7 +46,7 @@ OpenCatalog = Callable[[], catalog.Catalog]
 AdminClient = Callable[[auth.Connection], Any]
 
 NO_FILE = "This file is not in the catalog as a file of your archive bucket."
-NOT_SIGNED_IN = "Not signed in. Sign in with aws login, then try again."
+NOT_SIGNED_IN = "Not signed in to AWS. Sign in, then try again."
 OTHER_BUCKET = "This file is not in the bucket you are signed in to."
 CHANGED = (
     "The archive changed since this page was shown. Nothing was deleted. Check the file again."
@@ -130,6 +130,7 @@ def add_delete_routes(
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
                 "locked": context.get("error") in (BUSY, PATH_BUSY),
+                "sign_in": context.get("error") in (NOT_SIGNED_IN, auth.ADMIN_NEEDS_MFA),
                 "confirm_word": archive_delete.CONFIRM_WORD,
                 **context,
             },
