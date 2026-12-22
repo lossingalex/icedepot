@@ -12,7 +12,7 @@
 {% elif item %}
   <form method="post" action="/share" hx-post="/share" hx-target="#sheet-body" hx-disabled-elt="find button" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <input type="hidden" name="id" value="{{ item.id }}">
+    <input type="hidden" name="file" value="{{ item.file }}">
     <fieldset class="picks">
       <legend>What to share</legend>
       {% if item.has_preview %}

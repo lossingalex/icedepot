@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The share page: a time-limited link to a restored file or its preview (specs/share-links).
 
-``GET /share?id=<object id>`` shows the choices, ``POST /share`` makes the link and shows it
-once. The link is never stored or logged. The page gets fixed texts only: an error's own text
-(keys, AWS details) goes to the server's log, never into a response.
+``GET /share?id=<object id>`` shows the choices, ``POST /share`` makes the link for the file
+the page showed (``web.shown``) and shows it once. The link is never stored or logged. The page
+gets fixed texts only: an error's own text (keys, AWS details) goes to the server's log, never
+into a response.
 """
 
 from __future__ import annotations
@@ -19,9 +20,10 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from icedepot.core import auth, catalog, previews, restore, share
+from icedepot.web import shown
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.browse import restore_states
-from icedepot.web.file import object_id, wants_part
+from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
 
@@ -31,6 +33,7 @@ Connect = Callable[[], auth.Connection]
 OpenCatalog = Callable[[], catalog.Catalog]
 
 NO_FILE = "This file is not in the catalog as an archived file."
+CHANGED = "The archive changed since this page was shown. No link was made. Check the file again."
 NOT_SIGNED_IN = "Not signed in. Sign in with aws login, then try again."
 NOT_ARCHIVED = "This file is not in the bucket you are signed in to."
 NO_PREVIEW = "This file has no preview to share."
@@ -82,17 +85,16 @@ def add_share_routes(
             code,
         )
 
-    def describe(number: int | None) -> dict[str, Any] | None:
+    def describe(lookup: shown.Lookup) -> dict[str, Any] | None:
         """The file to share: key, name and whether it has a preview. Raises CatalogError."""
-        if number is None:
-            return None
         with open_catalog() as cat:
-            found = cat.object_by_id(number)
+            found = lookup(cat)
             if found is None or found.status != catalog.STATUS_VERIFIED:
                 return None
             state = restore_states(found.bucket).get(found.key)
             return {
-                "id": found.id,
+                "file": shown.reference(found),
+                "bucket": found.bucket,
                 "key": found.key,
                 "name": found.rel_path.rsplit("/", 1)[-1],
                 "has_preview": previews.best_variant(cat, found.id) is not None,
@@ -102,7 +104,7 @@ def add_share_routes(
     @app.get("/share", response_class=HTMLResponse)
     def share_page(request: Request, id: str = "") -> HTMLResponse:
         try:
-            item = describe(object_id(id))
+            item = describe(shown.by_id(id))
         except catalog.CatalogError as error:
             log.warning("Share page: catalog not read: %s", error)
             return render(request, {"item": None, "error": NO_CATALOG}, 503)
@@ -114,6 +116,8 @@ def add_share_routes(
     def make(item: dict[str, Any], hours: int, preview: bool) -> tuple[share.ShareLink | None, str]:
         """The link, or None and the fixed text to show."""
         connection = connect()
+        if connection.bucket is not None and connection.bucket != item["bucket"]:
+            return None, NOT_ARCHIVED  # the same key there can be another file
         try:
             with open_catalog() as cat:
                 return share.make_link(
@@ -143,12 +147,12 @@ def add_share_routes(
         if fields is None:
             return REFUSED
         try:
-            item = await run_in_threadpool(describe, object_id(fields.get("id")))
+            item = await run_in_threadpool(describe, shown.by_form(fields))
         except catalog.CatalogError as error:
             log.warning("Share page: catalog not read: %s", error)
             return render(request, {"item": None, "error": NO_CATALOG}, 503)
         if item is None:
-            return render(request, {"item": None, "error": NO_FILE}, 404)
+            return render(request, {"item": None, "error": CHANGED}, 409)
         preview = fields.get("what") == "preview"
         hours = _hours(fields.get("hours"))
         context: dict[str, Any] = {"item": item, "preview": preview}

@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import logging
 import re
+import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
@@ -17,9 +19,11 @@ from moto import mock_aws
 from icedepot.core import archive_delete, auth, catalog, config, deletions, marker, media, storage
 from icedepot.core import remove_path as core_remove_path
 from icedepot.web import delete as delete_page
+from icedepot.web import shown
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
+from tests import browse_fixtures as bf
 from tests import fakes
 from tests.unit.web.conftest import PORT
 
@@ -28,6 +32,11 @@ BUCKET = f"icedepot-123456789012-{REGION}"
 SHA = "ef" * 32
 KEY = "data/trips/Koh Samui/IMG_1.jpg"
 THUMB = storage.thumbnail_key(SHA, media.P512)
+
+
+def hidden_fields(text: str) -> dict[str, str]:
+    found = re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', text)
+    return {name: html.unescape(value) for name, value in found}
 
 
 class Page:
@@ -44,8 +53,15 @@ class Page:
         self.csrf = csrf_token(self.settings.token)
 
     def post(self, object_id: int | str, **fields: str) -> Any:
-        data = {"csrf": self.csrf, "id": str(object_id), "confirm": "delete", **fields}
-        return self.client.post("/delete", data=data)
+        """Open the delete page of a file and send its form."""
+        return self.send(self.form(object_id), **fields)
+
+    def form(self, object_id: int | str) -> dict[str, str]:
+        """What the page of a file puts in its form."""
+        return hidden_fields(self.client.get(f"/delete?id={object_id}").text)
+
+    def send(self, form: dict[str, str], **fields: str) -> Any:
+        return self.client.post("/delete", data={**form, "confirm": "delete", **fields})
 
 
 @pytest.fixture
@@ -289,7 +305,8 @@ def add_alias(object_id: int) -> None:
 
 
 def remove_path(page: Page, object_id: int, path: str = "phone/IMG_1.jpg", csrf: str = "") -> Any:
-    data = {"csrf": csrf or page.csrf, "id": str(object_id), "path": path}
+    data = {**page.form(object_id), "path": path}
+    data["csrf"] = csrf or page.csrf
     return page.client.post("/delete/path", data=data)
 
 
@@ -316,7 +333,7 @@ def test_remove_path_problems(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     add_alias(object_id)
     assert remove_path(Page(), object_id).status_code == 409  # not signed in
     page = Page(connect=moto_connect)
-    assert remove_path(page, 999).status_code == 404
+    assert remove_path(page, 999).status_code == 409
     held = marker.acquire(s3, BUCKET, device="laptop")
     busy = remove_path(page, object_id)
     assert busy.status_code == 409
@@ -340,6 +357,11 @@ VIDEO_KEY = "data/trips/Koh Samui/IMG_1.mov"
 
 def add_live_photo(s3: Any) -> int:
     photo_id = add_file()
+    add_live_video(s3)
+    return photo_id
+
+
+def add_live_video(s3: Any) -> None:
     body = b"motion"
     sha = hashlib.sha256(body).hexdigest()
     s3.put_object(Bucket=BUCKET, Key=VIDEO_KEY, Body=body, Metadata={storage.META_SHA256: sha})
@@ -355,7 +377,6 @@ def add_live_photo(s3: Any) -> int:
             status=catalog.STATUS_VERIFIED,
         )
         cat.set_media(video.id, media.Media(kind=media.VIDEO, duration_s=2.9))
-    return photo_id
 
 
 def test_live_photo_says_so_and_deletes_both(s3: Any) -> None:
@@ -388,3 +409,105 @@ def test_live_photo_whose_video_is_refused(
     assert response.status_code == 500
     assert (delete_page.VIDEO_PARTLY if gone else delete_page.VIDEO_KEPT) in response.text
     assert delete_page.RECORDS_KEPT not in response.text
+
+
+# A sync while the page is open (redesign audit, H1)
+
+OTHER_KEY = "data/trips/other.jpg"
+
+
+def add_other_file(s3: Any) -> int:
+    s3.put_object(
+        Bucket=BUCKET, Key=OTHER_KEY, Body=b"other", Metadata={storage.META_SHA256: "ab" * 32}
+    )
+    with catalog.open_catalog() as cat:
+        return cat.add_object(
+            bucket=BUCKET,
+            key=OTHER_KEY,
+            collection="trips",
+            rel_path="other.jpg",
+            size=5,
+            sha256="ab" * 32,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        ).id
+
+
+def sync_swaps_ids(one: int, two: int) -> None:
+    with catalog.open_catalog() as cat, bf.swapped_ids(cat, BUCKET, one, two) as other:
+        cat.replace_bucket(other, BUCKET)
+
+
+def test_a_sync_that_changes_the_ids_never_deletes_another_file(s3: Any) -> None:
+    object_id, other_id = add_file(), add_other_file(s3)
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    form = page.form(object_id)
+    sync_swaps_ids(object_id, other_id)
+    assert OTHER_KEY in page.client.get(f"/delete?id={object_id}").text  # the id moved
+    response = page.send(form)
+    assert response.status_code == 200, response.text
+    assert "<strong>IMG_1.jpg</strong> was deleted" in response.text
+    assert not present(s3, KEY)
+    assert present(s3, OTHER_KEY)
+
+
+@pytest.mark.parametrize("change", ["gone", "content"])
+def test_a_file_changed_since_the_page_is_not_deleted(s3: Any, change: str) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    form = page.form(object_id)
+    with catalog.open_catalog() as cat:
+        cat.remove_object(object_id)
+    if change == "content":
+        add_file()
+        with sqlite3.connect(catalog.catalog_path()) as db:
+            db.execute("UPDATE objects SET sha256 = ?", ("ab" * 32,))
+    # The id is now the one of another file.
+    other_id = add_other_file(s3)
+    assert (other_id == object_id) == (change == "gone")
+    response = page.send(form)
+    assert response.status_code == 409
+    assert delete_page.CHANGED in response.text
+    assert present(s3, KEY) and present(s3, OTHER_KEY)
+    assert not present(s3, deletions.PREFIX)
+
+
+def test_a_video_the_page_did_not_show_is_not_deleted(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    form = page.form(object_id)
+    add_live_video(s3)
+    response = page.send(form)
+    assert response.status_code == 409
+    assert delete_page.CHANGED in response.text
+    assert present(s3, KEY) and present(s3, VIDEO_KEY)
+    # The page now shows the video too, and its new form deletes both.
+    assert VIDEO_KEY in response.text
+    assert page.send(hidden_fields(response.text)).status_code == 200
+    assert not present(s3, KEY) and not present(s3, VIDEO_KEY)
+
+
+@pytest.mark.parametrize("missing", ["file", "seen"])
+def test_a_form_that_does_not_say_what_it_showed_is_refused(s3: Any, missing: str) -> None:
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    form = page.form(add_file())
+    del form[missing]
+    assert page.send(form).status_code == 409
+    assert present(s3, KEY)
+
+
+def test_a_file_name_with_a_line_break_survives_the_form(s3: Any) -> None:
+    with catalog.open_catalog() as cat:
+        found = cat.add_object(
+            bucket=BUCKET,
+            key="data/trips/a\nb & c.jpg",
+            collection="trips",
+            rel_path="a\nb & c.jpg",
+            size=5,
+            sha256=SHA,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        )
+        form = Page().form(found.id)
+        assert "\n" not in form["file"]
+        assert shown.find(cat, form["file"]) == found

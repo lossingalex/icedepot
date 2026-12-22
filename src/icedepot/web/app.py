@@ -27,6 +27,7 @@ from icedepot.web import (
     restore,
     share,
     shell,
+    shown,
 )
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
@@ -56,7 +57,12 @@ def _icon(name: str, extra: str = "") -> Markup:
 
 
 templates.env.filters.update(
-    plural=_plural, day=human.day, moment=human.moment, ago=human.ago, taken=human.taken
+    plural=_plural,
+    day=human.day,
+    moment=human.moment,
+    ago=human.ago,
+    taken=human.taken,
+    file_reference=shown.reference,
 )
 templates.env.globals.update(icon=_icon)
 

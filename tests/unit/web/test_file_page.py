@@ -6,16 +6,18 @@ The catalog and the restore records are temporary files; no AWS call is made.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from html import unescape
+from html import escape, unescape
 
 import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import browse, catalog, media, restore
 from icedepot.web import file as file_page
+from icedepot.web import shown
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import ServerSettings
 from tests.browse_fixtures import BUCKET, COLLECTION, OTHER_BUCKET, add
@@ -32,6 +34,13 @@ def object_id(rel_path: str) -> int:
         found = cat.object_by_key(f"data/{COLLECTION}/{rel_path}", BUCKET)
         assert found is not None
         return found.id
+
+
+def reference(number: int) -> str:
+    with catalog.open_read_only() as cat:
+        found = cat.object_by_id(number)
+    assert found is not None
+    return shown.reference(dataclasses.replace(found, bucket=None))
 
 
 @pytest.fixture
@@ -90,13 +99,13 @@ def test_part_for_the_viewer(authed: TestClient, photo: int) -> None:
     html = authed.get(f"/file?id={photo}", headers=PART).text
     assert "<html" not in html and "<h1" not in html
     assert '<h2 class="file-name">IMG_1.jpg</h2>' in html
-    assert f'name="id" value="{photo}"' in html
+    assert f'name="file" value="{escape(reference(photo))}"' in html
 
 
 def test_add_to_the_basket_from_the_viewer(
     authed: TestClient, settings: ServerSettings, photo: int
 ) -> None:
-    data = {"csrf": csrf_token(settings.token), "id": str(photo)}
+    data = {"csrf": csrf_token(settings.token), "file": reference(photo)}
     refused = authed.post("/restore/add", data={**data, "csrf": "wrong"}, headers=PART)
     assert refused.status_code == 403
     added = authed.post("/restore/add", data=data, headers=PART)

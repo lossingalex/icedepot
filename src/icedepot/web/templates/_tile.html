@@ -17,6 +17,6 @@
   {% if state %}
   <span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>
   {% endif %}
-  {% if csrf %}<label class="pick"><input type="checkbox" name="id" value="{{ item.id }}" form="restore-pick" data-size="{{ item.size }}" aria-label="Select {{ item.name }}"></label>{% endif %}
+  {% if csrf %}<label class="pick"><input type="checkbox" name="file" value="{{ item|file_reference }}" form="restore-pick" data-size="{{ item.size }}" aria-label="Select {{ item.name }}"></label>{% endif %}
   {% if captions or not item.thumb or item.kind == "other" %}<span class="caption" title="{{ item.name }}">{{ item.name }}</span>{% endif %}
 </li>

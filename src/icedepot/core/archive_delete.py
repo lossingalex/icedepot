@@ -28,6 +28,7 @@ of listing it as missing. No local file is read, changed or deleted.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from collections.abc import Callable, Iterable
@@ -248,6 +249,12 @@ def plan(
             )
         )
     return DeletePlan(bucket, tuple(items), minimum, prices is not None)
+
+
+def fingerprint(deletion: DeletePlan) -> str:
+    """Tells whether a plan holds exactly the files another one did: their keys and content."""
+    files = [[item.key, item.sha256, item.size] for item in deletion.items]
+    return hashlib.sha256(json.dumps([deletion.bucket, files]).encode()).hexdigest()
 
 
 def _live_videos(

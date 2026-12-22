@@ -28,6 +28,7 @@ from fastapi.templating import Jinja2Templates
 
 from icedepot.core import auth, browse, catalog, cost, download, restore, reveal, search, status
 from icedepot.web import library
+from icedepot.web import shown as shown_file
 from icedepot.web.archive import SHOW_LABELS, percent
 from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
@@ -82,18 +83,14 @@ def _days(text: str) -> int:
         ) from None
 
 
-def _ids(fields: dict[str, list[str]]) -> list[int]:
-    found = []
-    for text in fields.get("id", []):
-        try:
-            found.append(int(text))
-        except ValueError:
-            continue
-    return found
+def _ticked_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
+    """The ticked files that are still recorded as the page showed them (``web.shown``)."""
+    found = (shown_file.find(cat, text, bucket) for text in fields.get(shown_file.FILE_FIELD, []))
+    return [file.id for file in found if file is not None]
 
 
 def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
-    """The files a form asked for: ticked ids, or a whole folder or search."""
+    """The files a form asked for: ticked ones, or a whole folder or search."""
     scope = _one(fields, "scope")
     if scope == "folder":
         return restore.folder_ids(cat, bucket, _one(fields, "collection"), _one(fields, "path"))
@@ -102,7 +99,7 @@ def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) 
         values["state"] = ""
         values["type"] = [kind for kind in fields.get("type", []) if kind in library.KIND_LABELS]
         return restore.search_ids(cat, bucket, library.make_query(values, 1, {}))
-    return _ids(fields)
+    return _ticked_ids(cat, bucket, fields)
 
 
 def fingerprint(basket: restore.Basket) -> str:
