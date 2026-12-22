@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import math
 import os
+import posixpath
+import re
 import subprocess
 import sys
 import threading
@@ -351,14 +353,30 @@ class RecentFolder:
     when: str
 
 
+_DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/](?![\\/])")
+# Folders where macOS and Linux connect to the computer named by the next part of the path.
+_AUTOMOUNTS = ("/net/", "/network/", "/system/volumes/data/net/")
+
+
+def is_local_path(source: str, system: str = sys.platform) -> bool:
+    """Whether ``source`` is a full path of this system that names no other computer."""
+    if system == WINDOWS:
+        # Drive letters only: every path that starts with two separators, or with a
+        # separator and question marks, can name a server.
+        return _DRIVE_PATH.match(source) is not None
+    if not source.startswith("/") or source.replace("\\", "/").startswith("//"):
+        return False
+    return not f"{posixpath.normpath(source)}/".lower().startswith(_AUTOMOUNTS)
+
+
 def on_this_computer(source: str) -> bool:
     """Whether a folder named in the catalog is on this computer.
 
-    A catalog also lists folders of other computers. Only full local paths are looked at:
-    looking at a network path would connect to the computer it names.
+    A catalog also lists folders of other computers, and can come from the bucket. Only full
+    local paths are looked at: looking at a network path would connect to the computer it
+    names.
     """
-    network = source.replace("\\", "/").startswith("//")
-    return not network and os.path.isabs(source) and os.path.isdir(source)
+    return is_local_path(source) and os.path.isdir(source)
 
 
 def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:
@@ -530,6 +548,7 @@ async def form_fields(request: Request, token: str) -> dict[str, str] | None:
     return None if fields is None else {name: values[0] for name, values in fields.items()}
 
 
+NO_FILE_TICKED = "Tick at least one file, or archive the whole folder."
 REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
 
 
@@ -573,13 +592,16 @@ def add_archive_routes(
         code: int = 200,
         previews: media.Previews = media.ALL_PREVIEWS,
         files: list[str] | None = None,
+        ticked: list[str] | None = None,
     ) -> HTMLResponse:
+        """The form. ``ticked`` are the chosen ``files`` with their box ticked (default: all)."""
         return render(
             request,
             "archive.html",
             {
                 "folder": folder,
                 "files": files or [],
+                "ticked": (files or []) if ticked is None else ticked,
                 "collection": collection,
                 "previews": previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
@@ -690,6 +712,11 @@ def add_archive_routes(
                 400,
                 chosen,
                 files,
+            )
+        offered = lists.get("offered", [])
+        if offered and not files:  # every box unticked: never the whole folder instead
+            return form_page(
+                request, folder, collection, NO_FILE_TICKED, 400, chosen, offered, ticked=[]
             )
         path = Path(os.path.abspath(os.path.expanduser(folder)))
         try:

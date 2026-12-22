@@ -217,9 +217,13 @@ def test_runs_and_an_upload_that_ended_early(tmp_path: Path) -> None:
         cat.finish_batch("b1", files=3, size=2_000_000, report="r")
         cat.start_batch("b2", str(tmp_path), "Holidays", bucket=BUCKET)
         cat.start_batch("b3", str(tmp_path / "gone"), "Gone", bucket=BUCKET)
-    text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
+    html = page(fakes.overview(SignIn.READY, fakes.all_ok()))
+    text = words(html)
     assert "Holidays 3 files, 2.0 MB" in text
     assert "Not finished The upload of Holidays ended early." in text
+    assert f"archive the same folder or files again, from {tmp_path}" in text
+    # It may have been a run of a few chosen files: the whole folder is not offered.
+    assert "/archive?folder=" not in html
     assert "The upload of Gone" not in text  # not a folder of this computer
 
 
