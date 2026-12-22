@@ -486,18 +486,37 @@ def test_last_drag_on_a_real_mac(tmp_path: Path) -> None:
         item.setStringForType(given.absoluteString, "public.file-url");
         return item;
       });
-      return String(board.writeObjects($(items)));
+      const line = $(String(board.writeObjects($(items))) + "\\n");
+      const out = $.NSFileHandle.fileHandleWithStandardOutput;
+      out.writeData(line.dataUsingEncoding($.NSUTF8StringEncoding));
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(120));
     }
     """
     for form in ("path", "number"):  # Finder may give either
-        done = subprocess.run(  # noqa: S603 - fixed arguments
+        # Like Finder, the program that was dragged from is still there when IceDepot reads.
+        # With one that ended at once, this test failed now and then.
+        source = subprocess.Popen(  # noqa: S603 - fixed arguments
             ["/usr/bin/osascript", "-l", "JavaScript", "-e", put, form, str(folder)],
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
-            check=False,
         )
-        assert done.stdout.strip() == "true", done.stderr
-        [found] = web_archive.last_drag_on_macos()
+        try:
+            assert source.stdout is not None
+            assert source.stdout.readline().strip() == "true"
+            paths = web_archive.last_drag_on_macos()
+            if len(paths) != 1:  # say what the system answered
+                script = ["/usr/bin/osascript", "-l", "JavaScript", "-e"]
+                again = subprocess.run(  # noqa: S603 - fixed arguments
+                    [*script, web_archive.LAST_DRAG_SCRIPT],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                pytest.fail(f"{form}: {paths}, then {again}")
+        finally:
+            source.kill()
+            source.communicate()
+        [found] = paths
         assert os.path.samefile(found, folder)
         assert os.path.basename(found) == unicodedata.normalize("NFD", folder.name) or (
             os.path.basename(found) == folder.name
