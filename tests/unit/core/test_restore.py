@@ -534,3 +534,35 @@ def test_a_basket_file_left_by_a_stopped_request_gets_a_new_id(
     assert document["keys"] == ["data/trip/a.jpg", "data/trip/day 2/b.jpg"]
     assert len(result.basket.items) == 2
     assert [b.id for b in store.requested(BUCKET)] == [result.basket.id]
+
+
+def test_file_states(cat: catalog.Catalog, store: restore.Store, s3: Any) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov"))
+    assert restore.file_states(store, BUCKET, NOW) == {}  # still in the basket
+    asked = restore.request(store, s3, BUCKET, tier="Bulk", days=3, clock=clock)
+    a, b, c = (f"data/trip/{name}" for name in ("a.jpg", "day 2/b.jpg", "day 2/c.mov"))
+    soon, late = (NOW + timedelta(days=1)).isoformat(), (NOW + timedelta(days=5)).isoformat()
+    with store._db as raw:
+        raw.execute("UPDATE items SET state = 'requested', expires_at = NULL")
+        raw.execute("UPDATE items SET state = 'ready', expires_at = ? WHERE key = ?", (soon, b))
+        raw.execute("UPDATE items SET state = 'failed' WHERE key = ?", (c,))
+    states = restore.file_states(store, BUCKET, NOW)
+    assert {key: state.state for key, state in states.items()} == {a: "requested", b: "ready"}
+    assert states[b] == restore.FileState("ready", soon, asked.basket.id)
+    assert states[a].until == asked.basket.ready_by
+    assert restore.file_states(store, OTHER, NOW) == {}
+
+    # A second request for the same files: the ready copy that lasts longest is shown.
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"))
+    later = store.open_basket(BUCKET, clock)
+    with store._db as raw:
+        raw.execute("UPDATE baskets SET requested_at = ? WHERE id = ?", (soon, later.id))
+        raw.execute(
+            "UPDATE items SET state = 'ready', expires_at = ? WHERE basket_id = ?",
+            (late, later.id),
+        )
+    states = restore.file_states(store, BUCKET, NOW)
+    assert (states[a].state, states[b].until) == ("ready", late)
+    after = restore.file_states(store, BUCKET, NOW + timedelta(days=2))
+    assert after[b].until == late
+    assert b not in restore.file_states(store, BUCKET, NOW + timedelta(days=9))

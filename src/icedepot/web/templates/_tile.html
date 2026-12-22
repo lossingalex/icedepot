@@ -1,0 +1,30 @@
+{# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`; with `csrf`, a tick box for the restore basket. #}
+{% set state = states.get(item.key) %}
+<li class="tile {{ item.kind }}">
+  {% if item.still %}
+  <a href="/previews/{{ item.sha256 }}/{{ item.still }}"
+     data-kind="{{ item.kind }}"
+     data-still="/previews/{{ item.sha256 }}/{{ item.still }}"
+     {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
+     {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}
+     data-name="{{ item.name }}"
+     data-share="/share?id={{ item.id }}"
+     data-delete="/delete?id={{ item.id }}"
+     data-detail="{{ item.collection }}/{{ item.path }}: {{ item.size|size }}, {{ item.day }}">
+    {% if item.thumb %}
+    <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
+    {% else %}
+    <span class="placeholder icon"><img src="/static/icons/{{ item.icon }}.svg" alt="{{ item.name }}" width="64" height="64"></span>
+    {% endif %}
+    {% if item.kind == "video" %}<span class="badge">{{ icon("play") }}<span class="sr-only">Video</span></span>{% endif %}
+    {% if item.motion %}<span class="badge">Live</span>{% endif %}
+  </a>
+  {% else %}
+  <span class="placeholder icon" title="No preview stored"><img src="/static/icons/{{ item.icon }}.svg" alt="{{ item.name }}" width="64" height="64"></span>
+  {% endif %}
+  {% if state %}
+  <span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>
+  {% endif %}
+  {% if csrf %}<label class="pick"><input type="checkbox" name="id" value="{{ item.id }}" form="restore-pick" data-size="{{ item.size }}" aria-label="Select {{ item.name }}"></label>{% endif %}
+  {% if captions or not item.thumb or item.kind == "other" %}<span class="caption" title="{{ item.name }}">{{ item.name }}</span>{% endif %}
+</li>

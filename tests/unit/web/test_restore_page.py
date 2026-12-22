@@ -108,14 +108,15 @@ def basket_keys() -> list[str]:
 
 def test_grid_offers_tick_boxes_and_add_buttons() -> None:
     page = Page()
-    html = unescape(page.client.get("/gallery").text)
+    html = unescape(page.client.get("/library?type=photo&type=video").text)
     assert f'value="{object_id(KEYS[0])}" form="restore-pick"' in html
     assert 'action="/restore/add" id="restore-pick"' in html
-    assert "Add all 3 found to the restore basket" in html
+    assert "Add all 3 to the restore basket" in html
     folder = unescape(page.client.get("/browse?collection=trip&path=day 2").text)
-    assert "Add this whole folder to the restore basket" in folder
-    month = unescape(page.client.get("/timeline?month=2019-07").text)
-    assert "Add all of July 2019 to the restore basket" in month
+    assert "Add the whole folder (2) to the restore basket" in folder
+    month = unescape(page.client.get("/library?from=2019-07-01&to=2019-07-31").text)
+    assert "Add all 2 to the restore basket" in month
+    assert "to the restore basket" not in page.client.get("/library").text
     assert '<a href="/restore"' in page.client.get("/").text
 
 
@@ -123,12 +124,12 @@ def test_add_ticked_files_and_come_back() -> None:
     page = Page()
     response = page.post(
         "/restore/add",
-        {"id": [str(object_id(KEYS[0])), "x"], "back": "/gallery?q=a&added=9"},
+        {"id": [str(object_id(KEYS[0])), "x"], "back": "/library?q=a&added=9"},
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/gallery?q=a&added=1"
+    assert response.headers["location"] == "/library?q=a&added=1"
     assert basket_keys() == [KEYS[0]]
-    html = page.client.get("/gallery?q=a&added=1").text
+    html = page.client.get("/library?q=a&added=1").text
     assert "1 file added to the restore basket." in html
 
 
@@ -136,7 +137,7 @@ def test_add_ticked_files_and_come_back() -> None:
     ("fields", "expected"),
     [
         ({"scope": "folder", "collection": "trip", "path": "day 2"}, list(KEYS[1:])),
-        ({"scope": "month", "month": "2019-07"}, list(KEYS[:2])),
+        ({"scope": "search", "from": "2019-07-01", "to": "2019-07-31"}, list(KEYS[:2])),
         ({"scope": "search", "q": "", "type": "video"}, [KEYS[2]]),
     ],
 )
@@ -147,9 +148,9 @@ def test_add_a_whole_scope(fields: dict[str, str], expected: list[str]) -> None:
     assert basket_keys() == expected
 
 
-def test_add_refuses_a_bad_month_and_a_missing_token() -> None:
+def test_add_refuses_a_bad_search_and_a_missing_token() -> None:
     page = Page()
-    response = page.post("/restore/add", {"scope": "month", "month": "2019-13"})
+    response = page.post("/restore/add", {"scope": "search", "from": "2019-13-01"})
     assert response.status_code == 400
     refused = page.client.post("/restore/add", data={"id": str(object_id(KEYS[0]))})
     assert refused.status_code == 403
@@ -247,7 +248,7 @@ def test_add_answers_fixed_words_when_the_restore_file_fails(
 
 def test_add_answers_fixed_words_for_a_bad_scope(caplog: pytest.LogCaptureFixture) -> None:
     page = Page()
-    response = page.post("/restore/add", {"scope": "month", "month": "2019-13"})
+    response = page.post("/restore/add", {"scope": "search", "from": "2019-13-01"})
     assert response.status_code == 400
     assert response.text == restore_pages.ADD_REFUSED
 

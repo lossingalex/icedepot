@@ -172,3 +172,15 @@ def test_pdf_shows_its_first_page_and_others_their_icon(cat: catalog.Catalog) ->
     assert items["budget.xlsx"].still is None
     assert items["budget.xlsx"].icon == "spreadsheet"
     assert items["thing.xyz"].icon == "unknown"
+
+
+def test_covers_are_the_newest_picture(cat: catalog.Catalog) -> None:
+    shas = sample(cat)
+    add(cat, "plain/readme.txt")
+    assert [c.cover for c in browse.collections(cat, BUCKET)] == [shas["clip.mp4"]]
+    top = browse.folder(cat, BUCKET, COLLECTION)
+    assert {f.name: f.cover for f in top.folders} == {
+        "Koh Samui": shas["Koh Samui/beach/IMG_2.jpg"],
+        "plain": None,
+    }
+    assert top.total == 5

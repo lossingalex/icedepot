@@ -2,7 +2,7 @@
 {% block title %}Restore: IceDepot{% endblock %}
 {% block content %}
     <h1>Restore basket</h1>
-    <p>Files in Deep Archive must be restored before you can download them. Add files from the <a href="/gallery">gallery</a>, <a href="/browse">folders</a> or <a href="/timeline">timeline</a>, check the cost, then request the restore. A restore makes a temporary copy: your archived files are never changed.</p>
+    <p>Files in Deep Archive must be restored before you can download them. Add files from the <a href="/library">library</a> or the <a href="/browse">folders</a>, check the cost, then request the restore. A restore makes a temporary copy: your archived files are never changed.</p>
     {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket.</p>{% endif %}
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
     {% if bucket is none %}

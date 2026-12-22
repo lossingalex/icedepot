@@ -41,6 +41,7 @@ class Item:
     size: int
     kind: str
     taken: str
+    key: str = ""
     variants: tuple[str, ...] = ()
     # The video of a Live Photo, on the photo's item (core.live_photos).
     motion: Item | None = None
@@ -86,6 +87,7 @@ class Folder:
     path: str
     files: int
     size: int
+    cover: str | None = None  # SHA-256 of its newest file with a grid thumbnail
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,11 @@ class FolderView:
     folders: list[Folder]
     files: Page
     parents: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        """Files in the folder and in every folder below it."""
+        return self.files.total + sum(folder.files for folder in self.folders)
 
 
 @dataclass(frozen=True)
@@ -146,14 +153,27 @@ def parse_month(text: str) -> tuple[int, int]:
     return int(found.group(1)), int(found.group(2))
 
 
+# The newest file of a group that has a grid thumbnail, as its date and SHA-256 in one text.
+_COVER_SQL = f"max(CASE WHEN t.object_id IS NOT NULL THEN {WHEN_SQL} || ' ' || o.sha256 END)"
+_COVER_JOIN = (
+    "LEFT JOIN media m ON m.object_id = o.id "
+    f"LEFT JOIN thumbs t ON t.object_id = o.id AND t.variant = '{media.GRID}'"
+)
+
+
+def _cover(text: str | None) -> str | None:
+    return text.rsplit(" ", 1)[-1] if text else None
+
+
 def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
     """The collections of ``bucket``, sorted by name ignoring case. None with no bucket."""
     rows = cat.query(
-        f"SELECT o.collection, count(*), coalesce(sum(o.size), 0) FROM objects o "  # noqa: S608
-        f"WHERE {_VERIFIED} GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
+        f"SELECT o.collection, count(*), coalesce(sum(o.size), 0), {_COVER_SQL} "  # noqa: S608
+        f"FROM objects o {_COVER_JOIN} WHERE {_VERIFIED} "
+        "GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
         (bucket,),
     )
-    return [Folder(row[0], "", int(row[1]), int(row[2])) for row in rows]
+    return [Folder(row[0], "", int(row[1]), int(row[2]), _cover(row[3])) for row in rows]
 
 
 def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
@@ -161,8 +181,8 @@ def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
         return {}
     marks = ", ".join("?" for _ in ids)
     rows = cat.query(
-        f"SELECT o.id, o.sha256, o.collection, o.rel_path, o.size, m.kind, {WHEN_SQL} "  # noqa: S608
-        f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks})",
+        f"SELECT o.id, o.sha256, o.collection, o.rel_path, o.size, m.kind, {WHEN_SQL}, "  # noqa: S608
+        f"o.key FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks})",
         ids,
     )
     variants: dict[int, list[str]] = {}
@@ -180,6 +200,7 @@ def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
             size=int(row[4]),
             kind=row[5] or media.kind_of(row[3]),
             taken=row[6] or "",
+            key=row[7],
             variants=tuple(sorted(variants.get(int(row[0]), []))),
         )
         for row in rows
@@ -228,10 +249,11 @@ def folder(
     where = f"{_VERIFIED} AND o.collection = ? AND substr(o.rel_path, 1, ?) = ?"
     params: list[object] = [bucket, collection, len(prefix), prefix]
     folders = [
-        Folder(name=row[0], path=f"{prefix}{row[0]}", files=int(row[1]), size=int(row[2]))
+        Folder(row[0], f"{prefix}{row[0]}", int(row[1]), int(row[2]), _cover(row[3]))
         for row in cat.query(
             f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, count(*), "  # noqa: S608
-            f"coalesce(sum(o.size), 0) FROM objects o WHERE {where} AND instr({rest}, '/') > 0 "
+            f"coalesce(sum(o.size), 0), {_COVER_SQL} FROM objects o {_COVER_JOIN} "
+            f"WHERE {where} AND instr({rest}, '/') > 0 "
             "GROUP BY name ORDER BY name COLLATE NOCASE, name",
             params,
         )

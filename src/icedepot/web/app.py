@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.core import restore as restore_core
-from icedepot.web import archive, browse, delete, gallery, human, previews, restore, share, shell
+from icedepot.web import archive, browse, delete, human, library, previews, restore, share, shell
 from icedepot.web.audit import Auditor, add_audit_routes
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
@@ -192,7 +192,7 @@ def create_app(
     app.state.shell = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
     previews.add_preview_routes(app, source)
     browse.add_browse_routes(app, templates, source.open_catalog, csrf)
-    gallery.add_gallery_routes(app, templates, source.open_catalog, csrf)
+    library.add_library_routes(app, templates, source.open_catalog, csrf)
     restore.add_restore_routes(app, templates, settings, overview, source.open_catalog)
     share.add_share_routes(
         app, templates, settings, connect=connect, open_catalog=source.open_catalog

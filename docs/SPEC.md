@@ -121,7 +121,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Feature | Priority | Notes |
 |---|---|---|
 | Folder view (collections and original paths) | Must | |
-| Gallery grid with lightbox (photos, video previews) | Must | |
+| Library: grid with lightbox (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
 | Filters: date range, type, size, camera, collection, restore status | Must | |
@@ -257,7 +257,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 | AWS | boto3 with the CRT extra (`boto3[crt]`) / s3transfer | Most complete AWS SDK; multipart, checksums, restore. The CRT extra is required to read `aws login` sessions (awscrt 0.30.0 or newer) and for CRC64NVME checksums. |
 | Web | FastAPI + Uvicorn, Jinja2, HTMX | No JavaScript build chain; easy for contributors. HTMX only for live progress and dialogs: every page works without JavaScript. |
 | Look | One hand-written style sheet; vendored Instrument Sans, JetBrains Mono (OFL) and Lucide icons (ISC) | Decided 2026-12-22: the glacier palette, with coral only for ready, green only for verified or safe, red only for deleting and problems. |
-| Gallery | A small vendored MIT-licensed lightbox library | Works offline; no CDN calls. |
+| Lightbox | A small script of IceDepot's own | Works offline; no CDN calls; no dependency. |
 | Catalog | SQLite with FTS5 (standard library) | Fast local search, single file, easy to back up. |
 | Images | Pillow; rawpy (optional extra) | HEIC thumbnails through macOS Quick Look only; none on Windows and Linux for now. No GPL code in the default install (`pillow-heif` ships x265, GPL). |
 | PDFs | pypdfium2 (PDFium) | First page only, drawn in a separate `python -I` process with a time limit. Apache-2.0 or BSD-3-Clause, no GPL code. |

@@ -1,19 +1,9 @@
-{# Add buttons for a grid (specs/archive-browsing). Expects `files`, `csrf`, `csrf_field`, `scope` (dict of hidden fields for "add all"), `back`, `all_label`. #}
-{% if csrf %}
-<div class="restore-add">
-  <form method="post" action="/restore/add" id="restore-pick">
-    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <input type="hidden" name="back" value="{{ back }}">
-    <button type="submit" class="button secondary">Add ticked files to the restore basket</button>
-  </form>
-  {% if scope %}
-  <form method="post" action="/restore/add">
-    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <input type="hidden" name="back" value="{{ back }}">
-    {% for name, value in scope %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-    <button type="submit" class="button secondary">{{ all_label }}</button>
-  </form>
-  {% endif %}
-  <a href="/restore">See the restore basket</a>
-</div>
+{# What was just added, and "add all" for a grid (specs/archive-browsing). Expects `added`, `csrf`, `csrf_field`, `scope` (hidden fields), `back`, `all_label`. #}
+{% if csrf and scope %}
+<form method="post" action="/restore/add">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  {% for name, value in scope %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button type="submit" class="button quiet">{{ all_label }}</button>
+</form>
 {% endif %}
