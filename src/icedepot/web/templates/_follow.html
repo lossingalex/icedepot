@@ -1,0 +1,2 @@
+{# Where a page waits for a sync or an audit. Expects `following`; `oob` when htmx swaps it into the page. #}
+<div id="follow" hidden{% if oob %} hx-swap-oob="true"{% endif %}>{% if following %}{% include "_watch.html" %}{% endif %}</div>

@@ -345,7 +345,7 @@ def _hash_when_it_fits(
     stop: Callable[[], bool] | None,
     poll: float,
 ) -> scanner.HashResult | None:
-    """Wait until the chunk fits, then hash it. None when stopped while waiting."""
+    """Wait until the chunk fits, then hash it. None when stopped."""
 
     def told(needed: int, free: int) -> None:
         if waiting is not None:
@@ -359,7 +359,9 @@ def _hash_when_it_fits(
             return None
         listing = scanner.ScanResult(root=root, files=list(ready.files))
         try:
-            return scanner.hash_files(listing, disk_usage=disk_usage)
+            return scanner.hash_files(listing, disk_usage=disk_usage, stop=stop)
+        except scanner.ReadingStopped:
+            return None
         except scanner.NotEnoughSpace:
             # The space was taken between the check and the hashing: wait again.
             chunk = ready

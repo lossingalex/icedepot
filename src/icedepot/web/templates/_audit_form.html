@@ -1,0 +1,12 @@
+{# The audit button, for a ready sign-in. Expects `seen`, `csrf`, `csrf_field`; `oob` when htmx swaps it into the page. #}
+<div id="audit-now"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if seen.signed_in %}
+  <form method="post" action="/audit">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="option"><input type="checkbox" name="check_objects"> Also read each file's details in the bucket (one request per file, slower; nothing is restored)</label>
+    <button type="submit" class="button secondary">{{ icon("shield-check") }} Run the audit</button>
+  </form>
+  {% elif seen.over %}
+  <p class="hint">Sign in to AWS to audit your archive.</p>
+  {% endif %}
+</div>

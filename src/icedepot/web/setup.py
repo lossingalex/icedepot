@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from icedepot import setup_guide
 from icedepot.core import config, status
 from icedepot.web import archive
-from icedepot.web.health import MfaCheck
+from icedepot.web.look import MfaCheck
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
 

@@ -23,6 +23,7 @@ from icedepot.web import (
     file,
     human,
     library,
+    look,
     previews,
     restore,
     share,
@@ -31,7 +32,7 @@ from icedepot.web import (
 )
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
-from icedepot.web.health import MfaCheck, add_health_routes
+from icedepot.web.health import add_health_routes
 from icedepot.web.overview import add_overview_routes
 from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -120,13 +121,16 @@ def create_app(
     system: str = sys.platform,
     pick_folder: archive.FolderPicker | None = None,
     pick_files: archive.FilesPicker | None = None,
+    last_drag: archive.DragReader | None = None,
     preview_source: previews.PreviewSource | None = None,
     syncer: CatalogSyncer | None = None,
     connect: Callable[[], auth.Connection] = auth.connect,
     admin_client: delete.AdminClient = auth.admin_client,
     auditor: Auditor | None = None,
     show_folder: reveal.Run = reveal.show,
-    mfa_on: MfaCheck = status.mfa_on,
+    mfa_on: look.MfaCheck = status.mfa_on,
+    steps: look.Steps | None = None,
+    start_look: look.Start | None = None,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -138,11 +142,17 @@ def create_app(
     `admin_client` gives the IceDepotAdmin S3 client for deletes; tests pass their own.
     `auditor` runs the integrity audit as the server's one run; tests pass one with their
     own audit function. `show_folder` opens a folder in the system's file manager.
-    `mfa_on` asks AWS whether the signed-in user has MFA.
+    `mfa_on` asks AWS whether the signed-in user has MFA. `steps` gives the overview step by
+    step, for the pages that fill in as AWS answers (by default the steps of `overview`), and
+    `start_look` runs that work; tests may run it at once.
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    if steps is None:
+        whole = overview
+        steps = status.steps if overview is status.overview else lambda: iter([whole()])
     overview = last_overview = shell.LastOverview(overview)
+    aws = look.Look(steps, mfa_on, last_overview.keep, start=start_look or look.start_thread)
     runner = runner or archive.ArchiveRunner(overview)
     syncer = syncer or CatalogSyncer(runner)
     auditor = auditor or Auditor(runner)
@@ -160,16 +170,14 @@ def create_app(
     add_overview_routes(
         app,
         templates,
-        overview,
+        aws,
         source.open_catalog,
         runner=runner,
         syncer=syncer,
         auditor=auditor,
         synced=frame.synced,
     )
-    add_health_routes(
-        app, templates, settings, overview, syncer=syncer, auditor=auditor, mfa_on=mfa_on
-    )
+    add_health_routes(app, templates, settings, overview, aws=aws, syncer=syncer, auditor=auditor)
     add_setup_routes(app, templates, settings, overview, mfa_on)
     archive.add_archive_routes(
         app,
@@ -179,6 +187,7 @@ def create_app(
         system=system,
         pick_folder=pick_folder,
         pick_files=pick_files,
+        last_drag=last_drag,
         open_catalog=source.open_catalog,
         show_folder=show_folder,
     )

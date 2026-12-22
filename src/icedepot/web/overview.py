@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import (
@@ -25,10 +25,9 @@ from icedepot.core import (
     health,
     report,
     restore,
-    status,
     totals,
 )
-from icedepot.web import human
+from icedepot.web import human, look
 from icedepot.web.archive import ArchiveRunner, on_this_computer
 from icedepot.web.audit import Auditor, AuditView
 from icedepot.web.catalog_sync import CatalogSyncer, SyncView
@@ -213,7 +212,12 @@ def batch_runs(batches: list[catalog.Batch]) -> list[Run]:
     ]
 
 
-def bucket_line(current: status.Overview) -> Line:
+def bucket_line(seen: look.Seen) -> Line:
+    current = seen.overview
+    if seen.error and seen.step < look.CHECKED:
+        return Line("problem", "The bucket could not be checked")
+    if current is None or (seen.signed_in and seen.step < look.CHECKED):
+        return Line("waiting", LATE if seen.late else "Checking the bucket…")
     if current.connection.state is not auth.SignIn.READY:
         return Line("unknown", "The bucket is checked when you are signed in")
     total = len(current.results)
@@ -221,6 +225,9 @@ def bucket_line(current: status.Overview) -> Line:
     if any(result.status is health.Status.PROBLEM for result in current.results):
         return Line("problem", f"{good} of {total} bucket checks pass")
     return Line("ok" if good == total else "warning", f"{good} of {total} bucket checks pass")
+
+
+LATE = "AWS takes longer than usual. Still asking…"
 
 
 def catalog_line(sync: SyncView, synced: str) -> Line:
@@ -276,7 +283,7 @@ def read_archive(open_catalog: OpenCatalog, bucket: str | None) -> Archive:
 def add_overview_routes(
     app: FastAPI,
     templates: Jinja2Templates,
-    overview: Callable[[], status.Overview],
+    aws: look.Look,
     open_catalog: OpenCatalog,
     *,
     runner: ArchiveRunner,
@@ -284,19 +291,35 @@ def add_overview_routes(
     auditor: Auditor,
     synced: Callable[[], str],
 ) -> None:
+    def health_lines(seen: look.Seen, sync: SyncView) -> list[Line]:
+        return [bucket_line(seen), catalog_line(sync, synced()), audit_line(auditor.view())]
+
+    @app.get("/overview/aws", response_class=HTMLResponse)
+    def fill_in(request: Request, mark: str = "", bucket: str = "") -> Response:
+        """The parts of the overview that wait for AWS, for a page that shows ``mark``."""
+        return look.look_answer(
+            request,
+            templates,
+            aws,
+            syncer,
+            "_home_aws.html",
+            mark,
+            lambda seen, sync: {"lines": health_lines(seen, sync), "shown_bucket": bucket},
+            bucket=bucket,
+        )
+
     @app.get("/", response_class=HTMLResponse)
-    def home(request: Request) -> HTMLResponse:
-        current = overview()
-        if current.connection.state is auth.SignIn.READY:
-            syncer.start_once(current.connection)
+    def home(request: Request, wait: str = "") -> HTMLResponse:
+        seen = aws.result() if wait else aws.open()
+        connection = seen.connection
+        if connection is not None:
+            syncer.start_once(connection)
         sync = syncer.view()
-        audit = auditor.view()
-        found = read_archive(open_catalog, current.connection.bucket)
+        found = read_archive(open_catalog, connection.bucket if connection else None)
         back = read_restores(found.bucket, datetime.now(UTC)) if found.bucket else Restores()
         todo = list(back.todo) + clean_up(runner.job)
         if not runner.busy:
             todo += unfinished(list(found.unfinished))
-        lines = [bucket_line(current), catalog_line(sync, synced()), audit_line(audit)]
         runs = sorted(
             [*batch_runs(list(found.batches)), *back.runs], key=lambda run: run.when, reverse=True
         )
@@ -304,13 +327,15 @@ def add_overview_routes(
             request,
             "home.html",
             {
-                "connection": current.connection,
+                "seen": seen,
+                "connection": connection,
+                "shown_bucket": found.bucket or "",
                 "archive": found,
                 "totals": found.totals,
                 "years": year_bars(found.totals.years),
                 "todo": todo,
                 "runs": runs[:MAX_RUNS],
-                "lines": lines,
+                "lines": health_lines(seen, sync),
                 "sync": sync,
                 "states": {},
                 "captions": False,

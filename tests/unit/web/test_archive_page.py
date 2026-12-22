@@ -7,9 +7,13 @@ folders. One test uses the real worker thread.
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 import sys
 import threading
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -63,6 +67,7 @@ class Page:
         system: str = "linux",
         pick_folder: web_archive.FolderPicker = lambda: None,
         pick_files: web_archive.FilesPicker = list,
+        last_drag: web_archive.DragReader = list,
         show_folder: reveal.Run = lambda folder, system: pytest.fail("shown"),
     ) -> None:
         self.settings = ServerSettings(port=PORT)
@@ -74,6 +79,7 @@ class Page:
             system=system,
             pick_folder=pick_folder,
             pick_files=pick_files,
+            last_drag=last_drag,
             show_folder=show_folder,
         )
         self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
@@ -358,6 +364,123 @@ def test_pick_with_finder_runs_osascript(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(web_archive.subprocess, "run", missing)
     assert web_archive.pick_with_finder() is None
+
+
+# --- Drag and drop ------------------------------------------------------------------
+
+
+def dropped_on(page: Page, *items: dict[str, Any]) -> Any:
+    return page.post("/archive/drop", items=json.dumps(items))
+
+
+def file_seen(path: Path) -> dict[str, Any]:
+    """What drop.js sends for a file."""
+    found = path.stat()
+    return {
+        "name": path.name,
+        "size": found.st_size,
+        "modified": found.st_mtime_ns // 10**6,
+    }
+
+
+def test_drop_a_folder(folder: Path) -> None:
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: [str(folder)])
+    html = page.get("/archive").text
+    assert "/static/drop.js" in html and 'action="/archive/drop"' in html
+    response = dropped_on(page, {"name": "2019", "inside": ["a.jpg", "trip", "c.txt"]})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/archive?folder={quote(str(folder), safe='')}"
+
+
+def test_drop_files(folder: Path) -> None:
+    dragged = [str(folder / "a.jpg"), str(folder / "c.txt")]
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: dragged)
+    response = dropped_on(page, *(file_seen(Path(path)) for path in dragged))
+    assert response.headers["location"].endswith("2019&file=a.jpg&file=c.txt")
+
+
+def test_drop_that_is_not_certain_asks(folder: Path) -> None:
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: [str(folder)])
+    response = dropped_on(page, {"name": "2019", "inside": ["other.jpg"]})
+    assert response.status_code == 400
+    assert "could not tell for certain" in response.text
+    assert "Choose in Finder" in response.text
+    assert str(folder) not in response.text
+    assert page.runner.job is None
+
+
+def test_drop_a_folder_and_a_file(folder: Path) -> None:
+    dragged = [str(folder / "trip"), str(folder / "a.jpg")]
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: dragged)
+    response = dropped_on(page, {"name": "trip", "inside": ["b.jpg"]}, file_seen(folder / "a.jpg"))
+    assert response.status_code == 400
+    assert "Give one folder, or files of one folder" in response.text
+
+
+def test_drop_is_refused_without_csrf_and_elsewhere() -> None:
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: pytest.fail("read"))
+    assert page.client.post("/archive/drop", data={"items": "[]"}).status_code == 403
+    for system in ("linux", "win32"):
+        page = Page(fakes.overview(), system=system, last_drag=lambda: pytest.fail("read"))
+        assert dropped_on(page, {"name": "a"}).status_code == 404
+        assert "drop.js" not in page.get("/archive").text
+
+
+def test_last_drag_reads_the_drag_pasteboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Done:
+        returncode = 0
+        stdout = '["/Users/me/a\\nb", "/Users/me/\u00e9t\u00e9"]\n'
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> type[Done]:
+        calls.append(command)
+        assert "shell" not in kwargs
+        return Done
+
+    monkeypatch.setattr(web_archive.subprocess, "run", run)
+    assert web_archive.last_drag_on_macos() == ["/Users/me/a\nb", "/Users/me/été"]
+    assert calls[0][:4] == ["/usr/bin/osascript", "-l", "JavaScript", "-e"]
+    for output in ("", "null", '["/a", null]'):  # nothing dragged, or not a file of this Mac
+        Done.stdout = output
+        assert web_archive.last_drag_on_macos() == []
+    assert web_archive.system_drag_reader("darwin") is web_archive.last_drag_on_macos
+    assert web_archive.system_drag_reader("win32") is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's own drag pasteboard")
+def test_last_drag_on_a_real_mac(tmp_path: Path) -> None:
+    folder = tmp_path / "été & co"
+    folder.mkdir()
+    write(folder / "a.jpg", b"x")
+    put = """
+    ObjC.import("AppKit");
+    function run(argv) {
+      const board = $.NSPasteboard.pasteboardWithName("Apple CFPasteboard drag");
+      board.clearContents;
+      const items = argv.slice(1).map(function (path) {
+        const url = $.NSURL.fileURLWithPath(path);
+        const item = $.NSPasteboardItem.alloc.init;
+        const given = argv[0] === "number" ? url.fileReferenceURL : url;
+        item.setStringForType(given.absoluteString, "public.file-url");
+        return item;
+      });
+      return String(board.writeObjects($(items)));
+    }
+    """
+    for form in ("path", "number"):  # Finder may give either
+        done = subprocess.run(  # noqa: S603 - fixed arguments
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", put, form, str(folder)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.stdout.strip() == "true", done.stderr
+        [found] = web_archive.last_drag_on_macos()
+        assert os.path.samefile(found, folder)
+        assert os.path.basename(found) == unicodedata.normalize("NFD", folder.name) or (
+            os.path.basename(found) == folder.name
+        )
 
 
 # --- Files --------------------------------------------------------------------------

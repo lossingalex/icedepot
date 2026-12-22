@@ -1,0 +1,5 @@
+{# The state of the catalog sync. Expects `sync`, `shell`; `oob` when htmx swaps it into the page. #}
+<div id="catalog-line"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <p class="catalog-sync{% if sync.problem %} problem{% endif %}" role="status">{{ sync.line or "The catalog is synced when IceDepot starts." }}{% if shell.synced and not sync.running %} <span class="hint">Last synced {{ shell.synced }}.</span>{% endif %}</p>
+  {% for line in sync.warnings %}<p class="advice">{{ line }}.</p>{% endfor %}
+</div>

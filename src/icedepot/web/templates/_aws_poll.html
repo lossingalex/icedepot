@@ -1,0 +1,2 @@
+{# Asks the local server every second for what AWS answered since (specs/home-page), until the look is over. Expects `seen`, `poll` (the address, with its query). #}
+{% if not seen.over %}<div id="aws-poll" hidden hx-get="{{ poll }}mark={{ seen.mark }}" hx-trigger="every 1s" hx-swap="outerHTML"></div>{% endif %}

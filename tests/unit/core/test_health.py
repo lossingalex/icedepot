@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import boto3
@@ -332,27 +333,44 @@ def test_policy_read_error_is_a_warning() -> None:
     assert "SlowDown" in result.advice
 
 
+class Answers:
+    """An S3 client with one answer for each call, whatever the order: the checks run at the same
+    time. An answer is a response, or the code of an error."""
+
+    def __init__(self, **answers: dict[str, Any] | str) -> None:
+        self._answers = answers
+
+    def __getattr__(self, name: str) -> Callable[..., dict[str, Any]]:
+        answer = self._answers[name]
+
+        def call(**arguments: Any) -> dict[str, Any]:
+            if name != "list_buckets":  # the one call on no bucket
+                assert arguments == {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT}
+            if isinstance(answer, str):
+                raise ClientError({"Error": {"Code": answer, "Message": "no"}}, name)
+            return answer
+
+        return call
+
+
+DENIED = {
+    "get_public_access_block": "AccessDenied",
+    "get_bucket_encryption": "AccessDenied",
+    "get_bucket_lifecycle_configuration": "AccessDenied",
+    "get_bucket_notification_configuration": "AccessDenied",
+    "get_bucket_policy": "AccessDenied",
+}
+
+
 def test_denied_check_is_a_warning_and_others_still_run() -> None:
-    s3 = boto3.client("s3", region_name=REGION)
-    with Stubber(s3) as stub:
-        stub.add_response("head_bucket", {}, {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT})
-        stub.add_response(
-            "get_bucket_location",
-            {"LocationConstraint": REGION},
-            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
-        )
-        stub.add_client_error("get_public_access_block", "AccessDenied", http_status_code=403)
-        stub.add_client_error("get_bucket_encryption", "AccessDenied", http_status_code=403)
-        stub.add_client_error("get_bucket_ownership_controls", "SlowDown", http_status_code=503)
-        stub.add_response(
-            "get_bucket_versioning",
-            {"Status": "Enabled"},
-            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
-        )
-        stub.add_client_error("get_bucket_lifecycle_configuration", "AccessDenied")
-        stub.add_client_error("get_bucket_notification_configuration", "AccessDenied")
-        stub.add_client_error("get_bucket_policy", "AccessDenied", http_status_code=403)
-        results = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))
+    s3 = Answers(
+        **DENIED,
+        head_bucket={},
+        get_bucket_location={"LocationConstraint": REGION},
+        get_bucket_ownership_controls="SlowDown",
+        get_bucket_versioning={"Status": "Enabled"},
+    )
+    results = by_id(health.check_bucket(s3, BUCKET, REGION, ACCOUNT))
     assert results["public-access"].status is Status.WARNING
     assert "access denied" in results["public-access"].advice
     assert "SlowDown" in results["ownership"].advice
@@ -363,20 +381,14 @@ def test_denied_check_is_a_warning_and_others_still_run() -> None:
 
 
 def test_head_bucket_denied_is_a_warning() -> None:
-    s3 = boto3.client("s3", region_name=REGION)
-    with Stubber(s3) as stub:
-        stub.add_client_error("head_bucket", "403", http_status_code=403)
-        for name in (
-            "get_public_access_block",
-            "get_bucket_encryption",
-            "get_bucket_ownership_controls",
-            "get_bucket_versioning",
-            "get_bucket_lifecycle_configuration",
-            "get_bucket_notification_configuration",
-            "get_bucket_policy",
-        ):
-            stub.add_client_error(name, "AccessDenied", http_status_code=403)
-        results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
+    s3 = Answers(
+        **DENIED,
+        head_bucket="403",
+        list_buckets="AccessDenied",
+        get_bucket_ownership_controls="AccessDenied",
+        get_bucket_versioning="AccessDenied",
+    )
+    results = health.check_bucket(s3, BUCKET, REGION, ACCOUNT)
     assert results[0].status is Status.WARNING
     assert len(results) == 8
 
@@ -440,3 +452,23 @@ def test_every_call_names_the_bucket_owner() -> None:
     assert calls
     for name, kwargs in calls:
         assert kwargs.get("ExpectedBucketOwner") == ACCOUNT, name
+
+
+def test_independent_checks_run_at_the_same_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    together = threading.Barrier(7, timeout=20)
+
+    def slow(name: str) -> Any:
+        def check(*_: object) -> health.Result:
+            together.wait()  # passes only when all seven are being asked
+            return health.Result(name, name, health.Status.OK)
+
+        return check
+
+    names = ["_public_access", "_encryption", "_ownership", "_versioning", "_lifecycle"]
+    names += ["_restore_notification", "_overwrite_protection"]
+    for name in names:
+        monkeypatch.setattr(health, name, slow(name))
+    found = health.Result("bucket", "bucket", health.Status.OK)
+    monkeypatch.setattr(health, "_location", lambda *_: found)
+    results = health.check_bucket(None, "icedepot-1", "eu-west-3", "1")
+    assert [result.id for result in results] == ["bucket", *names]

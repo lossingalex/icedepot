@@ -1,0 +1,5 @@
+{# One line each on the bucket, the catalog and the audit. Expects `lines`; `oob` when htmx swaps it into the page. #}
+<ul class="card-rows" id="health-lines"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% for line in lines %}<li><a href="/health{{ ('#bucket', '#catalog', '#audit')[loop.index0] }}"><span class="dot {{ line.kind }}"></span> <span{% if line.kind == "problem" %} class="problem"{% endif %}>{{ line.text }}</span>{{ icon("chevron-right") }}</a></li>
+  {% endfor %}
+</ul>

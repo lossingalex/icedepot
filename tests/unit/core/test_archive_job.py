@@ -143,7 +143,7 @@ def test_stop_during_hashing(folder: Path, monkeypatch: pytest.MonkeyPatch) -> N
     job.prepare()
     state = job.view()
     assert state.phase is Phase.STOPPED
-    assert state.hashed == 1
+    assert state.hashed == 0  # no file was read after the stop
     assert state.plan is None
 
 

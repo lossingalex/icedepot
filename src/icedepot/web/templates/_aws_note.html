@@ -1,0 +1,9 @@
+{# The sign-in, at the top of the overview and the health page: checking, what to do, or nothing when it is ready. Expects `seen`, `connection`; `oob` when htmx swaps it into the page. #}
+<div id="aws-note" role="status"{% if oob %} hx-swap-oob="true"{% endif %}>
+{% if seen.error %}
+<p class="banner problem">AWS could not be asked: {{ seen.error }}. Reload this page to try again. The details are in the terminal window where IceDepot runs.</p>
+{% elif connection is none %}
+<p class="waits"><span class="dot waiting"></span> {% if seen.late %}AWS takes longer than usual. Still asking…{% else %}Checking your AWS sign-in…{% endif %}</p>
+{% endif %}
+{% if connection is not none %}{% include "_sign_in.html" %}{% endif %}
+</div>

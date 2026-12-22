@@ -1,0 +1,10 @@
+{# The health line in the frame of every page (specs/web-design). Expects `shell`; `where` is "top" or "side"; `oob` when htmx swaps it into the page. #}
+{% if where == "top" %}
+<a id="health-top" class="top-health" href="/health"{% if oob %} hx-swap-oob="true"{% endif %}><span class="dot {{ shell.health.kind }}"></span> Health<span class="sr-only">: {{ shell.health.title }}</span></a>
+{% else %}
+<a id="health-side" href="{{ '/' if shell.health.kind == 'unknown' else '/health' }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <strong><span class="dot {{ shell.health.kind }}"></span> {{ shell.health.title }}</strong>
+  {% if shell.health.detail %}{{ shell.health.detail }}{% endif %}
+  {% if shell.synced %}<br>Catalog synced {{ shell.synced }}{% endif %}
+</a>
+{% endif %}

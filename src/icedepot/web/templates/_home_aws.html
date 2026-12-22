@@ -1,0 +1,7 @@
+{# What the overview gets as AWS answers: each part replaces the one on the page. #}
+{% with poll = "/overview/aws?" ~ {"bucket": shown_bucket}|urlencode ~ "&" %}{% include "_aws_poll.html" %}{% endwith %}
+{% include "_aws_note.html" %}
+{% include "_health_lines.html" %}
+{% if not shown_bucket %}{% include "_first_start.html" %}{% endif %}
+{% with following = sync.running %}{% include "_follow.html" %}{% endwith %}
+{% include "_frame_health.html" %}

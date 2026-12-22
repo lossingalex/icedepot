@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -337,4 +338,6 @@ def check_bucket(s3: Any, bucket: str, region: str, owner: str) -> list[Result]:
         ("restore-email", "Restore emails are set up", lambda: _restore_notification(s3, bucket)),
         ("overwrite-protection", OVERWRITE_TITLE, lambda: _overwrite_protection(s3, bucket)),
     ]
-    return [first, *(_guard(i, t, run) for i, t, run in checks)]
+    # The checks do not depend on each other: asked at the same time, they take as long as one.
+    with ThreadPoolExecutor(len(checks), thread_name_prefix="icedepot-health") as pool:
+        return [first, *pool.map(lambda check: _guard(*check), checks)]

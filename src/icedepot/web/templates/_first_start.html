@@ -1,0 +1,12 @@
+{# The overview when nothing is archived. Expects `connection`; `oob` when htmx swaps it into the page. #}
+<div id="first-start"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if connection is none %}
+  <p>One moment: IceDepot checks your AWS sign-in.</p>
+  {% elif connection.state == SignIn.READY %}
+  <p>Choose a folder of photos or files. IceDepot shows what it will cost before anything is uploaded.</p>
+  <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
+  {% else %}
+  <p>IceDepot keeps your photos and files in your own AWS account, for about $1 a month per terabyte. The setup takes about 15 minutes, once.</p>
+  <p class="actions"><a class="button" href="/setup">{{ icon("shield-check") }} Set up your archive</a> <a class="button quiet" href="/archive">See what a folder would cost</a></p>
+  {% endif %}
+</div>

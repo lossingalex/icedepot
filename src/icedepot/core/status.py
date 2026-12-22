@@ -4,7 +4,7 @@ bucket health."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from icedepot.core import auth, health, sign_in
@@ -25,21 +25,31 @@ class Overview:
         )
 
 
-def overview(connect: Callable[[], auth.Connection] = auth.connect) -> Overview:
+def steps(connect: Callable[[], auth.Connection] = auth.connect) -> Iterator[Overview]:
+    """The overview as it becomes known: the sign-in, then the bucket checks too, then the
+    duration of the sign-in too. Without a usable sign-in there is only the first."""
     connection = connect()
+    yield Overview(connection)
     if (
         connection.state is not auth.SignIn.READY
         or connection.bucket is None
         or connection.identity is None
     ):
-        return Overview(connection)
+        return
     results = health.check_bucket(
         connection.client("s3"),
         connection.bucket,
         connection.region,
         connection.identity.account_id,
     )
-    return Overview(connection, results, sign_in_duration(connection))
+    yield Overview(connection, results)
+    yield Overview(connection, results, sign_in_duration(connection))
+
+
+def overview(connect: Callable[[], auth.Connection] = auth.connect) -> Overview:
+    """The whole overview."""
+    *_, last = steps(connect)
+    return last
 
 
 def sign_in_duration(connection: auth.Connection) -> sign_in.Duration | None:

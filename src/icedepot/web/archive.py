@@ -10,6 +10,7 @@ and file names, and the note is sent to the browser to save, never written by Ic
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -34,6 +35,7 @@ from icedepot.core import (
     archive,
     archive_job,
     catalog,
+    dropped,
     media,
     pacing,
     plan,
@@ -50,6 +52,7 @@ OverviewProvider = Callable[[], status.Overview]
 Start = Callable[[Callable[[], None]], None]
 FolderPicker = Callable[[], str | None]
 FilesPicker = Callable[[], list[str]]
+DragReader = Callable[[], list[str]]
 OpenCatalog = Callable[[], catalog.Catalog]
 JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 
@@ -76,6 +79,20 @@ PICK_FILES_SCRIPT = "\n".join(
     ]
 )
 PICK_TIMEOUT = 15 * 60
+# The paths of the last drag: macOS keeps them on its drag pasteboard after the drop. JSON, since
+# a name can hold a line break. Finder may name a file by its number: filePathURL gives the path.
+LAST_DRAG_SCRIPT = """
+ObjC.import("AppKit");
+function run() {
+  const board = $.NSPasteboard.pasteboardWithName("Apple CFPasteboard drag");
+  const items = board.pasteboardItems.js || [];
+  return JSON.stringify(items.map(function (item) {
+    const url = item.stringForType("public.file-url");
+    return url.isNil() ? null : $.NSURL.URLWithString(url).filePathURL.path.js;
+  }));
+}
+"""
+LAST_DRAG_TIMEOUT = 20
 POWERSHELL = "powershell.exe"
 # Windows' folder dialog, in front of other windows; prints the chosen folder in UTF-8
 # (without a byte order mark, which Windows PowerShell adds otherwise).
@@ -132,14 +149,14 @@ def start_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="icedepot-archive", daemon=True).start()
 
 
-def _run_dialog(command: list[str], **options: str) -> str:
+def _run_dialog(command: list[str], timeout: float = PICK_TIMEOUT, **options: str) -> str:
     """Run a system dialog. What it printed, or "" when it was cancelled or failed."""
     try:
         done = subprocess.run(  # type: ignore[call-overload]  # noqa: S603 - fixed arguments
             command,
             capture_output=True,
             text=True,
-            timeout=PICK_TIMEOUT,
+            timeout=timeout,
             check=False,
             creationflags=NO_WINDOW,
             **options,
@@ -172,6 +189,24 @@ def pick_files_with_finder() -> list[str]:
 def pick_files_with_windows_dialog() -> list[str]:
     """Open Windows' file dialog. The chosen files, none when cancelled or failed."""
     return [line for line in _run_powershell(WINDOWS_PICK_FILES_SCRIPT).splitlines() if line]
+
+
+def last_drag_on_macos() -> list[str]:
+    """The paths of the last drag on this Mac. None when it had something that is no file here,
+    or they cannot be read."""
+    command = [OSASCRIPT, "-l", "JavaScript", "-e", LAST_DRAG_SCRIPT]
+    try:
+        paths = json.loads(_run_dialog(command, LAST_DRAG_TIMEOUT, encoding="utf-8"))
+    except ValueError:
+        return []
+    if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+        return []
+    return paths
+
+
+def system_drag_reader(system: str) -> DragReader | None:
+    """How to read the paths of the last drag on ``system``, or None when it does not keep them."""
+    return {MACOS: last_drag_on_macos}.get(system)
 
 
 def system_picker(system: str) -> FolderPicker | None:
@@ -604,6 +639,7 @@ def add_archive_routes(
     system: str = sys.platform,
     pick_folder: FolderPicker | None = None,
     pick_files: FilesPicker | None = None,
+    last_drag: DragReader | None = None,
     drive_mask: Callable[[], int] | None = None,
     open_catalog: OpenCatalog = catalog.open_read_only,
     show_folder: reveal.Run = reveal.show,
@@ -611,6 +647,8 @@ def add_archive_routes(
     csrf = csrf_token(settings.token)
     picker = pick_folder if pick_folder is not None else system_picker(system)
     files_picker = pick_files if pick_files is not None else system_files_picker(system)
+    drag_reader = last_drag if last_drag is not None else system_drag_reader(system)
+    can_drop = system == MACOS and drag_reader is not None
     pick_label = PICK_LABELS.get(system)
     pick_files_label = PICK_FILES_LABELS.get(system)
     is_windows = system == WINDOWS
@@ -652,12 +690,24 @@ def add_archive_routes(
                 "error": error,
                 "pick_label": pick_label,
                 "pick_files_label": pick_files_label,
+                "can_drop": can_drop,
                 "last_run": runner.job is not None,
                 "recent": [] if folder else recent_folders(open_catalog),
                 "step": 1,
             },
             code,
         )
+
+    def form_for(request: Request, paths: list[Path]) -> Response:
+        """The form with the folder or files of ``paths``, or with the reason they are refused."""
+        try:
+            target = scanner.choose(paths)
+        except scanner.ScanError as error:
+            return form_page(request, error=str(error), code=400)
+        query = urlencode({"folder": str(target.folder), "file": target.names or ()}, doseq=True)
+        if len(query) > MAX_CHOSEN_URL:
+            return form_page(request, str(target.folder), error=TOO_MANY_FILES, code=400)
+        return to("/archive?" + query)
 
     @app.get("/archive", response_class=HTMLResponse)
     def archive_page(request: Request, folder: str = "") -> Response:
@@ -711,14 +761,26 @@ def add_archive_routes(
         chosen = await run_in_threadpool(files_picker)
         if not chosen:
             return to("/archive")
+        return form_for(request, [Path(path) for path in chosen])
+
+    @app.post("/archive/drop")
+    async def drop(request: Request) -> Response:
+        """Put what was dropped on the page in the form. The page only knows names; the paths
+        come from the system, and are used only when they are certainly the same things."""
+        if not can_drop or drag_reader is None:
+            return PlainTextResponse("IceDepot cannot find dropped folders on this system.\n", 404)
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return REFUSED
+        if runner.busy:
+            return to("/archive/run")
         try:
-            target = scanner.choose([Path(path) for path in chosen])
-        except scanner.ScanError as error:
+            items = dropped.from_page(fields.get("items", ""))
+            paths = await run_in_threadpool(drag_reader)
+            found = await run_in_threadpool(dropped.match, items, paths)
+        except dropped.DropError as error:
             return form_page(request, error=str(error), code=400)
-        query = urlencode({"folder": str(target.folder), "file": target.names or ()}, doseq=True)
-        if len(query) > MAX_CHOSEN_URL:
-            return form_page(request, str(target.folder), error=TOO_MANY_FILES, code=400)
-        return to("/archive?" + query)
+        return form_for(request, found)
 
     @app.post("/archive/plan")
     async def start_plan(request: Request) -> Response:
