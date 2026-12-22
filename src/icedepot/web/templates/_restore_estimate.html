@@ -1,6 +1,0 @@
-{# One restore estimate (cost.RestoreEstimate) as a short list. Expects `e`. #}
-<li>
-  <strong>{{ e.tier }}: {{ e.total|money }}</strong>, ready within {{ e.hours }} hours.
-  <span class="hint">Retrieval {{ e.retrieval|money }}, requests {{ e.requests|money }}, temporary copy for {{ e.days|plural("day") }} {{ e.copy|money }}, downloads {{ (e.downloads + e.transfer)|money }}.
-  {% if e.transfer %}{{ "%.1f"|format(e.charged_gb) }} GB above the free {{ "%.1f"|format(e.free_gb) }} GB left this month are charged.{% else %}Downloads fit in the free {{ "%.1f"|format(e.free_gb) }} GB left this month, if this account has not used it elsewhere.{% endif %}</span>
-</li>

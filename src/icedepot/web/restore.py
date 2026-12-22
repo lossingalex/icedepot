@@ -7,6 +7,7 @@ and a status check reach S3 with the signed-in IceDepot user. Every form carries
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import string
@@ -14,7 +15,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -25,8 +26,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import auth, browse, catalog, cost, download, restore, search, status
+from icedepot.core import auth, browse, catalog, cost, download, restore, reveal, search, status
 from icedepot.web import library
+from icedepot.web.archive import SHOW_LABELS, percent
 from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -103,6 +105,63 @@ def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) 
     return _ids(fields)
 
 
+def fingerprint(basket: restore.Basket) -> str:
+    """Tells whether a basket still is the one whose price the page showed."""
+    keys = "\n".join(sorted(item.key for item in basket.items))
+    return hashlib.sha256(keys.encode()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class Speed:
+    """One way to restore the open basket, with its price when IceDepot has the rates."""
+
+    tier: str
+    label: str
+    ready_by: datetime
+    estimate: cost.RestoreEstimate | None
+
+
+SPEED_LABELS = {cost.BULK: "Cheapest", cost.STANDARD_TIER: "Faster"}
+
+
+@dataclass(frozen=True)
+class FreeMeter:
+    """This month's free downloads: used so far and by this basket, in percent of them."""
+
+    used: float
+    basket: float
+
+    @property
+    def over(self) -> bool:
+        return self.used + self.basket > 100
+
+
+def free_meter(total: int, left: int, size: int) -> FreeMeter:
+    if total <= 0:
+        return FreeMeter(100, 0)
+    return FreeMeter(round(100 * (total - left) / total, 2), round(100 * size / total, 2))
+
+
+@dataclass(frozen=True)
+class Requested:
+    """A requested basket for the list of the Restore page."""
+
+    basket: restore.Basket
+    name: str
+    standing: restore.Standing
+
+
+def common_folder(records: dict[str, restore.Download]) -> Path | None:
+    """The folder that holds every downloaded file of a basket, or None."""
+    folders = [os.path.dirname(r.path) for r in records.values() if r.state == restore.VERIFIED]
+    if not folders:
+        return None
+    try:
+        return Path(os.path.commonpath(folders))
+    except ValueError:  # on two drives
+        return None
+
+
 def start_thread(work: Callable[[], None]) -> None:
     """Run a download in the background; the page shows its progress."""
     threading.Thread(target=work, name="icedepot-download", daemon=True).start()
@@ -176,6 +235,10 @@ def shown(problem: Exception, failed: str) -> str:
     return f"{failed}. {DETAILS}"
 
 
+BASKET_CHANGED = (
+    "Nothing was requested: the basket changed after this page was shown. "
+    "Check the files and the price below, then request again."
+)
 ADD_REFUSED = "That folder or search cannot be added. Check it and try again.\n"
 ADD_FAILED = f"The restore basket could not be changed. {DETAILS}\n"
 
@@ -210,6 +273,8 @@ def add_restore_routes(
     open_catalog: OpenCatalog = catalog.open_read_only,
     open_store: OpenStore = restore.open_store,
     runner: DownloadRunner | None = None,
+    system: str = sys.platform,
+    show_folder: reveal.Run = reveal.show,
 ) -> None:
     csrf = csrf_token(settings.token)
     downloads = runner or DownloadRunner()
@@ -219,7 +284,6 @@ def add_restore_routes(
             "version": version("icedepot"),
             "csrf": csrf,
             "csrf_field": CSRF_FIELD,
-            "tiers": cost.TIERS,
             "min_days": cost.MIN_DAYS,
             "max_days": cost.MAX_DAYS,
         }
@@ -234,35 +298,53 @@ def add_restore_routes(
             days = _days(params.get("days", ""))
         except cost.RestoreEstimateError as problem:
             days, error, code = cost.DEFAULT_DAYS, str(problem), 400
+        now = datetime.now(UTC)
         context: dict[str, Any] = {
             "basket": None,
             "bucket": None,
             "requested": [],
-            "estimates": [],
+            "speeds": [],
             "days": days,
             "error": error,
             "added": params.get("added"),
             "shown": SHOWN,
             "free_left": None,
             "free_total": cost.free_download_bytes(),
+            "default_days": cost.DEFAULT_DAYS,
         }
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
-            context["bucket"] = bucket
-            if bucket is not None:
-                with open_store() as store:
-                    basket = store.open_basket(bucket)
+                context["bucket"] = bucket
+                if bucket is not None:
+                    with open_store() as store:
+                        basket = store.open_basket(bucket)
+                        context["requested"] = [
+                            Requested(
+                                one,
+                                restore.basket_name(one),
+                                restore.standing(one, store.downloads(one.id), now),
+                            )
+                            for one in store.requested(bucket)
+                        ]
+                        left = restore.free_left(store, now)
                     context["basket"] = basket
-                    context["requested"] = store.requested(bucket)
-                    left = restore.free_left(store, datetime.now(UTC))
-                context["free_left"] = left
-                region = catalog.bucket_region(bucket)
-                context["estimates"] = [
-                    found
-                    for tier in cost.TIERS
-                    if (found := restore.estimate(basket, region, tier, days, left)) is not None
-                ]
+                    context["seen"] = fingerprint(basket)
+                    context["files"] = browse.by_key(
+                        cat, bucket, [item.key for item in basket.items[:SHOWN]]
+                    )
+                    context["free_left"] = left
+                    context["meter"] = free_meter(context["free_total"], left, basket.bytes)
+                    region = catalog.bucket_region(bucket)
+                    context["speeds"] = [
+                        Speed(
+                            tier,
+                            SPEED_LABELS[tier],
+                            now + timedelta(hours=cost.TIER_HOURS[tier]),
+                            restore.estimate(basket, region, tier, days, left),
+                        )
+                        for tier in cost.TIERS
+                    ]
         except (catalog.CatalogError, restore.RestoreError) as problem:
             context["error"] = shown(problem, "The restore basket could not be read")
             code = 503
@@ -349,8 +431,6 @@ def add_restore_routes(
         fields = await _fields(request, settings.token)
         if fields is None:
             return _REFUSED
-        if _one(fields, "confirm") != "yes":
-            return basket_page(request, "Tick the box to confirm the cost first.", 400)
 
         def work() -> restore.Requested | str:
             connection, problem = signed_in()
@@ -359,6 +439,9 @@ def add_restore_routes(
             tier = cost.check_tier(_one(fields, "tier") or cost.BULK)
             days = _days(_one(fields, "days"))
             with open_store() as store:
+                # The button named a price: it holds for the files that price was for.
+                if fingerprint(store.open_basket(str(connection.bucket))) != _one(fields, "seen"):
+                    return BASKET_CHANGED
                 return restore.request(
                     store,
                     connection.client("s3"),
@@ -384,31 +467,106 @@ def add_restore_routes(
     def basket_status(request: Request, basket_id: str) -> Any:
         if not restore.valid_basket_id(basket_id):
             return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
+        now = datetime.now(UTC)
         try:
             with open_store() as store:
                 basket = store.basket(basket_id)
                 records = store.downloads(basket_id)
-                left = restore.free_left(store, datetime.now(UTC))
+                left = restore.free_left(store, now)
         except restore.RestoreError as problem:
             error = shown(problem, "The restore basket could not be read")
             return render(request, "restore_basket.html", {"error": error}, 503)
         if basket is None or basket.requested_at is None:
             return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
+        items = basket.items[:SHOWN]
+        files: dict[str, browse.Item] = {}
+        try:
+            with open_catalog() as cat:
+                files = browse.by_key(cat, basket.bucket, [item.key for item in items])
+        except catalog.CatalogError as problem:
+            log.warning("Restore page: no pictures, the catalog cannot be read: %s", problem)
+        job = downloads.job_for(basket_id)
         return render(
             request,
             "restore_basket.html",
             {
+                "id": basket_id,
                 "basket": basket,
-                "counts": basket.counts(),
+                "name": restore.basket_name(basket),
+                "standing": restore.standing(basket, records, now),
+                "steps": {i.key: restore.item_step(i, records.get(i.key), now) for i in items},
+                "items": items,
                 "shown": SHOWN,
+                "files": files,
                 "error": request.query_params.get("problem"),
                 "moved": request.query_params.get("moved"),
+                "show_failed": request.query_params.get("shown") == "no",
                 "downloads": records,
-                "job": downloads.job_for(basket_id),
                 "folder": str(download.default_folder(basket_id)),
                 "free_left": left,
+                "show_label": SHOW_LABELS.get(system) if common_folder(records) else None,
+                **progress_context(job),
             },
         )
+
+    def progress_context(job: DownloadJob | None) -> dict[str, Any]:
+        if job is None:
+            return {"job": None, "percent": 0}
+        return {"job": job, "percent": percent(job.progress.bytes_done, job.progress.bytes_total)}
+
+    @app.get("/restore/{basket_id}/live", response_class=HTMLResponse)
+    def live_part(request: Request, basket_id: str) -> Any:
+        """The part of the page that moves during a download; the whole page once it ends."""
+        job = downloads.job_for(basket_id)
+        if job is None or not job.running:
+            return Response(headers={"HX-Refresh": "true"})
+        context = {"id": basket_id, **progress_context(job)}
+        return render(request, "_restore_live.html", context)
+
+    @app.post("/restore/{basket_id}/again")
+    async def again(request: Request, basket_id: str) -> Response:
+        """Put the files whose copy ended, or whose restore failed, back in the open basket.
+        Nothing is requested: the Restore page shows the price first."""
+        if await _fields(request, settings.token) is None:
+            return _REFUSED
+        if not restore.valid_basket_id(basket_id):
+            return PlainTextResponse("No such basket.\n", 404)
+
+        def work() -> int:
+            with open_catalog() as cat, open_store() as store:
+                found = store.basket(basket_id)
+                if found is None or found.requested_at is None:
+                    return 0
+                where = restore.standing(found, store.downloads(basket_id), datetime.now(UTC))
+                return store.add_keys(cat, found.bucket, where.again).added
+
+        try:
+            added = await run_in_threadpool(work)
+        except (restore.RestoreError, catalog.CatalogError) as problem:
+            log.warning("The restore basket could not be changed: %s", problem)
+            return PlainTextResponse(ADD_FAILED, 503)
+        return to(with_notice("/restore", added))
+
+    @app.post("/restore/{basket_id}/show-folder")
+    async def show_the_folder(request: Request, basket_id: str) -> Response:
+        """Show the downloaded files in the system's file manager. The folder comes from the
+        download records, never from the browser."""
+        if await _fields(request, settings.token) is None:
+            return _REFUSED
+        if not restore.valid_basket_id(basket_id) or not reveal.available(system):
+            return PlainTextResponse("There is no folder to show.\n", 404)
+
+        def work() -> bool:
+            with open_store() as store:
+                folder = common_folder(store.downloads(basket_id))
+            return folder is not None and show_folder(folder, system)
+
+        try:
+            worked = await run_in_threadpool(work)
+        except restore.RestoreError as problem:
+            log.warning("The restore records cannot be read: %s", problem)
+            worked = False
+        return to(f"/restore/{basket_id}" + ("" if worked else "?shown=no"))
 
     @app.post("/restore/{basket_id}/check")
     async def check(request: Request, basket_id: str) -> Response:

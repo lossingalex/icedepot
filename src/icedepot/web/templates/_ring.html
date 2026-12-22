@@ -1,0 +1,5 @@
+{# A progress ring. Expects `percent` (whole number) and `ring_label`. #}
+<div class="ring" role="progressbar" aria-label="{{ ring_label|default('Progress') }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ percent }}">
+  <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52"/><circle class="bar" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="{{ percent }} 100" transform="rotate(-90 60 60)"/></svg>
+  <strong>{{ percent }}%</strong>
+</div>

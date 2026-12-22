@@ -566,3 +566,54 @@ def test_file_states(cat: catalog.Catalog, store: restore.Store, s3: Any) -> Non
     after = restore.file_states(store, BUCKET, NOW + timedelta(days=2))
     assert after[b].until == late
     assert b not in restore.file_states(store, BUCKET, NOW + timedelta(days=9))
+
+
+def _basket(*items: restore.Item) -> restore.Basket:
+    when = NOW.isoformat()
+    return restore.Basket("b", BUCKET, when, when, "Bulk", 7, when, None, list(items))
+
+
+def _item(
+    path: str, state: str = restore.REQUESTED, collection: str = "trip", ends: str | None = None
+) -> restore.Item:
+    key = f"data/{collection}/{path}"
+    return restore.Item(key, collection, path, 10, "0" * 64, state, expires_at=ends)
+
+
+def test_basket_name() -> None:
+    assert restore.basket_name(_basket()) == "0 files"
+    assert restore.basket_name(_basket(_item("day 2/b.jpg"))) == "b.jpg"
+    two = [_item("a.jpg"), _item("b.jpg")]
+    assert restore.basket_name(_basket(*two)) == "2 files from trip"
+    three = [*two, _item("c.jpg", collection="home")]
+    assert restore.basket_name(_basket(*three)) == "3 files from trip and home"
+    four = [*three, _item("d.jpg", collection="work")]
+    assert restore.basket_name(_basket(*four)) == "4 files from trip and 2 other collections"
+
+
+def test_standing_counts_each_file_at_its_furthest_step() -> None:
+    later, sooner = ((NOW + timedelta(days=days)).isoformat() for days in (5, 2))
+    past = (NOW - timedelta(days=1)).isoformat()
+    ready = _item("ready.jpg", restore.READY, ends=later)
+    soon = _item("soon.jpg", restore.READY, ends=sooner)
+    fetched = _item("fetched.jpg", restore.READY, ends=past)
+    ended = _item("ended.jpg", restore.READY, ends=past)
+    expired = _item("expired.jpg", restore.EXPIRED)
+    failed = _item("failed.jpg", restore.FAILED)
+    waiting = _item("waiting.jpg")
+    records = {
+        fetched.key: restore.Download(fetched.key, "/x", restore.VERIFIED, past),
+        # A damaged copy is not a downloaded file: the restored copy can still be fetched.
+        soon.key: restore.Download(soon.key, "/y", restore.DAMAGED, past),
+    }
+    found = restore.standing(
+        _basket(ready, soon, fetched, ended, expired, failed, waiting), records, NOW
+    )
+    assert (found.restoring, found.ready, found.downloaded) == (1, 2, 1)
+    assert (found.ended, found.failed, found.bytes) == (2, 1, 20)
+    assert found.ends == sooner
+    assert found.again == (ended.key, expired.key, failed.key)
+    assert found.step == "ready"
+    assert restore.standing(_basket(waiting, ended), {}, NOW).step == "restoring"
+    assert restore.standing(_basket(fetched, ended), records, NOW).step == "ended"
+    assert restore.standing(_basket(fetched), records, NOW).step == "downloaded"

@@ -770,6 +770,75 @@ def file_states(store: Store, bucket: str, now: datetime) -> dict[str, FileState
     return found
 
 
+def basket_name(basket: Basket) -> str:
+    """What a basket holds, in words: ``4 files from Family photos``, or one file's name."""
+    if len(basket.items) == 1:
+        return basket.items[0].path.rsplit("/", 1)[-1]
+    found = list(dict.fromkeys(item.collection for item in basket.items))
+    text = _files(len(basket.items))
+    if not found:
+        return text
+    if len(found) == 1:
+        return f"{text} from {found[0]}"
+    if len(found) == 2:
+        return f"{text} from {found[0]} and {found[1]}"
+    return f"{text} from {found[0]} and {len(found) - 1} other collections"
+
+
+@dataclass(frozen=True)
+class Standing:
+    """How far a requested basket is: each file is counted once, at its furthest step.
+
+    ``ends`` is when the first restored copy that was not downloaded yet ends, and ``bytes``
+    the size of those copies. ``again`` holds the keys that only a new request brings back.
+    """
+
+    restoring: int = 0
+    ready: int = 0
+    downloaded: int = 0
+    ended: int = 0
+    failed: int = 0
+    bytes: int = 0
+    ends: str | None = None
+    again: tuple[str, ...] = ()
+
+    @property
+    def step(self) -> str:
+        """The one thing that comes next: ready, restoring, downloaded or ended."""
+        if self.ready:
+            return "ready"
+        if self.restoring:
+            return "restoring"
+        return "ended" if self.again else "downloaded"
+
+
+def item_step(item: Item, record: Download | None, now: datetime) -> str:
+    """Where one file is: downloaded, ready, restoring, ended or failed."""
+    if record is not None and record.state == VERIFIED:
+        return "downloaded"
+    if item.state == READY:
+        ends = _moment(item.expires_at)
+        return "ended" if ends is not None and ends <= now else "ready"
+    if item.state == EXPIRED:
+        return "ended"
+    return "failed" if item.state == FAILED else "restoring"
+
+
+def standing(basket: Basket, records: dict[str, Download], now: datetime) -> Standing:
+    """Where the files of a requested basket are, from the local records only."""
+    counts = dict.fromkeys(("restoring", "ready", "downloaded", "ended", "failed"), 0)
+    size, ends, again = 0, [], []
+    for item in basket.items:
+        step = item_step(item, records.get(item.key), now)
+        counts[step] += 1
+        if step == "ready":
+            size += item.size
+            ends += [item.expires_at] if item.expires_at else []
+        elif step in ("ended", "failed"):
+            again.append(item.key)
+    return Standing(**counts, bytes=size, ends=min(ends, default=None), again=tuple(again))
+
+
 def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> list[int]:
     """Ids of the verified files of ``bucket`` under a folder of a collection, subfolders too."""
     path = path.strip().strip("/")

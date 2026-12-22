@@ -5,6 +5,7 @@ specs/archive-browsing. A temporary catalog and moto only."""
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Callable, Iterator
 from html import unescape
 from typing import Any
@@ -168,10 +169,17 @@ def test_basket_page_estimate_remove_and_clear() -> None:
     page = Page()
     page.post("/restore/add", {"scope": "folder", "collection": "trip", "back": "/restore"})
     html = unescape(page.client.get("/restore?days=3").text)
-    assert "3 files, 600 bytes" in html or "3 files, 600 B" in html
-    assert "<strong>Bulk: under $0.01</strong>" in html
-    assert "<strong>Standard: " in html
-    assert "ready within 48 hours" in html
+    assert "3 files, 600 bytes" in html
+    prices = re.findall(r'<h3[^>]*>(\w+)</h3>.*?<p class="price">([^<]+)</p>', html, re.DOTALL)
+    assert prices == [("Bulk", "under $0.01"), ("Standard", "under $0.01")]
+    # Each speed has its own button, which names the price.
+    buttons = re.findall(r'name="tier" value="(\w+)">([^<]+)</button>', html)
+    assert buttons == [
+        ("Bulk", "Request restore for under $0.01"),
+        ("Standard", "Request restore for under $0.01"),
+    ]
+    assert 'href="/restore?days=2"' in html and 'href="/restore?days=4"' in html
+    assert re.search(r'<img class="thumb" src="/previews/[0-9a-f]{64}/s256"', html)
     assert "Rates of us-east-1" in html
     assert re.search(r'name="days" value="3"', html)
     assert page.client.get("/restore?days=99").status_code == 400
@@ -182,36 +190,105 @@ def test_basket_page_estimate_remove_and_clear() -> None:
     assert "The basket is empty." in page.client.get("/restore").text
 
 
-def test_request_needs_the_confirm_box_and_a_sign_in() -> None:
+def seen(page: Page) -> str:
+    """What the page's form says about the basket whose price it shows."""
+    found = re.search(r'name="seen" value="([0-9a-f]+)"', page.client.get("/restore").text)
+    assert found is not None
+    return found[1]
+
+
+def test_request_needs_a_sign_in() -> None:
     page = Page(fakes.overview(auth.SignIn.NOT_SIGNED_IN))
     page.post("/restore/add", {"scope": "folder", "collection": "trip"})
-    response = page.post("/restore/request", {"tier": "Bulk", "days": "7"})
-    assert response.status_code == 400
-    response = page.post("/restore/request", {"tier": "Bulk", "days": "7", "confirm": "yes"})
+    response = page.post("/restore/request", {"tier": "Bulk", "days": "7", "seen": seen(page)})
     assert response.status_code == 409
     assert "Sign in first" in response.text
     with restore.open_store() as store:
         assert store.requested() == []
 
 
+def test_request_only_what_the_price_was_for(session: boto3.Session) -> None:
+    """Files added in another tab after the price was shown are not requested unseen."""
+    page = Page(signed_in(session))
+    page.post("/restore/add", {"id": str(object_id(KEYS[0]))})
+    before = seen(page)
+    page.post("/restore/add", {"id": str(object_id(KEYS[1]))})
+    for stale in ({"seen": before}, {}):
+        response = page.post("/restore/request", {"tier": "Bulk", "days": "7", **stale})
+        assert response.status_code == 409
+        assert "Nothing was requested: the basket changed" in response.text
+    with restore.open_store() as store:
+        assert store.requested() == []
+
+
+def test_no_rates_for_the_region(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(restore, "estimate", lambda *_: None)
+    page = Page()
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    html = page.client.get("/restore").text
+    assert "No cost estimate" in html
+    assert re.findall(r'value="Bulk">([^<]+)</button>', html) == ["Request restore"]
+
+
 def test_request_then_status(session: boto3.Session) -> None:
     page = Page(signed_in(session))
     page.post("/restore/add", {"scope": "folder", "collection": "trip"})
-    response = page.post("/restore/request", {"tier": "Standard", "days": "2", "confirm": "yes"})
+    data = {"tier": "Standard", "days": "2", "seen": seen(page)}
+    response = page.post("/restore/request", data)
     assert response.status_code == 303
     location = response.headers["location"]
     basket_id = location.rsplit("/", 1)[-1]
     assert restore.valid_basket_id(basket_id)
     html = unescape(page.client.get(location).text)
-    assert "Standard tier" in html
+    assert "<h1>3 files from trip</h1>" in html
+    assert "Standard, copy kept 2 days" in html
+    assert "S3 is restoring 3 files" in html
+    assert "Restoring</span>" in html
     assert f"_restores/{basket_id}.json" in html
     checked = page.post(f"/restore/{basket_id}/check", {})
     assert checked.headers["location"] == location
     html = unescape(page.client.get(location).text)
-    assert "<strong>Ready.</strong>" in html
-    assert "ready until" in html
+    assert "All 3 files are ready to download" in html
+    assert re.search(
+        r'<li class="act" aria-current="step"><strong>Ready</strong><span>until ', html
+    )
     listing = page.client.get("/restore").text
     assert f'href="/restore/{basket_id}"' in listing
+    assert "3 files ready to download" in listing
+
+
+def test_ended_and_failed_files_go_back_to_the_basket(session: boto3.Session) -> None:
+    page = Page(signed_in(session))
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    where = page.post("/restore/request", {"tier": "Bulk", "days": "1", "seen": seen(page)})
+    location = where.headers["location"]
+    with sqlite3.connect(restore.store_path()) as db:
+        db.execute(
+            "UPDATE items SET state = 'ready', expires_at = '2020-01-01T00:00:00+00:00' "
+            "WHERE key = ?",
+            (KEYS[0],),
+        )
+        db.execute("UPDATE items SET state = 'failed', error = 'Denied' WHERE key = ?", (KEYS[1],))
+    html = unescape(page.client.get(location).text)
+    assert "1 restored copy ended, 1 file could not be restored" in html
+    assert "Put 2 files back in the basket" in html
+    refused = page.client.post(f"{location}/again", data={"csrf": "wrong"})
+    assert refused.status_code == 403
+    assert basket_keys() == []
+    back = page.post(f"{location}/again", {})
+    assert back.headers["location"] == "/restore?added=2"
+    assert basket_keys() == list(KEYS[:2])
+    # Nothing was requested: the price comes first.
+    with restore.open_store() as store:
+        assert len(store.requested(BUCKET)) == 1
+    assert page.post("/restore/nope/again", {}).status_code == 404
+
+
+def test_free_meter() -> None:
+    assert restore_pages.free_meter(100, 70, 20) == restore_pages.FreeMeter(30, 20)
+    assert not restore_pages.free_meter(100, 70, 20).over
+    assert restore_pages.free_meter(100, 10, 20).over
+    assert restore_pages.free_meter(0, 0, 20).over is False
 
 
 def test_unknown_basket() -> None:

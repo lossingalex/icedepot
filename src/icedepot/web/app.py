@@ -43,8 +43,8 @@ templates.env.filters.update(
 )
 
 
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+def _plural(count: int, word: str, many: str = "") -> str:
+    return f"{count:,} {word if count == 1 else many or word + 's'}"
 
 
 def _icon(name: str, extra: str = "") -> Markup:
@@ -207,7 +207,15 @@ def create_app(
     browse.add_browse_routes(app, templates, source.open_catalog, csrf)
     file.add_file_routes(app, templates, source.open_catalog, csrf)
     library.add_library_routes(app, templates, source.open_catalog, csrf)
-    restore.add_restore_routes(app, templates, settings, overview, source.open_catalog)
+    restore.add_restore_routes(
+        app,
+        templates,
+        settings,
+        overview,
+        source.open_catalog,
+        system=system,
+        show_folder=show_folder,
+    )
     share.add_share_routes(
         app, templates, settings, connect=connect, open_catalog=source.open_catalog
     )

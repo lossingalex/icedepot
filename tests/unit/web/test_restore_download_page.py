@@ -13,11 +13,13 @@ from typing import Any
 
 import boto3
 import pytest
+from fastapi.testclient import TestClient
 
 from icedepot.core import catalog, cost, download, restore
 from icedepot.web import restore as restore_pages
+from icedepot.web.app import create_app
 from tests.s3_checksums import BUCKET, REGION, make_bucket
-from tests.unit.web.test_restore_page import Page, signed_in
+from tests.unit.web.test_restore_page import Page, seen, signed_in
 
 REAL_ROOTS = restore_pages.download_roots
 FILES = {"a.jpg": b"first photo", "day 2/b.jpg": b"second photo, longer"}
@@ -67,7 +69,7 @@ def requested(page: Page, free_only: bool = False) -> Any:
     keys = [f"data/trip/{rel}" for rel in FILES]
     with catalog.open_read_only() as cat, restore.open_store() as store:
         store.add_keys(cat, BUCKET, keys)
-    data = {"confirm": "yes", "tier": "Bulk", "days": "7"}
+    data = {"tier": "Bulk", "days": "7", "seen": seen(page)}
     if free_only:
         data["free_only"] = "yes"
     return page.post("/restore/request", data)
@@ -93,7 +95,37 @@ def test_download_from_the_basket_page(session: boto3.Session, tmp_path: Path) -
     shown = unescape(page.client.get(f"/restore/{one}").text)
     assert "2 files downloaded and verified" in shown
     assert str(tmp_path / "back" / "trip" / "a.jpg") in shown
-    assert "verified" in shown
+    assert "All 2 files are downloaded and verified" in shown
+    assert "Show in Finder" not in shown  # Linux
+    assert page.post(f"/restore/{one}/show-folder", {}).status_code == 404
+
+
+def test_show_the_downloaded_files(session: boto3.Session, tmp_path: Path) -> None:
+    page = Page(signed_in(session))
+    opened: list[tuple[Path, str]] = []
+    answer = [True, False]
+
+    def show(folder: Path, system: str) -> bool:
+        opened.append((folder, system))
+        return answer.pop(0)
+
+    app = create_app(page.settings, overview=signed_in(session), system="darwin", show_folder=show)
+    cookies = page.client.cookies
+    page.client = TestClient(app, base_url=page.client.base_url, follow_redirects=False)
+    page.client.cookies = cookies
+    requested(page)
+    one = basket_id()
+    assert page.post(f"/restore/{one}/show-folder", {}).headers["location"].endswith("?shown=no")
+    page.post(f"/restore/{one}/download", {"folder": str(tmp_path / "back")})
+    assert "Show in Finder" in page.client.get(f"/restore/{one}").text
+    assert page.client.post(f"/restore/{one}/show-folder", data={}).status_code == 403
+    # The folder comes from the records; one sent by the browser is ignored.
+    shown = page.post(f"/restore/{one}/show-folder", {"folder": "/etc"})
+    assert shown.headers["location"] == f"/restore/{one}"
+    assert opened == [(tmp_path / "back" / "trip", "darwin")]
+    failed = page.post(f"/restore/{one}/show-folder", {})
+    assert failed.headers["location"] == f"/restore/{one}?shown=no"
+    assert "could not be shown" in page.client.get(failed.headers["location"]).text
 
 
 def test_download_form_needs_the_token(session: boto3.Session, tmp_path: Path) -> None:
@@ -172,11 +204,15 @@ def test_running_download_refreshes_the_page(
     page.post(f"/restore/{one}/check", {})
     page.post(f"/restore/{one}/download", {"folder": str(tmp_path)})
     shown = unescape(page.client.get(f"/restore/{one}").text)
-    assert '<meta http-equiv="refresh" content="3">' in shown
-    assert "Downloading: 0 of 0 files" in shown
+    assert '<noscript><meta http-equiv="refresh" content="3"></noscript>' in shown
+    assert "0 of 0 files" in shown
+    live = page.client.get(f"/restore/{one}/live")
+    assert live.text.count('<div class="live"') == 1 and "<html" not in live.text
+    assert f'hx-get="/restore/{one}/live"' in live.text
     again = page.post(f"/restore/{one}/download", {"folder": str(tmp_path)})
     assert "already+running" in again.headers["location"]
     held.pop()()
+    assert page.client.get(f"/restore/{one}/live").headers["hx-refresh"] == "true"
     shown = unescape(page.client.get(f"/restore/{one}").text)
     assert "http-equiv" not in shown
     assert "2 files downloaded and verified" in shown
@@ -192,7 +228,7 @@ def test_free_download_mode_on_the_restore_page(
     shown = unescape(page.client.get("/restore").text)
     assert "Free-download mode" in shown
     assert "Free downloads left this month" in shown
-    assert "counting only IceDepot's downloads on this computer" in shown
+    assert "Counting only IceDepot's downloads on this computer" in shown
     answer = requested(page, free_only=True)
     assert answer.status_code == 303
     assert "moved=1" in answer.headers["location"]
