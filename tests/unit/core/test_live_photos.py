@@ -164,3 +164,15 @@ def test_names_that_only_start_alike_and_files_without_extension(cat: catalog.Ca
     add(cat, "a/IMG_1.x.MOV", kind=media.VIDEO, duration_s=3.0)
     add(cat, "a/README", kind=media.OTHER)
     assert live_photos.partners(cat, list(ids(cat).values())) == {}
+
+
+def test_videos_of_a_photo_only_and_never_a_shared_one(cat: catalog.Catalog) -> None:
+    live_pair(cat)
+    found = ids(cat)
+    still, video = found["2019/2019-07-14/IMG_0001.HEIC"], found["2019/2019-07-14/IMG_0001.mov"]
+    assert live_photos.videos_of(cat, [still]) == {still: video}
+    assert live_photos.videos_of(cat, [video]) == {}
+    add(cat, "2019/2019-07-14/IMG_0001.DNG", kind=media.PHOTO)
+    raw = ids(cat)["2019/2019-07-14/IMG_0001.DNG"]
+    assert live_photos.videos_of(cat, [still]) == {}  # the video is also the RAW file's
+    assert set(live_photos.videos_of(cat, [still, raw]).values()) == {video}

@@ -54,8 +54,7 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
         typer.echo(f"Deleted: {printable(key)}")
     typer.echo(
         f"Deleted {len(result.deleted)} file{'' if len(result.deleted) == 1 else 's'} and "
-        f"{result.thumbs_removed} thumbnail{'' if result.thumbs_removed == 1 else 's'} or "
-        f"preview{'' if result.thumbs_removed == 1 else 's'}. Deletion record: {result.record_key}."
+        f"{archive_delete.things(result.thumbs_removed)}. Deletion record: {result.record_key}."
     )
     if outcome.merged is not None:
         for line in sync.merge_lines(outcome.merged):
@@ -78,6 +77,27 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
     return 0
 
 
+def _sync_before_plan(s3: Any, bucket: str) -> None:
+    """Sync the catalog so the plan shows what other computers recorded. Never raises."""
+    try:
+        result = sync.sync(s3, bucket)
+    except sync.SyncError as error:
+        typer.echo(
+            f"Warning: the catalog was not synced with the bucket: {printable(str(error))}. "
+            f"{sync.staleness_line(bucket)}",
+            err=True,
+        )
+        typer.echo("")
+        return
+    if result.action not in (sync.Action.UP_TO_DATE, sync.Action.NOTHING):
+        typer.echo(printable(result.summary()))
+    for line in result.warnings:
+        typer.echo(f"Warning: {printable(line)}.", err=True)
+    if result.action is sync.Action.BUSY:
+        typer.echo(f"Warning: {sync.staleness_line(bucket)}", err=True)
+    typer.echo("")
+
+
 def run_delete(
     keys: list[str],
     overview: OverviewProvider = status.overview,
@@ -89,6 +109,7 @@ def run_delete(
         return 1
     connection = ready.connection
     bucket = str(connection.bucket)
+    _sync_before_plan(connection.client("s3"), bucket)
     try:
         with catalog.open_read_only() as cat:
             deletion = archive_delete.plan(cat, bucket, keys)

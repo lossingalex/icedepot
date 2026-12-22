@@ -20,6 +20,14 @@ from tests.s3_checksums import ACCOUNT, REGION, emulate_checksums, make_bucket
 
 runner = CliRunner()
 
+
+@pytest.fixture(autouse=True)
+def not_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`icedepot report` signs in to sync first: by default these tests are signed out, so
+    no test reaches AWS. A test that calls ready() is signed in to moto instead."""
+    monkeypatch.setattr(status, "overview", fakes.overview())
+
+
 KEPT_AWAKE = "Keeping this computer awake until this finishes."
 NOT_AVAILABLE = "Note: IceDepot cannot keep this computer awake on this system."
 HINT = "If it goes to sleep before this finishes, run the same command again."

@@ -16,12 +16,20 @@ import pytest
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import catalog
+from icedepot.core import catalog, status, sync
+from tests import fakes
 from tests.unit.test_cli_archive_upload import archive, ready, session, write
 
 __all__ = ["session"]  # the fixture, imported for the tests below
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def not_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`icedepot report` signs in to sync first: by default these tests are signed out, so
+    no test reaches AWS. A test that calls ready() is signed in to moto instead."""
+    monkeypatch.setattr(status, "overview", fakes.overview())
 
 
 def run_report(folder: Path, *args: str) -> Any:
@@ -41,8 +49,15 @@ def offline_and_no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
             fail()
         return real_open(file, *args, **kwargs)  # pragma: no cover - sqlite opens it itself
 
+    real_path_open = pathlib.Path.open
+
+    def open_sync_record_only(path: pathlib.Path, *args: Any, **kwargs: Any) -> Any:
+        if path.name != sync.STATE_FILE:  # when the catalog last matched the bucket
+            fail()
+        return real_path_open(path, *args, **kwargs)
+
     monkeypatch.setattr(builtins, "open", open_catalog_only)
-    monkeypatch.setattr(pathlib.Path, "open", fail)
+    monkeypatch.setattr(pathlib.Path, "open", open_sync_record_only)
     monkeypatch.setattr(socket.socket, "connect", fail)
     monkeypatch.setattr(boto3, "client", fail)
     monkeypatch.setattr(boto3, "Session", fail)
@@ -61,8 +76,9 @@ def test_report_after_an_archive(
     catalog_before = catalog_file.read_bytes()
     with pytest.MonkeyPatch.context() as offline:
         offline_and_no_reads(offline)
-        result = run_report(folder)
+        result = run_report(folder, "--offline")
     assert result.exit_code == 0, result.output
+    assert "With --offline, the catalog was not synced." in result.output
     assert f"Checked 2 files in {folder} against the catalog." in result.output
     assert f"The whole folder {folder} is safe to delete." in result.output
     assert result.output.rstrip().endswith("IceDepot only read them.")

@@ -144,6 +144,24 @@ def load_records(folder: Path | None = None) -> dict[str, Record]:
     return records
 
 
+def staleness_line(bucket: str | None, folder: Path | None = None) -> str:
+    """When this computer's catalog last matched ``bucket``, and what that can mean."""
+    if not bucket:
+        return "No bucket is known on this computer yet, so its catalog was never synced."
+    record = load_records(folder).get(bucket)
+    if record is None:
+        when = f"This computer's catalog has never been synced with the bucket {bucket}."
+    else:
+        when = (
+            f"This computer's catalog last matched the bucket {bucket} at "
+            f"{record.synced_at.replace('T', ' ').replace('Z', ' UTC')}."
+        )
+    return (
+        f"{when} A file deleted from the archive on another computer since then may still be "
+        "listed as safe to delete."
+    )
+
+
 def _record(entry: object) -> Record | None:
     if not isinstance(entry, dict):
         return None

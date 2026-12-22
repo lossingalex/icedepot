@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -629,8 +630,8 @@ def test_planted_thumbnail_keys_are_named_and_kept(
 
 
 def test_summary_plural() -> None:
-    assert archive_delete._things(1) == "1 thumbnail or preview"
-    assert archive_delete._things(3) == "3 thumbnails or previews"
+    assert archive_delete.things(1) == "1 thumbnail or preview"
+    assert archive_delete.things(3) == "3 thumbnails or previews"
 
 
 def _forged(deletion: archive_delete.DeletePlan, **changes: Any) -> archive_delete.DeletePlan:
@@ -1062,3 +1063,49 @@ def test_previews_of_every_size_sync_and_are_deleted(
     assert result.thumbs_removed == len(thumbs) == 5
     for thumb in thumbs:
         assert keys(s3, thumb) == []
+
+
+# Live Photos (M5/M6 audit, L2)
+
+
+def live_photo(s3: Any, cat: catalog.Catalog) -> None:
+    for name, kind in (("IMG_1.jpg", media.PHOTO), ("IMG_1.mov", media.VIDEO)):
+        body = name.encode()
+        sha = hashlib.sha256(body).hexdigest()
+        key = f"data/photos/{name}"
+        s3.put_object(Bucket=BUCKET, Key=key, Body=body, Metadata={storage.META_SHA256: sha})
+        found = cat.add_object(
+            bucket=BUCKET,
+            key=key,
+            collection="photos",
+            rel_path=name,
+            size=len(body),
+            sha256=sha,
+            mtime_ns=0,
+            status=STATUS_VERIFIED,
+        )
+        duration = 2.9 if kind == media.VIDEO else None
+        cat.set_media(found.id, media.Media(kind=kind, duration_s=duration))
+
+
+def test_a_live_photo_goes_with_its_video(s3: Any, cat: catalog.Catalog) -> None:
+    live_photo(s3, cat)
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/IMG_1.jpg"], now=NOW)
+    assert [(one.key, one.live_of) for one in deletion.items] == [
+        ("data/photos/IMG_1.jpg", ""),
+        ("data/photos/IMG_1.mov", "photos/IMG_1.jpg"),
+    ]
+    lines = archive_delete.summary_lines(deletion)
+    assert "  the video of the Live Photo photos/IMG_1.jpg, deleted with it" in lines
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == ["data/photos/IMG_1.jpg", "data/photos/IMG_1.mov"]
+    assert keys(s3, "data/") == []
+
+
+def test_both_named_or_the_video_alone(s3: Any, cat: catalog.Catalog) -> None:
+    live_photo(s3, cat)
+    both = ["data/photos/IMG_1.mov", "data/photos/IMG_1.jpg"]
+    named = archive_delete.plan(cat, BUCKET, both, now=NOW)
+    assert [(one.key, one.live_of) for one in named.items] == [(key, "") for key in both]
+    alone = archive_delete.plan(cat, BUCKET, both[:1], now=NOW)
+    assert [one.key for one in alone.items] == both[:1]

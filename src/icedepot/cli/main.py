@@ -1337,14 +1337,26 @@ def run_rebuild(
 
 
 def run_report(
-    folder: Path, collection: str | None, ignore: list[str], note: Path | None = None
+    folder: Path,
+    collection: str | None,
+    ignore: list[str],
+    note: Path | None = None,
+    *,
+    offline: bool = False,
+    overview: OverviewProvider = status.overview,
 ) -> int:
-    """Print the safe-to-delete report from the catalog alone. Returns the exit code."""
+    """Print the safe-to-delete report, after syncing the catalog when signed in (unless
+    ``offline``). Returns the exit code."""
     if not _note_path_ok(note, folder):
         return 1
     try:
         name = plan.collection_name(folder, collection)
         listing = scanner.scan(folder, extra_ignore=ignore)
+    except (plan.PlanError, scanner.ScanError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        return 1
+    _sync_before_report(offline, overview)
+    try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
             result = report.build(listing, name, archive_catalog, bucket)
@@ -1363,6 +1375,46 @@ def run_report(
     typer.echo("")
     typer.echo(_LOCAL_FILES_UNCHANGED)
     return 0 if written else 1
+
+
+def _sync_before_report(offline: bool, overview: OverviewProvider) -> None:
+    """Sync the catalog before the report when signed in (specs/command-line). Never raises:
+    when there is no sync, say how old the catalog is."""
+    try:
+        with catalog.open_read_only() as archive_catalog:
+            bucket = archive_catalog.last_bucket()
+    except catalog.CatalogError:
+        bucket = None
+    if offline:
+        _print_stale("With --offline, the catalog was not synced.", bucket)
+        return
+    connection = overview().connection
+    if connection.state is not auth.SignIn.READY or connection.bucket is None:
+        reason = _SIGN_IN_TEXT.get(connection.state, "Not signed in.")
+        _print_stale(f"The catalog was not synced with the bucket. {reason}", bucket)
+        return
+    if bucket is not None and bucket != connection.bucket:
+        _print_stale(
+            f"The catalog was not synced: you are signed in to {connection.bucket}, and the "
+            f"report checks {bucket}.",
+            bucket,
+        )
+        return
+    bucket = connection.bucket
+    try:
+        result = sync.sync(connection.client("s3"), bucket)
+    except sync.SyncError as error:
+        _print_stale(f"The catalog was not synced: {error}.", bucket)
+        return
+    _print_sync(result)
+    if result.action is sync.Action.BUSY:
+        _print_stale("The catalog was not brought up to date.", bucket)
+    typer.echo("")
+
+
+def _print_stale(reason: str, bucket: str | None) -> None:
+    typer.echo(f"Warning: {reason} {sync.staleness_line(bucket)}", err=True)
+    typer.echo("")
 
 
 def _finish_unfinished(s3: object, bucket: str) -> None:
@@ -1965,11 +2017,21 @@ def report_command(
             "Never replaces a file.",
         ),
     ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Do not sign in or sync the catalog first: use this computer's catalog as it is.",
+        ),
+    ] = False,
 ) -> None:
     """Say which files of an archived folder are safe to delete: archived, verified and
-    unchanged since (same size and modified time). Uses the catalog only: no AWS call, no
-    file content read. Never deletes local files."""
-    code = run_report(folder, collection, ignore or [], note)
+    unchanged since (same size and modified time). Syncs the catalog with the bucket first
+    when signed in, so files deleted from the archive elsewhere are not called safe. Reads no
+    file content. Never deletes local files."""
+    code = run_report(
+        folder, collection, ignore or [], note, offline=offline, overview=status.overview
+    )
     if code:
         raise typer.Exit(code=code)
 

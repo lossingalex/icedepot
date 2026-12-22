@@ -6,7 +6,8 @@ is done in three steps, so nothing is removed by mistake:
 
 1. ``plan`` reads the catalog only and says what will be deleted: each file, the other paths
    recorded for its content, its thumbnails and previews, and the early-deletion charge for
-   files stored less than the 180-day minimum of Deep Archive.
+   files stored less than the 180-day minimum of Deep Archive. The short video of a Live
+   Photo is planned with its photo: the pages show the two as one item.
 2. The person confirms, by typing ``delete`` (command line) or on the delete page.
 3. ``delete`` refuses to run without that confirmation. It checks every file against the
    bucket, writes a deletion record under ``_deletions/``, then, through the ``IceDepotAdmin``
@@ -37,8 +38,8 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, cost, deletions, marker, snapshot, storage, sync
-from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, Catalog
+from icedepot.core import catalog, cost, deletions, live_photos, marker, snapshot, storage, sync
+from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, ArchivedObject, Catalog
 
 CONFIRM_WORD = "delete"
 DATA_PREFIX = "data/"
@@ -84,6 +85,7 @@ class Planned:
     thumbs: tuple[str, ...] = ()  # thumbnail and preview keys removed with it
     thumbs_kept: bool = False  # another file of the bucket has the same content
     refused: tuple[str, ...] = ()  # recorded keys that are not its standard ones: kept
+    live_of: str = ""  # the path of its photo, for the video of a Live Photo planned with it
 
 
 @dataclass(frozen=True)
@@ -146,7 +148,7 @@ def _count(number: int, word: str) -> str:
     return f"{number} {word}" if number == 1 else f"{number} {word}s"
 
 
-def _things(number: int) -> str:
+def things(number: int) -> str:
     """``1 thumbnail or preview``, ``3 thumbnails or previews``."""
     return f"{number} thumbnail or preview" if number == 1 else f"{number} thumbnails or previews"
 
@@ -198,6 +200,9 @@ def plan(
                 "folder again), then delete it."
             )
         found.append(obj)
+    videos = _live_videos(cat, found)
+    found += [video for video, _photo in videos]
+    live_of = {video.id: f"{photo.collection}/{photo.rel_path}" for video, photo in videos}
     ids = {obj.id for obj in found}
     taken: set[str] = set()
     items = []
@@ -239,9 +244,23 @@ def plan(
                 thumbs=thumbs,
                 thumbs_kept=kept and bool(standard),
                 refused=refused,
+                live_of=live_of.get(obj.id, ""),
             )
         )
     return DeletePlan(bucket, tuple(items), minimum, prices is not None)
+
+
+def _live_videos(
+    cat: Catalog, found: list[ArchivedObject]
+) -> list[tuple[ArchivedObject, ArchivedObject]]:
+    """The videos of the Live Photos in ``found`` that are not in it, each with its photo."""
+    by_id = {obj.id: obj for obj in found}
+    videos = []
+    for photo_id, video_id in live_photos.videos_of(cat, by_id).items():
+        video = None if video_id in by_id else cat.object_by_id(video_id)
+        if video is not None:
+            videos.append((video, by_id[photo_id]))
+    return videos
 
 
 def _minimum_days() -> int:
@@ -582,9 +601,11 @@ def summary_lines(deletion: DeletePlan) -> list[str]:
         else:
             detail += f": stored {_count(item.days_stored, 'day')}"
         lines.append(detail)
+        if item.live_of:
+            lines.append(f"  the video of the Live Photo {item.live_of}, deleted with it")
         lines.extend(f"  also recorded at {alias}" for alias in item.aliases)
         if item.thumbs:
-            lines.append(f"  with its {_things(len(item.thumbs))}")
+            lines.append(f"  with its {things(len(item.thumbs))}")
         elif item.thumbs_kept:
             lines.append("  its thumbnails stay: another archived file has the same content")
         lines.extend(

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Iterator
 from typing import Any
@@ -12,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import auth, catalog, config, deletions, marker, media, storage
+from icedepot.core import archive_delete, auth, catalog, config, deletions, marker, media, storage
 from icedepot.core import remove_path as core_remove_path
 from icedepot.web import delete as delete_page
 from icedepot.web.app import create_app
@@ -102,6 +103,8 @@ def test_form_shows_what_goes_and_the_charge() -> None:
     response = page.client.get(f"/delete?id={object_id}")
     assert response.status_code == 200
     text = response.text
+    assert f"has never been synced with the bucket {BUCKET}" in text
+    assert 'Use <a href="/">Sync now on the home page</a>' in text
     assert "IMG_1.jpg" in text and KEY in text
     assert "cannot estimate the charge" in text
     assert "This cannot be undone" in text
@@ -305,3 +308,60 @@ def test_remove_path_problems(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert failed.status_code == 500
     assert "arn:aws" not in failed.text
     assert delete_page.PATH_NOT_REMOVED in failed.text
+
+
+# Live Photos (M5/M6 audit, L2)
+
+VIDEO_KEY = "data/trips/Koh Samui/IMG_1.mov"
+
+
+def add_live_photo(s3: Any) -> int:
+    photo_id = add_file()
+    body = b"motion"
+    sha = hashlib.sha256(body).hexdigest()
+    s3.put_object(Bucket=BUCKET, Key=VIDEO_KEY, Body=body, Metadata={storage.META_SHA256: sha})
+    with catalog.open_catalog() as cat:
+        video = cat.add_object(
+            bucket=BUCKET,
+            key=VIDEO_KEY,
+            collection="trips",
+            rel_path="Koh Samui/IMG_1.mov",
+            size=len(body),
+            sha256=sha,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        )
+        cat.set_media(video.id, media.Media(kind=media.VIDEO, duration_s=2.9))
+    return photo_id
+
+
+def test_live_photo_says_so_and_deletes_both(s3: Any) -> None:
+    object_id = add_live_photo(s3)
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    text = page.client.get(f"/delete?id={object_id}").text
+    assert "This is a Live Photo:" in text and VIDEO_KEY in text
+    response = page.post(object_id)
+    assert response.status_code == 200, response.text
+    assert "with the video of its Live Photo and 1 thumbnail or preview" in response.text
+    assert not present(s3, KEY) and not present(s3, VIDEO_KEY)
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_live_photo_whose_video_is_refused(
+    s3: Any, monkeypatch: pytest.MonkeyPatch, gone: bool
+) -> None:
+    object_id = add_live_photo(s3)
+    real = archive_delete.remove_every_version
+
+    def refuse(admin_s3: Any, bucket: str, key: str) -> int:
+        if key == VIDEO_KEY:
+            if gone:
+                real(admin_s3, bucket, key)
+            raise archive_delete.DeleteError("S3 refused")
+        return real(admin_s3, bucket, key)
+
+    monkeypatch.setattr(archive_delete, "remove_every_version", refuse)
+    response = Page(connect=moto_connect, admin=lambda _connection: s3).post(object_id)
+    assert response.status_code == 500
+    assert (delete_page.VIDEO_PARTLY if gone else delete_page.VIDEO_KEPT) in response.text
+    assert delete_page.RECORDS_KEPT not in response.text

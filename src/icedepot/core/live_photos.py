@@ -93,6 +93,27 @@ def partners(cat: Catalog, object_ids: Iterable[int]) -> dict[int, int]:
     return result
 
 
+def videos_of(cat: Catalog, photo_ids: Iterable[int]) -> dict[int, int]:
+    """For each photo of ``photo_ids`` that is a Live Photo, the id of its video.
+
+    A video that another photo outside ``photo_ids`` is also paired with (``IMG_0001.JPG``
+    next to ``IMG_0001.DNG``) is left out: it still belongs to that photo.
+    """
+    ids = list(dict.fromkeys(photo_ids))
+    result: dict[int, int] = {}
+    for own_id, other_id in partners(cat, ids).items():
+        video = cat.object_by_id(other_id)
+        path_stem = stem(video.rel_path) if video is not None else None
+        if path_stem is None:
+            continue
+        photos = {
+            sid for sid, kind, _ in _siblings(cat, other_id, path_stem) if kind == media.PHOTO
+        }
+        if own_id in photos and photos <= set(ids):
+            result[own_id] = other_id
+    return result
+
+
 def with_partners(cat: Catalog, object_ids: Iterable[int]) -> list[int]:
     """``object_ids`` in order, each followed by the other part of its Live Photo, once."""
     ids = list(dict.fromkeys(object_ids))
