@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The local server's hardening: every scenario of specs/local-web-server."""
 
+import base64
+import hashlib
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,14 +13,14 @@ from icedepot.web.settings import TOKEN_COOKIE, ServerSettings, new_token
 from .conftest import PORT
 
 
-def assert_security_headers(response) -> None:
+def assert_security_headers(response, *, static: bool = False) -> None:
     csp = response.headers["content-security-policy"]
     assert "default-src 'self'" in csp
     assert "frame-ancestors 'none'" in csp
     assert "unsafe-inline" not in csp
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "same-origin"
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cache-control"] == ("no-cache" if static else "no-store")
     assert not any(name.lower().startswith("access-control-") for name in response.headers)
 
 
@@ -124,7 +128,7 @@ def test_no_cors_headers(authed: TestClient, origin: str) -> None:
 def test_security_headers_on_success(authed: TestClient, path: str) -> None:
     response = authed.get(path)
     assert response.status_code == 200
-    assert_security_headers(response)
+    assert_security_headers(response, static=path.startswith("/static/"))
 
 
 def test_security_headers_on_not_found(authed: TestClient) -> None:
@@ -149,3 +153,40 @@ def test_cookie_with_other_characters_is_refused(client: TestClient) -> None:
     response = client.get("/", headers={"cookie": f"{TOKEN_COOKIE}=été".encode()})
     assert response.status_code == 403
     assert "IceDepot session is not open" in response.text
+
+
+def test_vendored_files_are_checked_at_each_use(authed: TestClient) -> None:
+    first = authed.get("/static/icedepot.css")
+    again = authed.get("/static/icedepot.css", headers={"if-none-match": first.headers["etag"]})
+    assert again.status_code == 304
+    assert_security_headers(again, static=True)
+
+
+BROWSER = {"accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+
+
+def test_a_browser_without_the_session_gets_a_page(client: TestClient) -> None:
+    for path in ("/", "/?token=wrong", "/gallery", "/nope"):
+        response = client.get(path, headers=BROWSER)
+        assert response.status_code == 403
+        assert response.headers["content-type"] == "text/html; charset=utf-8"
+        assert "This IceDepot session is not open in this browser tab" in response.text
+        assert "icedepot service open" in response.text
+        assert "/static/" not in response.text and "<script" not in response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-frame-options"] == "DENY"
+        policy = response.headers["content-security-policy"]
+        style = re.search(r"<style>(.*)</style>", response.text, re.DOTALL)
+        assert style is not None
+        digest = base64.b64encode(hashlib.sha256(style[1].encode()).digest()).decode()
+        assert policy == (
+            f"default-src 'none'; style-src 'sha256-{digest}'; frame-ancestors 'none'"
+        )
+
+
+def test_unknown_address_in_a_browser(authed: TestClient) -> None:
+    response = authed.get("/nope", headers=BROWSER)
+    assert response.status_code == 404
+    assert "<h1>Page not found</h1>" in response.text
+    assert_security_headers(response)
+    assert authed.get("/nope").json() == {"detail": "Not Found"}

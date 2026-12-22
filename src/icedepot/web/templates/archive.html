@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Archive a folder or files: IceDepot{% endblock %}
 {% block content %}
-    <h2>Archive a folder or files</h2>
+    <h1>Archive a folder or files</h1>
     <p class="promise">IceDepot never deletes, moves or trashes your local files. It only reads them, copies them to Deep Archive and verifies every one. At the end it tells you which local copies are safe to delete, and you remove them yourself.</p>
     <p>First IceDepot reads the folder, or the files you choose, and shows what it would upload and what it costs. Nothing is uploaded until you confirm.</p>
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
@@ -42,5 +42,4 @@
     </form>
     {% endif %}
     {% if last_run %}<p><a href="/archive/run">See the last run</a></p>{% endif %}
-    <p><a href="/">Back to the home page</a></p>
 {% endblock %}

@@ -1,0 +1,90 @@
+# web-design Specification
+
+## Purpose
+
+Defines what all pages of the local web interface share: the frame around the content, the meaning of colors and state words, how dates are written, and the rules that keep every page usable with a keyboard, a screen reader, a phone or without JavaScript.
+
+## Requirements
+
+### Requirement: The same frame on every page
+Every page SHALL show navigation to Overview, Library, Folders, Archive, Restore and Health, SHALL mark the place the page belongs to, and SHALL offer a link that skips to the content. On a screen up to 700 px wide, Library, Folders, Archive and Restore SHALL be tabs at the bottom, and Overview and Health SHALL be reachable from the top bar.
+
+#### Scenario: Where am I
+- **WHEN** the user opens the folder view
+- **THEN** the page shows the six places and marks Folders as the current one
+
+#### Scenario: Share and delete
+- **WHEN** the user opens the share or the delete page of a file
+- **THEN** Library is marked, since those pages start from it
+
+### Requirement: Run under way
+While a page run reads or uploads files, every page SHALL show what it is doing and how many files are done, with a link to the run.
+
+#### Scenario: Looking around during an upload
+- **WHEN** an upload started on the archive page is under way and the user opens the library
+- **THEN** the frame shows "Uploading" with the files done and to do, linked to the run page
+
+### Requirement: Restore count
+The Restore entry SHALL show how many restored files can be downloaded and were not yet, or, when there are none, how many files are in the restore basket. It SHALL come from the local restore records, without an AWS call.
+
+#### Scenario: Files ready
+- **WHEN** three restored files are ready and one of them was downloaded and verified
+- **THEN** the Restore entry shows 2, ready to download
+
+#### Scenario: Files in the basket
+- **WHEN** no restored file is ready and the basket holds five files
+- **THEN** the Restore entry shows 5, in the basket
+
+### Requirement: Health line
+The frame SHALL show the archive's health in a few words (healthy, needs a look, the number of problems, not signed in, AWS not reached) and when the catalog was last synced. It SHALL repeat the last check a page made and SHALL NOT make an AWS call itself; before the first check it SHALL say that nothing was checked yet.
+
+#### Scenario: A page that does not reach AWS
+- **WHEN** the user opens the folder view as the first page
+- **THEN** no AWS call is made and the health line says it was not checked yet
+
+#### Scenario: After the overview
+- **WHEN** the overview found one problem and the user opens the folder view
+- **THEN** the health line says there is 1 problem in the bucket
+
+### Requirement: Colors and words of states
+A file's state SHALL be named Archived, Restoring or Ready, always as a word next to any color. Green SHALL be used only for verified and safe to delete, coral only for ready to download, and red only for deleting and problems. Text SHALL have a contrast of at least 4.5 to 1 with its background, in light and in dark.
+
+#### Scenario: Without color
+- **WHEN** a person cannot tell the colors apart
+- **THEN** every state and health line can still be read from its words
+
+#### Scenario: Dark setting
+- **WHEN** the system is set to dark
+- **THEN** every page uses the dark colors, with the same meanings
+
+### Requirement: Dates in words
+Pages SHALL show dates and times in the time zone of the computer, in words such as "today, 21:35" or "Sat 26 Dec". A capture date SHALL be shown as the camera wrote it.
+
+#### Scenario: Time zone
+- **WHEN** something happened at 14:00 UTC today and the computer's zone is seven hours ahead
+- **THEN** the page shows "today, 21:00"
+
+### Requirement: Works for everyone
+Every page SHALL work without JavaScript and hold no inline script or style, SHALL have one top heading that names the page, and SHALL be usable with a keyboard with a visible focus. Movement SHALL be off when the system asks for less motion.
+
+#### Scenario: JavaScript off
+- **WHEN** the browser has JavaScript disabled
+- **THEN** every page and form of the app still works
+
+#### Scenario: One title
+- **WHEN** a screen reader lists the headings of a page
+- **THEN** there is one first-level heading, which names the page
+
+### Requirement: Vendored look
+The style sheet, fonts and icons SHALL come with the app and SHALL be listed with their licenses in NOTICE.
+
+#### Scenario: Offline
+- **WHEN** the computer has no internet connection
+- **THEN** the pages show their own fonts and icons
+
+### Requirement: Unknown address
+For an address the app does not have, the server SHALL answer 404 with a page inside the frame that leads back to the overview and the library.
+
+#### Scenario: Old link
+- **WHEN** a signed-in browser opens an address that does not exist
+- **THEN** the page says so and offers the overview and the library

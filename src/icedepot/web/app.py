@@ -11,19 +11,21 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from icedepot import setup_guide
 from icedepot.core import archive_job, auth, catalog, cost, health, search, status
 from icedepot.core import restore as restore_core
-from icedepot.web import archive, browse, delete, gallery, previews, restore, share
+from icedepot.web import archive, browse, delete, gallery, human, previews, restore, share, shell
 from icedepot.web.audit import Auditor, add_audit_routes
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import CSRF_FIELD, SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
 
 HERE = Path(__file__).resolve().parent
-templates = Jinja2Templates(directory=HERE / "templates")
+templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
 templates.env.globals.update(SignIn=auth.SignIn, Status=health.Status)
 templates.env.filters.update(
     size=archive_job.format_size, money=cost.format_money, gb=restore_core.gigabytes
@@ -34,9 +36,19 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-templates.env.filters["plural"] = _plural
+def _icon(name: str, extra: str = "") -> Markup:
+    """An icon of the vendored sprite. It only decorates: the text next to it says the same."""
+    return Markup(
+        '<svg class="icon {}" aria-hidden="true"><use href="/static/icons.svg#{}"></use></svg>'
+    ).format(extra, name)
 
-OverviewProvider = Callable[[], status.Overview]
+
+templates.env.filters.update(
+    plural=_plural, day=human.day, moment=human.moment, ago=human.ago, taken=human.taken
+)
+templates.env.globals.update(icon=_icon)
+
+OverviewProvider = shell.OverviewProvider
 
 
 def app_version() -> str:
@@ -108,6 +120,7 @@ def create_app(
     """
     app = FastAPI(title="IceDepot", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    overview = last_overview = shell.LastOverview(overview)
     runner = runner or archive.ArchiveRunner(overview)
     syncer = syncer or CatalogSyncer(runner)
     auditor = auditor or Auditor(runner)
@@ -175,6 +188,8 @@ def create_app(
         return JSONResponse(*find(request))
 
     source = preview_source or previews.PreviewSource()
+    archive_runner = runner
+    app.state.shell = shell.Shell(last_overview, lambda: archive_runner.job, source.open_catalog)
     previews.add_preview_routes(app, source)
     browse.add_browse_routes(app, templates, source.open_catalog, csrf)
     gallery.add_gallery_routes(app, templates, source.open_catalog, csrf)
@@ -196,6 +211,14 @@ def create_app(
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": app_version()}
+
+    @app.exception_handler(404)
+    def not_found(request: Request, error: HTTPException) -> Response:
+        """The page for an address IceDepot does not have. Routes with their own 404 send it
+        themselves, so only unknown addresses come here."""
+        if "text/html" not in request.headers.get("accept", ""):
+            return JSONResponse({"detail": error.detail}, 404)
+        return templates.TemplateResponse(request, "not_found.html", {}, status_code=404)
 
     app.add_middleware(SecurityMiddleware, settings=settings)
     return app

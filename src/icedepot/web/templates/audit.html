@@ -2,7 +2,7 @@
 {% block title %}Archive audit · IceDepot{% endblock %}
 {% block head %}{% if audit.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
-    <h2>Archive audit</h2>
+    <h1>Archive audit</h1>
     <p>Checks that the files in your bucket, your local catalog and the bucket's manifests agree, and lists anything missing, extra or different. It only reads: nothing in the bucket or the catalog is changed, and nothing is restored.</p>
     {% if connection.state != SignIn.READY or not connection.bucket %}
       <p class="banner">Sign in to AWS to audit your archive. See <a href="/">the home page</a>.</p>
@@ -15,13 +15,13 @@
         <form method="post" action="/audit" class="stack">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
           <label><input type="checkbox" name="check_objects"> Also read each file's details in the bucket (one request per file, slower; nothing is restored)</label>
-          <button type="submit">Run the audit</button>
+          <button type="submit" class="button">Run the audit</button>
         </form>
       {% endif %}
       {% if audit.error %}<p class="banner problem">{{ audit.error }}</p>{% endif %}
       {% set r = audit.result %}
       {% if r and not audit.running %}
-        <h3>Last result</h3>
+        <h2>Last result</h2>
         <p class="audit-summary{% if not r.clean %} problem{% endif %}">{{ r.summary() }}</p>
         <ul class="audit-counts">
           <li>Files under data/ in the bucket: {{ r.bucket_objects }}</li>
@@ -32,14 +32,13 @@
         </ul>
         {% for hint in r.hints %}<p class="advice">{{ hint }}</p>{% endfor %}
         {% for group in r.groups(True) %}
-          <h4 class="problem">{{ group.kind.title }} ({{ group.findings|length }})</h4>
+          <h3 class="problem">{{ group.kind.title }} ({{ group.findings|length }})</h3>
           <ul class="audit-findings">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
         {% endfor %}
         {% for group in r.groups(False) %}
-          <h4>Note: {{ group.kind.title }} ({{ group.findings|length }})</h4>
+          <h3>Note: {{ group.kind.title }} ({{ group.findings|length }})</h3>
           <ul class="audit-findings">{% for f in group.findings %}<li><code>{{ f.key }}</code>{% if f.detail %}: {{ f.detail }}{% endif %}</li>{% endfor %}</ul>
         {% endfor %}
       {% endif %}
     {% endif %}
-    <p><a href="/">Back to the home page</a></p>
 {% endblock %}

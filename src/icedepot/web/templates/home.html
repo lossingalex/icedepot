@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block head %}{% if sync.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
-    <p class="status">Pre-alpha: not ready for real data yet.</p>
-    <p class="promise">IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</p>
-    <p class="choices"><a class="button" href="/archive">Archive a folder</a> <a href="/gallery">Search the archive</a> <a href="/browse">Browse folders</a> <a href="/timeline">Timeline</a> <a href="/restore">Restore</a></p>
+    <h1>Overview</h1>
+    <p class="lede">Pre-alpha: not ready for real data yet. Version {{ version }}.</p>
+    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</span></p>
+    <p class="actions">
+      <a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a>
+      <a class="button secondary" href="/gallery">{{ icon("images") }} Search the archive</a>
+      <a class="button quiet" href="/browse">Browse folders</a>
+      <a class="button quiet" href="/timeline">Timeline</a>
+      <a class="button quiet" href="/restore">Restore</a>
+    </p>
 
     <section class="aws">
       <h2>Your AWS archive</h2>
@@ -15,7 +22,7 @@
         <p class="sign-in-duration">{{ d.sentence }}</p>
         {% if d.advice %}<p class="sign-in-advice">{{ d.advice }}</p>{% endif %}
         {% endif %}
-        <h3>Bucket health</h3>
+        <h2>Bucket health</h2>
         <ul class="checks">
           {% for r in overview.results %}
           <li class="check {{ r.status.value|lower }}">
@@ -25,13 +32,13 @@
           {% endfor %}
         </ul>
         {% if overview.healthy %}<p class="healthy">Your bucket is healthy.</p>{% endif %}
-        <h3>Catalog</h3>
+        <h2>Catalog</h2>
         <p class="catalog-sync{% if sync.problem %} problem{% endif %}">{{ sync.line or "The catalog is synced with the bucket when this page opens." }}</p>
         {% for line in sync.warnings %}<p class="advice">{{ line }}.</p>{% endfor %}
         {% if not sync.running %}
         <form method="post" action="/catalog/sync">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <button type="submit">Sync now</button>
+          <button type="submit" class="button">Sync now</button>
         </form>
         {% endif %}
         <p><a href="/audit">Audit the archive</a>: check that the bucket, the catalog and the manifests agree.</p>

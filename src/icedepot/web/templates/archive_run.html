@@ -46,7 +46,7 @@
     <p class="next">{% if s.speed_limit %}Uploads are limited to {{ '%g'|format(s.speed_limit) }} Mbit/s.{% else %}No speed limit.{% endif %}</p>
 {% endmacro %}
 {% block content %}
-    <h2>Archive <code>{{ s.folder }}</code></h2>
+    <h1>Archive <code>{{ s.folder }}</code></h1>
     {% if s.collection %}<p>Collection: <strong>{{ s.collection }}</strong></p>{% endif %}
 
     {% if s.phase == Phase.SCANNING %}
@@ -92,7 +92,7 @@
       {{ start_over() }}
 
     {% elif s.phase == Phase.PLANNED %}
-      <h3>What IceDepot found</h3>
+      <h2>What IceDepot found</h2>
       <p>{{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}, in <code>{{ s.scan.root }}</code>.</p>
       <ul class="summary">
         <li><strong>To upload:</strong> {{ s.to_do_bytes|size }} in {{ plan_counts.upload|plural("file") }}.</li>
@@ -110,7 +110,7 @@
 
       {% set e = s.estimate.estimate %}
       {% if e %}
-      <h3>Cost estimate</h3>
+      <h2>Cost estimate</h2>
       <p class="next">{{ e.prices.region_name }} ({{ e.prices.region }}), prices checked {{ e.prices.checked }}.</p>
       <ul class="summary">
         <li><strong>Upload, once:</strong> {{ e.upload|money }} ({{ e.upload_requests|plural("upload request") }}, {{ e.check_requests|plural("check") }}).</li>
@@ -123,7 +123,7 @@
       <p class="banner">Cost estimate not available: {{ s.estimate.unavailable }}</p>
       {% endif %}
 
-      <h3>Confirm</h3>
+      <h2>Confirm</h2>
       {% if s.needs_work %}
         {% if plan_counts.upload %}
         <p>Upload {{ plan_counts.upload|plural("file") }} ({{ s.to_do_bytes|size }}) to Deep Archive{% if s.bucket %} in the bucket <code>{{ s.bucket }}</code>{% endif %}?
@@ -166,7 +166,7 @@
       {% if s.phase == Phase.STOPPED %}
         <p class="banner">Stopped before the end. Archive the same folder again to carry on: files already verified are kept and not uploaded again.</p>
       {% endif %}
-      <h3>Result</h3>
+      <h2>Result</h2>
       <ul class="summary">
         <li><strong>Archived and verified:</strong> {{ r.archived|length|plural("file") }}, {{ r.archived_bytes|size }}.</li>
         <li><strong>Recorded as other paths of archived files:</strong> {{ result_counts.aliases|plural("file") }}.</li>
@@ -187,7 +187,7 @@
 
       {% set rep = s.report %}
       {% if rep %}
-      <h3>Safe to delete</h3>
+      <h2>Safe to delete</h2>
       <p>Archived, verified and unchanged: {{ rep.safe|length|plural("file") }}, {{ rep.safe_bytes|size }}.</p>
       {% if rep.whole_folder %}
         <p class="healthy">The whole folder <code>{{ rep.root }}</code> is safe to delete.</p>
@@ -206,5 +206,4 @@
     {% if s.warnings %}
       <ul class="warnings">{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
     {% endif %}
-    <p><a href="/">Back to the home page</a></p>
 {% endblock %}

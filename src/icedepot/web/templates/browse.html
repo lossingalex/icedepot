@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Choose a folder or files: IceDepot{% endblock %}
 {% block content %}
-    <h2>Choose a folder or files</h2>
+    <h1>Choose a folder or files</h1>
     <p><code>{{ here }}</code></p>
     <p class="choices">
       <a class="button" href="/archive?folder={{ here|urlencode }}">Archive this folder</a>
