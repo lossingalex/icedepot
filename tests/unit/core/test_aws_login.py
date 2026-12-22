@@ -94,6 +94,29 @@ def test_the_person_answers_the_known_question(
     assert said(log)[1] == {"answer": typed}
 
 
+@pytest.mark.parametrize("replace_it", [True, False])
+def test_a_slow_command_is_not_asked_twice(
+    running: Any, log: Path, caplog: pytest.LogCaptureFixture, replace_it: bool
+) -> None:
+    login = running("replaces slowly")
+    wait_for(lambda: login.run.view().question)
+    assert login.run.answer(ASKED, replace_it)
+    found = login.end()
+    assert found.problem is (None if replace_it else Problem.KEPT)
+    assert ({"saved": True} in said(log)) is replace_it
+    assert "does not know" not in caplog.text
+
+
+def test_cancel_does_not_stop_it_while_it_saves(running: Any, log: Path) -> None:
+    login = running("replaces slowly")
+    wait_for(lambda: login.run.view().question)
+    assert login.run.answer(ASKED, True)
+    wait_for(lambda: {"answer": "y\n"} in said(log))
+    login.run.cancel()
+    assert login.end().signed_in
+    assert {"saved": True} in said(log)
+
+
 def test_an_unknown_question_gets_no_answer(running: Any, log: Path) -> None:
     assert running("unknown").end().problem is Problem.FAILED
     assert said(log)[1] == {"answer": ""}

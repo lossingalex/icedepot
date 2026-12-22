@@ -351,8 +351,11 @@ class LoginRun:
         text = ""
         asked = ""  # the unfinished line already dealt with
         quiet_since = self._clock()
+        saving_until = quiet_since
         while True:
-            if process.poll() is None:  # what already ended counts as it ended
+            # What already ended counts as it ended. After an answer the command writes the AWS
+            # settings: it is not stopped in the middle of that.
+            if process.poll() is None and self._clock() >= saving_until:
                 if self._cancelled.is_set():
                     return Problem.CANCELLED
                 if self._clock() >= until:
@@ -361,7 +364,8 @@ class LoginRun:
                 answer = self._answer if asked else None
             if answer is not None and process.stdin is not None:
                 _write(process, b"y\n" if answer else b"n\n")
-                asked = ""
+                text = asked = ""  # answered: the same line is no new question
+                saving_until = self._clock() + END_SECONDS
             try:
                 piece = said.get(timeout=0.2)
             except queue.Empty:
@@ -427,7 +431,7 @@ def _write(process: subprocess.Popen[bytes], line: bytes) -> None:
         if process.stdin is not None:
             process.stdin.write(line)
             process.stdin.flush()
-    except OSError:  # it ended meanwhile
+    except (OSError, ValueError):  # it ended meanwhile, or its input is closed
         pass
 
 

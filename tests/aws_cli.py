@@ -55,10 +55,13 @@ if mode == "waits":
 if mode == "fails":
     say("\naws: [ERROR]: An error occurred (AccessDenied)\n")
     sys.exit(254)
-if mode == "replaces":
+if mode in ("replaces", "replaces slowly"):
     say("\nProfile default is already configured to use session " + OLD)
     if ask(". Do you want to overwrite it to use " + NEW + " instead? (y/n): ") != "y":
+        time.sleep(1.5 * (mode == "replaces slowly"))
         sys.exit(0)
+    time.sleep(1.5 * (mode == "replaces slowly"))  # a busy computer
+    note(saved=True)
 if mode == "unknown":
     ask("\nWhat is your favourite colour? [blue]: ")
 if mode == "browser":  # the browser lives on with the command's output still open
