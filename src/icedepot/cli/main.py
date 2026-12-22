@@ -11,6 +11,7 @@ import time
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from importlib.metadata import version
@@ -50,6 +51,7 @@ from icedepot.core import (
     status,
     storage,
     sync,
+    totals,
 )
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.archive import ArchiveRunner
@@ -401,7 +403,7 @@ def setup_aws(
         typer.echo(f"Error: cannot write {output}: {error.strerror or error}", err=True)
         raise typer.Exit(code=1) from None
     if region is not None:
-        path = config.save(config.Settings(region=region, account_id=saved.account_id))
+        path = config.save(replace(saved, region=region))
         typer.echo(f"Region {region} saved in {path}.")
     typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
     typer.echo("")
@@ -418,10 +420,33 @@ _SIGN_IN_TEXT = {
 }
 
 
-def run_status(overview: OverviewProvider = status.overview) -> int:
-    """Print sign-in and bucket health. Returns the exit code. Kept separate for tests."""
+def _archived_line(bucket: str | None) -> str:
+    """What the local catalog holds of the archive, in one line; empty when it holds nothing."""
+    try:
+        with catalog.open_read_only() as cat:
+            found = totals.archive_totals(cat, bucket or cat.last_bucket())
+    except catalog.CatalogError as error:
+        return f"The local catalog cannot be read: {error}"
+    if not found.files:
+        return ""
+    price = "" if found.per_month is None else f", {cost.format_money(found.per_month)} a month"
+    return (
+        f"Archived: {plural(found.files, 'file')}, {format_size(found.bytes)}, in "
+        f"{plural(found.collections, 'collection')}{price}."
+    )
+
+
+def run_status(
+    overview: OverviewProvider = status.overview,
+    mfa_on: Callable[[auth.Connection], bool | None] = status.mfa_on,
+) -> int:
+    """Print what is archived, the sign-in and the bucket health. Returns the exit code. Kept
+    separate for tests."""
     result = overview()
     connection = result.connection
+    archived = _archived_line(connection.bucket)
+    if archived:
+        typer.echo(archived)
     if connection.state is auth.SignIn.READY and connection.identity is not None:
         typer.echo(
             f"Signed in to AWS account {connection.identity.account_id} as "
@@ -432,6 +457,9 @@ def run_status(overview: OverviewProvider = status.overview) -> int:
             typer.echo(duration.sentence)
             if duration.advice:
                 typer.echo(f"    {duration.advice}")
+        mfa = mfa_on(connection)
+        if mfa is not None:
+            typer.echo(f"MFA is {'on' if mfa else 'not on yet'} for your IceDepot user.")
     else:
         typer.echo(_SIGN_IN_TEXT[connection.state])
         if connection.detail:
@@ -452,7 +480,7 @@ def run_status(overview: OverviewProvider = status.overview) -> int:
 
 @app.command("status")
 def status_command() -> None:
-    """Show who is signed in to AWS and check the archive bucket. Only reads."""
+    """Show what is archived, who is signed in to AWS, and check the bucket. Only reads."""
     code = run_status(status.overview)
     if code:
         raise typer.Exit(code=code)

@@ -130,3 +130,25 @@ def test_no_call_for_a_role_session() -> None:
 
     arn = "arn:aws:sts::123456789012:assumed-role/SomeRole/me"
     assert sign_in.read_duration(Refuse(), arn) is None
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_read_mfa_of_the_user_itself(on: bool) -> None:
+    client = iam()
+    device = {
+        "UserName": "icedepot",
+        "SerialNumber": "arn:aws:iam::123456789012:mfa/phone",
+        "EnableDate": datetime(2026, 12, 17, tzinfo=UTC),
+    }
+    with Stubber(client) as stub:
+        answer = {"MFADevices": [device] if on else []}
+        stub.add_response("list_mfa_devices", answer, {"UserName": "icedepot"})
+        assert sign_in.read_mfa(client, ARN) is on
+
+
+def test_read_mfa_refused_or_not_a_user_is_unknown() -> None:
+    client = iam()
+    with Stubber(client) as stub:
+        stub.add_client_error("list_mfa_devices", "AccessDenied")
+        assert sign_in.read_mfa(client, ARN) is None
+    assert sign_in.read_mfa(client, "arn:aws:iam::123456789012:root") is None

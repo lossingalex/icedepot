@@ -11,9 +11,9 @@ from typer.testing import CliRunner
 
 from icedepot import setup_guide
 from icedepot.cli import main as cli
-from icedepot.core import config, sign_in, status
+from icedepot.core import catalog, config, sign_in, status, totals
 from icedepot.core.auth import SignIn
-from tests import fakes
+from tests import browse_fixtures, fakes
 
 runner = CliRunner()
 
@@ -198,3 +198,32 @@ def test_identical_template_is_kept_and_region_saved(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "already saved" in result.output
     assert config.load().region == "eu-west-3"
+
+
+def test_status_says_what_is_archived_even_signed_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview(SignIn.NOT_SIGNED_IN))
+    assert "Archived:" not in runner.invoke(cli.app, ["status"]).output
+    with catalog.open_catalog() as cat:
+        browse_fixtures.sample(cat)
+        files = totals.archive_totals(cat, browse_fixtures.BUCKET).files
+    assert f"Archived: {files} files, " in runner.invoke(cli.app, ["status"]).output
+
+
+@pytest.mark.parametrize(
+    ("mfa", "said"), [(True, "MFA is on for"), (False, "MFA is not on yet for"), (None, "")]
+)
+def test_status_says_whether_mfa_is_on(
+    capsys: pytest.CaptureFixture[str], mfa: bool | None, said: str
+) -> None:
+    ready = fakes.overview(SignIn.READY, fakes.all_ok())
+    assert cli.run_status(ready, mfa_on=lambda connection: mfa) == 0
+    output = capsys.readouterr().out
+    assert said in output if said else "MFA" not in output
+
+
+def test_saving_the_region_keeps_the_setup_marks(tmp_path: Path) -> None:
+    config.save(config.Settings(setup_done=("email",)))
+    target = str(tmp_path / "setup.yaml")
+    result = runner.invoke(cli.app, ["setup", "aws", "--region", "eu-west-3", "--output", target])
+    assert result.exit_code == 0, result.output
+    assert config.load() == config.Settings("eu-west-3", None, ("email",))

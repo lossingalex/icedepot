@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Local settings in `config.toml`, in the app data folder.
 
-Only plain, non-secret settings live here (the AWS region and account ID). AWS credentials are
+Only plain, non-secret settings live here (the AWS region, the account ID and the setup steps
+marked as done). AWS credentials are
 never written to disk by IceDepot (safety rule 4).
 """
 
@@ -50,6 +51,8 @@ def validate_region(region: str) -> str:
 class Settings:
     region: str | None = None
     account_id: str | None = None
+    # Setup phases the person marked as done, because IceDepot cannot check them itself.
+    setup_done: tuple[str, ...] = ()
 
 
 def load(folder: Path | None = None) -> Settings:
@@ -71,7 +74,12 @@ def load(folder: Path | None = None) -> Settings:
         validate_region(region)
     if account_id is not None and not _ACCOUNT.match(str(account_id)):
         raise ConfigError(f"account_id in {path} must be 12 digits.")
-    return Settings(region=region, account_id=None if account_id is None else str(account_id))
+    done = raw.get("setup_done", "")
+    return Settings(
+        region=region,
+        account_id=None if account_id is None else str(account_id),
+        setup_done=tuple(name for name in str(done).split(",") if name),
+    )
 
 
 def save(settings: Settings, folder: Path | None = None) -> Path:
@@ -79,7 +87,12 @@ def save(settings: Settings, folder: Path | None = None) -> Path:
     target = folder or data_dir()
     target.mkdir(parents=True, exist_ok=True)
     lines = ["# IceDepot settings. No secrets are stored here.\n"]
-    for key, value in (("region", settings.region), ("account_id", settings.account_id)):
+    values = (
+        ("region", settings.region),
+        ("account_id", settings.account_id),
+        ("setup_done", ",".join(settings.setup_done) or None),
+    )
+    for key, value in values:
         if value is None:
             continue
         if not _KEY.match(key) or any(ch in value for ch in '"\\\n'):

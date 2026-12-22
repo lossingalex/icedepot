@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The audit page: specs/integrity-audit."""
+"""The audit of the health page: specs/integrity-audit."""
 
 from __future__ import annotations
 
@@ -53,12 +53,12 @@ class Page:
         self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
         self.csrf = csrf_token(self.settings.token)
 
-    def html(self, path: str = "/audit") -> str:
+    def html(self, path: str = "/health") -> str:
         response = self.client.get(path)
         assert response.status_code == 200
         return response.text
 
-    def text(self, path: str = "/audit") -> str:
+    def text(self, path: str = "/health") -> str:
         return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", self.html(path)))
 
     def run(self, **fields: str) -> Any:
@@ -69,9 +69,41 @@ def signed_in() -> Any:
     return fakes.overview(auth.SignIn.READY, fakes.all_ok())
 
 
-def test_home_page_links_to_the_audit() -> None:
+def test_the_overview_links_to_the_audit_and_the_old_address_leads_there() -> None:
     page = Page(signed_in(), Calls())
-    assert 'href="/audit"' in page.html("/")
+    assert 'href="/health#audit"' in page.html("/")
+    response = page.client.get("/audit")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/health#audit"
+
+
+def test_the_overview_says_how_the_audit_went() -> None:
+    page = Page(signed_in(), Calls())
+    assert "No audit since IceDepot started" in page.text("/")
+    page.run()
+    assert "Audit clean, just now" in page.text("/")
+    problem = audit.AuditResult(
+        BUCKET, findings=[audit.Finding(audit.NOT_IN_CATALOG, "data/x", "")]
+    )
+    page = Page(signed_in(), Calls(problem))
+    page.run()
+    assert "The audit found problems, just now" in page.text("/")
+    page = Page(signed_in(), Calls(audit.AuditError("no")))
+    page.run()
+    assert "The last audit could not run" in page.text("/")
+
+
+def test_live_part_reloads_the_page_when_the_audit_ends() -> None:
+    held: list[Any] = []
+    page = Page(signed_in(), Calls(), start=held.append)
+    page.run()
+    assert 'hx-get="/health/live"' in page.html()
+    assert "hx-refresh" not in page.client.get("/health/live").headers
+    held.pop()()
+    assert page.client.get("/health/live").headers["hx-refresh"] == "true"
+    page.html()
+    held.pop()()  # the first sync, which waited for the audit
+    assert 'hx-get="/health/live"' not in page.html()
 
 
 def test_signed_out_page_offers_no_button() -> None:
@@ -87,7 +119,7 @@ def test_run_shows_a_clean_result() -> None:
     assert "Last result" not in page.text()
     response = page.run()
     assert response.status_code == 303
-    assert response.headers["location"] == "/audit"
+    assert response.headers["location"] == "/health#audit"
     assert calls.checks == [False]
     text = page.text()
     assert "No problem found: the bucket, the catalog and the manifests agree." in text
@@ -158,9 +190,9 @@ def test_busy_server_does_not_start() -> None:
     page = Page(signed_in(), calls, start=never)
     assert page.runner.run_other(lambda: None)
     response = page.run()
-    assert response.headers["location"] == "/audit?busy=1"
+    assert response.headers["location"] == "/health?busy=1#audit"
     assert calls.checks == []
-    assert "Another run (an archive or a catalog sync) is under way." in page.text("/audit?busy=1")
+    assert "Another run (an archive or a catalog sync) is under way." in page.text("/health?busy=1")
 
 
 def test_wrong_csrf_is_refused() -> None:
@@ -175,5 +207,5 @@ def test_signed_out_post_starts_nothing() -> None:
     calls = Calls()
     page = Page(fakes.overview(), calls)
     response = page.run()
-    assert response.headers["location"] == "/audit"
+    assert response.headers["location"] == "/health#audit"
     assert calls.checks == []

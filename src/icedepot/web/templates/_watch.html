@@ -1,0 +1,2 @@
+{# Waits for a catalog sync or an audit (specs/catalog-sync, specs/integrity-audit): htmx asks every 2 seconds and loads the page again when it ended. #}
+<div hidden hx-get="/health/live" hx-trigger="every 2s" hx-swap="none"></div>

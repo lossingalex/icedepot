@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The catalog sync line and the Sync now button of the home page: specs/catalog-sync."""
+"""The catalog sync line and the Sync now button of the health page: specs/catalog-sync."""
 
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ class Page:
         self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
         self.csrf = csrf_token(self.settings.token)
 
-    def text(self) -> str:
-        response = self.client.get("/")
+    def text(self, path: str = "/health") -> str:
+        response = self.client.get(path)
         assert response.status_code == 200
         return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
 
@@ -66,15 +66,16 @@ class Calls:
         return self.result
 
 
-def test_home_page_syncs_once_per_server_run() -> None:
+@pytest.mark.parametrize("path", ["/", "/health"])
+def test_either_page_syncs_once_per_server_run(path: str) -> None:
     calls = Calls()
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
-    assert "Catalog up to date with the bucket." in page.text()
+    assert "Catalog up to date with the bucket." in page.text(path)
     page.text()
     assert calls.count == 1
 
 
-def test_signed_out_home_page_does_not_sync() -> None:
+def test_signed_out_page_does_not_sync() -> None:
     calls = Calls()
     page = Page(fakes.overview(), calls)
     text = page.text()
@@ -82,15 +83,15 @@ def test_signed_out_home_page_does_not_sync() -> None:
     assert "Sync now" not in text
 
 
-def test_sync_now_runs_again_and_returns_home() -> None:
+def test_sync_now_runs_again_and_returns_to_the_health_page() -> None:
     calls = Calls()
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
-    html = page.client.get("/").text
+    html = page.client.get("/health").text
     assert 'action="/catalog/sync"' in html
     assert f'name="csrf" value="{page.csrf}"' in html
     response = page.sync_now()
     assert response.status_code == 303
-    assert response.headers["location"] == "/"
+    assert response.headers["location"] == "/health#catalog"
     assert calls.count == 2
 
 
@@ -108,7 +109,7 @@ def test_sync_now_from_the_page_with_its_origin_runs(origin: str) -> None:
     # Browsers send the page's own origin on a form POST under Referrer-Policy: same-origin.
     calls = Calls()
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
-    assert page.client.get("/").headers["referrer-policy"] == "same-origin"
+    assert page.client.get("/health").headers["referrer-policy"] == "same-origin"
     response = page.sync_now(origin=origin)
     assert response.status_code == 303
     assert calls.count == 2
@@ -142,7 +143,7 @@ def test_busy_lock_is_shown_as_a_problem() -> None:
     lock = marker.Lock("id", "laptop", "2026-12-17T10:00:00Z", "2026-12-17T10:15:00Z")
     busy = sync.SyncResult(sync.Action.BUSY, BUCKET, lock=lock)
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), Calls(busy))
-    html = page.client.get("/").text
+    html = page.client.get("/health").text
     assert "catalog-sync problem" in html
     assert "archive is in use by laptop" in html
 
@@ -154,12 +155,15 @@ def test_sync_waits_while_another_run_is_under_way() -> None:
     text = page.text()
     assert "Syncing the catalog with the bucket" in text
     assert "Sync now" not in text
-    assert 'http-equiv="refresh"' in page.client.get("/").text  # the page follows the sync
+    for path in ("/", "/health"):  # both pages follow the sync, with and without JavaScript
+        html = page.client.get(path).text
+        assert '<noscript><meta http-equiv="refresh" content="3"></noscript>' in html
+        assert 'hx-get="/health/live"' in html
     assert page.sync_now().status_code == 303  # refused quietly: a run is under way
     held.pop()()
     assert calls.count == 1
     assert "Catalog up to date with the bucket." in page.text()
-    assert 'http-equiv="refresh"' not in page.client.get("/").text
+    assert 'http-equiv="refresh"' not in page.client.get("/health").text
 
 
 @pytest.fixture

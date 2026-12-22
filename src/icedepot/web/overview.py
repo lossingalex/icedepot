@@ -1,0 +1,313 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The overview (specs/home-page): ``/``. What the archive holds and costs, what to do next, the
+last runs and one line each on the bucket, the catalog and the audit.
+
+Numbers, runs and restores come from the local records, so the page has them without AWS.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from icedepot.core import (
+    archive_job,
+    auth,
+    browse,
+    catalog,
+    health,
+    report,
+    restore,
+    status,
+    totals,
+)
+from icedepot.web import human
+from icedepot.web.archive import ArchiveRunner, on_this_computer
+from icedepot.web.audit import Auditor, AuditView
+from icedepot.web.catalog_sync import CatalogSyncer, SyncView
+
+log = logging.getLogger(__name__)
+
+OpenCatalog = Callable[[], catalog.Catalog]
+MAX_RUNS = 5
+MAX_YEARS = 12
+BAR_HEIGHT = 100
+NOTHING = totals.Totals()
+
+
+@dataclass(frozen=True)
+class Todo:
+    """One thing that waits for the person. ``kind`` is the look of its chip."""
+
+    kind: str
+    label: str
+    text: str
+    href: str
+
+
+@dataclass(frozen=True)
+class Run:
+    """An archive run or a restore request, for the list of last runs."""
+
+    icon: str
+    title: str
+    detail: str
+    when: str
+    href: str
+
+
+@dataclass(frozen=True)
+class YearBar:
+    label: str
+    files: int
+    height: int  # in percent of the highest bar, never zero
+    href: str
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line on the archive's health. ``kind`` is ok, warning, problem or unknown."""
+
+    kind: str
+    text: str
+
+
+def files_text(count: int) -> str:
+    return f"{count:,} file" if count == 1 else f"{count:,} files"
+
+
+def year_bars(years: tuple[totals.Year, ...]) -> list[YearBar]:
+    """The files per year as bars; the oldest years are one bar when there are many."""
+    if not years:
+        return []
+    shown = list(years)
+    bars: list[tuple[str, int, dict[str, str]]] = []
+    if len(shown) > MAX_YEARS:
+        split = len(shown) - MAX_YEARS + 1
+        early, shown = shown[:split], shown[split:]
+        until = early[-1].year
+        count = sum(year.files for year in early)
+        bars.append((f"to {until}", count, {"to": f"{until:04d}-12-31"}))
+    for year in shown:
+        first, last = f"{year.year:04d}-01-01", f"{year.year:04d}-12-31"
+        bars.append((str(year.year), year.files, {"from": first, "to": last}))
+    top = max(count for _, count, _ in bars)
+    return [
+        YearBar(
+            label, count, max(2, round(count * BAR_HEIGHT / top)), f"/library?{urlencode(dates)}"
+        )
+        for label, count, dates in bars
+    ]
+
+
+@dataclass(frozen=True)
+class Restores:
+    """What the local restore records say about a bucket."""
+
+    todo: tuple[Todo, ...] = ()
+    runs: tuple[Run, ...] = ()
+
+
+def restores(store: restore.Store, bucket: str, now: datetime) -> Restores:
+    ready, restoring = 0, 0
+    ends: list[str] = []
+    ready_in: list[str] = []
+    restoring_in: list[str] = []
+    runs: list[Run] = []
+    for basket in store.requested(bucket):
+        page = f"/restore/{basket.id}"
+        found = restore.standing(basket, store.downloads(basket.id), now)
+        ready += found.ready
+        restoring += found.restoring
+        if found.ready:
+            ready_in.append(page)
+            ends += [found.ends] if found.ends else []
+        if found.restoring:
+            restoring_in.append(page)
+        if len(runs) < MAX_RUNS:
+            name = restore.basket_name(basket)
+            runs.append(Run("download", name, "Restore", basket.requested_at or "", page))
+    todo: list[Todo] = []
+    if ready:
+        until = f", until {human.day(min(ends))}" if ends else ""
+        text = f"{files_text(ready)} to download{until}"
+        todo.append(Todo("ready", "Ready", text, _only(ready_in)))
+    if restoring:
+        text = f"{files_text(restoring)} on the way back"
+        todo.append(Todo("restoring", "Restoring", text, _only(restoring_in)))
+    open_id = store.open_id(bucket)
+    basket_now = store.basket(open_id) if open_id else None
+    basket_files = basket_now.files if basket_now else 0
+    if basket_files:
+        text = f"{files_text(basket_files)} not requested yet"
+        todo.append(Todo("archived", "In the basket", text, "/restore"))
+    return Restores(tuple(todo), tuple(runs))
+
+
+def _only(pages: list[str]) -> str:
+    """The page of the one request, or the list when there are several."""
+    return pages[0] if len(pages) == 1 else "/restore"
+
+
+def read_restores(bucket: str, now: datetime) -> Restores:
+    if not restore.store_path().exists():
+        return Restores()
+    try:
+        with restore.open_store() as store:
+            return restores(store, bucket, now)
+    except restore.RestoreError as error:
+        log.warning("Overview: the restore records cannot be read: %s", error)
+        return Restores()
+
+
+def clean_up(job: archive_job.ArchiveJob | None) -> list[Todo]:
+    """The files the last run of this server found safe to delete."""
+    state = job.view() if job is not None else None
+    found: report.Report | None = state.report if state is not None else None
+    if state is None or state.running or found is None or not found.safe:
+        return []
+    size = archive_job.format_size(found.safe_bytes)
+    text = f"{files_text(len(found.safe))}, {size}, in {state.folder.name or state.folder}"
+    return [Todo("verified", "Safe to delete", text, "/archive/run")]
+
+
+def unfinished(batches: list[catalog.Batch]) -> list[Todo]:
+    """Uploads that ended without their last step, for folders still on this computer."""
+    sources = {batch.source: batch.collection for batch in batches}
+    return [
+        Todo(
+            "restoring",
+            "Not finished",
+            f"The upload of {collection} ended early. Archive it again to go on",
+            "/archive?" + urlencode({"folder": source}),
+        )
+        for source, collection in sources.items()
+        if on_this_computer(source)
+    ]
+
+
+def batch_runs(batches: list[catalog.Batch]) -> list[Run]:
+    return [
+        Run(
+            "upload",
+            batch.collection,
+            f"{files_text(batch.files)}, {archive_job.format_size(batch.bytes)}"
+            if batch.files
+            else "Nothing new",
+            batch.started_at,
+            "/library?" + urlencode({"collection": batch.collection}),
+        )
+        for batch in batches
+    ]
+
+
+def bucket_line(current: status.Overview) -> Line:
+    if current.connection.state is not auth.SignIn.READY:
+        return Line("unknown", "The bucket is checked when you are signed in")
+    total = len(current.results)
+    good = sum(1 for result in current.results if result.status is health.Status.OK)
+    if any(result.status is health.Status.PROBLEM for result in current.results):
+        return Line("problem", f"{good} of {total} bucket checks pass")
+    return Line("ok" if good == total else "warning", f"{good} of {total} bucket checks pass")
+
+
+def catalog_line(sync: SyncView, synced: str) -> Line:
+    if sync.problem:
+        return Line("problem", sync.line)
+    if sync.running or sync.line:
+        return Line("ok", sync.line)
+    return Line("unknown", f"Catalog synced {synced}" if synced else "Catalog not synced yet")
+
+
+def audit_line(audit: AuditView) -> Line:
+    if audit.running:
+        return Line("ok", "Auditing the archive…")
+    if audit.error:
+        return Line("problem", "The last audit could not run")
+    if audit.result is None:
+        return Line("unknown", "No audit since IceDepot started")
+    if audit.result.clean:
+        return Line("ok", f"Audit clean, {human.ago(audit.at)}")
+    return Line("problem", f"The audit found problems, {human.ago(audit.at)}")
+
+
+@dataclass(frozen=True)
+class Archive:
+    """What the local catalog says about the archive."""
+
+    bucket: str | None = None
+    totals: totals.Totals = NOTHING
+    recent: tuple[browse.Item, ...] = ()
+    batches: tuple[catalog.Batch, ...] = ()
+    unfinished: tuple[catalog.Batch, ...] = ()
+    error: str = ""
+
+
+def read_archive(open_catalog: OpenCatalog, bucket: str | None) -> Archive:
+    try:
+        with open_catalog() as cat:
+            bucket = bucket or cat.last_bucket()
+            if bucket is None:
+                return Archive()
+            return Archive(
+                bucket,
+                totals.archive_totals(cat, bucket),
+                tuple(totals.recently_archived(cat, bucket)),
+                tuple(cat.recent_batches(bucket, MAX_RUNS)),
+                tuple(cat.unfinished_batches(bucket)),
+            )
+    except catalog.CatalogError as error:
+        log.warning("Overview: the catalog cannot be read: %s", error)
+        return Archive(bucket, error="The local catalog cannot be read right now.")
+
+
+def add_overview_routes(
+    app: FastAPI,
+    templates: Jinja2Templates,
+    overview: Callable[[], status.Overview],
+    open_catalog: OpenCatalog,
+    *,
+    runner: ArchiveRunner,
+    syncer: CatalogSyncer,
+    auditor: Auditor,
+    synced: Callable[[], str],
+) -> None:
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request) -> HTMLResponse:
+        current = overview()
+        if current.connection.state is auth.SignIn.READY:
+            syncer.start_once(current.connection)
+        sync = syncer.view()
+        audit = auditor.view()
+        found = read_archive(open_catalog, current.connection.bucket)
+        back = read_restores(found.bucket, datetime.now(UTC)) if found.bucket else Restores()
+        todo = list(back.todo) + clean_up(runner.job)
+        if not runner.busy:
+            todo += unfinished(list(found.unfinished))
+        lines = [bucket_line(current), catalog_line(sync, synced()), audit_line(audit)]
+        runs = sorted(
+            [*batch_runs(list(found.batches)), *back.runs], key=lambda run: run.when, reverse=True
+        )
+        return templates.TemplateResponse(
+            request,
+            "home.html",
+            {
+                "connection": current.connection,
+                "archive": found,
+                "totals": found.totals,
+                "years": year_bars(found.totals.years),
+                "todo": todo,
+                "runs": runs[:MAX_RUNS],
+                "lines": lines,
+                "sync": sync,
+                "states": {},
+                "captions": False,
+            },
+        )

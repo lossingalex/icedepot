@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""How long an `aws login` sign-in of the IceDepot user lasts (its sign-in duration).
+"""The IceDepot user's sign-in: how long an `aws login` lasts, and whether MFA is on.
 
 The setup stack sets it (`SignInDays`, 90 by default). IceDepot only reads it, with the sign-in
 session's own `iam:GetLoginProfile` on itself, and never changes it. The answer holds no password.
+MFA is read the same way, with `iam:ListMFADevices` on the user itself.
 """
 
 from __future__ import annotations
@@ -84,3 +85,17 @@ def read_duration(iam: Any, arn: str) -> Duration | None:
         return None
     value = profile.get("MaxSigninSessionDuration")
     return Duration(int(value) if value else None)
+
+
+def read_mfa(iam: Any, arn: str) -> bool | None:
+    """Whether the signed-in IAM user has an MFA device, or None when it cannot be read.
+
+    `iam` is a client with the sign-in session: the everyday user may list its own devices.
+    """
+    user = iam_user_name(arn)
+    if user is None:
+        return None
+    try:
+        return bool(iam.list_mfa_devices(UserName=user)["MFADevices"])
+    except (ClientError, BotoCoreError):
+        return None
