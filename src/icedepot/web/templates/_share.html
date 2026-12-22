@@ -1,6 +1,6 @@
 {# Making a share link (specs/share-links), on its own page or in the sheet of the viewer (`part`). #}
 <{{ "h2" if part else "h1" }}>Share {{ item.name if item else "a file" }}</{{ "h2" if part else "h1" }}>
-{% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
 {% if item %}<p class="hint"><code>{{ item.key }}</code></p>{% endif %}
 {% if item and link %}
   <p>Send this link to the people you want to share {{ "the file" if link.is_original else "its preview" }} with. It works until <strong>{{ link.expires_at|moment }}</strong>.{% if shortened_text %} {{ shortened_text }}{% endif %}</p>

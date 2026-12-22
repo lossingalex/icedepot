@@ -733,9 +733,8 @@ def test_upload_not_signed_in(folder: Path, session: boto3.Session) -> None:
     page = Page(fakes.overview())
     page.post("/archive/plan", folder=str(folder))
     page.post("/archive/upload")
-    text = page.text("/archive/run")
-    assert "Sign in like this" in text
-    assert "aws login" in text
+    text = page.get("/archive/run").text
+    assert '<a href="/sign-in">Sign in to AWS</a>, then come back here' in text
     assert "Try the upload again" in text
     assert data_keys(session) == []
 

@@ -25,7 +25,7 @@
             <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>
             {% endfor %}
           </ol>
-          {% if phase.key == keys.SIGN_IN %}{% include "_aws_login.html" %}{% endif %}
+          {% if phase.key == keys.SIGN_IN %}<p><a class="button" href="/sign-in">Sign in to AWS</a></p>{% endif %}
           {% if phase.can_tick %}
           <form method="post" action="/setup/mark">
             <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
@@ -47,4 +47,3 @@
       <a class="button{% if finished %} secondary{% endif %}" href="/setup">{{ icon("refresh-cw") }} Check again</a>
     </div>
 {% endblock %}
-{% block scripts %}<script src="/static/copy.js" defer></script>{% endblock %}

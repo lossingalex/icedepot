@@ -34,7 +34,7 @@ OpenCatalog = Callable[[], catalog.Catalog]
 
 NO_FILE = "This file is not in the catalog as an archived file."
 CHANGED = "The archive changed since this page was shown. No link was made. Check the file again."
-NOT_SIGNED_IN = "Not signed in. Sign in with aws login, then try again."
+NOT_SIGNED_IN = "Not signed in to AWS. Sign in, then try again."
 NOT_ARCHIVED = "This file is not in the bucket you are signed in to."
 NO_PREVIEW = "This file has no preview to share."
 NOT_RESTORED = (
@@ -75,6 +75,7 @@ def add_share_routes(
             {
                 "part": wants_part(request),
                 "version": version("icedepot"),
+                "sign_in": context.get("error") == NOT_SIGNED_IN,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
                 "hour_choices": range(share.MIN_HOURS, share.MAX_HOURS + 1),

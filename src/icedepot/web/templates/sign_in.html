@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Sign in to AWS: IceDepot{% endblock %}
+{% block head %}{% if attempt and not attempt.over %}<noscript><meta http-equiv="refresh" content="3"></noscript>
+  {% include "_htmx.html" %}{% endif %}{% endblock %}
+{% block content %}
+    <h1>Sign in to AWS</h1>
+    <p class="lede">AWS's own page opens in your browser. You type your password and code there: IceDepot never sees them.</p>
+    {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
+    {% if attempt %}
+    <div role="status">{% include "_sign_in_live.html" %}</div>
+    {% elif cli_missing %}
+    <p class="banner">IceDepot signs in with the AWS CLI, AWS's own free program, and did not find it on this computer.</p>
+    {% include "_cli_steps.html" %}
+    {% else %}
+    {% if now and now.state == SignIn.READY %}<p class="notice" role="status">You are signed in as <strong>{{ now.identity.name }}</strong> in account {{ now.identity.account_id }}. Sign in again to change user, or before you delete from the archive: that needs a sign-in with MFA in the last 12 hours.</p>{% endif %}
+    <form method="post" action="/sign-in" class="stack">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <label for="region">Region of your archive</label>
+      <select id="region" name="region" required>
+        {% if not known %}<option value="">Choose a region</option>{% endif %}
+        {% for code, name in regions.items() %}
+        <option value="{{ code }}"{% if code == known %} selected{% endif %}>{{ name }} ({{ code }})</option>
+        {% endfor %}
+      </select>
+      <p class="hint">{% if known %}This is the region IceDepot uses now. {% endif %}It is the one you chose when you set up your archive, and it is part of your bucket's name.</p>
+      <button type="submit" class="button">{{ icon("log-in") }} Sign in to AWS</button>
+    </form>
+    {% if profile.session %}<p class="hint">The AWS profile "{{ profile.name }}" of this computer was last signed in as {{ person(profile.session) }}. If you sign in as someone else, IceDepot asks before it replaces that.</p>{% endif %}
+    <details>
+      <summary>Sign in from a terminal instead</summary>
+      <p>Run this, sign in on the page that opens, then open the overview again:</p>
+      {% include "_aws_login.html" %}
+    </details>
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/copy.js" defer></script>{% endblock %}

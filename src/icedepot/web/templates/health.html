@@ -63,4 +63,3 @@
     {% with following = waiting %}{% include "_follow.html" %}{% endwith %}
     {% with poll = "/health/aws?" %}{% include "_aws_poll.html" %}{% endwith %}
 {% endblock %}
-{% block scripts %}{% if not seen.over or not seen.signed_in %}<script src="/static/copy.js" defer></script>{% endif %}{% endblock %}

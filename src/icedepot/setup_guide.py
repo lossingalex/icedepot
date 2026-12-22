@@ -101,8 +101,9 @@ def steps() -> list[Step]:
         Step(
             "Sign in for IceDepot",
             f"Install the AWS CLI, version {AWS_CLI_MIN_VERSION} or newer, from AWS's website. "
-            'Then run "aws login" in a terminal and sign in as your IceDepot user in the '
-            "browser page that opens. If it asks for a region, give the one you chose above.",
+            'Then press "Sign in to AWS" in IceDepot, or run "aws login" in a terminal, and sign '
+            "in as your IceDepot user in the browser page that opens. When asked for a region, "
+            "give the one you chose above.",
         ),
         Step(
             "Open IceDepot again",
@@ -116,6 +117,69 @@ def steps() -> list[Step]:
 def sign_in_steps() -> list[Step]:
     """The last two steps: sign in with `aws login`, then open IceDepot again."""
     return steps()[-2:]
+
+
+@dataclass(frozen=True)
+class CliStep:
+    """A step to install the AWS CLI, with a link or a command to copy."""
+
+    title: str
+    detail: str
+    link: str = ""
+    link_text: str = ""
+    command: str = ""
+
+
+CLI_HOST = "https://awscli.amazonaws.com/"
+CLI_GUIDE = "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"
+
+
+def cli_steps(system: str) -> list[CliStep]:
+    """How to install or update the AWS CLI on ``system`` (as ``sys.platform`` names it), as
+    AWS documents it. The same steps do both."""
+    last = CliStep(
+        "Come back to this page",
+        'Press "Check again". If IceDepot still does not find it, stop IceDepot and start it '
+        "again.",
+    )
+    if system == "darwin":
+        return [
+            CliStep(
+                "Download AWS's installer",
+                "If you installed the AWS CLI with Homebrew, run brew upgrade awscli in a "
+                "terminal instead, and go to the last step.",
+                f"{CLI_HOST}AWSCLIV2.pkg",
+                "Download AWSCLIV2.pkg from AWS",
+            ),
+            CliStep("Open the downloaded file", "Follow its steps and keep what it proposes."),
+            last,
+        ]
+    if system == "win32":
+        return [
+            CliStep(
+                "Download AWS's installer",
+                "It works for all users of this PC, and Windows asks for an administrator.",
+                f"{CLI_HOST}AWSCLIV2.msi",
+                "Download AWSCLIV2.msi from AWS",
+            ),
+            CliStep("Open the downloaded file", "Follow its steps and keep what it proposes."),
+            last,
+        ]
+    return [
+        CliStep(
+            "Install it with AWS's own installer",
+            "Run this in a terminal. If you installed the AWS CLI with your system's packages "
+            "or with snap, update it the same way instead.",
+            command=f"curl -fsSL {CLI_HOST}v2/install.sh | bash",
+        ),
+        CliStep(
+            "Or follow AWS's guide",
+            "It has the steps for each kind of Linux.",
+            CLI_GUIDE,
+            "Open AWS's guide",
+        ),
+        last,
+    ]
 
 
 STACK = "stack"

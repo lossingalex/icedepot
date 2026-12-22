@@ -30,7 +30,6 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot import setup_guide
 from icedepot.core import (
     archive,
     archive_job,
@@ -775,7 +774,6 @@ def add_archive_routes(
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
                 "others": len(runner.reviews()) - 1,
                 "not_saved": not_saved(review, state),
-                "sign_in_steps": setup_guide.sign_in_steps(),
                 "speed_refused": speed == "invalid",
                 "speed_range": pacing.RANGE_TEXT,
                 "show_label": SHOW_LABELS.get(system),

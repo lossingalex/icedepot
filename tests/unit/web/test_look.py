@@ -243,3 +243,26 @@ def test_folders_and_archive_open_without_aws() -> None:
     for path in ("/library", "/browse", "/archive", "/restore"):
         page.get(path)
     assert aws.looks == 0
+
+
+def test_renew_does_not_take_the_answer_of_an_earlier_look() -> None:
+    works: list[Callable[[], None]] = []
+    answers = iter([fakes.overview(), fakes.overview(auth.SignIn.READY, fakes.all_ok())])
+    aws = look.Look(
+        lambda: iter([next(answers)()]), lambda _: None, lambda _: None, start=works.append
+    )
+    aws.open()
+    started = threading.Event()
+
+    def start(work: Callable[[], None]) -> None:
+        started.set()
+        work()
+
+    aws._start = start
+    seen: list[look.Seen] = []
+    renewing = threading.Thread(target=lambda: seen.append(aws.renew()))
+    renewing.start()
+    assert not started.wait(0.1)  # the first look is still under way
+    works[0]()
+    renewing.join(10)
+    assert seen[0].signed_in and started.is_set()

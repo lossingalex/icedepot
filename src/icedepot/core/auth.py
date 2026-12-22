@@ -170,6 +170,10 @@ def connect(
     try:
         base = session_factory()
         region = resolve_region(settings, base)
+        if base.region_name is None and session_factory is boto3.Session:
+            # An ``aws login`` session renews itself in a region. The sign-ins of older AWS CLIs
+            # do not say which one, and the profile may have none.
+            base = boto3.session.Session(region_name=region)
     except BotoCoreError as error:  # for example ProfileNotFound: AWS_PROFILE names no profile
         return Connection(
             SignIn.NOT_SIGNED_IN,

@@ -91,10 +91,9 @@
       <p class="banner" role="alert">{{ s.error }}</p>
       {% if s.sign_in is not none %}
         {% if s.sign_in == SignIn.NOT_SIGNED_IN %}
-          <p>Sign in like this, then press the button again:</p>
-          <ol class="steps">{% for step in sign_in_steps %}<li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>{% endfor %}</ol>
+          <p><a href="/sign-in">Sign in to AWS</a>, then come back here and press the button again.</p>
         {% elif s.sign_in == SignIn.ROOT %}
-          <p>You are signed in as the root user. IceDepot never uses it: sign in as your everyday IceDepot user.</p>
+          <p>You are signed in as the root user. IceDepot never uses it: <a href="/sign-in">sign in</a> as your everyday IceDepot user.</p>
         {% elif s.sign_in == SignIn.SETUP_MISSING %}
           <p>The IceDepot setup is not done in this account yet, or this user may not use it. <a href="/setup">Set up IceDepot</a>.</p>
         {% elif s.sign_in == SignIn.OFFLINE %}

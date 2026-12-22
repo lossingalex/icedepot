@@ -1,0 +1,112 @@
+# aws-sign-in Delta
+
+## MODIFIED Requirements
+
+### Requirement: Who is signed in
+IceDepot SHALL call `sts:GetCallerIdentity` and show the account ID and the signed-in identity's name on the health page and in `icedepot status`.
+
+#### Scenario: Signed in
+- **WHEN** a session is found
+- **THEN** the health page shows the account ID and the identity name
+
+#### Scenario: Not signed in
+- **WHEN** no session is found
+- **THEN** the home page says so and links to the sign-in page and to the setup page, and no AWS call fails with a stack trace
+
+## ADDED Requirements
+
+### Requirement: Sign in from the app
+The page `/sign-in` SHALL offer a button that runs the AWS CLI's `aws login` in the background, so that only AWS's own page opens in the browser. It SHALL show how far the sign-in is, also without JavaScript, and at the end who is signed in, in which account and region, or what to do next. It SHALL also show the `aws login` command, for a terminal.
+
+#### Scenario: Signing in
+- **WHEN** the person chooses a region, presses the button and signs in on AWS's page
+- **THEN** the page says who is signed in, and the overview and the health page ask AWS again
+
+#### Scenario: Signed in as root
+- **WHEN** the person signs in as the root user
+- **THEN** the page says that IceDepot never uses it, and offers to sign in again
+
+#### Scenario: Two tabs
+- **WHEN** the button is pressed while a sign-in is under way
+- **THEN** no second one starts, and the page shows the first one
+
+#### Scenario: No browser opened
+- **WHEN** AWS's page did not open by itself
+- **THEN** the page offers a link to it, and never to an address that is not a sign-in page of AWS
+
+### Requirement: The sign-in stays with AWS
+IceDepot SHALL NOT ask for, see, store or log a password, a code or a key of the sign-in, and SHALL NOT log what the AWS CLI prints.
+
+#### Scenario: Failed sign-in
+- **WHEN** the AWS CLI ends with an error
+- **THEN** IceDepot logs only its exit code
+
+### Requirement: Region chosen before the sign-in
+Before the sign-in, the page SHALL offer the AWS regions IceDepot knows, with the one it uses already chosen, or none chosen when none is known. The region SHALL be given to the AWS CLI, so it does not ask for one. Only a code of that list SHALL reach the command, as an argument of its own and never through a shell. After a sign-in that worked, a region other than the one in use SHALL be saved in IceDepot's settings.
+
+#### Scenario: Known region
+- **WHEN** IceDepot's settings or the AWS settings name `eu-west-3`
+- **THEN** that region is already chosen in the list
+
+#### Scenario: Profile that does not exist yet
+- **WHEN** `AWS_PROFILE` names a profile that is not in the AWS settings
+- **THEN** the page opens as usual, and the sign-in creates the profile
+
+#### Scenario: Something else than a region
+- **WHEN** the form sends a value that is not in the list
+- **THEN** nothing is started, and the page asks to choose a region of the list
+
+### Requirement: Never waiting for an answer nobody can give
+The AWS CLI SHALL run with nothing to type into, with its automatic prompts and its offer to set up AI tools turned off. A question IceDepot does not know SHALL get no answer, which ends the command. The sign-in SHALL end by itself after 11 minutes, when the person cancels it, and when IceDepot stops; the command SHALL then not be left running.
+
+#### Scenario: Unknown question
+- **WHEN** a newer AWS CLI asks something else
+- **THEN** the command ends without an answer, and the page says that the sign-in did not work and how to sign in from a terminal
+
+#### Scenario: Slow answer
+- **WHEN** the AWS CLI takes a while to save after the person answered its question
+- **THEN** the question is not asked again, and a cancel does not stop it within 5 seconds
+
+#### Scenario: Browser page closed
+- **WHEN** the person closes AWS's page and presses **Cancel**
+- **THEN** the command is stopped, the sign-in of before stays, and the page offers to try again
+
+### Requirement: Other sign-ins are not replaced silently
+The page SHALL say who the AWS profile of this computer is signed in as. When the person signs in as someone else, IceDepot SHALL name both and replace the old sign-in only when the person says so. When the profile, or the environment, holds access keys, or the profile uses Identity Center, a role, a web identity or a credential process, IceDepot SHALL NOT start the sign-in, SHALL change nothing, and SHALL say how to use a profile of its own.
+
+#### Scenario: Another user
+- **WHEN** the profile is signed in as one user, the person signs in as another and presses **Keep the old sign-in**
+- **THEN** the profile stays with the first user, and the page says that nothing was changed
+
+#### Scenario: Access keys
+- **WHEN** the profile holds an access key
+- **THEN** no command is started, and the page says so without showing any of it
+
+### Requirement: Runs beside an upload
+Signing in SHALL NOT stop, pause or change an upload, a sync or an audit under way: they go on with the sign-in they started with.
+
+#### Scenario: Upload under way
+- **WHEN** the person signs in while files are uploaded
+- **THEN** the upload goes on
+
+### Requirement: AWS CLI missing or too old
+When the AWS CLI is not found, or is older than 2.32, the page SHALL say so, with the version found, and SHALL show how to install or update it on this system (macOS, Windows or Linux) with links and commands of AWS only. When there are several, the first one that is new enough SHALL be used. IceDepot SHALL NOT install it itself. A program in the current folder, or one that only a shell could start, SHALL NOT be taken for the AWS CLI.
+
+#### Scenario: Missing on macOS
+- **WHEN** the AWS CLI is not installed on a Mac
+- **THEN** the page links to AWS's installer for macOS, and to check again
+
+#### Scenario: Too old
+- **WHEN** the AWS CLI is version 2.31
+- **THEN** the page names that version and the one needed, and no sign-in is started
+
+### Requirement: The sign-in can renew itself
+A sign-in is renewed only in the region where it was made. AWS CLI 2.39 and newer note that region. With an older one, IceDepot SHALL sign in through the region of the AWS settings, when they name one of the list, and SHALL still save the chosen region as the archive's. When the AWS profile names no region, IceDepot SHALL renew the sign-in in the archive's region.
+
+#### Scenario: Other region in the profile
+- **WHEN** the AWS CLI is version 2.38, the profile names `us-east-1` and the person chooses `eu-west-3`
+- **THEN** the sign-in is made in `us-east-1`, where it will be renewed, and the archive's region is `eu-west-3`
+
+#### Scenario: Older AWS CLI
+- **WHEN** the sign-in does not say in which region it was made, and the profile has no region
+- **THEN** IceDepot renews it in the region of its own settings
