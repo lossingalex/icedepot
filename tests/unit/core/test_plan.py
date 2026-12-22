@@ -285,6 +285,20 @@ def test_numbered_key(key: str, expected: str) -> None:
 # Key length
 
 
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("data/trips/a/IMG_1.jpg", True),
+        ("data/trips/a/IMG_1 (12).jpg", True),
+        ("data/trips/a/IMG_1 (2)x.jpg", False),
+        ("data/trips/b/IMG_1.jpg", False),
+        ("data/other/a/IMG_1.jpg", False),
+    ],
+)
+def test_is_key_of(key: str, expected: bool) -> None:
+    assert plan.is_key_of(key, "trips", "a/IMG_1.jpg") is expected
+
+
 def test_key_of_exactly_1024_bytes_is_allowed(cat: catalog.Catalog) -> None:
     name = "a" * (1024 - len("data/photos/"))
     entry = only(plan.build_plan(hashed((name, b"x")), COLLECTION, cat, bucket=BUCKET), name)

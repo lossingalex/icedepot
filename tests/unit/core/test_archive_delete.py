@@ -1091,3 +1091,27 @@ def test_both_named_or_the_video_alone(s3: Any, cat: catalog.Catalog) -> None:
     assert [(one.key, one.live_of) for one in named.items] == [(key, "") for key in both]
     alone = archive_delete.plan(cat, BUCKET, both[:1], now=NOW)
     assert [one.key for one in alone.items] == both[:1]
+
+
+def test_an_unrelated_video_never_goes_with_a_photo(s3: Any, cat: catalog.Catalog) -> None:
+    """Records from the bucket that call another file the video of a photo."""
+    live_photo(s3, cat)
+    body = b"an unrelated video"
+    sha = hashlib.sha256(body).hexdigest()
+    other_key = "data/family/party.mov"
+    s3.put_object(Bucket=BUCKET, Key=other_key, Body=body, Metadata={storage.META_SHA256: sha})
+    with cat.bucket_copy(BUCKET) as incoming:
+        incoming._db.execute(
+            "UPDATE objects SET key = ?, sha256 = ?, size = ? WHERE key = 'data/photos/IMG_1.mov'",
+            (other_key, sha, len(body)),
+        )
+        cat.replace_bucket(incoming, BUCKET)
+    deletion = archive_delete.plan(cat, BUCKET, ["data/photos/IMG_1.jpg"], now=NOW)
+    assert [one.key for one in deletion.items] == ["data/photos/IMG_1.jpg"]
+    result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
+    assert result.deleted == ["data/photos/IMG_1.jpg"]
+    assert len(keys(s3, other_key)) == 1
+    # Asked for by itself, the plan points out that the bucket holds it under another name.
+    alone = archive_delete.plan(cat, BUCKET, [other_key], now=NOW)
+    lines = archive_delete.summary_lines(alone)
+    assert f"  check that this is the file you mean: the bucket holds it as {other_key}" in lines
