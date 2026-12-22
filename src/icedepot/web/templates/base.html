@@ -2,16 +2,55 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}IceDepot{% endblock %}</title>
   {% block head %}{% endblock %}
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="preload" href="/static/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/icedepot.css">
 </head>
 <body>
-  <main{% block main_attrs %}{% endblock %}>
-    <h1><a href="/" class="home">IceDepot</a> <span class="version">{{ version }}</span></h1>
-    {% block content %}{% endblock %}
-  </main>
+  <a class="skip" href="#content">Skip to the content</a>
+  <div class="app">
+    <header class="side">
+      <a class="brand" href="/">{{ icon("icedepot-mark", "mark") }} IceDepot</a>
+      {% if shell.health %}
+      <a class="top-health" href="/audit"><span class="dot {{ shell.health.kind }}"></span> Health<span class="sr-only">: {{ shell.health.title }}</span></a>
+      {% endif %}
+      <nav class="main-nav" aria-label="Main">
+        <ul class="nav">
+          {% for place in shell.places %}
+          <li{% if place.only_wide %} class="only-wide"{% endif %}><a href="{{ place.href }}"{% if place.key == shell.active %} aria-current="{{ 'page' if place.href == request.url.path else 'true' }}"{% endif %}>{{ icon(place.icon) }} {{ place.label }}
+            {%- if place.key == "restore" and shell.restore %}
+            {%- if shell.restore.ready %} <span class="count act">{{ shell.restore.ready }}<span class="sr-only"> ready to download</span></span>
+            {%- elif shell.restore.basket %} <span class="count">{{ shell.restore.basket }}<span class="sr-only"> in the basket</span></span>
+            {%- endif %}{% endif %}</a></li>
+          {% endfor %}
+        </ul>
+      </nav>
+      {% if shell.run %}
+      <a class="run-pill" href="/archive/run">
+        <span><strong>{{ shell.run.title }}</strong> {{ shell.run.detail }}</span>
+        {% if shell.run.total %}<progress max="{{ shell.run.total }}" value="{{ shell.run.done }}" aria-label="{{ shell.run.title }}"></progress>{% endif %}
+      </a>
+      {% endif %}
+      {% if shell.health %}
+      <div class="foot">
+        <a href="{{ '/' if shell.health.kind == 'unknown' else '/audit' }}">
+          <strong><span class="dot {{ shell.health.kind }}"></span> {{ shell.health.title }}</strong>
+          {% if shell.health.detail %}{{ shell.health.detail }}{% endif %}
+          {% if shell.synced %}<br>Catalog synced {{ shell.synced }}{% endif %}
+        </a>
+        <p class="version">IceDepot {{ shell.version }}</p>
+      </div>
+      {% endif %}
+    </header>
+    <main id="content" tabindex="-1">
+      <div class="page{% block width %}{% endblock %}">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
   {% block scripts %}{% endblock %}
 </body>
 </html>

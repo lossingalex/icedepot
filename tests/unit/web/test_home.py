@@ -51,7 +51,7 @@ def test_home_page_has_no_script_and_no_external_url(authed: TestClient) -> None
     assert "<script" not in text.lower()
     assert re.search(r"\son\w+\s*=", text) is None  # no inline event handlers
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
-        assert url.startswith("/"), url
+        assert url.startswith(("/", "#")), url
         assert not url.startswith("//"), url
 
 

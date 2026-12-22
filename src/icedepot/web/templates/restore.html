@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Restore: IceDepot{% endblock %}
 {% block content %}
-    {% set active = "restore" %}{% include "_browse_nav.html" %}
-    <h2>Restore basket</h2>
+    <h1>Restore basket</h1>
     <p>Files in Deep Archive must be restored before you can download them. Add files from the <a href="/gallery">gallery</a>, <a href="/browse">folders</a> or <a href="/timeline">timeline</a>, check the cost, then request the restore. A restore makes a temporary copy: your archived files are never changed.</p>
     {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket.</p>{% endif %}
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
@@ -25,7 +24,7 @@
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
         <button type="submit" class="button secondary">Empty the basket</button>
       </form>
-      <h3>What it costs</h3>
+      <h2>What it costs</h2>
       <form method="get" action="/restore" class="inline">
         <label>Keep the restored copy for <input type="number" name="days" value="{{ days }}" min="{{ min_days }}" max="{{ max_days }}" size="3"> days</label>
         <button type="submit" class="button secondary">Update</button>
@@ -39,7 +38,7 @@
       {% else %}
       <p>No cost estimate: IceDepot has no rates for this bucket's region.</p>
       {% endif %}
-      <h3>Request the restore</h3>
+      <h2>Request the restore</h2>
       <form method="post" action="/restore/request" class="stack">
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
         <input type="hidden" name="days" value="{{ days }}">
@@ -58,12 +57,11 @@
       {% endif %}
     {% endif %}
     {% if requested %}
-    <h3>Requested</h3>
+    <h2>Requested</h2>
     <ul class="baskets">
       {% for b in requested %}
       <li><a href="/restore/{{ b.id }}">{{ b.id }}</a>: {{ b.state }}, {{ b.files|plural("file") }}, {{ b.bytes|size }}, {{ b.tier }}</li>
       {% endfor %}
     </ul>
     {% endif %}
-    <p><a href="/">Back to the home page</a></p>
 {% endblock %}

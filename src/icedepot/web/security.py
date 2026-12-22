@@ -7,8 +7,12 @@ One pure ASGI middleware, outermost, so it also covers static files and error re
 3. Origin check on state-changing requests. No CORS headers are ever sent.
    (Forms also carry a CSRF token, checked by each POST route: see ``csrf_ok``.)
 4. Security headers on every response.
+
+Pages are never stored by the browser. The vendored files may be, but only with a check at each
+use (`no-cache`), as they hold nothing private.
 """
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -19,6 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 
+STATIC_PREFIX = "/static/"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 CONTENT_SECURITY_POLICY = (
@@ -42,6 +47,47 @@ FORBIDDEN_TEXT = (
     "Open the link printed by `icedepot` in the terminal.\n"
 )
 
+
+# The same for a person in a browser. It has its own style block, since a tab without the token
+# gets no other file; that block alone is allowed, by its hash, on this response alone.
+_FORBIDDEN_STYLE = """
+:root { color-scheme: light dark; --ground: #f3f7f8; --card: #ffffff; --ink: #0b1f24;
+  --muted: #536a70; --line: #dce6e9; --well: #e2f5fb; }
+@media (prefers-color-scheme: dark) { :root { --ground: #0a1417; --card: #121b1e;
+  --ink: #e4eef0; --muted: #9bb0b5; --line: #22343a; --well: #10303a; } }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+  box-sizing: border-box; background: var(--ground); color: var(--ink);
+  font: 400 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 480px; padding: 28px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--card); }
+h1 { font-size: 22px; line-height: 1.25; margin: 0 0 10px; }
+p { margin: 0 0 12px; }
+code { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--well);
+  font: 14px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+.hint { color: var(--muted); font-size: 14px; margin: 0; }
+"""
+FORBIDDEN_PAGE = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IceDepot is not open in this tab</title>
+<style>{_FORBIDDEN_STYLE}</style>
+</head>
+<body>
+<main>
+<h1>This IceDepot session is not open in this browser tab</h1>
+<p>IceDepot starts a new private session each time it runs, so an old tab or bookmark stops
+working.</p>
+<p>Open the link that <code>icedepot</code> printed in the terminal. If IceDepot runs in the
+background, type <code>icedepot service open</code>.</p>
+<p class="hint">You can close this tab.</p>
+</main>
+</body>
+</html>
+"""
+_STYLE_HASH = base64.b64encode(hashlib.sha256(_FORBIDDEN_STYLE.encode()).digest()).decode()
+FORBIDDEN_POLICY = f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; frame-ancestors 'none'"
 
 CSRF_FIELD = "csrf"
 _CSRF_LABEL = b"icedepot-csrf-v1"
@@ -85,12 +131,12 @@ class SecurityMiddleware:
                 if _same(url_token, self.settings.token):
                     await _launch_redirect(send, self.settings.token)
                 else:
-                    await _plain(send, 403, FORBIDDEN_TEXT)
+                    await _forbidden(send, headers)
                 return
 
         cookie_token = _cookie(headers.get("cookie", ""), TOKEN_COOKIE)
         if not cookie_token or not _same(cookie_token, self.settings.token):
-            await _plain(send, 403, FORBIDDEN_TEXT)
+            await _forbidden(send, headers)
             return
 
         if method not in SAFE_METHODS:
@@ -101,7 +147,7 @@ class SecurityMiddleware:
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = _secure(message.get("headers", []))
+                message["headers"] = _secure(message.get("headers", []), scope["path"])
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -123,14 +169,35 @@ def _cookie(header: str, name: str) -> str | None:
     return morsel.value if morsel else None
 
 
-def _secure(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+def _secure(headers: list[tuple[bytes, bytes]], path: str = "") -> list[tuple[bytes, bytes]]:
     names = {name for name, _ in SECURITY_HEADERS}
+    if path.startswith(STATIC_PREFIX):
+        extra = [(n, v) for n, v in SECURITY_HEADERS if n != b"cache-control"]
+        extra.append((b"cache-control", b"no-cache"))
+    else:
+        extra = list(SECURITY_HEADERS)
     kept = [
         (n, v)
         for n, v in headers
         if n.lower() not in names and not n.lower().startswith(b"access-control-")
     ]
-    return kept + list(SECURITY_HEADERS)
+    return kept + extra
+
+
+async def _forbidden(send: Send, headers: dict[str, str]) -> None:
+    """403 without any IceDepot content: a page for a browser, plain text for anything else."""
+    if "text/html" not in headers.get("accept", ""):
+        await _plain(send, 403, FORBIDDEN_TEXT)
+        return
+    body = FORBIDDEN_PAGE.encode()
+    sent = [
+        (name, FORBIDDEN_POLICY.encode() if name == b"content-security-policy" else value)
+        for name, value in SECURITY_HEADERS
+    ]
+    sent.append((b"content-type", b"text/html; charset=utf-8"))
+    sent.append((b"content-length", str(len(body)).encode()))
+    await send({"type": "http.response.start", "status": 403, "headers": sent})
+    await send({"type": "http.response.body", "body": body})
 
 
 async def _plain(send: Send, status: int, text: str) -> None:

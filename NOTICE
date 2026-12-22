@@ -6,9 +6,21 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Third-party components
 ----------------------
 
-No third-party components are bundled or vendored yet. The file type icons in
-src/icedepot/web/static/icons/ were drawn for IceDepot and are under its
-Apache-2.0 license.
+IceDepot includes these third-party web assets, in src/icedepot/web/static/:
+
+- Instrument Sans (fonts/instrument-sans-*.woff2), Copyright 2022 The
+  Instrument Sans Project Authors, under the SIL Open Font License 1.1. Its
+  text is in fonts/OFL-instrument-sans.txt.
+- JetBrains Mono (fonts/jetbrains-mono-*.woff2), Copyright 2020 The JetBrains
+  Mono Project Authors, under the SIL Open Font License 1.1. Its text is in
+  fonts/OFL-jetbrains-mono.txt.
+- Lucide icons (in icons.svg), under the ISC License, some of them from the
+  Feather project (Copyright 2013-present Cole Bemis) under the MIT License.
+  Both texts are in LICENSE-lucide.txt.
+
+The file type icons in src/icedepot/web/static/icons/, the IceDepot mark in
+icons.svg and favicon.svg were drawn for IceDepot and are under its Apache-2.0
+license.
 
 IceDepot installs these third-party packages as dependencies (they are not
 bundled in IceDepot's own files):

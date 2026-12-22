@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Share a file: IceDepot{% endblock %}
 {% block content %}
-    <h2>Share a file</h2>
+    <h1>Share a file</h1>
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
     {% if item %}
       <p><strong>{{ item.name }}</strong><br><code>{{ item.key }}</code></p>

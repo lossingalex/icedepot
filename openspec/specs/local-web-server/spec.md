@@ -59,7 +59,7 @@ For any request other than GET, HEAD or OPTIONS, the server SHALL reject with st
 - **THEN** the response has no `Access-Control-Allow-Origin` header
 
 ### Requirement: Security headers
-Every response SHALL include a strict Content Security Policy that allows only resources from the app itself (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`), plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `Cache-Control: no-store` for pages. The referrer policy SHALL let the browser send the page's own origin on same-origin form posts, and SHALL send no referrer to any other origin.
+Every response SHALL include a strict Content Security Policy that allows only resources from the app itself (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`), plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `Cache-Control: no-store`; vendored files SHALL have `no-cache` instead. The browser SHALL send the page's own origin on same-origin form posts, and no referrer to any other origin.
 
 #### Scenario: Any page
 - **WHEN** the browser loads any page
@@ -68,6 +68,10 @@ Every response SHALL include a strict Content Security Policy that allows only r
 #### Scenario: Link to another site
 - **WHEN** the user follows a link from an IceDepot page to another site
 - **THEN** the browser sends no Referer header
+
+#### Scenario: Vendored files
+- **WHEN** the browser loads the style sheet or a font a second time
+- **THEN** it asks the server whether the file changed, and uses its own copy when it did not
 
 ### Requirement: No outside network calls
 The server SHALL make network calls only to AWS endpoints, from the server process, and pages SHALL load no resource from outside the app (no CDN, no web fonts, no analytics). The browser SHALL never call AWS directly and SHALL never receive AWS credentials.
@@ -113,3 +117,14 @@ When a request fails on an error that is not one of IceDepot's own messages for 
 #### Scenario: Catalog cannot be read on a browse page
 - **WHEN** the folder view, timeline, gallery or search endpoint cannot read the catalog
 - **THEN** it answers 503 (500 for the search endpoint) with a fixed text that points to the terminal window, and the catalog's path appears only in the log
+
+### Requirement: Page for a tab without the session
+When a browser asks for a page without a valid token, the 403 answer SHALL be a readable page that says the session is not open in this tab and how to open it, with no other IceDepot content. Its policy SHALL allow nothing but its own style block, by hash. Other programs SHALL get the same in plain text.
+
+#### Scenario: Old tab
+- **WHEN** the user reloads a tab from an earlier run in the browser
+- **THEN** the page says that the session is not open here and names the terminal link and `icedepot service open`
+
+#### Scenario: Not a browser
+- **WHEN** a program that does not accept HTML asks without the token
+- **THEN** it gets status 403 with plain text

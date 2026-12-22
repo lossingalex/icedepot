@@ -1,19 +1,18 @@
 {% extends "base.html" %}
 {% block title %}{% if view %}{{ view.collection }}{% if view.path %}/{{ view.path }}{% endif %}: {% endif %}Folders: IceDepot{% endblock %}
-{% block main_attrs %} class="wide"{% endblock %}
+{% block width %} wide{% endblock %}
 {% block content %}
-    {% set active = "folders" %}{% include "_browse_nav.html" %}
     {% if error %}
-      <h2>Folders</h2>
+      <h1>Folders</h1>
       <p class="banner">{{ error }}</p>
       <p><a href="/browse">All collections</a></p>
     {% elif view %}
-      <h2 class="crumbs">
+      <h1 class="crumbs">
         <a href="/browse">Collections</a>
         {% for name, path in view.parents %}
           / {% if loop.last %}<span aria-current="location">{{ name }}</span>{% else %}<a href="/browse?{{ {'collection': view.collection, 'path': path}|urlencode }}">{{ name }}</a>{% endif %}
         {% endfor %}
-      </h2>
+      </h1>
       {% if view.folders %}
       <ul class="folders">
         {% for f in view.folders %}
@@ -25,7 +24,7 @@
         {% set files = view.files %}{% include "_grid.html" %}
       {% endif %}
     {% else %}
-      <h2>Collections</h2>
+      <h1>Collections</h1>
       {% if collections %}
       <ul class="folders">
         {% for c in collections %}

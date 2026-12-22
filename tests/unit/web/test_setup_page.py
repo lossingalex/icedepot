@@ -20,7 +20,7 @@ def test_setup_page_lists_the_steps(authed: TestClient) -> None:
     assert 'href="/setup/icedepot-setup.yaml"' in text
     assert "<script" not in text.lower()
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
-        assert url.startswith("/") or url.startswith("https://console.aws.amazon.com"), url
+        assert url.startswith(("/", "#")) or url.startswith("https://console.aws.amazon.com"), url
 
 
 def test_mfa_step_says_what_needs_it() -> None:

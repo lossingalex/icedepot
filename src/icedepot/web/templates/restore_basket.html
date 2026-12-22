@@ -2,12 +2,11 @@
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block title %}{% if basket %}{{ basket.id }}: {% endif %}Restore: IceDepot{% endblock %}
 {% block content %}
-    {% set active = "restore" %}{% include "_browse_nav.html" %}
     {% if not basket %}
-      <h2>Restore</h2>
+      <h1>Restore</h1>
       <p class="banner">{{ error }}</p>
     {% else %}
-      <h2><a href="/restore">Restore</a> / <span aria-current="location">{{ basket.id }}</span></h2>
+      <h1><a href="/restore">Restore</a> / <span aria-current="location">{{ basket.id }}</span></h1>
       {% if error %}<p class="banner">{{ error }}</p>{% endif %}
       {% if moved and moved|int %}<p class="notice" role="status">Free-download mode: {{ moved|int|plural("file") }} kept in the restore basket for next month's free downloads.</p>{% endif %}
       <p><strong>{{ basket.state|capitalize }}.</strong> {{ basket.files|plural("file") }}, {{ basket.bytes|size }}, {{ basket.tier }} tier, copy kept {{ basket.days|plural("day") }}.</p>
@@ -20,7 +19,7 @@
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
         <button type="submit" class="button secondary">Check with S3 now</button>
       </form>
-      <h3>Download</h3>
+      <h2>Download</h2>
       {% if job and job.running %}
       <p class="notice" role="status">Downloading: {{ job.progress.files_done }} of {{ job.progress.files_total|plural("file") }}, {{ job.progress.bytes_done|size }} of {{ job.progress.bytes_total|size }}.{% if job.progress.current %} Now: {{ job.progress.current }}.{% endif %} This page refreshes by itself.</p>
       {% else %}

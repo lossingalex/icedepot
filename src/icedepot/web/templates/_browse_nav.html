@@ -1,6 +1,4 @@
-<nav class="browse-nav" aria-label="Browse the archive">
-  <a href="/gallery"{% if active == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
-  <a href="/browse"{% if active == "folders" %} aria-current="page"{% endif %}>Folders</a>
-  <a href="/timeline"{% if active == "timeline" %} aria-current="page"{% endif %}>Timeline</a>
-  <a href="/restore"{% if active == "restore" %} aria-current="page"{% endif %}>Restore</a>
+<nav class="tabs" aria-label="Library">
+  <a href="/gallery"{% if active == "gallery" %} aria-current="page"{% endif %}>All files</a>
+  <a href="/timeline"{% if active == "timeline" %} aria-current="page"{% endif %}>By month</a>
 </nav>

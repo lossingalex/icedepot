@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Delete from the archive: IceDepot{% endblock %}
 {% block content %}
-    <h2>Delete from the archive</h2>
+    <h1>Delete from the archive</h1>
     {% if error %}<p class="banner">{{ error }}</p>{% endif %}
     {% if path_removed %}<p class="notice" role="status">The path <code>{{ path_removed }}</code> is no longer recorded. The archived file stays.</p>{% endif %}
     {% if done %}
@@ -9,7 +9,7 @@
       {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
     {% elif item %}
       {% if item.aliases %}
-      <h3>Remove only one path</h3>
+      <h2>Remove only one path</h2>
       <p>This file was found in {{ (item.aliases|length + 1)|plural("place") }} and is stored once, as <code>{{ item.path }}</code>. You can take another place out of the records: the archived file stays, and so do your local files.</p>
       <ul class="paths">
         {% for path in item.aliases %}
@@ -21,7 +21,7 @@
         </form></li>
         {% endfor %}
       </ul>
-      <h3>Delete the file, with every path</h3>
+      <h2>Delete the file, with every path</h2>
       {% endif %}
       <p><strong>{{ name }}</strong> ({{ item.size|size }})<br><code>{{ item.key }}</code></p>
       <ul>
@@ -37,7 +37,7 @@
         <input type="hidden" name="id" value="{{ id }}">
         <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
         <input type="text" id="confirm" name="confirm" autocomplete="off" required>
-        <button type="submit" class="button">Delete for good</button>
+        <button type="submit" class="button danger">{{ icon("trash-2") }} Delete for good</button>
       </form>
     {% endif %}
     <p><a href="/gallery">Back to the gallery</a></p>
