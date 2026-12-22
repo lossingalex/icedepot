@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,22 @@ def test_the_same_folder_is_not_added_twice(folders: list[Path]) -> None:
     scan = review.job.view().scan
     assert scan is not None and len(scan.files) == 2  # it was looked at again
     assert saved() == ["one"]
+
+
+def test_two_presses_at_once_add_one_folder(folders: list[Path]) -> None:
+    runner = web_runner.ArchiveRunner(fakes.overview(), start=Held(), new_job=new_job)
+    both = threading.Barrier(2)
+
+    def press() -> None:
+        both.wait()
+        runner.plan(folders[0], None)
+
+    presses = [threading.Thread(target=press) for _ in range(2)]
+    for one in presses:
+        one.start()
+    for one in presses:
+        one.join()
+    assert len(runner.reviews()) == 1 and saved() == ["one"]
 
 
 def test_overview_names_the_folders_that_wait(folders: list[Path]) -> None:
@@ -295,6 +312,11 @@ def test_a_failed_upload_holds_the_next_ones(folders: list[Path], session: boto3
 
     signed_in[0] = True
     page.runner._start = lambda work: work()
+    add(page, folders[2])
+    page.post("/archive/upload", **about(page, "three"))  # an answer for another folder
+    assert "The upload of one failed, so the next ones wait" in page.text("/archive")
+    assert data_keys(session) == []
+    page.post("/archive/stop", **about(page, "three"))
     page.post("/archive/go-on")
     assert data_keys(session) == ["data/two/two.jpg"]
     assert "the next ones wait" not in page.text("/archive")

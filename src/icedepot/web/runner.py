@@ -94,6 +94,7 @@ class ArchiveRunner:
         self._closed = False
         self._limit: float | None = None
         self.paused_by = ""  # why the uploads still to come wait for the person
+        self._paused_on: int | None = None  # the upload they wait for
         self.problem = ""  # what is wrong with the saved reviews
 
     # What the pages show.
@@ -194,16 +195,16 @@ class ArchiveRunner:
         """Add ``folder``, or its files ``names``, to the list and read it in the background.
         Returns its number. The same request in the list is looked at again, not added twice."""
         request = saved.Request(folder, collection, names, previews)
-        with self._guard:
+        with self._guard:  # also while it is saved: a second press must find the first
             same = next((one for one in self._reviews.values() if one.request == request), None)
-        if same is not None and same.job.view().phase is not Phase.DONE:
-            self.again(same.id)  # looks at the folder again, unless it is being worked on
-            return same.id
-        if same is not None:
-            self.remove(same.id)
-        numbers: list[int] = []
-        self._save(lambda store: numbers.append(store.add(request)))
-        review = self._new(request, numbers[0] if numbers else None)
+            if same is not None and same.job.view().phase is not Phase.DONE:
+                self.again(same.id)  # looks at the folder again, unless it is being worked on
+                return same.id
+            if same is not None:
+                self.remove(same.id)
+            numbers: list[int] = []
+            self._save(lambda store: numbers.append(store.add(request)))
+            review = self._new(request, numbers[0] if numbers else None)
         self._read_next()
         return review.id
 
@@ -343,10 +344,11 @@ class ArchiveRunner:
                 return False
             review.job.go()
             self._reviews[number] = replace(review, agreed=True)
-            # One that failed comes before the others again: they waited for it.
-            first = state.phase is Phase.FAILED
+            # The one the others wait for comes before them again.
+            first = number == self._paused_on and bool(self.paused_by)
             self._to_upload.insert(0 if first else len(self._to_upload), number)
-            self.paused_by = ""
+            if number == self._paused_on or self._to_upload == [number]:
+                self.paused_by = ""
         self._upload_next()
         return True
 
@@ -407,6 +409,7 @@ class ArchiveRunner:
                 name = review.request.folder.name or str(review.request.folder)
                 how = "was stopped" if phase is Phase.STOPPED else "failed"
                 self.paused_by = f"The upload of {name} {how}, so the next ones wait."
+                self._paused_on = review.id
         if phase is Phase.DONE and not state.not_archived:
             self._forget(review)
 
