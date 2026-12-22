@@ -62,6 +62,7 @@ templates.env.filters.update(
     moment=human.moment,
     ago=human.ago,
     taken=human.taken,
+    local_day=human.local_day,
     file_reference=shown.reference,
 )
 templates.env.globals.update(icon=_icon)

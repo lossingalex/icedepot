@@ -55,11 +55,11 @@ class Records:
 def _moment(text: object) -> datetime | None:
     try:
         moment = datetime.fromisoformat(str(text))
-    except ValueError:
+        if moment.tzinfo is None:  # recorded in UTC without an offset
+            return datetime.combine(moment.date(), moment.time(), UTC)
+        return moment.astimezone(UTC)
+    except (ValueError, OverflowError):  # not a time, or one outside the calendar in UTC
         return None
-    if moment.tzinfo is None:  # recorded in UTC without an offset
-        return datetime.combine(moment.date(), moment.time(), UTC)
-    return moment.astimezone(UTC)
 
 
 def _paths(found: dict[str, Any]) -> Iterable[RemovedPath]:

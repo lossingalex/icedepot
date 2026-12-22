@@ -147,7 +147,9 @@ class SecurityMiddleware:
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = _secure(message.get("headers", []), scope["path"])
+                message["headers"] = _secure(
+                    message.get("headers", []), scope["path"], message["status"]
+                )
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -169,9 +171,13 @@ def _cookie(header: str, name: str) -> str | None:
     return morsel.value if morsel else None
 
 
-def _secure(headers: list[tuple[bytes, bytes]], path: str = "") -> list[tuple[bytes, bytes]]:
+def _secure(
+    headers: list[tuple[bytes, bytes]], path: str = "", status: int = 200
+) -> list[tuple[bytes, bytes]]:
+    """The answer's headers with the security headers. Only a static file that was found may be
+    kept by the browser: the page for a missing one has the frame of every page."""
     names = {name for name, _ in SECURITY_HEADERS}
-    if path.startswith(STATIC_PREFIX):
+    if path.startswith(STATIC_PREFIX) and status in (200, 206, 304):
         extra = [(n, v) for n, v in SECURITY_HEADERS if n != b"cache-control"]
         extra.append((b"cache-control", b"no-cache"))
     else:

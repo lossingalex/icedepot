@@ -244,7 +244,7 @@ def test_report_goes_on_when_the_sync_fails(
     assert runner.invoke(cli.app, ["archive", str(folder), "--yes"]).exit_code == 0
 
     def refuse(*_: object, **__: object) -> sync.SyncResult:
-        raise sync.SyncError("S3 refused to read icedepot.json (AccessDenied)")
+        raise sync.SyncError("S3 refused to read icedepot.json (AccessDenied\x1b[2J)")
 
     monkeypatch.setattr(sync, "sync", refuse)
     result = runner.invoke(cli.app, ["report", str(folder)])
@@ -256,6 +256,12 @@ def test_report_goes_on_when_the_sync_fails(
     deleted = runner.invoke(cli.app, ["delete", "data/photos/a.txt"], input="no\n")
     assert "Warning: the catalog was not synced with the bucket: S3 refused" in deleted.output
     assert "photos/a.txt (data/photos/a.txt)" in deleted.output  # the plan is still shown
+    archived = runner.invoke(cli.app, ["archive", str(folder), "--yes"])
+    synced = runner.invoke(cli.app, ["sync"])
+    # Text from the bucket never reaches the terminal as control characters.
+    for shown in (result, deleted, archived, synced):
+        assert "AccessDenied\\x1b[2J" in shown.output
+        assert "\x1b[2J" not in shown.output
 
 
 def test_delete_plan_shows_paths_recorded_on_another_computer(

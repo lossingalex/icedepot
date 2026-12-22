@@ -137,6 +137,13 @@ def test_security_headers_on_not_found(authed: TestClient) -> None:
     assert_security_headers(response)
 
 
+def test_a_missing_static_file_is_not_kept_by_the_browser(authed: TestClient) -> None:
+    """Its page has the frame of every page, with the account signed in to."""
+    response = authed.get("/static/nothing-here")
+    assert response.status_code == 404
+    assert_security_headers(response)
+
+
 def test_no_api_docs_are_served(authed: TestClient) -> None:
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert authed.get(path).status_code == 404

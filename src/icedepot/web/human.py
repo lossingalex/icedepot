@@ -32,23 +32,44 @@ def _day_text(day: date, today: date) -> str:
     return text if day.year == today.year else f"{text} {day.year}"
 
 
-def day(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
-    """``today``, ``tomorrow``, ``yesterday``, ``Sat 26 Dec`` or ``Thu 2 Jul 2019``."""
-    moment = parse(value)
-    if moment is None:
-        return ""
-    here = moment.astimezone(zone).date()
+def _here(moment: datetime, zone: tzinfo | None) -> datetime | None:
+    """``moment`` in this computer's time zone, or None when it is not a date there: a time
+    near year 1 or 9999, which no real record has, can fall outside the calendar."""
+    try:
+        return moment.astimezone(zone)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _near_or_date(here: date, now: datetime | None, zone: tzinfo | None) -> str:
     today = (now or datetime.now(UTC)).astimezone(zone).date()
     names = {0: "today", 1: "tomorrow", -1: "yesterday"}
     return names.get((here - today).days) or _day_text(here, today)
 
 
+def day(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
+    """``today``, ``tomorrow``, ``yesterday``, ``Sat 26 Dec`` or ``Thu 2 Jul 2019``."""
+    found = parse(value)
+    here = _here(found, zone) if found is not None else None
+    return "" if here is None else _near_or_date(here.date(), now, zone)
+
+
+def local_day(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
+    """Like ``day``, for a date that is already this computer's own (``2019-07-02``)."""
+    if not isinstance(value, str):
+        return ""
+    try:
+        here = date.fromisoformat(value)
+    except ValueError:
+        return ""
+    return _near_or_date(here, now, zone)
+
+
 def moment(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
     """``today, 21:35`` or ``Sat 26 Dec, 21:35``."""
     found = parse(value)
-    if found is None:
-        return ""
-    return f"{day(found, now=now, zone=zone)}, {found.astimezone(zone):%H:%M}"
+    here = _here(found, zone) if found is not None else None
+    return "" if here is None else f"{_near_or_date(here.date(), now, zone)}, {here:%H:%M}"
 
 
 def ago(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:

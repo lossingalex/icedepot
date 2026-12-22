@@ -161,11 +161,11 @@ def _parse_time(text: str | None) -> datetime | None:
         return None
     try:
         moment = datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:  # recorded in UTC without an offset
+            return datetime.combine(moment.date(), moment.time(), UTC)
+        return moment.astimezone(UTC)
+    except (ValueError, OverflowError):  # not a time, or one outside the calendar in UTC
         return None
-    if moment.tzinfo is None:  # recorded in UTC without an offset
-        return datetime.combine(moment.date(), moment.time(), UTC)
-    return moment.astimezone(UTC)
 
 
 def early_charge(size: int, remaining_days: int, prices: cost.Prices) -> Decimal:

@@ -10,7 +10,7 @@
   {% else %}<span class="state archived">Archived</span>{% endif %}
 </p>
 <dl class="facts">
-  {% if m and m.captured_at %}<div><dt>Taken</dt><dd>{{ m.captured_at|taken }}</dd></div>{% else %}<div><dt>Date</dt><dd>{{ item.day|day }}</dd></div>{% endif %}
+  {% if m and m.captured_at %}<div><dt>Taken</dt><dd>{{ m.captured_at|taken }}</dd></div>{% else %}<div><dt>Date</dt><dd>{{ item.day|local_day }}</dd></div>{% endif %}
   {% if m and m.camera %}<div><dt>Camera</dt><dd>{{ m.camera }}</dd></div>{% endif %}
   {% if m and m.place %}<div><dt>Place</dt><dd>{{ m.place }}</dd></div>{% endif %}
   {% if length %}<div><dt>Length</dt><dd>{{ length }}</dd></div>{% endif %}
