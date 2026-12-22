@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator
 from html import unescape
 from typing import Any
@@ -74,10 +75,12 @@ def session() -> Iterator[boto3.Session]:
 
 
 class Page:
-    def __init__(self, overview: Callable[[], status.Overview] | None = None) -> None:
+    def __init__(
+        self, overview: Callable[[], status.Overview] | None = None, system: str = sys.platform
+    ) -> None:
         self.settings = ServerSettings(port=PORT)
         self.client = TestClient(
-            create_app(self.settings, overview=overview or fakes.overview()),
+            create_app(self.settings, overview=overview or fakes.overview(), system=system),
             base_url=f"http://127.0.0.1:{PORT}",
             follow_redirects=False,
         )

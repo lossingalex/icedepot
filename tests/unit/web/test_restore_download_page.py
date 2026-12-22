@@ -81,7 +81,7 @@ def basket_id() -> str:
 
 
 def test_download_from_the_basket_page(session: boto3.Session, tmp_path: Path) -> None:
-    page = Page(signed_in(session))
+    page = Page(signed_in(session), system="linux")
     assert requested(page).status_code == 303
     one = basket_id()
     page.post(f"/restore/{one}/check", {})
@@ -96,7 +96,7 @@ def test_download_from_the_basket_page(session: boto3.Session, tmp_path: Path) -
     assert "2 files downloaded and verified" in shown
     assert str(tmp_path / "back" / "trip" / "a.jpg") in shown
     assert "All 2 files are downloaded and verified" in shown
-    assert "Show in Finder" not in shown  # Linux
+    assert "show-folder" not in shown  # not offered on Linux
     assert page.post(f"/restore/{one}/show-folder", {}).status_code == 404
 
 
