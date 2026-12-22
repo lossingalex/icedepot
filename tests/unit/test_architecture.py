@@ -93,6 +93,6 @@ def test_osxphotos_is_an_optional_macos_extra_imported_lazily() -> None:
     offenders = [
         path.name
         for path in sorted((ROOT / "src" / "icedepot").rglob("*.py"))
-        if any(name.startswith("osxphotos") for name in _top_level_imports(path))
+        if any(name.startswith(("osxphotos", "photoscript")) for name in _top_level_imports(path))
     ]
     assert not offenders, f"osxphotos must only be imported inside functions: {offenders}"

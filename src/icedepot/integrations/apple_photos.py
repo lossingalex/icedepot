@@ -131,21 +131,26 @@ class OsxPhotosLibrary:
                     *results.aae_written,
                 ]
             ]
-        return written
+        # osxphotos names an .AAE file twice, in `exported` and in `aae_written`.
+        return list(dict.fromkeys(written))
 
     def add_to_album(self, uuids: Sequence[str], album: str) -> list[str]:
         """Add the items with ``PhotosAlbum.update``, then read the album back.
 
         ``update`` skips shared and unsaved "Shared with you" items without a word and only
         logs other failures, so the album is read back: the uuids not in it are returned.
+        The ids are read with one AppleScript call. ``PhotosAlbum.photos`` makes one call more
+        for each item of the album, which holds every item imported so far, and fails when one
+        of them is gone.
         """
         from osxphotos.photosalbum import PhotosAlbum
+        from photoscript.script_loader import run_script
 
         photos = [self._by_uuid()[uuid] for uuid in uuids if uuid in self._by_uuid()]
         try:
             target = PhotosAlbum(album)
             target.update(photos)
-            present = {_short_uuid(photo.uuid) for photo in target.photos()}
+            present = {_short_uuid(one) for one in run_script(_ALBUM_ITEMS, target.album.id)}
         except Exception as error:  # AppleScript errors come in many kinds
             raise PhotosError(
                 f"Could not add the items to the album {album!r}: {error}. If Photos asked for "
@@ -154,6 +159,9 @@ class OsxPhotosLibrary:
             ) from error
         return [uuid for uuid in uuids if _short_uuid(uuid) not in present]
 
+
+# The photoscript handler that returns the ids of an album's items (spelled so in photoscript).
+_ALBUM_ITEMS = "albumPhotes"
 
 # A RAW file is often 3 to 6 times the size of its JPEG. When the RAW is not on this Mac
 # (iCloud), its size is guessed on the high side, so a chunk does not fill the disk.

@@ -64,7 +64,7 @@ class Results:
 
 @pytest.fixture
 def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    calls: dict[str, Any] = {"exports": [], "albums": []}
+    calls: dict[str, Any] = {"exports": [], "albums": [], "scripts": []}
     root = types.ModuleType("osxphotos")
     constants = types.ModuleType("osxphotos._constants")
     constants.SIDECAR_XMP = 2  # type: ignore[attr-defined]
@@ -90,14 +90,17 @@ def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             if options.options["live_photo"]:
                 files.append(f"{dest}/{stem}.mov")
             xmp = [f"{dest}/{filename}.xmp"] if options.options["sidecar"] else []
-            aae = options.options["export_aae"] and self.photo.hasadjustments
-            return Results(files, xmp, [], [f"{dest}/{stem}.AAE"] if aae else [])
+            aae = []
+            if options.options["export_aae"] and self.photo.hasadjustments:
+                aae = [f"{dest}/{stem}.AAE"]
+            return Results(files + aae, xmp, [], aae)  # like osxphotos, in both lists
 
     class PhotosAlbum:
         """Only the names osxphotos 0.78.3 has (tests/unit/test_osxphotos_names.py)."""
 
         def __init__(self, name: str) -> None:
             self.name = name
+            self.album = types.SimpleNamespace(id=f"{name}/L0/040")
 
         def update(self, photos: list[Photo]) -> None:
             if calls.get("album_fails"):
@@ -106,13 +109,18 @@ def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             kept = [photo.uuid for photo in photos if photo.uuid not in calls.get("shared", ())]
             calls["albums"].append((self.name, kept))
 
-        def photos(self) -> list[Any]:
-            return [
-                types.SimpleNamespace(uuid=f"{uuid}/L0/001")
-                for name, uuids in calls["albums"]
-                if name == self.name
-                for uuid in uuids
-            ]
+    def run_script(name: str, *args: Any) -> list[str]:
+        calls["scripts"].append((name, *args))
+        assert name == "albumPhotes"
+        return [
+            f"{uuid}/L0/001"
+            for album, uuids in calls["albums"]
+            if args == (f"{album}/L0/040",)
+            for uuid in uuids
+        ]
+
+    loader_module = types.ModuleType("photoscript.script_loader")
+    loader_module.run_script = run_script  # type: ignore[attr-defined]
 
     exporter_module.ExportOptions = ExportOptions  # type: ignore[attr-defined]
     exporter_module.PhotoExporter = PhotoExporter  # type: ignore[attr-defined]
@@ -127,6 +135,8 @@ def fake_osxphotos(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "osxphotos._constants": constants,
         "osxphotos.photoexporter": exporter_module,
         "osxphotos.photosalbum": album_module,
+        "photoscript": types.ModuleType("photoscript"),
+        "photoscript.script_loader": loader_module,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(apple_photos.sys, "platform", "darwin")
@@ -157,8 +167,8 @@ def test_export_original_live_video_sidecar_and_edited(
     assert [path.name for path in written] == [
         "IMG_0001 (2).HEIC",
         "IMG_0001 (2).mov",
-        "IMG_0001 (2).HEIC.xmp",
         "IMG_0001 (2).AAE",
+        "IMG_0001 (2).HEIC.xmp",
         f"IMG_0001 (2){EDITED_SUFFIX}.jpeg",
         f"IMG_0001 (2){EDITED_SUFFIX}.mov",
     ]
@@ -200,6 +210,15 @@ def test_add_to_album(fake_osxphotos: dict[str, Any]) -> None:
     fake_osxphotos["album_fails"] = True
     with pytest.raises(PhotosError, match=r"not allowed.*Automation"):
         library.add_to_album(["u1"], "IceDepot: archived")
+
+
+def test_reading_a_large_album_back_is_one_call(fake_osxphotos: dict[str, Any]) -> None:
+    album = "IceDepot: archived"
+    earlier = [f"old{number}" for number in range(5000)]
+    fake_osxphotos["albums"].append((album, earlier))
+    library = apple_photos.open_library()
+    assert library.add_to_album(["u1", "u2"], album) == []
+    assert fake_osxphotos["scripts"] == [("albumPhotes", f"{album}/L0/040")]
 
 
 def test_items_photos_does_not_take_are_returned(fake_osxphotos: dict[str, Any]) -> None:

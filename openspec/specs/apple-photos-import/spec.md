@@ -157,7 +157,7 @@ The import SHALL never delete, move or change an item of the Photos library or i
 - **THEN** every item is still in the Photos library, and the archived ones are in the album
 
 ### Requirement: The album is read back
-After adding items, the import SHALL read the album "IceDepot: archived" back from Photos. An item that is not in it SHALL be listed as not added, with the reason that Photos did not take it, and SHALL NOT be counted as added, and the command SHALL exit with a non-zero status. When adding or reading back fails, the import SHALL say what failed, that the items are archived, and that running the command again adds them.
+After adding items, the import SHALL read the album "IceDepot: archived" back from Photos, with one call whatever its size. An item that is not in it SHALL be listed as not added, with the reason that Photos did not take it, and SHALL NOT be counted as added, and the command SHALL exit with a non-zero status. When adding or reading back fails, the import SHALL say what failed, that the items are archived, and that running the command again adds them.
 
 #### Scenario: Shared item
 - **WHEN** an archived item is a shared photo that Photos does not let into an album
@@ -166,6 +166,10 @@ After adding items, the import SHALL read the album "IceDepot: archived" back fr
 #### Scenario: Album step fails
 - **WHEN** Photos refuses to add items to the album
 - **THEN** the command exits with a non-zero status, names the error, and says the items are archived and to run it again
+
+#### Scenario: Large album
+- **WHEN** the album already holds 5,000 items and a chunk of 2 items is added
+- **THEN** the album is read back with one call to Photos
 
 ### Requirement: Edits are kept
 The export of an item edited in Photos SHALL also hold its edits file, `<name>.AAE`, beside the original when Photos has one. Without `--edited`, the import and its dry run SHALL say how many selected items are edited and that the edited picture itself is kept only with `--edited`. With `--edited`, an edited item whose edited version was not written SHALL be listed with the reason and left out of the album.
