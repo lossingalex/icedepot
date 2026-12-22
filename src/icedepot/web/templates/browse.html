@@ -1,31 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Choose a folder or files: IceDepot{% endblock %}
 {% block content %}
+    <p class="crumbs"><a href="/archive">Archive</a></p>
     <h1>Choose a folder or files</h1>
-    <p><code>{{ here }}</code></p>
-    <p class="choices">
+    <p class="lede mono">{{ here }}</p>
+    <div class="actions">
       <a class="button" href="/archive?folder={{ here|urlencode }}">Archive this folder</a>
-      {% if parent %}<a href="/archive/browse?path={{ parent|urlencode }}">Up one folder</a>{% endif %}
-    </p>
+      {% if parent %}<a class="button secondary" href="/archive/browse?path={{ parent|urlencode }}">Up one folder</a>{% endif %}
+    </div>
     {% if drives %}
-    <p class="choices">Drives:{% for drive in drives %} <a href="/archive/browse?path={{ drive|urlencode }}">{{ drive }}</a>{% endfor %}</p>
+    <p>Drives:{% for drive in drives %} <a href="/archive/browse?path={{ drive|urlencode }}">{{ drive }}</a>{% endfor %}</p>
     {% endif %}
     {% if error %}
-      <p class="banner">{{ error }}</p>
+      <p class="banner" role="alert">{{ error }}</p>
     {% elif folders %}
       <ul class="folders">
         {% for name, path in folders %}
-        <li><a href="/archive/browse?path={{ path|urlencode }}">{{ name }}/</a></li>
+        <li><a href="/archive/browse?path={{ path|urlencode }}">{{ icon("folder") }} {{ name }}</a></li>
         {% endfor %}
       </ul>
     {% else %}
       <p>No folders inside this one.</p>
     {% endif %}
     {% if files %}
+    <h2>Files in this folder</h2>
     <form method="get" action="/archive">
       <input type="hidden" name="folder" value="{{ here }}">
-      <p>Files in this folder. Tick some to archive only those.</p>
-      <ul class="paths">
+      <p class="hint">Tick some to archive only those.</p>
+      <ul class="paths plain">
         {% for name in files %}
         <li><label class="option"><input type="checkbox" name="file" value="{{ name }}"> {{ name }}</label></li>
         {% endfor %}
@@ -34,5 +36,4 @@
       <button type="submit" class="button secondary">Archive the ticked files</button>
     </form>
     {% endif %}
-    <p><a href="/archive">Back to the archive form</a></p>
 {% endblock %}

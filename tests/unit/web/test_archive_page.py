@@ -14,14 +14,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import boto3
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive_job, auth, awake, catalog, health, marker
+from icedepot.core import archive_job, auth, awake, catalog, health, marker, plan, reveal, scanner
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
 from icedepot.web.app import create_app
@@ -63,6 +63,7 @@ class Page:
         system: str = "linux",
         pick_folder: web_archive.FolderPicker = lambda: None,
         pick_files: web_archive.FilesPicker = list,
+        show_folder: reveal.Run = lambda folder, system: pytest.fail("shown"),
     ) -> None:
         self.settings = ServerSettings(port=PORT)
         self.runner = web_archive.ArchiveRunner(overview, start=start, new_job=new_job)
@@ -73,6 +74,7 @@ class Page:
             system=system,
             pick_folder=pick_folder,
             pick_files=pick_files,
+            show_folder=show_folder,
         )
         self.client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
         self.client.cookies.set(TOKEN_COOKIE, self.settings.token)
@@ -168,6 +170,7 @@ def test_csrf_token() -> None:
         "/archive/pause",
         "/archive/resume",
         "/archive/speed",
+        "/archive/show-folder",
     ],
 )
 def test_post_without_csrf_is_refused(url: str, folder: Path) -> None:
@@ -195,7 +198,10 @@ def test_folder_browser_lists_folders_and_files(tmp_path: Path) -> None:
     response = page.get(f"/archive/browse?path={tmp_path}")
     assert response.status_code == 200
     html = response.text
-    assert re.findall(r">([^<>]+)/</a>", html) == ["apple", "Photos"]
+    assert re.findall(r'browse\?path=[^"]+"><svg.*?</svg> ([^<>]+)</a></li>', html) == [
+        "apple",
+        "Photos",
+    ]
     assert '<input type="checkbox" name="file" value="file.jpg">' in html
     assert ".hidden" not in html
     assert f'href="/archive?folder={quote(str(tmp_path))}"' in html
@@ -205,7 +211,7 @@ def test_folder_browser_lists_folders_and_files(tmp_path: Path) -> None:
 def test_folder_browser_starts_at_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "Pictures").mkdir()
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    assert "Pictures/" in Page(fakes.overview()).get("/archive/browse").text
+    assert "Pictures</a>" in Page(fakes.overview()).get("/archive/browse").text
 
 
 def test_folder_browser_missing_folder(tmp_path: Path) -> None:
@@ -459,11 +465,12 @@ def test_plan_shows_counts_and_cost_and_uploads_nothing(
     assert response.status_code == 303
     assert response.headers["location"] == "/archive/run"
     text = page.text("/archive/run")
-    assert "To upload: 13 bytes in 2 files." in text
-    assert "Duplicates inside this folder: 1 file" in text
-    assert "Cost estimate" in text
-    assert "Upload, once: under $0.01" in text
-    assert f"Upload 2 files (13 bytes) to Deep Archive in the bucket {BUCKET} ?" in text
+    assert "To upload 13 bytes 2 files" in text
+    assert "Copies, stored once 1 inside this folder" in text
+    assert "What it costs" in text
+    assert "Upload, once under $0.01" in text
+    assert "Upload 2 files for under $0.01" in text
+    assert f"Goes to Deep Archive in {BUCKET}" in text
     assert "at least 180 days" in text
     assert "Nothing has been uploaded yet." in text
     assert 'http-equiv="refresh"' not in page.get("/archive/run").text
@@ -475,7 +482,7 @@ def test_plan_shows_counts_and_cost_and_uploads_nothing(
 def test_plan_with_a_collection_name(folder: Path) -> None:
     page = Page(fakes.overview())
     page.post("/archive/plan", folder=str(folder), collection="Trips")
-    assert "Collection: Trips" in page.text("/archive/run")
+    assert "Review Trips" in page.text("/archive/run")
 
 
 def test_plan_of_a_missing_folder(tmp_path: Path) -> None:
@@ -522,7 +529,8 @@ def test_upload_shows_result_report_and_note(folder: Path, session: boto3.Sessio
     assert "Manifest written: _manifests/" in text
     assert "Catalog snapshot saved" in text
     assert "Archived, verified and unchanged: 3 files, 23 bytes." in text
-    assert f"The whole folder {folder} is safe to delete." in text
+    assert "The whole folder is safe to delete" in text
+    assert str(folder) in text
     assert "IceDepot did not delete anything and never will." in text
     assert data_keys(session) == ["data/2019/a.jpg", "data/2019/c.txt"]
     assert marker.load(session.client("s3"), BUCKET).marker.lock is None
@@ -592,10 +600,157 @@ def test_nothing_to_upload_makes_the_report(folder: Path, session: boto3.Session
     page.post("/archive/reset")
     page.post("/archive/plan", folder=str(folder))
     text = page.text("/archive/run")
-    assert "Nothing to upload: every file is already archived" in text
+    assert "Nothing to upload Every file is already archived" in text
     assert "Make the report" in text
     page.post("/archive/upload")
-    assert f"The whole folder {folder} is safe to delete." in page.text("/archive/run")
+    assert "The whole folder is safe to delete" in page.text("/archive/run")
+
+
+# --- The four steps -----------------------------------------------------------------
+
+
+def current_step(page: Page, url: str) -> str:
+    found = re.findall(
+        r'aria-current="step">\s*<span class="num">.*?</span> ([^<]+?)\s*</li>',
+        page.get(url).text,
+        re.DOTALL,
+    )
+    assert len(found) == 1
+    return str(found[0])
+
+
+def test_each_page_says_its_step(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    assert current_step(page, "/archive") == "Choose"
+    page.post("/archive/plan", folder=str(folder))
+    assert current_step(page, "/archive/run") == "Review"
+    page.post("/archive/upload")
+    assert current_step(page, "/archive/run") == "Clean up"
+
+
+def test_folders_archived_before_are_offered_again(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    assert "Archived before" not in page.text("/archive")
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    html = page.get("/archive").text
+    assert "Archived before" in html
+    assert f'href="/archive?{urlencode({"folder": str(folder)})}"' in html
+    # Only while no folder is chosen.
+    assert "Archived before" not in page.get(f"/archive?folder={quote(str(folder))}").text
+
+
+def test_recent_folders_are_local_and_still_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "here"
+    here.mkdir()
+    looked: list[str] = []
+    real = web_archive.os.path.isdir
+
+    def isdir(path: str) -> bool:
+        looked.append(path)
+        return real(path)
+
+    sources = [
+        str(here),
+        str(here),
+        str(tmp_path / "gone"),
+        "\\\\server\\share",
+        "//server/share",
+        "\\/server/share",
+        "relative/folder",
+    ]
+    with catalog.open_catalog() as cat:
+        for number, source in enumerate(sources):
+            cat.start_batch(f"run-{number}", source, "c", BUCKET)
+            cat.finish_batch(f"run-{number}", files=1, size=1, report="{}")
+    monkeypatch.setattr(web_archive.os.path, "isdir", isdir)
+    found = web_archive.recent_folders(catalog.open_read_only)
+    assert [recent.path for recent in found] == [str(here)]
+    assert set(looked) == {str(tmp_path / "gone"), str(here)}
+
+
+def test_recent_folders_without_a_readable_catalog() -> None:
+    def broken() -> catalog.Catalog:
+        raise catalog.CatalogError("locked")
+
+    assert web_archive.recent_folders(broken) == []
+
+
+def entry(size: int, action: plan.Action) -> plan.PlanEntry:
+    file = scanner.ScannedFile(str(size), Path(f"/x/{size}"), size, 0)
+    return plan.PlanEntry(scanner.HashedFile(file, "0" * 64, size, 0), action, "data/x")
+
+
+def test_composition_shares_by_size() -> None:
+    entries = [
+        entry(50, plan.Action.UPLOAD),
+        entry(25, plan.Action.ALREADY_ARCHIVED),
+        entry(15, plan.Action.DUPLICATE_OF_ARCHIVE),
+        entry(10, plan.Action.DUPLICATE_IN_BATCH),
+    ]
+    shares = web_archive.composition(plan.ArchivePlan("c", entries))
+    assert [(s.kind, s.files, s.size, s.start, s.width) for s in shares] == [
+        ("upload", 1, 50, 0.0, 50.0),
+        ("already", 1, 25, 50.0, 25.0),
+        ("copies", 2, 25, 75.0, 25.0),
+    ]
+    empty = [entry(0, plan.Action.UPLOAD), entry(0, plan.Action.ALREADY_ARCHIVED)]
+    shares = web_archive.composition(plan.ArchivePlan("c", empty))
+    assert [(s.start, s.width) for s in shares] == [(0.0, 50.0), (50.0, 50.0)]
+    assert web_archive.composition(plan.ArchivePlan("c", [])) == []
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (None, ""),
+        (59, "less than a minute left"),
+        (61, "about 2 min left"),
+        (3600, "about 1 h 0 min left"),
+        (3600 * 2 + 60 * 47, "about 2 h 40 min left"),
+        (3600 * 12, "about 12 h left"),
+        (86400 * 3, "about 3 days left"),
+    ],
+)
+def test_time_left_in_words(seconds: float | None, text: str) -> None:
+    assert web_archive.time_left(seconds) == text
+
+
+def test_percent_is_100_only_at_the_end() -> None:
+    assert web_archive.percent(999, 1000) == 99
+    assert web_archive.percent(1000, 1000) == 100
+    assert web_archive.percent(0, 0) == 0
+
+
+def test_show_the_archived_folder(folder: Path, session: boto3.Session) -> None:
+    shown: list[tuple[Path, str]] = []
+    answer = [True, False]
+
+    def show(path: Path, system: str) -> bool:
+        shown.append((path, system))
+        return answer.pop(0)
+
+    page = Page(ready(session), system="darwin", show_folder=show)
+    assert page.post("/archive/show-folder").status_code == 404  # no run yet
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert "Show in Finder" in page.text("/archive/run")
+    # A path sent by the browser is ignored.
+    response = page.post("/archive/show-folder", folder="/etc")
+    assert response.headers["location"] == "/archive/run"
+    assert page.post("/archive/show-folder").headers["location"] == "/archive/run?shown=no"
+    assert shown == [(folder, "darwin")] * 2
+    assert "The folder could not be shown." in page.text("/archive/run?shown=no")
+
+
+def test_no_file_manager_button_on_linux(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert "/archive/show-folder" not in page.get("/archive/run").text
+    assert page.post("/archive/show-folder").status_code == 404
 
 
 # --- Runs in the background ------------------------------------------------------------
@@ -618,7 +773,11 @@ def test_run_page_refreshes_and_redirects_while_running(folder: Path) -> None:
     held = Held()
     page = Page(fakes.overview(), start=held)
     page.post("/archive/plan", folder=str(folder))
-    assert 'http-equiv="refresh" content="2"' in page.get("/archive/run").text
+    html = page.get("/archive/run").text
+    # Without JavaScript the page reloads; with it, only the moving part is replaced.
+    assert '<noscript><meta http-equiv="refresh" content="2"></noscript>' in html
+    assert 'src="/static/htmx.min.js"' in html
+    assert 'hx-get="/archive/run/live?phase=scanning"' in html
     assert "Reading the folder." in page.text("/archive/run")
     response = page.get("/archive")
     assert response.status_code == 303
@@ -628,6 +787,24 @@ def test_run_page_refreshes_and_redirects_while_running(folder: Path) -> None:
     assert page.post("/archive/reset").status_code == 409
     held.run()
     assert page.get("/archive").status_code == 200
+    assert "htmx" not in page.get("/archive/run").text
+
+
+def test_live_part(folder: Path) -> None:
+    held = Held()
+    page = Page(fakes.overview(), start=held)
+    assert page.get("/archive/run/live?phase=scanning").headers["hx-refresh"] == "true"
+    page.post("/archive/plan", folder=str(folder))
+    part = page.get("/archive/run/live?phase=scanning")
+    assert "hx-refresh" not in part.headers
+    assert part.text.lstrip().startswith('<div id="run-live"')
+    assert "<html" not in part.text
+    assert "Reading the folder." in part.text
+    assert 'id="run-pill"' in part.text and 'hx-swap-oob="true"' in part.text
+    # Another phase, or the end of the run, needs the whole page.
+    assert page.get("/archive/run/live?phase=hashing").headers["hx-refresh"] == "true"
+    held.run()
+    assert page.get("/archive/run/live?phase=scanning").headers["hx-refresh"] == "true"
 
 
 def test_stop_a_plan(folder: Path) -> None:
@@ -666,7 +843,7 @@ def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(archive_job.archive, "carry_out", watch)
         held.run()
-    assert "Uploading and verifying: 1 of 3 files, 10 bytes of 13 bytes." in seen[0]
+    assert "76% 10 bytes of 13 bytes Uploading and verifying: 1 of 3 files." in seen[0]
     assert "Last file: a.jpg" in seen[0]
     text = page.text("/archive/run")
     assert "Stopped before the end. Archive the same folder again to carry on" in text
@@ -678,7 +855,7 @@ def test_pause_resume_and_speed_limit(folder: Path, session: boto3.Session) -> N
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
     confirm = page.text("/archive/run")
-    assert "Upload speed limit (Mbit/s, empty for none)" in confirm
+    assert "Upload speed limit Mbit/s, empty for none" in confirm
     assert "No speed limit." in confirm
     assert page.post("/archive/speed", speed_limit="fast").headers["location"] == (
         "/archive/run?speed=invalid"
@@ -720,7 +897,7 @@ def test_pause_resume_and_speed_limit(folder: Path, session: boto3.Session) -> N
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(archive_job.archive, "carry_out", watch)
         held.run()
-    assert "Paused: 1 of 3 files done." in seen[0]
+    assert "Paused 1 of 3 files done, 10 bytes of 13 bytes." in seen[0]
     assert "Resume" in seen[0] and "Pause" not in seen[0].replace("Paused", "")
     assert "No speed limit." in seen[1]
     assert "Uploading and verifying" in seen[2]

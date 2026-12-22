@@ -1,0 +1,8 @@
+{# The four steps of an archive (specs/archive-page). Expects `step`, 1 to 4. #}
+<ol class="stepper" aria-label="Steps">
+  {% for name in ["Choose", "Review", "Upload", "Clean up"] %}
+  <li class="{{ 'done' if loop.index < step else 'on' if loop.index == step else '' }}"{% if loop.index == step %} aria-current="step"{% endif %}>
+    <span class="num">{% if loop.index < step %}{{ icon("check") }}<span class="sr-only">Done:</span>{% else %}{{ loop.index }}{% endif %}</span> {{ name }}
+  </li>
+  {% endfor %}
+</ol>
