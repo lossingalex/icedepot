@@ -140,6 +140,8 @@ class ScanResult:
     ignored: list[str] = field(default_factory=list)
     skipped: list[Skipped] = field(default_factory=list)
     unreadable: list[Problem] = field(default_factory=list)
+    # True when only chosen files of ``root`` were listed: nothing is known of its other files.
+    chosen_only: bool = False
 
     @property
     def total_bytes(self) -> int:
@@ -224,8 +226,63 @@ def _reason(error: OSError) -> str:
     return local_paths.read_problem(error)
 
 
-def scan(folder: Path, extra_ignore: Sequence[str] = ()) -> ScanResult:
-    """List the files under ``folder``. Reads names and stat values only, never content."""
+@dataclass(frozen=True)
+class Target:
+    """What to archive: a folder, or the chosen files ``names`` directly inside it."""
+
+    folder: Path
+    names: tuple[str, ...] | None = None
+
+
+def _name_on_disk(folder_names: Sequence[str], name: str) -> str | None:
+    """The listed name that is ``name``, whatever its Unicode form or (when only one name
+    fits, as on a disk that ignores case) its case."""
+    exact = [n for n in folder_names if _nfc(n) == _nfc(name)]
+    found = exact or [n for n in folder_names if _nfc(n).casefold() == _nfc(name).casefold()]
+    return _nfc(found[0]) if len(found) == 1 else None
+
+
+def choose(paths: Sequence[Path]) -> Target:
+    """The target for the paths a user gave: one folder, or files that share a folder.
+
+    Files keep the place they have in their folder, so archiving the whole folder later finds
+    them already archived. Raises ScanError. Reads names only.
+    """
+    if not paths:
+        raise ScanError("Choose a folder or files to archive.")
+    if len(paths) == 1 and not paths[0].is_file():
+        return Target(paths[0])  # scan() says when it is not a folder
+    files = [Path(os.path.abspath(path)) for path in paths]
+    for given, path in zip(paths, files, strict=True):
+        if path.is_dir():
+            raise ScanError(f"{given} is a folder. Give one folder, or files of one folder.")
+        if not path.is_file():
+            raise ScanError(f"{given} is not a file, or does not exist.")
+    folders = {path.parent for path in files}
+    if len(folders) > 1:
+        raise ScanError("The files are in different folders. Archive them one folder at a time.")
+    folder = files[0].parent
+    try:
+        listed = os.listdir(local_paths.long_path(folder))
+    except OSError as error:
+        raise ScanError(f"{folder} cannot be read: {_reason(error)}.") from None
+    names: list[str] = []
+    for path in files:
+        name = _name_on_disk(listed, path.name)
+        if name is None:
+            raise ScanError(f"{path.name} was not found under that name in {folder}.")
+        if name not in names:
+            names.append(name)
+    return Target(folder, tuple(names))
+
+
+def scan(
+    folder: Path, extra_ignore: Sequence[str] = (), names: Sequence[str] | None = None
+) -> ScanResult:
+    """List the files under ``folder``. Reads names and stat values only, never content.
+
+    With ``names``, only those files directly inside the folder are listed, by the same rules.
+    """
     root = Path(folder)
     if not root.is_dir():
         raise ScanError(f"{root} is not a folder, or does not exist.")
@@ -235,13 +292,17 @@ def scan(folder: Path, extra_ignore: Sequence[str] = ()) -> ScanResult:
             "Photo libraries go through the Apple Photos import."
         )
     patterns = (*DEFAULT_IGNORE, *extra_ignore)
-    result = ScanResult(root=root)
+    result = ScanResult(root=root, chosen_only=names is not None)
+    wanted = None if names is None else frozenset(_nfc(name) for name in names)
     pending: list[tuple[Path, str]] = []
     seen: set[str] = set()
     try:
-        _scan_folder(root, "", patterns, result, pending, seen)
+        _scan_folder(root, "", patterns, result, pending, seen, wanted)
     except OSError as error:
         raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
+    if wanted is not None:
+        _check_chosen(result, wanted)
+        return result
     # Folders are listed with an explicit stack, not recursion, so deep trees cannot
     # overflow Python's recursion limit. Pushed in reverse to keep name order.
     while pending:
@@ -253,6 +314,16 @@ def scan(folder: Path, extra_ignore: Sequence[str] = ()) -> ScanResult:
     return result
 
 
+def _check_chosen(result: ScanResult, wanted: frozenset[str]) -> None:
+    """List every chosen name the scan did not find as a file, so none goes unnoticed."""
+    found = {item.rel_path for item in result.files}
+    found.update(result.ignored)
+    found.update(item.rel_path for item in result.skipped)
+    found.update(item.rel_path for item in result.unreadable)
+    for name in sorted(wanted - found):
+        result.unreadable.append(Problem(name, "no longer a file in this folder"))
+
+
 def _scan_folder(
     folder: Path,
     prefix: str,
@@ -260,16 +331,20 @@ def _scan_folder(
     result: ScanResult,
     pending: list[tuple[Path, str]],
     seen_names: set[str],
+    wanted: frozenset[str] | None = None,
 ) -> None:
     """List one folder and queue its subfolders. Raises OSError if it cannot be listed.
 
-    Files of a folder are listed before its subfolders' files; both in name order.
+    Files of a folder are listed before its subfolders' files; both in name order. With
+    ``wanted``, every other entry is passed over.
     """
     with os.scandir(local_paths.long_path(folder)) as iterator:
         entries = sorted(iterator, key=lambda entry: entry.name)
     subfolders: list[tuple[Path, str]] = []
     for entry in entries:
         rel = _nfc(prefix + entry.name)
+        if wanted is not None and rel not in wanted:
+            continue
         if not _valid_unicode(entry.name):
             result.unreadable.append(
                 Problem(

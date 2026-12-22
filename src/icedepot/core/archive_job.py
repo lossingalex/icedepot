@@ -210,7 +210,8 @@ def _work_entries(archive_plan: plan.ArchivePlan) -> list[plan.PlanEntry]:
 
 
 class ArchiveJob:
-    """One archive of one folder: a plan, then an upload once the user confirms."""
+    """One archive of one folder, or of the files ``names`` in it: a plan, then an upload once
+    the user confirms."""
 
     def __init__(
         self,
@@ -222,8 +223,10 @@ class ArchiveJob:
         part_size: int = storage.PART_SIZE,
         keep_awake: Callable[[], Any] = awake.keep_awake,
         previews: media.Previews = media.ALL_PREVIEWS,
+        names: tuple[str, ...] | None = None,
     ) -> None:
         self._lock = threading.Lock()
+        self.names = names
         self.previews = previews
         self._stop = threading.Event()
         self.pacer = pacing.Pacer()
@@ -322,7 +325,7 @@ class ArchiveJob:
         folder = self._state.folder
         name = plan.collection_name(folder, self._given_collection)
         self._set(collection=name, phase=Phase.SCANNING)
-        listing = scanner.scan(folder, extra_ignore=self._ignore)
+        listing = scanner.scan(folder, extra_ignore=self._ignore, names=self.names)
         self._set(scan=listing, to_hash=len(listing.files), phase=Phase.HASHING)
 
         def hashed_one(_: scanner.ScannedFile) -> None:
@@ -521,7 +524,7 @@ class ArchiveJob:
         state = self._state
         hashed = {item.file.rel_path: item for item in hashes.hashed}
         try:
-            listing = scanner.scan(state.folder, extra_ignore=self._ignore)
+            listing = scanner.scan(state.folder, extra_ignore=self._ignore, names=self.names)
             with catalog.open_catalog() as archive_catalog:
                 result = report.build(
                     listing, state.collection, archive_catalog, bucket, hashed=hashed

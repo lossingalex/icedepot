@@ -93,7 +93,7 @@
 
     {% elif s.phase == Phase.PLANNED %}
       <h3>What IceDepot found</h3>
-      <p>{{ s.scan.files|length|plural("file") }}, {{ s.scan.total_bytes|size }}, in <code>{{ s.scan.root }}</code>.</p>
+      <p>{{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}, in <code>{{ s.scan.root }}</code>.</p>
       <ul class="summary">
         <li><strong>To upload:</strong> {{ s.to_do_bytes|size }} in {{ plan_counts.upload|plural("file") }}.</li>
         <li><strong>Already archived:</strong> {{ plan_counts.already|plural("file") }}.</li>

@@ -707,3 +707,35 @@ def test_enter_hint_when_listening(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Press Enter to pause the uploads and Enter again to carry on." in (
         capsys.readouterr().out
     )
+
+
+def test_archive_two_files_then_their_folder(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        write(folder / name, name.encode())
+    chosen = [str(folder / "a.jpg"), str(folder / "c.jpg")]
+    result = runner.invoke(cli.app, ["archive", *chosen, "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "Archived and verified: 2 files, 10 bytes." in result.output
+    assert "The whole folder" not in result.output  # b.jpg is only on this computer
+    assert "b.jpg" not in result.output
+    objects = session.client("s3").list_objects_v2(Bucket=BUCKET, Prefix="data/")["Contents"]
+    assert [item["Key"] for item in objects] == ["data/2019/a.jpg", "data/2019/c.jpg"]
+    whole = archive(folder, "--yes")
+    assert "Already archived: 2 files." in whole.output
+    assert f"The whole folder {folder} is safe to delete." in whole.output
+
+
+def test_archive_files_refusals(tmp_path: Path) -> None:
+    write(tmp_path / "2019" / "a.jpg")
+    write(tmp_path / "2020" / "b.jpg")
+    apart = [str(tmp_path / "2019" / "a.jpg"), str(tmp_path / "2020" / "b.jpg")]
+    result = runner.invoke(cli.app, ["archive", *apart])
+    assert result.exit_code == 1
+    assert "different folders" in result.output
+    result = runner.invoke(cli.app, ["archive", apart[0], "--chunked"])
+    assert result.exit_code == 1
+    assert "works on a folder" in result.output

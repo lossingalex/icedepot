@@ -88,6 +88,7 @@ def create_app(
     runner: archive.ArchiveRunner | None = None,
     system: str = sys.platform,
     pick_folder: archive.FolderPicker | None = None,
+    pick_files: archive.FilesPicker | None = None,
     preview_source: previews.PreviewSource | None = None,
     syncer: CatalogSyncer | None = None,
     connect: Callable[[], auth.Connection] = auth.connect,
@@ -165,6 +166,7 @@ def create_app(
         runner,
         system=system,
         pick_folder=pick_folder,
+        pick_files=pick_files,
     )
 
     @app.get("/api/search")
