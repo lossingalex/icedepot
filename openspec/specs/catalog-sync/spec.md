@@ -148,3 +148,10 @@ When the archive lock was taken over by another run while this run worked, IceDe
 #### Scenario: Lock taken over during an upload
 - **WHEN** another computer takes over the archive lock while this computer uploads
 - **THEN** no snapshot is saved after the upload and the run warns that no snapshot was saved
+
+### Requirement: Home page follows a running sync
+While a sync runs, the home page SHALL reload itself every few seconds without JavaScript, and SHALL stop once the sync has ended.
+
+#### Scenario: Sync ends
+- **WHEN** the home page is open while a sync runs, and the sync ends
+- **THEN** the page shows the result of the sync without the user reloading it, and no longer reloads itself

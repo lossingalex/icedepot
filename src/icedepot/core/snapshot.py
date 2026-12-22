@@ -3,7 +3,7 @@
 
 A snapshot is a gzip copy of the catalog's part for one bucket (``Catalog.bucket_copy``: that
 bucket's records only) under ``_catalog/`` of that bucket, in STANDARD, written
-only where no object exists (safety rule 3). The newest 30 are kept. Only keys that match the
+only where no object exists (safety rule 3). The newest 10 are kept. Only keys that match the
 snapshot name are ever removed, and only under ``_catalog/``: nothing under ``data/`` is
 written or deleted here.
 """
@@ -23,7 +23,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from icedepot.core import catalog, storage
 
 PREFIX = "_catalog/"
-KEEP = 30
+KEEP = 10
 MAX_IMAGE_BYTES = 4 * 1000**3
 META_CATALOG_VERSION = "icedepot-catalog-version"
 META_OBJECTS = "icedepot-objects"

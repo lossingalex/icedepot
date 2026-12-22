@@ -128,7 +128,7 @@ At the end of every run, `archive` lists which files and folders are safe to del
 
 ### If you lose your catalog
 
-At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 30 copies are kept. `uv run icedepot snapshot` saves one at any time.
+At the end of every run that changed the catalog, `archive` saves a copy of it to the bucket under `_catalog/` (S3 Standard). The newest 10 copies are kept. `uv run icedepot snapshot` saves one at any time.
 
 `uv run icedepot sync` keeps the catalogs of several computers level with the bucket. On a computer with no changes of its own, it downloads the newest catalog saved in the bucket, so a second computer sees the whole archive. On a computer with new archive runs, it sends its catalog to the bucket, and when both changed, it merges the two and keeps the old local catalog as `catalog-before-sync-<time>.sqlite`. `archive` syncs first, and the home page syncs once when it opens. It never touches a local file or an archived original.
 

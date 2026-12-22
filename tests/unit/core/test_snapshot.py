@@ -107,19 +107,19 @@ def test_unchanged_catalog_is_not_saved_again(s3: Any, cat: catalog.Catalog) -> 
     assert len(keys(s3)) == 2
 
 
-def test_the_newest_30_are_kept(s3: Any, cat: catalog.Catalog) -> None:
+def test_the_newest_10_are_kept(s3: Any, cat: catalog.Catalog) -> None:
     s3.put_object(Bucket=BUCKET, Key="_catalog/notes.txt", Body=b"mine")
     s3.put_object(Bucket=BUCKET, Key="data/photos/a.jpg", Body=b"x")
-    for number in range(30):
+    for number in range(10):
         add(cat, f"{number}.jpg", f"{number:064x}")
         snapshot.save(s3, BUCKET, cat, now=MOMENT + timedelta(minutes=number))
     first = snapshot.list_snapshots(s3, BUCKET)[0].key
-    assert len(snapshot.list_snapshots(s3, BUCKET)) == 30
+    assert len(snapshot.list_snapshots(s3, BUCKET)) == 10
     add(cat, "last.jpg", "f" * 64)
     saved = snapshot.save(s3, BUCKET, cat, now=MOMENT + timedelta(hours=2))
     assert saved.removed == [first]
     left = snapshot.list_snapshots(s3, BUCKET)
-    assert len(left) == 30
+    assert len(left) == 10
     assert first not in {snap.key for snap in left}
     assert left[-1].key == saved.key
     assert "_catalog/notes.txt" in keys(s3)

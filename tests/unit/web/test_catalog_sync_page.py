@@ -154,10 +154,12 @@ def test_sync_waits_while_another_run_is_under_way() -> None:
     text = page.text()
     assert "Syncing the catalog with the bucket" in text
     assert "Sync now" not in text
+    assert 'http-equiv="refresh"' in page.client.get("/").text  # the page follows the sync
     assert page.sync_now().status_code == 303  # refused quietly: a run is under way
     held.pop()()
     assert calls.count == 1
     assert "Catalog up to date with the bucket." in page.text()
+    assert 'http-equiv="refresh"' not in page.client.get("/").text
 
 
 @pytest.fixture

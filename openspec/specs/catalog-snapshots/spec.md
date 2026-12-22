@@ -28,13 +28,6 @@ When the newest snapshot's `icedepot-sha256` equals the SHA-256 of the catalog's
 - **WHEN** a snapshot is saved, an object is then added to another bucket in the catalog, and a snapshot is saved again
 - **THEN** the bucket holds one snapshot
 
-### Requirement: The newest 30 snapshots are kept
-After saving a snapshot, IceDepot SHALL remove the snapshots older than the newest 30. It SHALL only remove keys under `_catalog/` that match the snapshot name, and SHALL never write or delete under `data/`. A removal that fails SHALL be reported and SHALL NOT undo the save.
-
-#### Scenario: Thirty-first snapshot
-- **WHEN** the bucket holds 30 snapshots and another file under `_catalog/`, and a new snapshot is saved
-- **THEN** the oldest snapshot is removed, 30 snapshots remain, and the other file is still there
-
 ### Requirement: Rebuild base
 `rebuild-catalog` SHALL start from the newest snapshot that can be read and passes the catalog checks (IceDepot's application ID, a known schema version, SQLite integrity check), trying older snapshots in turn and listing each one it could not use. It SHALL start from the snapshot the user names instead, and stop if that one cannot be used. It SHALL start from an empty catalog when asked to use manifests only, or when no snapshot can be used.
 
@@ -115,3 +108,14 @@ A PDF recovered from its object metadata SHALL get a media record of kind `other
 #### Scenario: Recovered PDF
 - **WHEN** `data/papers/letter.pdf` is recovered from its metadata and its `p512` is under `_thumbs/`
 - **THEN** its media record has kind `other`, and its largest preview is `p512`
+
+### Requirement: The newest 10 snapshots are kept
+After saving a snapshot, IceDepot SHALL remove the snapshots older than the newest 10. It SHALL only remove keys under `_catalog/` that match the snapshot name, and SHALL never write or delete under `data/`. A removal that fails SHALL be reported and SHALL NOT undo the save.
+
+#### Scenario: Eleventh snapshot
+- **WHEN** the bucket holds 10 snapshots and another file under `_catalog/`, and a new snapshot is saved
+- **THEN** the oldest snapshot is removed, 10 snapshots remain, and the other file is still there
+
+#### Scenario: Older IceDepot kept more
+- **WHEN** the bucket holds 30 snapshots and a new one is saved
+- **THEN** the newest 10 remain

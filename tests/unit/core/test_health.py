@@ -130,6 +130,68 @@ def test_bucket_in_another_region(s3: Any) -> None:
     assert "icedepot setup aws --region eu-west-3" in result.advice
 
 
+def test_archive_in_another_region(s3: Any) -> None:
+    make_healthy(s3)  # the stack is in eu-west-3, the AWS settings name another region
+    s3.create_bucket(
+        Bucket="icedepot-123456789012-notes",
+        CreateBucketConfiguration={"LocationConstraint": REGION},
+    )
+    here = "icedepot-123456789012-ap-southeast-2"
+    [result] = health.check_bucket(s3, here, "ap-southeast-2", ACCOUNT)
+    assert result.status is Status.PROBLEM
+    assert result.advice == (
+        "Your archive is in eu-west-3, but IceDepot looks in ap-southeast-2: the region saved "
+        "in IceDepot or, when none is saved, the default region of your AWS settings. "
+        "Run `icedepot setup aws --region eu-west-3`, then check again."
+    )
+
+
+def test_archives_in_two_other_regions(s3: Any) -> None:
+    make_healthy(s3)
+    boto3.client("s3", region_name="eu-west-1").create_bucket(
+        Bucket="icedepot-123456789012-eu-west-1",
+        CreateBucketConfiguration={"LocationConstraint": "eu-west-1"},
+    )
+    [result] = health.check_bucket(s3, "icedepot-123456789012-us-west-2", "us-west-2", ACCOUNT)
+    assert "Your archive buckets are in eu-west-1 and eu-west-3" in result.advice
+    assert "--region eu-west-1`" in result.advice
+
+
+class DeniedHead:
+    """S3 answering "access denied" to HeadBucket, with these buckets in the account."""
+
+    def __init__(self, names: list[str] | None) -> None:
+        self.names = names
+
+    def head_bucket(self, **_: Any) -> None:
+        raise ClientError({"Error": {"Code": "403"}}, "HeadBucket")
+
+    def list_buckets(self) -> dict[str, Any]:
+        if self.names is None:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListBuckets")
+        return {"Buckets": [{"Name": name} for name in self.names]}
+
+    def __getattr__(self, name: str) -> Any:
+        def call(**_: Any) -> None:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, name)
+
+        return call
+
+
+@pytest.mark.parametrize(
+    ("names", "status"),
+    [
+        (["icedepot-123456789012-eu-west-1"], Status.PROBLEM),
+        (["icedepot-123456789012-eu-west-1", BUCKET], Status.WARNING),
+        ([], Status.WARNING),
+        (None, Status.WARNING),
+    ],
+)
+def test_denied_bucket_with_an_archive_elsewhere(names: list[str] | None, status: Status) -> None:
+    result = health.check_bucket(DeniedHead(names), BUCKET, REGION, ACCOUNT)[0]
+    assert result.status is status
+
+
 def test_public_access_opened(s3: Any) -> None:
     make_healthy(s3)
     s3.put_public_access_block(
