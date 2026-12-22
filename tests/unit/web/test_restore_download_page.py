@@ -258,3 +258,29 @@ def test_home_folder_is_a_download_root() -> None:
     home = os.path.realpath(os.path.expanduser("~")).rstrip(os.sep) + os.sep
     assert home in REAL_ROOTS()
     assert all(root.endswith(os.sep) for root in REAL_ROOTS())
+
+
+def test_download_that_ends_while_the_page_is_made(
+    session: boto3.Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page read the records just before the end: it follows on, so the end is shown."""
+    held: list[Callable[[], None]] = []
+    monkeypatch.setattr(restore_pages, "start_thread", held.append)
+    page = Page(signed_in(session))
+    requested(page)
+    one = basket_id()
+    page.post(f"/restore/{one}/check", {})
+    page.post(f"/restore/{one}/download", {"folder": str(tmp_path / "back")})
+    read = restore.Store.downloads
+
+    def then_it_ends(store: restore.Store, basket: str) -> Any:
+        records = read(store, basket)
+        if held:
+            held.pop()()
+        return records
+
+    monkeypatch.setattr(restore.Store, "downloads", then_it_ends)
+    assert 'id="restore-live"' in page.client.get(f"/restore/{one}").text
+    assert page.client.get(f"/restore/{one}/live").headers["hx-refresh"] == "true"
+    shown = unescape(page.client.get(f"/restore/{one}").text)
+    assert "All 2 files are downloaded and verified" in shown

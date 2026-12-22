@@ -14,7 +14,7 @@ import string
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -193,7 +193,12 @@ class DownloadRunner:
     def job_for(self, basket_id: str) -> DownloadJob | None:
         with self._guard:
             job = self.job
-        return job if job is not None and job.basket_id == basket_id else None
+        if job is None or job.basket_id != basket_id:
+            return None
+        # A copy, so a page shows one moment. `running` first: it is set last, so a job that
+        # looks ended has its result, and its records are written.
+        running = job.running
+        return replace(job, running=running)
 
     def run(self, basket_id: str, work: Callable[[DownloadJob], download.Result | str]) -> bool:
         """Start ``work`` unless a download runs already. ``work`` returns a problem as text."""
@@ -468,6 +473,9 @@ def add_restore_routes(
         if not restore.valid_basket_id(basket_id):
             return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
         now = datetime.now(UTC)
+        # Before the records: a download that ends in between is then still shown as running,
+        # and the page follows it to its end, instead of showing old records for good.
+        job = downloads.job_for(basket_id)
         try:
             with open_store() as store:
                 basket = store.basket(basket_id)
@@ -485,7 +493,6 @@ def add_restore_routes(
                 files = browse.by_key(cat, basket.bucket, [item.key for item in items])
         except catalog.CatalogError as problem:
             log.warning("Restore page: no pictures, the catalog cannot be read: %s", problem)
-        job = downloads.job_for(basket_id)
         return render(
             request,
             "restore_basket.html",
