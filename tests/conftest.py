@@ -79,6 +79,7 @@ def isolated_aws(
     aws_home = tmp_path / "aws-home"
     monkeypatch.setenv("AWS_CONFIG_FILE", str(aws_home / "config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(aws_home / "credentials"))
+    monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(aws_home / "login"))
     # IceDepot's own app data folder (config.toml) also goes under tmp_path.
     monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(tmp_path / "icedepot-data"))
     yield

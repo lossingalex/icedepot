@@ -32,6 +32,7 @@ def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "aws-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
+    monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(tmp_path / "aws-login"))
     monkeypatch.setattr(aws_login, "places", lambda system="linux": ["/usr/local/bin/aws"])
     path = tmp_path / "cli.log"
     monkeypatch.setenv("ICEDEPOT_TEST_CLI_LOG", str(path))

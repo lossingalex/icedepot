@@ -18,5 +18,6 @@
   {% if d.advice %}<p class="sign-in-advice hint">{{ d.advice }}</p>{% endif %}
   {% endif %}
   {% if not seen.over %}<p class="waits"><span class="dot waiting"></span> Asking AWS about your sign-in…</p>{% endif %}
+  <p class="actions"><a class="button secondary" href="/sign-out">{{ icon("log-out") }} Sign out</a></p>
   {% endif %}
 </section>

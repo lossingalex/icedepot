@@ -53,7 +53,7 @@ PLACES = (
         "Health",
         "/health",
         "shield-check",
-        ("/health", "/setup", "/unlock", "/sign-in"),
+        ("/health", "/setup", "/unlock", "/sign-in", "/sign-out"),
         only_wide=True,
     ),
 )
@@ -229,7 +229,8 @@ def context(request: Request) -> dict[str, Any]:
     }
     if found is not None:
         values.update(
-            health=health_line(found.overview.last),
+            health=health_line(last := found.overview.last),
+            signed_in=last is not None and last.connection.identity is not None,
             run=run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),

@@ -16,7 +16,17 @@ import pytest
 
 from icedepot.core import auth, aws_login, config
 from icedepot.core.aws_login import LoginRun, Problem, Question, View
-from tests.aws_cli import NEW, OLD, PAGE, alive, said, stand_in, wait_for
+from tests.aws_cli import (
+    NEW,
+    OLD,
+    PAGE,
+    alive,
+    said,
+    signed_in,
+    stand_in,
+    token_file,
+    wait_for,
+)
 
 ASKED = Question(OLD, NEW)
 
@@ -28,6 +38,7 @@ def aws_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "aws-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
+    monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(tmp_path / "aws-login"))
     return tmp_path
 
 
@@ -411,3 +422,71 @@ def test_a_sign_in_without_a_region_can_renew_itself(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(boto3.session, "Session", Session)
     assert auth.connect(settings=config.Settings(region="eu-west-3")).region == "eu-west-3"
     assert seen == ["eu-west-3"]
+
+
+# --- Signing out ---------------------------------------------------------------------
+
+
+def out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str = "works", *more: str
+) -> tuple[bool, Path]:
+    token = signed_in(monkeypatch, *more)
+    profile = aws_login.read_profile()
+    assert aws_login.signed_in_here(profile)
+    return aws_login.sign_out(stand_in(tmp_path, mode), profile), token
+
+
+def test_signs_out_of_the_one_profile(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = token_file(OLD)
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.touch()
+    gone, token = out(tmp_path, monkeypatch, "works", "[profile b]", f"login_session = {OLD}")
+    assert gone and not token.exists() and other.exists()
+    [run] = said(log)
+    assert run["arguments"] == ["logout", "--profile=default", "--color", "off"]
+    assert run["tty"] is False and run["prompt"] == "off"
+    assert not aws_login.signed_in_here(aws_login.read_profile())
+
+
+def test_the_profile_of_the_environment(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AWS_PROFILE", "my archive")
+    signed_in(monkeypatch, profile="'my archive'")
+    assert aws_login.sign_out(stand_in(tmp_path, "works"), aws_login.read_profile())
+    assert said(log)[0]["arguments"][1] == "--profile=my archive"  # type: ignore[index]
+
+
+def test_a_sign_in_that_another_program_saved_again(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gone, token = out(tmp_path, monkeypatch, "logout and renewed")
+    assert gone and not token.exists() and len(said(log)) == 2
+
+
+def test_a_logout_that_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    gone, token = out(tmp_path, monkeypatch, "logout fails")
+    assert not gone and token.exists()
+    assert "aws logout ended with exit code 255" in caplog.text
+
+
+def test_a_logout_that_cannot_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    signed_in(monkeypatch)
+    nowhere = aws_login.Cli((str(tmp_path / "gone"),), (2, 44, 7))
+    assert not aws_login.sign_out(nowhere, aws_login.read_profile())
+
+
+def test_nobody_signed_in_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not aws_login.signed_in_here(aws_login.read_profile())
+    signed_in(monkeypatch).unlink()  # the settings still name who was
+    profile = aws_login.read_profile()
+    assert profile.session == NEW and not aws_login.signed_in_here(profile)
+
+
+def test_profiles_that_share_the_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    signed_in(monkeypatch, *(f"[profile {n}]\nlogin_session = {NEW}" for n in ("work", "home")))
+    assert aws_login.read_profile().shared_with == ("home", "work")

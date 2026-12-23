@@ -7,6 +7,7 @@ in this process: IceDepot never asks for, shows, logs or stores them (safety rul
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,6 +21,8 @@ from botocore.credentials import RefreshableCredentials
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
+    LoginRefreshRequired,
+    LoginTokenLoadError,
     NoCredentialsError,
     TokenRetrievalError,
 )
@@ -43,6 +46,66 @@ _SIGNED_OUT_CODES = frozenset(
     {"ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException"}
 )
 _NO_ROLE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchEntity"})
+
+
+ENDED = "Your AWS sign-in has ended."
+
+
+class SignedOut(BotoCoreError):  # type: ignore[misc]
+    """The person signed out since this session was made. Nothing was sent to AWS."""
+
+    fmt = "You signed out of AWS"
+
+
+# What boto3 raises when there is no sign-in it can use (any more).
+_SIGNED_OUT = (
+    NoCredentialsError,
+    TokenRetrievalError,
+    LoginRefreshRequired,
+    LoginTokenLoadError,
+    SignedOut,
+)
+
+
+class _SignOuts:
+    """How many sign-outs this process has seen."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._count = 0
+
+    def count(self) -> int:
+        with self._guard:
+            return self._count
+
+    def add(self) -> None:
+        with self._guard:
+            self._count += 1
+
+
+_sign_outs = _SignOuts()
+
+
+def let_go() -> None:
+    """Never use again any credentials this process holds. Each session and client made until
+    now raises SignedOut instead of asking AWS; ``connect`` makes new ones."""
+    _sign_outs.add()
+
+
+def _until_sign_out(session: boto3.Session, made: int) -> None:
+    """Let the clients of ``session`` ask AWS only while there was no sign-out since ``made``.
+
+    Looked at before the keys are renewed, and again before each request leaves: botocore goes on
+    with the keys it has when a renewal fails. A renewal of the sign-in is also refused once it is
+    answered, before botocore saves it: it would bring back what the person just removed.
+    """
+
+    def refuse(**_: Any) -> None:
+        if _sign_outs.count() != made:
+            raise SignedOut()
+
+    for moment in ("before-call", "before-send", "after-call.signin"):
+        session.events.register(moment, refuse)
 
 
 class SignIn(Enum):
@@ -134,6 +197,7 @@ def _error_code(error: ClientError) -> str:
 
 def _role_session(base: boto3.Session, arn: str, region: str) -> boto3.Session:
     """A session whose credentials come from AssumeRole and refresh themselves."""
+    made = _sign_outs.count()
     sts = base.client("sts", region_name=region, config=CLIENT_CONFIG)
 
     def fetch() -> dict[str, str]:
@@ -155,7 +219,9 @@ def _role_session(base: boto3.Session, arn: str, region: str) -> boto3.Session:
     )
     core_session = botocore.session.get_session()
     core_session._credentials = credentials  # the documented way to inject refreshable credentials
-    return boto3.Session(botocore_session=core_session, region_name=region)
+    session = boto3.Session(botocore_session=core_session, region_name=region)
+    _until_sign_out(session, made)
+    return session
 
 
 def connect(
@@ -163,6 +229,7 @@ def connect(
     settings: config.Settings | None = None,
 ) -> Connection:
     """Find the sign-in session, check who it is, and assume IceDepotUser."""
+    made = _sign_outs.count()
     try:
         settings = settings if settings is not None else config.load()
     except config.ConfigError as error:
@@ -174,6 +241,7 @@ def connect(
             # An ``aws login`` session renews itself in a region. The sign-ins of older AWS CLIs
             # do not say which one, and the profile may have none.
             base = boto3.session.Session(region_name=region)
+        _until_sign_out(base, made)
     except BotoCoreError as error:  # for example ProfileNotFound: AWS_PROFILE names no profile
         return Connection(
             SignIn.NOT_SIGNED_IN,
@@ -184,13 +252,13 @@ def connect(
         if base.get_credentials() is None:
             return Connection(SignIn.NOT_SIGNED_IN, region)
         caller = base.client("sts", region_name=region, config=CLIENT_CONFIG).get_caller_identity()
-    except (NoCredentialsError, TokenRetrievalError):
-        return Connection(SignIn.NOT_SIGNED_IN, region, detail="Your AWS sign-in has ended.")
+    except _SIGNED_OUT:
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
     except BotoConnectionError:
         return Connection(SignIn.OFFLINE, region, detail="AWS cannot be reached.")
     except ClientError as error:
         if _error_code(error) in _SIGNED_OUT_CODES:
-            return Connection(SignIn.NOT_SIGNED_IN, region, detail="Your AWS sign-in has ended.")
+            return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=f"AWS said: {_error_code(error)}.")
     except BotoCoreError as error:
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=type(error).__name__)
@@ -200,6 +268,8 @@ def connect(
         return Connection(SignIn.ROOT, region, identity)
     try:
         session = _role_session(base, role_arn(identity.account_id), region)
+    except _SIGNED_OUT:
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
     except BotoConnectionError:
         return Connection(SignIn.OFFLINE, region, identity, detail="AWS cannot be reached.")
     except ClientError as error:
@@ -232,10 +302,8 @@ def admin_client(connection: Connection, service: str = "s3") -> Any:
     arn = role_arn(connection.identity.account_id, ADMIN_ROLE)
     try:
         session = _role_session(connection.sign_in_session, arn, connection.region)
-    except (NoCredentialsError, TokenRetrievalError):
-        raise AdminUnavailable(
-            "Your AWS sign-in has ended. Sign in again with `aws login`."
-        ) from None
+    except _SIGNED_OUT:
+        raise AdminUnavailable(f"{ENDED} Sign in again with `aws login`.") from None
     except BotoConnectionError:
         raise AdminUnavailable("AWS cannot be reached.") from None
     except ClientError as error:

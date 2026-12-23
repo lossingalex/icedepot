@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Sign in with the AWS CLI's own ``aws login``, started from the app (specs/aws-sign-in).
+"""Sign in with the AWS CLI's own ``aws login``, started from the app, and out again with
+``aws logout`` (specs/aws-sign-in).
 
 ``aws login`` opens AWS's page in the browser, waits for the answer on 127.0.0.1 and keeps the
 sign-in in the AWS CLI's files. IceDepot only starts it, with a region from a fixed list, and
@@ -33,6 +34,7 @@ from pathlib import Path
 import botocore.loaders
 import botocore.session
 from botocore.exceptions import BotoCoreError
+from botocore.utils import generate_login_cache_key, get_login_token_cache_directory
 
 from icedepot.core import auth, config
 from icedepot.core.processes import NO_WINDOW
@@ -50,6 +52,8 @@ LIMIT_SECONDS = 11 * 60.0
 QUESTION_SECONDS = 1.0
 END_SECONDS = 5.0
 KEPT_OUTPUT = 20_000  # characters
+LOGOUT_SECONDS = 30.0
+LOGOUT_TRIES = 2
 
 WINDOWS = "win32"
 # Where AWS's installers and Homebrew put the command: a server started by the system in the
@@ -161,6 +165,13 @@ def read_version(command: tuple[str, ...]) -> Cli | None:
     return Cli(command, (major, minor, patch))
 
 
+def problem_of(cli: Cli | None) -> Problem | None:
+    """Why this AWS CLI cannot sign in or out, or None when it can."""
+    if cli is None:
+        return Problem.SILENT_CLI if places() else Problem.NO_CLI
+    return None if cli.new_enough else Problem.OLD_CLI
+
+
 def installed() -> Cli | None:
     """The first AWS CLI that can sign in, or else the first one that says its version: an old
     one from another installer may come before the new one."""
@@ -200,12 +211,14 @@ def regions() -> dict[str, str]:
 class Profile:
     """What the AWS profile of this computer says, without any secret. ``session`` is who
     ``aws login`` signed in last (an ARN). ``other_kind`` names the other way to sign in that
-    the profile is set up for, "" for none."""
+    the profile is set up for, "" for none. ``shared_with`` are the other profiles signed in as
+    the same user: the AWS CLI keeps one sign-in for all of them."""
 
     name: str = "default"
     region: str | None = None
     session: str | None = None
     other_kind: str = ""
+    shared_with: tuple[str, ...] = ()
 
 
 def read_profile() -> Profile:
@@ -213,15 +226,24 @@ def read_profile() -> Profile:
     session = botocore.session.get_session()
     name = str(session.profile or "default")
     try:
-        values = session.full_config.get("profiles", {}).get(name, {})
+        profiles = session.full_config.get("profiles", {})
     except BotoCoreError:  # the AWS settings cannot be read: the AWS CLI will say so
         return Profile(name)
+    values = profiles.get(name, {})
     region, signed_in = values.get("region"), values.get("login_session")
+    if not isinstance(signed_in, str):
+        signed_in = None
+    same = [
+        other
+        for other, its in profiles.items()
+        if signed_in and other != name and its.get("login_session") == signed_in
+    ]
     return Profile(
         name,
         region if isinstance(region, str) else None,
-        signed_in if isinstance(signed_in, str) else None,
+        signed_in,
         _other_kind(values),
+        tuple(sorted(same)),
     )
 
 
@@ -479,3 +501,41 @@ def _end(process: subprocess.Popen[bytes]) -> None:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+# Signing out.
+
+
+def signed_in_here(profile: Profile) -> bool:
+    """Whether the AWS CLI keeps a sign-in of this profile on this computer. Only looks whether
+    the file is there: what is in it is never read here."""
+    if not profile.session:
+        return False
+    name = f"{generate_login_cache_key(profile.session)}.json"
+    return os.path.lexists(os.path.join(get_login_token_cache_directory(), name))
+
+
+def sign_out(cli: Cli, profile: Profile) -> bool:
+    """Run ``aws logout`` for this profile only. Whether its sign-in is gone from this computer.
+
+    It is AWS's command that removes the file. AWS itself is not told: the session goes on there
+    until its end, for whoever has a copy of the file. ``auth.let_go`` is for the caller.
+    """
+    for _ in range(LOGOUT_TRIES):  # a program that renews the sign-in just now writes it again
+        try:
+            done = subprocess.run(  # noqa: S603 - a full path and no shell
+                [*cli.command, "logout", f"--profile={profile.name}", "--color", "off"],
+                capture_output=True,
+                timeout=LOGOUT_SECONDS,
+                stdin=subprocess.DEVNULL,
+                env=environment(),
+                creationflags=NO_WINDOW,
+                check=False,
+            )
+            if done.returncode != 0:
+                log.warning("aws logout ended with exit code %s", done.returncode)
+        except (OSError, subprocess.SubprocessError) as error:
+            log.warning("aws logout could not be run: %s", type(error).__name__)
+        if not signed_in_here(profile):
+            return True
+    return False

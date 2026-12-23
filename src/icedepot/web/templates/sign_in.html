@@ -25,6 +25,7 @@
       <p class="hint">{% if known %}This is the region IceDepot uses now. {% endif %}It is the one you chose when you set up your archive, and it is part of your bucket's name.</p>
       <button type="submit" class="button">{{ icon("log-in") }} Sign in to AWS</button>
     </form>
+    {% if signed_in_here %}<p><a href="/sign-out">Sign out</a> to remove the sign-in from this computer.</p>{% endif %}
     {% if profile.session %}<p class="hint">The AWS profile "{{ profile.name }}" of this computer was last signed in as {{ person(profile.session) }}. If you sign in as someone else, IceDepot asks before it replaces that.</p>{% endif %}
     <details>
       <summary>Sign in from a terminal instead</summary>

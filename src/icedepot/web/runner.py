@@ -542,6 +542,30 @@ class ArchiveRunner:
         if phase is Phase.DONE and not state.not_archived:
             self._forget(review)
 
+    # Signing out.
+
+    def hold_uploads(self, why: str) -> None:
+        """Stop the upload under way after its current file, as the person's own Stop does. The
+        uploads still to come wait for the person; ``why`` is told on their pages."""
+        with self._guard:
+            if self._to_upload and not self.paused_by:
+                self.paused_by = why
+                self._paused_on = None
+            uploading = self._uploading
+        if uploading is not None:
+            self.stop(uploading)
+
+    def alone(self, work: Callable[[], None]) -> bool:
+        """Run ``work`` here and now with nothing else writing to the archive. False when
+        something is."""
+        if not self._claim():
+            return False
+        try:
+            work()
+        finally:
+            self._free()
+        return True
+
     # Steering.
 
     def stop(self, number: int | None = None) -> None:

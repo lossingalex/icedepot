@@ -1,0 +1,20 @@
+{# What AWS still knows after a sign-out (specs/aws-sign-in). Expects `user_arn`, `region`; the page loads /static/copy.js. #}
+<h2>AWS itself is not told</h2>
+<p>Signing out removes the sign-in from this computer, so nobody can use it here any more. At AWS it goes on until its time is over, which can be up to 90 days. That matters only if somebody copied it from this computer before.</p>
+<details>
+  <summary>End it at AWS too</summary>
+  <p>An administrator of your AWS account does this: your IceDepot user is not allowed to.</p>
+  <ol class="steps">
+    <li><strong>Sign in to the AWS console</strong> as root (your account email) or another administrator.{% if region %} At the top right, choose the region of your archive: {{ region }}.{% endif %}</li>
+    <li><strong>Open CloudShell</strong>, the terminal icon in the bar at the top.</li>
+    {% if user_arn %}
+    <li><strong>List the sign-ins</strong> of your IceDepot user. Those of your other computers are in the list too: look at the time they were made.
+      <div class="command long"><code id="aws-sessions">aws signin list-sessions --status ACTIVE --principal-arn {{ user_arn }}</code><button type="button" class="button secondary needs-js" data-copy="aws-sessions">{{ icon("copy") }} <span>Copy</span></button></div></li>
+    <li><strong>End one</strong>: put its <code>sessionArn</code> at the end of this command.
+      <div class="command long"><code id="aws-revoke">aws signin batch-revoke-sessions --principal-arn {{ user_arn }} --session-arns</code><button type="button" class="button secondary needs-js" data-copy="aws-revoke">{{ icon("copy") }} <span>Copy</span></button></div></li>
+    {% else %}
+    <li><strong>List the sign-ins and end the right one</strong>, as AWS's page below explains.</li>
+    {% endif %}
+  </ol>
+  <p class="hint">It can take AWS up to one hour. More on <a href="https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html" target="_blank" rel="noopener noreferrer">AWS's page about sign-in sessions</a>.</p>
+</details>
