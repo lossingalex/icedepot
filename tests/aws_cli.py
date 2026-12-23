@@ -47,8 +47,9 @@ def ask(text):
         sys.exit(255)
     return answer.strip()
 
+typed = sys.stdin.read() if given[0] == "logout" else None  # "" at once: nobody to ask
 note(arguments=given, prompt=os.environ.get("AWS_CLI_AUTO_PROMPT"), pid=os.getpid(),
-     tty=sys.stdin.isatty())
+     tty=sys.stdin.isatty(), typed=typed)
 if given == ["--version"]:
     say(mode + "\n")
     sys.exit(0)

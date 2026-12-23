@@ -446,7 +446,7 @@ def test_signs_out_of_the_one_profile(
     assert gone and not token.exists() and other.exists()
     [run] = said(log)
     assert run["arguments"] == ["logout", "--profile=default", "--color", "off"]
-    assert run["tty"] is False and run["prompt"] == "off"
+    assert run["typed"] == "" and run["prompt"] == "off"
     assert not aws_login.signed_in_here(aws_login.read_profile())
 
 

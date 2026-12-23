@@ -362,11 +362,11 @@ def test_the_page_names_the_work_it_stops(
     monkeypatch.setattr(web_runner.ArchiveRunner, "writing", property(lambda self: True))
     text = page.text("/sign-out")
     assert "syncing the catalog or running an audit" in text and "Stop and sign out" in text
-    write(tmp_path / "Holidays <1>" / "a.jpg", b"a")
-    number = runner.plan(tmp_path / "Holidays <1>", None)
+    write(tmp_path / "Tom & Ann" / "a.jpg", b"a")
+    number = runner.plan(tmp_path / "Tom & Ann", None)
     monkeypatch.setattr(runner, "uploading", lambda asked: asked == number)
     raw = page.client.get("/sign-out").text
-    assert "<strong>Holidays &lt;1&gt;</strong>" in raw
+    assert "<strong>Tom &amp; Ann</strong>" in raw
     assert "syncing the catalog" not in html.unescape(raw)
 
 
