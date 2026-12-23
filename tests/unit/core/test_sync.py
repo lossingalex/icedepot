@@ -65,6 +65,13 @@ def put_data(s3: Any, name: str, sha: str) -> None:
     )
 
 
+def test_local_time() -> None:
+    at = datetime(2026, 12, 23, 21, 35).astimezone()
+    assert sync.local_time(at.astimezone(UTC).isoformat()) == "at 2026-12-23 21:35"
+    for text in ("soon", "9999-12-31T23:59:59-12:00"):
+        assert sync.local_time(text) == "at an unknown time"
+
+
 def test_nothing_on_either_side(tmp_path: Path, s3: Any) -> None:
     result = sync.sync(s3, BUCKET, folder=tmp_path)
     assert result.action is sync.Action.NOTHING
@@ -109,7 +116,7 @@ def test_download_on_a_second_computer(tmp_path: Path, s3: Any) -> None:
     result = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
     assert result.action is sync.Action.DOWNLOADED
     assert result.device == "desktop"
-    assert "saved by desktop" in result.summary()
+    assert "saved by desktop at 20" in result.summary()
     assert keys(laptop) == ["data/p/a.jpg"]
     assert listing(s3, "") == before  # nothing written to the bucket
     assert sync.sync(s3, BUCKET, folder=laptop).action is sync.Action.UP_TO_DATE

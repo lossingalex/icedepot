@@ -63,6 +63,14 @@ class Action(enum.Enum):
     BUSY = "left for later"  # local changes, and another computer holds the lock
 
 
+def local_time(text: str) -> str:
+    """An ISO time in UTC as ``at 2026-12-23 21:35``, in this computer's time zone."""
+    try:
+        return f"at {datetime.fromisoformat(text).astimezone():%Y-%m-%d %H:%M}"
+    except (OverflowError, ValueError):
+        return "at an unknown time"
+
+
 @dataclass(frozen=True)
 class Record:
     """What the local catalog last matched in one bucket."""
@@ -90,22 +98,23 @@ class SyncResult:
     missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
-    def summary(self) -> str:
-        """One plain line on what the sync did."""
+    def summary(self, when: Callable[[str], str] = local_time) -> str:
+        """One plain line on what the sync did. ``when`` puts the time of a saved catalog in
+        words, with its "at" or "on"."""
         if self.moved:
             files = "1 moved file is" if self.moved == 1 else f"{self.moved} moved files are"
-            return f"{self._summary()} {files} back in the folder you chose."
-        return self._summary()
+            return f"{self._summary(when)} {files} back in the folder you chose."
+        return self._summary(when)
 
-    def _summary(self) -> str:
+    def _summary(self, when: Callable[[str], str]) -> str:
         if self.action is Action.UP_TO_DATE:
             return "Catalog up to date with the bucket."
         if self.action is Action.NOTHING:
             return "No catalog in the bucket or on this computer yet: nothing to sync."
         if self.action is Action.DOWNLOADED:
             who = f" saved by {self.device}" if self.device else ""
-            when = f" on {self.saved_at}" if self.saved_at else ""
-            return f"Downloaded the catalog{who}{when} ({_count(self.objects)})."
+            saved = f" {when(self.saved_at)}" if self.saved_at else ""
+            return f"Downloaded the catalog{who}{saved} ({_count(self.objects)})."
         if self.action is Action.UPLOADED:
             return f"Uploaded this computer's catalog to the bucket ({_count(self.objects)})."
         if self.action is Action.MERGED:
@@ -151,20 +160,24 @@ def load_records(folder: Path | None = None) -> dict[str, Record]:
     return records
 
 
-def staleness_line(bucket: str | None, folder: Path | None = None) -> str:
-    """When this computer's catalog last matched ``bucket``, and what that can mean."""
+def staleness_line(
+    bucket: str | None,
+    folder: Path | None = None,
+    when: Callable[[str], str] = local_time,
+) -> str:
+    """When this computer's catalog last matched ``bucket``, and what that can mean. ``when``
+    puts the time in words, with its "at" or "on"."""
     if not bucket:
         return "No bucket is known on this computer yet, so its catalog was never synced."
     record = load_records(folder).get(bucket)
     if record is None:
-        when = f"This computer's catalog has never been synced with the bucket {bucket}."
+        known = f"This computer's catalog has never been synced with the bucket {bucket}."
     else:
-        when = (
-            f"This computer's catalog last matched the bucket {bucket} at "
-            f"{record.synced_at.replace('T', ' ').replace('Z', ' UTC')}."
+        known = (
+            f"This computer's catalog last matched the bucket {bucket} {when(record.synced_at)}."
         )
     return (
-        f"{when} A file deleted from the archive on another computer since then may still be "
+        f"{known} A file deleted from the archive on another computer since then may still be "
         "listed as safe to delete."
     )
 

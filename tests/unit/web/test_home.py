@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import archive_job, catalog, report, restore, reviews, sign_in, totals
+from icedepot.core import archive_job, catalog, cost, report, restore, reviews, sign_in, totals
 from icedepot.core.auth import SignIn
 from icedepot.web import overview as web_overview
 from icedepot.web.app import create_app
@@ -160,9 +160,17 @@ def test_first_start_leads_to_the_setup() -> None:
     assert "Nothing archived yet" in text
     assert "Set up your archive" in text
     assert "Nothing waits for you." in text
+    assert "about $1 to $2 a month per terabyte, depending on the region" in text
     text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
     assert "Nothing archived yet" in text
     assert "Set up your archive" not in text
+
+
+def test_the_price_of_the_first_start_holds_in_every_region() -> None:
+    # "about $1 to $2" is written in the page: the rates of prices.json must agree.
+    rates = [prices.deep_archive_storage_gb_month for prices in cost.load_prices().values()]
+    assert round(min(rates) * 1000) == 1
+    assert round(max(rates) * 1000) == 2
 
 
 @pytest.fixture

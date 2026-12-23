@@ -37,6 +37,10 @@ def test_setup_aws_saves_the_template_and_prints_steps(
     assert saved.read_bytes() == setup_guide.template_bytes()
     for step in setup_guide.steps():
         assert step.title in result.output
+    warning = result.output.index(f"Warning: {setup_guide.FREE_PLAN_TITLE}.")
+    assert warning < result.output.index(f"1. {setup_guide.steps()[0].title}")
+    assert setup_guide.FREE_PLAN in result.output
+    assert setup_guide.AWS_PLANS in result.output
     assert "password" in result.output  # only to say it is never asked for
     assert "Password:" not in result.output
 

@@ -1,0 +1,32 @@
+# Proposal
+
+## Why
+
+While the user guide was written, every page was compared with it. Four things in the app were wrong or missing:
+
+- The setup does not say that AWS closes a free plan account after 6 months at most and deletes its content 90 days later. An archive in such an account would be lost. Only the guide says it.
+- The first page says "about $1 a month per terabyte". That is true in three of the six regions with known prices; it is about $2 in Frankfurt, Singapore and Sydney.
+- Without the Apple Photos part, `icedepot photos` proposes a `uvx` line that needs PyPI, where IceDepot is not published. The line cannot work.
+- The delete page shows the last sync as raw UTC text, seven hours off for a person in Bangkok, while every other time on the pages is local and in words.
+
+## What Changes
+
+- The setup page, above the steps, and `icedepot setup aws`, before the steps, warn about the free plan, say what to do, and link to AWS's page about its plans.
+- The first page says "about $1 to $2 a month per terabyte, depending on the region", as the README and the guide do. A test compares it with the bundled prices.
+- The Photos message gives the install line of the guide, on a line of its own to copy. A test compares it with the guide.
+- The delete page says "last matched the bucket ... today, 21:35".
+- The same raw UTC text was in the line on the catalog sync ("saved by laptop on 2026-12-23T14:35:00Z") on the overview, the health page and the page of an archive, and in the terminal. The overview and the health page now use the same words as the delete page. The archive page and the terminal give the local date and time, as the restore commands do.
+
+## Decisions
+
+- The warning is shown to everyone, also when the setup is done: IceDepot cannot read the plan of an account. Its roles have no right to, and a new right would mean a stack update for everybody. The warning says that accounts created before 15 July 2025 are not concerned.
+- It is not one of the numbered steps: it comes before them, and the step numbers stay as they are.
+- A time in words is worked out each time the page is shown, so "today" does not stay when the day is over. The note of an archive run is kept as text, so it holds a date.
+
+## Facts checked
+
+On 2026-12-23, on AWS's pages: [Choosing a plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html), [Free Tier terms](https://aws.amazon.com/free/terms/) and [the announcement of the free plan](https://aws.amazon.com/blogs/aws/aws-free-tier-update-new-customers-can-get-started-and-explore-aws-with-up-to-200-in-credits/) (accounts created before 15 July 2025 stay on the older free tier, which closes no account).
+
+## Impact
+
+- `setup_guide.py`, `setup.html`, `_first_start.html`, `integrations/apple_photos.py`, `core/sync.py`, `web/human.py`, `web/delete.py`, `web/catalog_sync.py`, `cli/main.py`, the guide and the changelog. No new dependency, no AWS call, no change to the setup template.

@@ -100,5 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Small fixes in the web app and the terminal: the page of a file without a capture date no longer shows its date one day early west of UTC; a date outside the calendar in the catalog no longer breaks a page; the page for a missing file under `/static/` is not kept by the browser; every sync message in the terminal shows control characters as escapes.
 - Unticking every chosen file on the archive page no longer plans the whole folder, and the overview's line for an upload that ended early no longer offers the whole folder of a few chosen files. The pages look for earlier folders at plain local paths only.
 - The delete plan now says when the short video of a Live Photo stays in the archive. The pages no longer follow a link into a network folder when they check whether an earlier folder is still on this computer.
+- The setup page and `icedepot setup aws` warn that AWS closes a free plan account after 6 months at most and deletes its content 90 days later, archive included, and say to choose the paid plan.
+- The first page says that storage costs about $1 to $2 a month per terabyte, depending on the region. It said about $1, which is not true in Frankfurt, Singapore and Sydney.
+- The message shown when the Apple Photos part is missing gives an install line that works while IceDepot is not on PyPI, the one of the user guide.
+- The delete page shows the last sync in local time and in words ("today, 21:35"), not in UTC. So do the lines on the catalog sync on the overview, the health page and the archive page, and the terminal, which gives the local date and time.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main

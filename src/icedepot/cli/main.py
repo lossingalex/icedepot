@@ -481,6 +481,10 @@ def setup_aws(
         typer.echo(f"Region {region} saved in {path}.")
     typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
     typer.echo("")
+    typer.echo(f"Warning: {setup_guide.FREE_PLAN_TITLE}.")
+    typer.echo(f"   {setup_guide.FREE_PLAN}")
+    typer.echo(f"   {setup_guide.AWS_PLANS}")
+    typer.echo("")
     _print_steps(setup_guide.steps())
 
 

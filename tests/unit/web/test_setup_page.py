@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The setup page and the template download: specs/aws-setup-stack."""
 
+import html
 import re
 
 import pytest
@@ -28,7 +29,28 @@ def test_setup_page_lists_the_steps(authed: TestClient) -> None:
     assert 'href="/setup/icedepot-setup.yaml"' in text
     assert re.findall(r"<script[^>]*>[^<]", text) == []
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
-        assert url.startswith(("/", "#")) or url.startswith("https://console.aws.amazon.com"), url
+        assert url.startswith(("/", "#")) or url == setup_guide.AWS_PLANS, url
+
+
+@pytest.mark.parametrize("state", list(SignIn))
+def test_the_free_plan_warning_comes_before_the_steps(state: SignIn) -> None:
+    client, _ = browser(state)
+    text = html.unescape(client.get("/setup").text)
+    assert text.index(setup_guide.FREE_PLAN_TITLE) < text.index('<ol class="phases">')
+    assert setup_guide.FREE_PLAN in text
+    assert f'href="{setup_guide.AWS_PLANS}"' in text
+
+
+def test_free_plan_warning_says_when_who_and_what_to_do() -> None:
+    for words in (
+        "after 6 months, or sooner when its credits are used up",
+        "deletes everything in it 90 days later",
+        "Choose the paid plan",
+        "upgrade the account before you archive anything",
+        "created since 15 July 2025",
+        "cannot see which plan",
+    ):
+        assert words in setup_guide.FREE_PLAN
 
 
 def test_mfa_step_says_what_needs_it() -> None:

@@ -72,6 +72,14 @@ def moment(value: object, *, now: datetime | None = None, zone: tzinfo | None = 
     return "" if here is None else f"{_near_or_date(here.date(), now, zone)}, {here:%H:%M}"
 
 
+def when(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
+    """``moment`` as it goes on in a sentence: ``today, 21:35`` or ``on Sat 26 Dec, 21:35``."""
+    text = moment(value, now=now, zone=zone)
+    if not text:
+        return "at an unknown time"
+    return f"on {text}" if text.startswith(DAYS) else text
+
+
 def ago(value: object, *, now: datetime | None = None, zone: tzinfo | None = None) -> str:
     """``just now``, ``5 min ago``, ``3 h ago``, then the day."""
     found = parse(value)

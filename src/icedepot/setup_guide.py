@@ -22,6 +22,19 @@ ADMIN_MFA_MAX_AGE_HOURS = 12  # the IceDepotAdmin trust policy's aws:MultiFactor
 MFA_CHANGE_MAX_AGE_MINUTES = 15  # the everyday user's limit for changing its MFA devices
 
 
+# AWS's free plan (checked 2026-12-23 on AWS_PLANS and https://aws.amazon.com/free/terms/).
+# IceDepot's roles cannot read the plan of an account, so this is said to everyone.
+AWS_PLANS = "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html"
+FREE_PLAN_TITLE = "Do not archive in an account on AWS's free plan"
+FREE_PLAN = (
+    "AWS closes a free plan account after 6 months, or sooner when its credits are used up, and "
+    "deletes everything in it 90 days later, your archive too. Choose the paid plan when you "
+    "create the account, or upgrade the account before you archive anything: you then pay only "
+    "for what you use. This is about accounts created since 15 July 2025: older ones have no "
+    "free plan. IceDepot cannot see which plan yours is on."
+)
+
+
 def template_bytes() -> bytes:
     return (files("icedepot") / "aws" / TEMPLATE_NAME).read_bytes()
 
