@@ -503,7 +503,8 @@ def report_now(review: Review) -> tuple[report.Report | None, str]:
         what = "the folder" if isinstance(error, scanner.ScanError) else "the catalog"
         return None, (
             f"IceDepot could not check what is safe to delete now: {what} cannot be read. "
-            "Open this page again in a moment. The details are in the terminal window where IceDepot runs."
+            "Open this page again in a moment. The details are in the terminal window where "
+            "IceDepot runs."
         )
 
 
