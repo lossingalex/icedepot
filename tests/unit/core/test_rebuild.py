@@ -23,6 +23,7 @@ from icedepot.core import (
     archive_delete,
     audit,
     catalog,
+    deletions,
     media,
     plan,
     rebuild,
@@ -35,6 +36,7 @@ from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
 
+KEY = "data/photos/a.txt"
 MOMENT = datetime(2026, 12, 17, 6, 42, 9, tzinfo=UTC)
 
 
@@ -734,3 +736,87 @@ def test_a_path_recorded_for_other_content_is_left_out(s3: Any, tmp_path: Path) 
         assert rebuilt.alias_paths(found.id) == ["x/1.txt", "x/2.txt"]
         kinds = {one.kind.name for one in audit.audit(s3, BUCKET, rebuilt).findings}
         assert "alias" not in kinds
+
+
+def test_an_object_that_a_path_needs_must_be_checked(tmp_path: Path, s3: Any) -> None:
+    """The lines of a manifest are read once: without the object, its other path would be lost."""
+
+    class NoDetails:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def head_object(self, **_: Any) -> Any:
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "HeadObject")
+
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        with pytest.raises(KeyboardInterrupt):
+            archive_folder(write(tmp_path / "1" / "n.txt", b"n").parent, NoManifest(s3), cat)
+        assert rebuild.rebuild(NoDetails(), BUCKET).problems  # asked again the next time
+        archive_folder(write(tmp_path / "2" / "copy.txt", b"n").parent, s3, cat, "x")
+    for item in s3.list_objects_v2(Bucket=BUCKET, Prefix="_manifests/")["Contents"]:
+        body = s3.get_object(Bucket=BUCKET, Key=item["Key"])["Body"].read()
+        if any(line["type"] == "object" for line in storage.read_manifest(body)):
+            s3.delete_object(Bucket=BUCKET, Key=item["Key"])
+    with pytest.raises(rebuild.RebuildError, match="could not be checked"):
+        rebuild.rebuild(NoDetails(), BUCKET)
+    with rebuild.rebuild(s3, BUCKET).catalog as rebuilt:
+        [found] = rebuilt.all_objects()
+        assert rebuilt.alias_paths(found.id) == ["x/copy.txt"]
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_the_manifest_of_a_deleted_file_comes_late(
+    tmp_path: Path, s3: Any, later: Callable[[], None], deleted: bool
+) -> None:
+    """S3 got the manifest of a run cut off after the deletion record. The record that counts is
+    the one of the file that is there now, or of the first one when the delete stopped before it."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        with pytest.raises(KeyboardInterrupt):
+            archive_folder(write(tmp_path / "1" / "a.txt", b"old").parent, NoManifest(s3), cat)
+        later()
+        archive_folder(write(tmp_path / "2" / "copy.txt", b"old").parent, s3, cat, "phone")
+        # The records of the first run, as the computer writes them when it starts again.
+        [batch] = [one for one in cat.batch_ids() if cat.verified_in_batch(one)]
+        lines = archive.manifest_lines(cat, batch)
+        s3.delete_object(Bucket=BUCKET, Key=f"_manifests/{batch}.jsonl.gz")
+        later()
+        if deleted:
+            deletion = archive_delete.plan(cat, BUCKET, [KEY])
+            archive_delete.delete(deletion, s3=s3, admin_s3=s3, cat=cat, confirmed=True)
+        else:
+            deletions.write(s3, BUCKET, MOMENT, "one", objects=[{"key": KEY}])
+        later()
+        storage.put_manifest(s3, BUCKET, batch, lines)
+        if deleted:
+            later()
+            with pytest.raises(KeyboardInterrupt):
+                archive_folder(write(tmp_path / "3" / "a.txt", b"new").parent, NoManifest(s3), cat)
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as rebuilt:
+        [found] = rebuilt.all_objects()
+        expected = b"new" if deleted else b"old"
+        assert found.sha256 == hashlib.sha256(expected).hexdigest()
+        assert rebuilt.alias_paths(found.id) == ([] if deleted else ["phone/copy.txt"])
+        problems = audit.audit(s3, BUCKET, rebuilt).problems
+        assert [one.kind.name for one in problems] == []
+
+
+@pytest.mark.parametrize("prefix", ["_manifests/", "_deletions/"])
+@pytest.mark.parametrize("call", ["list_objects_v2", "get_object"])
+def test_a_merge_stops_when_s3_does_not_hand_over_its_records(
+    tmp_path: Path, s3: Any, prefix: str, call: str
+) -> None:
+    """The merged catalog is saved for every computer, and nobody would look again."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        archive_folder(write(tmp_path / "1" / "a.txt", b"a").parent, s3, cat)
+    deletions.write(s3, BUCKET, MOMENT, "one", paths=[(KEY, "phone", "b.txt")])
+
+    def refuse(params: dict[str, Any], **_: Any) -> None:
+        if str(params.get("Prefix", params.get("Key"))).startswith(prefix):
+            raise ClientError({"Error": {"Code": "SlowDown"}}, call)
+
+    event = {"list_objects_v2": "ListObjectsV2", "get_object": "GetObject"}[call]
+    s3.meta.events.register(f"before-parameter-build.s3.{event}", refuse)
+    with pytest.raises(rebuild.RebuildError, match="SlowDown"):
+        rebuild.rebuild(s3, BUCKET, base=catalog.open_in_memory())
+    s3.meta.events.unregister(f"before-parameter-build.s3.{event}", refuse)
+    assert rebuild.rebuild(s3, BUCKET, base=catalog.open_in_memory()).problems == []

@@ -26,4 +26,4 @@ An object line SHALL hold the key, collection, relative path, size, SHA-256, mod
 
 #### Scenario: Alias line
 - **WHEN** `copy/a.jpg` is recorded as an alias of `a.jpg` in batch `B`
-- **THEN** its manifest line holds the key of `a.jpg`, the collection, `copy/a.jpg`, its modified time and `B`
+- **THEN** its manifest line holds the key of `a.jpg`, the collection, `copy/a.jpg`, its SHA-256, its modified time and `B`

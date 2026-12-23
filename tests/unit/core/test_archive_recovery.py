@@ -13,7 +13,18 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, rebuild, scanner, storage, sync
+from icedepot.core import (
+    archive,
+    catalog,
+    marker,
+    media,
+    plan,
+    rebuild,
+    scanner,
+    snapshot,
+    storage,
+    sync,
+)
 from icedepot.core.archive import Outcome
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
@@ -303,19 +314,32 @@ def test_a_sync_finishes_a_closed_run(
                 raise ClientError({"Error": {"Code": "SlowDown"}}, "PutObject")
             return s3.put_object(**kwargs)
 
-    result = sync.sync(Refused(), BUCKET, folder=one)  # the catalog is saved all the same
-    assert result.action is sync.Action.UPLOADED
-    assert "An earlier unfinished run is tried again next time: batch " in result.summary()
+    # A catalog with paths that no manifest has is not saved: a merge elsewhere forgets them.
+    with pytest.raises(sync.SyncError, match="not saved: an archive run that ended early"):
+        sync.sync(Refused(), BUCKET, folder=one)
+    held = marker.acquire(s3, BUCKET, device="one")
+    with pytest.raises(sync.SyncError, match="not saved: an archive run that ended early"):
+        sync.save_under_lock(Refused(), BUCKET, held, folder=one)
+    held.release()
+    assert snapshot.list_snapshots(s3, BUCKET) == []
 
     with catalog.open_catalog(one) as cat:
         monkeypatch.setattr(archive, "_running", {batch_id})  # a run that is still at work
-        assert archive.finish_unfinished(s3, BUCKET, cat).batches == ()
+        [error] = archive.finish_unfinished(s3, BUCKET, cat).errors
+        assert "has not ended yet" in error
         monkeypatch.setattr(archive, "_running", set())
-        write(tmp_path / "more" / "b.jpg", b"b")
-        cat.start_batch("20261217T000000Z-abcdef", "x", "more", BUCKET)  # something to save
-    assert "Finished the records of 2 earlier runs" in sync.sync(s3, BUCKET, folder=one).summary()
+        saved = snapshot.save(s3, BUCKET, cat, generation_after=0)  # as an older IceDepot did
+    info = sync.bucket_catalog(s3, BUCKET, marker.load(s3, BUCKET))
+    assert info is not None and saved.sha256 is not None
+    known = sync.Record(info.generation, saved.key, saved.sha256, "2026-12-23T00:00:00+00:00")
+    sync.save_record(BUCKET, known, one)
+    assert "Finished the records of 1 earlier run" in sync.sync(s3, BUCKET, folder=one).summary()
     assert len(manifests(s3)) == 1
     assert [line["type"] for line in read_manifest(s3, manifests(s3)[0])] == ["object", "alias"]
     with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
         [found] = again.all_objects()
         assert again.alias_paths(found.id) == ["photos/copy.jpg"]
+    with catalog.open_catalog(one) as cat:  # the first page reminds of it until the next run
+        assert [batch.id for batch in cat.ended_early(BUCKET)] == [batch_id]
+        run(tmp_path / "in", s3, cat)
+        assert cat.ended_early(BUCKET) == []

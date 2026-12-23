@@ -132,6 +132,7 @@ class Records:
     keys: dict[str, list[str]] = field(default_factory=dict)
     paths: list[RemovedPath] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # records that cannot be read
+    incomplete: bool = False  # S3 did not hand over some of them: it can the next time
 
     def since(self, key: str, newest: str) -> str:
         """When the file that was at ``key`` before the one of ``newest`` was deleted. What was
@@ -182,6 +183,7 @@ def read(s3: Any, bucket: str) -> Records:
         ]
     except (ClientError, BotoCoreError) as error:
         records.problems.append(f"{PREFIX}: cannot be listed ({reason(error)})")
+        records.incomplete = True
         return records
 
     def one(key: str) -> Any:
@@ -195,6 +197,7 @@ def read(s3: Any, bucket: str) -> Records:
     for (key, when), found in zip(listed, read_now, strict=True):
         if isinstance(found, (ClientError, BotoCoreError)):
             records.problems.append(f"{key}: cannot be read ({reason(found)})")
+            records.incomplete = True
             continue
         if isinstance(found, ValueError):
             records.problems.append(f"{key}: not a valid deletion record")

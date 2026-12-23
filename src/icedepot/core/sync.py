@@ -335,7 +335,7 @@ def settle(
             _merge(s3, bucket, folder, clock)
             if rebuild.unknown_runs(s3, bucket, cat):
                 raise SyncError("an archive run recorded in the bucket could not be taken in")
-        archive.finish_unfinished(s3, bucket, cat)
+        _written(archive.finish_unfinished(s3, bucket, cat, remind=True))
         followed = moves.catch_up(s3, bucket, cat)
     except (rebuild.RebuildError, catalog.CatalogError) as error:
         raise SyncError(str(error)) from None
@@ -390,14 +390,36 @@ def _show_again(s3: Any, bucket: str, folder: Path | None) -> None:
         raise SyncError(str(error)) from None
 
 
-def _finish_runs(s3: Any, bucket: str, folder: Path | None) -> archive.Recovered:
-    """Under the lock: write the manifests of archive runs that were cut off, so that a merge on
-    another computer knows every path they recorded."""
+def _cut_off(bucket: str, folder: Path | None) -> bool:
+    """Whether the local catalog holds an archive run that was cut off. An older IceDepot saved
+    such catalogs in the bucket too, so it can be the same as the one there."""
+    if not catalog.catalog_path(folder).exists():
+        return False
+    with catalog.open_catalog(folder) as local:
+        return bool(local.unfinished_batches(bucket))
+
+
+def _finish_runs(
+    s3: Any, bucket: str, folder: Path | None, *, remind: bool = False
+) -> archive.Recovered:
+    """Under the lock, before a catalog is saved: write the manifests of archive runs that were
+    cut off. Raises SyncError when one cannot be written. A merge on another computer would not
+    know the paths of that run, and this computer would then take over its catalog."""
     try:
         with catalog.open_catalog(folder) as local:
-            return archive.finish_unfinished(s3, bucket, local)
+            finished = archive.finish_unfinished(s3, bucket, local, remind=remind)
+            return _written(finished, SNAPSHOT_NOT_SAVED)
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
+
+
+def _written(finished: archive.Recovered, prefix: str = "") -> archive.Recovered:
+    if finished.errors:
+        raise SyncError(
+            f"{prefix}an archive run that ended early is not in the bucket's records "
+            f"yet ({'; '.join(finished.errors)})"
+        )
+    return finished
 
 
 # The sync
@@ -419,7 +441,7 @@ def sync(
     info = bucket_catalog(s3, bucket, found)
     try:
         digest, empty = _local_digest(folder, bucket)
-        interrupted = bool(_still_there(s3, bucket, folder))
+        interrupted = _cut_off(bucket, folder) or bool(_still_there(s3, bucket, folder))
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
     record = load_records(folder).get(bucket)
@@ -585,7 +607,7 @@ def _under_lock(
                     warnings=_move_warnings(followed),
                 )
             # After a merge: a path of a file deleted meanwhile must not get into a manifest.
-            result.finished = _finish_runs(s3, bucket, folder)
+            result.finished = _finish_runs(s3, bucket, folder, remind=True)
             saved = _save(s3, bucket, folder, held.marker.generation)
     finally:
         try:
@@ -720,6 +742,7 @@ def save_under_lock(
     if info is not None and not _same(load_records(folder).get(bucket), info):
         merged = _merge(s3, bucket, folder, clock)
         found = _still_held(s3, bucket, held)  # a merge reads the whole bucket: look again
+    _finish_runs(s3, bucket, folder)
     saved = _save(s3, bucket, folder, max(found.generation, held.marker.generation))
     return Settled(saved, merged)
 

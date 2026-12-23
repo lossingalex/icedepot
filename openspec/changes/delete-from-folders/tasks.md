@@ -12,3 +12,4 @@
 - [x] 1.10 Bring in PR 101 and PR 105: a folder made by hand goes with its files
 - [x] 1.11 Bring in PR 103: signing out stops the delete of a folder after the files under way
 - [x] 1.12 Review: upload runs cut off before their manifest (the manifest that comes later, their objects before the other paths, finished by the sync), with tests
+- [x] 1.13 Review: no catalog is saved with a run that has no manifest, a merge stops when S3 does not answer for an object that a path needs, the time of the object decides which file a manifest is about, and the first page keeps its reminder, with tests

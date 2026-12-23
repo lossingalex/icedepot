@@ -160,6 +160,17 @@ When a file was deleted and another was archived at its key later, a catalog reb
 
 ## MODIFIED Requirements
 
+### Requirement: Records that come late
+When a key was deleted and used again, a manifest that S3 received before the object that is there now SHALL be about the earlier file, except for a path that S3 received after the delete with the SHA-256 of the file that is there now. When the object is older than the deletion record, the delete did not get to it, and its records SHALL stay.
+
+#### Scenario: Manifest of a run cut off
+- **WHEN** a run is cut off, its file is deleted by another computer, its manifest comes after that, and the name is used again for another file
+- **THEN** a rebuild holds the records of the file that is there now
+
+#### Scenario: Delete that stopped
+- **WHEN** the admin sign-in ends before S3 deletes `data/trip/a.txt`, which a deletion record names, and the manifest with its other path comes later
+- **THEN** a rebuild holds the file with its other path
+
 ### Requirement: Deletion record first
 Before deleting a group of files, IceDepot SHALL write `_deletions/<UTC timestamp>-<6 hex>.json` with `If-None-Match: *`, naming the key, size and SHA-256 of each file of the group, the time and the computer. When the record cannot be written, no file of the group SHALL be deleted. A record that S3 holds although its answer was lost SHALL count as written.
 

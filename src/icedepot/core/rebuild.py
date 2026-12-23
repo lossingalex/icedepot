@@ -151,7 +151,8 @@ def rebuild(
 
     ``base`` (an in-memory catalog, for example a copy of the local one) is used as the start
     instead of a snapshot; it is changed in place and returned in the result, named
-    ``base_name``.
+    ``base_name``. The result of such a merge is saved for every computer, and nothing looks
+    again later: so it stops when S3 does not hand over a manifest or a deletion record.
     """
     unusable: list[str] = []
     if base is not None:
@@ -164,10 +165,14 @@ def rebuild(
         manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda m: m.key)
         thumbs = list(_list(s3, bucket, storage.THUMBS_PREFIX))
         records = deletions.read(s3, bucket)
+        if records.incomplete and base is not None:
+            raise RebuildError(f"{'; '.join(records.problems)}.")
         result.problems += records.problems
         moved = moves.read(s3, bucket)
         result.problems += moved.problems
-        _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, records)
+        _Builder(s3, bucket, cat, result, strict=base is not None).run(
+            data, manifests, thumbs, records
+        )
         moves.apply(cat, bucket, moved, {key: item.modified for key, item in data.items()})
         result.moved = cat.moved_count(bucket)
     except BaseException:
@@ -177,7 +182,10 @@ def rebuild(
 
 
 class _Builder:
-    def __init__(self, s3: Any, bucket: str, cat: Catalog, result: RebuildResult) -> None:
+    def __init__(
+        self, s3: Any, bucket: str, cat: Catalog, result: RebuildResult, *, strict: bool
+    ) -> None:
+        self.strict = strict
         self.s3 = s3
         self.bucket = bucket
         self.cat = cat
@@ -196,6 +204,7 @@ class _Builder:
         self.received: dict[str, str] = {}  # when S3 got the manifest of each run
         # What older manifests say of a key is about a file that is not there any more.
         self.since: dict[str, str] = {}
+        self.deleted: dict[str, str] = {}  # when that file was deleted
 
     def run(
         self,
@@ -211,10 +220,12 @@ class _Builder:
                 self.received[match.group(1)] = manifest.modified
         for manifest in manifests:
             aliases += self._manifest(manifest)
-        # Before the other paths: they can be paths of these objects.
+        # Before the other paths: they can be paths of these objects. Those are read only once, so
+        # their object must be there then.
+        named = {line["key"] for line in aliases}
         for item in data.values():
             if self.cat.object_by_key(item.key, self.bucket) is None:
-                self._recover(item)
+                self._recover(item, needed=item.key in named)
         self._start_again(data, records)
         self._settle_contents(data)
         self.removed = records.removed()
@@ -247,6 +258,8 @@ class _Builder:
             body = self.s3.get_object(Bucket=self.bucket, Key=listed.key)["Body"].read()
             lines = storage.read_manifest(body)
         except (ClientError, BotoCoreError) as error:
+            if self.strict:
+                raise RebuildError(f"{listed.key} could not be read: {error}.") from None
             self.result.problems.append(f"{listed.key}: cannot be read ({error})")
             return []
         except (OSError, EOFError, ValueError) as error:
@@ -312,14 +325,16 @@ class _Builder:
                 continue
             first = self.received.get(found.batch_id or "", "")
             lines = self.again.get(key, [])
-            times = [self.received[batch_id] for _, batch_id in lines]
-            deleted = records.since(key, max([first, data[key].modified, *times]))
+            # When S3 got the object, not a manifest: the one of a run cut off can come much later.
+            uploaded = data[key].modified
+            deleted = records.since(key, uploaded)
             if not deleted:
                 continue
-            self.since[key] = deleted
+            self.deleted[key] = deleted
+            self.since[key] = uploaded  # what came earlier is about the file before
             if not first:
                 self.unsure.add(key)
-            if not first or first >= deleted:
+            if not first or first >= uploaded:
                 continue
             kept = [
                 (collection, path, batch_id, mtime_ns)
@@ -327,7 +342,7 @@ class _Builder:
                 if self.received.get(batch_id or "", deleted) >= deleted
             ]
             self.cat.remove_object(found.id)
-            newer = [one for one in lines if self.received[one[1]] >= deleted]
+            newer = [one for one in lines if self.received[one[1]] >= uploaded]
             if newer:
                 self._add(*max(newer, key=lambda one: self.received[one[1]]))
             else:  # its run ended before it wrote its manifest
@@ -360,10 +375,7 @@ class _Builder:
                     self._add(*same[-1])
                 else:
                     self._recover(data[key], needed=True)
-            now = self.cat.object_by_key(key, self.bucket)
-            batch_id = same[-1][1] if same else now.batch_id if now is not None else None
-            since = self.received.get(batch_id or "", "")
-            self.since[key] = max(since, self.since.get(key, ""))
+            self.since[key] = data[key].modified
 
     def _add(self, line: dict[str, Any], batch_id: str) -> None:
         added = self.cat.add_object(
@@ -404,11 +416,15 @@ class _Builder:
             self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
 
     def _alias(self, line: dict[str, Any]) -> None:
-        if self.received.get(line["batch_id"], "") < self.since.get(line["key"], ""):
-            return  # it was a path of the file that was there before
         target = self.cat.object_by_key(line["key"], self.bucket)
-        if target is not None and line.get("sha256") not in (None, target.sha256):
-            return  # so it was, recorded by a computer that did not know of the delete yet
+        if target is not None and not counts(
+            line,
+            target.sha256,
+            self.received.get(line["batch_id"], ""),
+            self.deleted.get(line["key"], ""),
+            self.since.get(line["key"], ""),
+        ):
+            return
         if target is None:
             self.result.problems.append(
                 f"alias {line['collection']}/{line['rel_path']}: its object {line['key']} "
@@ -536,6 +552,22 @@ class _Builder:
                 if variant not in recorded[obj.id]:
                     self.cat.add_thumb(obj.id, variant, item.key, item.size)
                     self.result.thumbnails_matched += 1
+
+
+def counts(
+    line: dict[str, Any], sha256: str | None, received: str, deleted: str, uploaded: str
+) -> bool:
+    """Whether the line for another path is about the file that is at its key now, and not about
+    an earlier one.
+
+    ``received`` is when S3 got the manifest. When there was an earlier file, ``deleted`` is when
+    it was deleted ("": not known) and ``uploaded`` when S3 got the one of now. A computer that
+    does not know of the delete yet can record a path between the two. Then the content tells,
+    and a manifest of an IceDepot that did not record it does not count.
+    """
+    if line.get("sha256") is None:
+        return received >= uploaded
+    return bool(line["sha256"] == sha256) and received >= deleted
 
 
 def _is_int(value: object) -> bool:

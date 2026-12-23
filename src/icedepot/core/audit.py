@@ -337,21 +337,21 @@ class _Audit:
         for problem in deleted.problems:
             name, _, why = problem.partition(": ")
             self.add(MANIFEST, name, why)
-        newest = {key: item.modified for key, item in data.items() if key in deleted.keys}
+        # The keys used again after a delete: when that was, and when S3 got the file of now.
+        again: dict[str, tuple[str, str]] = {}
+        for key in deleted.keys:
+            if key in data and (when := deleted.since(key, data[key].modified)):
+                again[key] = (when, data[key].modified)
         for listed, line in self.object_lines:
-            if line["key"] in deleted.keys:
-                newest[line["key"]] = max(newest.get(line["key"], ""), listed.modified)
-        since = {key: deleted.since(key, when) for key, when in newest.items()}
-        for listed, line in self.object_lines:
-            if listed.modified >= since.get(line["key"], ""):
+            if listed.modified >= again.get(line["key"], ("", ""))[1]:
                 self._object_line(listed.key, line)
         removed = deleted.removed()
         for listed, line in self.alias_lines:
             place = (line["key"], line["collection"], line["rel_path"])
-            if listed.modified < since.get(line["key"], ""):
-                continue
             named = self.lines.get(line["key"])
-            if named is not None and line.get("sha256") not in (None, named.sha256):
+            sha256 = named.sha256 if named is not None else line.get("sha256")
+            times = again.get(line["key"], ("", ""))
+            if not rebuild.counts(line, sha256, listed.modified, *times):
                 continue
             started = rebuild.batch_moment(listed.key[len(storage.MANIFEST_PREFIX) :])
             if place in removed and removed[place].includes(listed.modified, started):

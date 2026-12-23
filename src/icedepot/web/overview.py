@@ -312,7 +312,7 @@ def read_archive(open_catalog: OpenCatalog, bucket: str | None) -> Archive:
                 totals.archive_totals(cat, bucket),
                 tuple(totals.recently_archived(cat, bucket)),
                 tuple(cat.recent_batches(bucket, MAX_RUNS)),
-                tuple(cat.unfinished_batches(bucket)),
+                tuple(cat.ended_early(bucket)),
             )
     except catalog.CatalogError as error:
         log.warning("Overview: the catalog cannot be read: %s", error)

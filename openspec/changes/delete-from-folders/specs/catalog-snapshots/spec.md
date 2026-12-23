@@ -10,7 +10,7 @@ When the base holds a batch only from object metadata, and its manifest is in th
 - **THEN** A's next merge records `phone/copy.txt`, and deleting `family` on A keeps `data/family/x.txt`
 
 ### Requirement: Other paths of a recovered object
-Objects that are in no manifest SHALL be recovered before the alias lines are added, so that a path another run recorded for such an object is kept.
+Objects that are in no manifest SHALL be recovered before the alias lines are added, so that a path another run recorded for such an object is kept. When S3 does not give the details of an object that an alias line names, the rebuild or merge SHALL stop and change nothing.
 
 #### Scenario: Third computer
 - **WHEN** `data/phone/n.txt` is in no manifest, and a manifest of another run names `work/n.txt` as another path of it

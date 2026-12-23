@@ -159,21 +159,24 @@ class ArchiveResult:
         )
 
 
-def finish_unfinished(s3: Any, bucket: str, catalog: Catalog) -> Recovered:
+def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = False) -> Recovered:
     """Finish the batches of ``bucket`` that an earlier run started and never finished.
 
     Such a run was ended without its last step (the program was closed or crashed): its
     verified files are in the catalog, but its manifest may be missing. The manifest is
     written from the catalog, unless the bucket already holds it, then the batch is finished
     and marked as stopped. A batch whose manifest cannot be written stays unfinished and is
-    tried again next time, and so does one that a run of this process is still at work on. Call
-    it while holding the archive lock. Never raises for S3.
+    tried again next time, and so does one that a run of this process is still at work on.
+    ``remind`` keeps the reminder that the upload ended early, until the next archive run: the
+    user has not asked to go on with it yet. Call it while holding the archive lock. Never
+    raises for S3.
     """
     batches: list[str] = []
     manifests: list[str] = []
     errors: list[str] = []
     for batch in catalog.unfinished_batches(bucket):
         if batch.id in _running:
+            errors.append(f"batch {batch.id}: its run has not ended yet")
             continue
         lines = manifest_lines(catalog, batch.id)
         manifest: str | None = None
@@ -196,6 +199,7 @@ def finish_unfinished(s3: Any, bucket: str, catalog: Catalog) -> Recovered:
                     "interrupted": True,
                     "manifest": manifest,
                     "recovered": True,
+                    "remind": remind,
                     "objects": len(objects),
                 },
                 sort_keys=True,
@@ -627,6 +631,7 @@ def carry_out(
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
     recovered = finish_unfinished(s3, bucket, catalog)
+    catalog.went_on(bucket)
     if not needs_work(plan):
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()

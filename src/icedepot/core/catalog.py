@@ -472,6 +472,11 @@ class ArchivedObject:
         return self.place[1].rsplit("/", 1)[-1]
 
 
+# In the report of a run that was cut off, as json.dumps writes it: whether the first page still
+# reminds of it.
+REMIND = '"remind": true'
+REMINDED = '"remind": false'
+
 # The report of an archive run that a rebuild knows only from the details of its files.
 FROM_METADATA = json.dumps({"rebuilt_from": "object metadata"})
 
@@ -875,6 +880,25 @@ class Catalog:
             (bucket,),
         )
         return [Batch(*row) for row in rows]
+
+    def ended_early(self, bucket: str) -> list[Batch]:
+        """Runs that were cut off and that the user has not gone on with: those not finished yet,
+        and those whose records a sync finished (REMIND in their report)."""
+        rows = self._rows(
+            "SELECT id, source, collection, started_at, finished_at, files, bytes, report, "
+            "bucket FROM batches WHERE bucket = ? AND ((finished_at IS NULL AND report IS NULL) "
+            "OR instr(report, ?)) ORDER BY started_at, id",
+            (bucket, REMIND),
+        )
+        return [Batch(*row) for row in rows]
+
+    def went_on(self, bucket: str) -> None:
+        """An archive run began: no reminder of the earlier ones any more."""
+        if any(batch.report for batch in self.ended_early(bucket)):
+            self._write(
+                "UPDATE batches SET report = replace(report, ?, ?) WHERE bucket = ?",
+                (REMIND, REMINDED, bucket),
+            )
 
     def verified_in_batch(self, batch_id: str) -> list[VerifiedObject]:
         rows = self._rows(
