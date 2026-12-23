@@ -78,6 +78,17 @@ A key that was deleted can be used again. The manifests of both files stay in th
 
 The thumbnails of a file are removed with one request instead of three for each. S3's answer names each one it refused; it is not asked again afterwards. For the originals it still is.
 
+## Upload runs that are cut off
+
+A power cut can end an upload run after S3 stored its files and before its manifest. Until that computer starts again, no other one can know the other paths the run recorded, so a delete by place could take the last place it knows away from a file that has one more. What the bucket does say must count as soon as it is there:
+
+- A merge records an object in no manifest from its own details, and its run with them. That run is not "known": when its manifest comes, it is read, and its lines replace those details. They have the name the file was found under, its camera and where it was taken.
+- Objects in no manifest are recorded before the other paths are, because another run can have recorded a path of one.
+- The first sync on the computer that was cut off writes the manifest, before it saves its catalog. Otherwise a saved catalog could name paths that no manifest has, and a merge elsewhere would forget them. It does so after its own merge: a path of a file that was deleted meanwhile must not get into a manifest. A run of the same process that is still at work, after it lost the lock while the computer slept, is left alone. A run of another process on the same computer that lost its lock cannot be told apart from one that was cut off; that is so for the next archive run too.
+- A line for another path now holds the file's SHA-256. When the key was used again for another file meanwhile, the line is left out.
+
+What stays: a path that only a computer that is switched off knows. No record in the bucket can tell. That computer's next sync calls such a file no longer safe to delete.
+
 ## The page
 
 The plan of a folder can hold tens of thousands of names. The page shows the numbers and the first 10 names of each group, and up to 500 more when opened. A file whose place is not the one it was archived from says so, and those come first: a wrong or planted move record must not make somebody delete a family photo with a folder called "junk" without seeing it.

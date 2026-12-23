@@ -302,11 +302,7 @@ class _Audit:
 
     def _recovered_batches(self) -> set[str]:
         """Batches a catalog rebuild recorded from object metadata: they have no manifest."""
-        rows = self.cat.query(
-            "SELECT id, report FROM batches WHERE bucket = ? AND report LIKE ?",
-            (self.bucket, '%"rebuilt_from": "object metadata"%'),
-        )
-        return {str(row[0]) for row in rows}
+        return self.cat.batches_without_manifest(self.bucket)
 
     # Manifests
 
@@ -353,6 +349,9 @@ class _Audit:
         for listed, line in self.alias_lines:
             place = (line["key"], line["collection"], line["rel_path"])
             if listed.modified < since.get(line["key"], ""):
+                continue
+            named = self.lines.get(line["key"])
+            if named is not None and line.get("sha256") not in (None, named.sha256):
                 continue
             started = rebuild.batch_moment(listed.key[len(storage.MANIFEST_PREFIX) :])
             if place in removed and removed[place].includes(listed.modified, started):

@@ -14,6 +14,7 @@ by the pieces that use them, as new migrations.
 from __future__ import annotations
 
 import functools
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -471,6 +472,9 @@ class ArchivedObject:
         return self.place[1].rsplit("/", 1)[-1]
 
 
+# The report of an archive run that a rebuild knows only from the details of its files.
+FROM_METADATA = json.dumps({"rebuilt_from": "object metadata"})
+
 _OBJECT = (
     "id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id, bucket, "
     "shown_collection, shown_path FROM objects"
@@ -495,12 +499,13 @@ class VerifiedObject:
 
 @dataclass(frozen=True)
 class AliasRecord:
-    """An alias of a verified object, with the object's key."""
+    """An alias of a verified object, with the object's key and SHA-256."""
 
     key: str
     collection: str
     rel_path: str
     mtime_ns: int | None
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -882,7 +887,7 @@ class Catalog:
     def aliases_in_batch(self, batch_id: str) -> list[AliasRecord]:
         """Aliases recorded in the batch whose object is verified."""
         rows = self._rows(
-            "SELECT o.key, a.collection, a.rel_path, a.mtime_ns FROM aliases a "
+            "SELECT o.key, a.collection, a.rel_path, a.mtime_ns, o.sha256 FROM aliases a "
             "JOIN objects o ON o.id = a.object_id WHERE a.batch_id = ? AND o.status = ? "
             "ORDER BY a.id",
             (batch_id, STATUS_VERIFIED),
@@ -891,6 +896,14 @@ class Catalog:
 
     def batch_ids(self) -> set[str]:
         return {str(row[0]) for row in self._rows("SELECT id FROM batches", ())}
+
+    def batches_without_manifest(self, bucket: str) -> set[str]:
+        """Archive runs that a rebuild knows only from the details of their files. Their manifest
+        can still come: the computer writes it when it finishes the records of a run cut off."""
+        rows = self._rows(
+            "SELECT id FROM batches WHERE bucket = ? AND report = ?", (bucket, FROM_METADATA)
+        )
+        return {str(row[0]) for row in rows}
 
     def batch_count(self) -> int:
         return int(self._rows("SELECT COUNT(*) FROM batches", ())[0][0])
@@ -1140,10 +1153,13 @@ class Catalog:
         size: int = 0,
         report: str | None = None,
     ) -> None:
-        """Record a batch as found in the bucket (catalog rebuild): no finish time is known."""
+        """Record a batch as found in the bucket (catalog rebuild): no finish time is known.
+        One recorded before, without its manifest, is replaced."""
         self._write(
             "INSERT INTO batches (id, source, collection, started_at, files, bytes, report, "
-            "bucket) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "bucket) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET "
+            "collection = excluded.collection, started_at = excluded.started_at, "
+            "files = excluded.files, bytes = excluded.bytes, report = excluded.report",
             (batch_id, source, collection, started_at, files, size, report, bucket),
         )
 

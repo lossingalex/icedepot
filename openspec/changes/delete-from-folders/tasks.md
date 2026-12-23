@@ -10,3 +10,5 @@
 - [x] 1.8 `uv run poe check` and `openspec validate --all --strict` pass
 - [x] 1.9 Review: places hidden by another computer, files moved while the delete runs, a network lost in a group, a key used again after a delete, with tests
 - [x] 1.10 Bring in PR 101 and PR 105: a folder made by hand goes with its files
+- [x] 1.11 Bring in PR 103: signing out stops the delete of a folder after the files under way
+- [x] 1.12 Review: upload runs cut off before their manifest (the manifest that comes later, their objects before the other paths, finished by the sync), with tests

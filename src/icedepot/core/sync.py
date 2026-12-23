@@ -18,8 +18,11 @@ A run that saves a snapshot under the lock (an archive, ``icedepot snapshot``) d
 check first with ``save_under_lock``: when another computer saved a newer catalog since this
 one last synced, it merges before saving, so neither computer's batches are dropped.
 
-Nothing under ``data/`` or ``_manifests/`` is written or deleted, and no local file is touched
-besides the catalog, its kept copy and ``catalog-sync.json``.
+Before a snapshot is saved, the records of archive runs that were cut off are finished: their
+manifest is written, so that every computer learns what they archived.
+
+Nothing under ``data/`` is written or deleted, a manifest is never changed or deleted, and no
+local file is touched besides the catalog, its kept copy and ``catalog-sync.json``.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import catalog, config, marker, moves, rebuild, snapshot, storage
+from icedepot.core import archive, catalog, config, marker, moves, rebuild, snapshot, storage
 
 STATE_FILE = "catalog-sync.json"
 STATE_KIND = "catalog sync record"
@@ -96,16 +99,18 @@ class SyncResult:
     objects: int = 0  # objects in the local catalog afterwards
     added: int = 0  # objects added by a merge (from manifests and recovered)
     moved: int = 0  # files shown elsewhere after following move records that were missing
+    finished: archive.Recovered = field(default_factory=archive.Recovered)  # runs cut off
     missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def summary(self, when: Callable[[str], str] = _at) -> str:
         """One plain line on what the sync did. ``when`` puts the time of a saved catalog in
         words, with its "at" or "on"."""
+        lines = [self._summary(when)]
         if self.moved:
             files = "1 moved file is" if self.moved == 1 else f"{self.moved} moved files are"
-            return f"{self._summary(when)} {files} back in the folder you chose."
-        return self._summary(when)
+            lines.append(f"{files} back in the folder you chose.")
+        return " ".join([*lines, *archive.recovered_lines(self.finished)])
 
     def _summary(self, when: Callable[[str], str]) -> str:
         if self.action is Action.UP_TO_DATE:
@@ -318,8 +323,9 @@ def settle(
 
     False when another computer saved a catalog that this one has not taken over yet: sync
     first. An archive run whose computer stopped before it saved its catalog is taken in from
-    its manifest, and moves are followed. Raises SyncError when the bucket does not say, and
-    NewerRecords when this IceDepot is too old to know.
+    its manifest, a run of this computer that was cut off gets its manifest, and moves are
+    followed. Raises SyncError when the bucket does not say, and NewerRecords when this IceDepot
+    is too old to know.
     """
     info = bucket_catalog(s3, bucket, marker.Found(held.marker, None))
     if info is not None and not _same(load_records(folder).get(bucket), info):
@@ -329,6 +335,7 @@ def settle(
             _merge(s3, bucket, folder, clock)
             if rebuild.unknown_runs(s3, bucket, cat):
                 raise SyncError("an archive run recorded in the bucket could not be taken in")
+        archive.finish_unfinished(s3, bucket, cat)
         followed = moves.catch_up(s3, bucket, cat)
     except (rebuild.RebuildError, catalog.CatalogError) as error:
         raise SyncError(str(error)) from None
@@ -379,6 +386,16 @@ def _show_again(s3: Any, bucket: str, folder: Path | None) -> None:
             with catalog.open_catalog(folder) as local:
                 for object_id in found:
                     local.set_status(object_id, catalog.STATUS_VERIFIED)
+    except catalog.CatalogError as error:
+        raise SyncError(str(error)) from None
+
+
+def _finish_runs(s3: Any, bucket: str, folder: Path | None) -> archive.Recovered:
+    """Under the lock: write the manifests of archive runs that were cut off, so that a merge on
+    another computer knows every path they recorded."""
+    try:
+        with catalog.open_catalog(folder) as local:
+            return archive.finish_unfinished(s3, bucket, local)
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
 
@@ -567,6 +584,8 @@ def _under_lock(
                     moved=followed.moved,
                     warnings=_move_warnings(followed),
                 )
+            # After a merge: a path of a file deleted meanwhile must not get into a manifest.
+            result.finished = _finish_runs(s3, bucket, folder)
             saved = _save(s3, bucket, folder, held.marker.generation)
     finally:
         try:

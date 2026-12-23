@@ -110,5 +110,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first page says that storage costs about $1 to $2 a month per terabyte in most regions. It said about $1, which is not true in Frankfurt, Singapore and Sydney.
 - The message shown when the Apple Photos part is missing gives an install line that works while IceDepot is not on PyPI, the one of the user guide.
 - Times that were in UTC are local: the last sync on the delete page and the saved catalog on the overview and the health page, in words ("today, 21:35"), and the times of the catalog sync and of the archive lock in the messages of an archive run and in the terminal, as a date and time ("2026-12-23 21:35").
+- An upload cut off by a power cut or a crash, with several computers: the paths it recorded now always reach the others. Before, a computer that had already taken in some of its files could overlook them, and deleting another folder could then remove the only archived copy of a file. The next sync of the computer that was cut off now finishes the records of the run, not only its next archive run.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main

@@ -10,9 +10,10 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, scanner, storage
+from icedepot.core import archive, catalog, media, plan, rebuild, scanner, storage, sync
 from icedepot.core.archive import Outcome
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
@@ -277,3 +278,44 @@ def test_empty_unfinished_batch_is_finished_without_a_manifest(
     batch = cat.batch("20260103T000000Z-cccccc")
     assert batch is not None
     assert batch.finished_at is not None
+
+
+def test_a_sync_finishes_a_closed_run(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another computer that merges reads the paths of the run in its manifest."""
+    one = tmp_path / "one"
+    write(tmp_path / "in" / "a.jpg", b"same")
+    write(tmp_path / "in" / "copy.jpg", b"same")
+    write(tmp_path / "in" / "z.jpg", b"never sent")
+    with catalog.open_catalog(one) as cat:
+        batch_id = killed_after_first(tmp_path / "in", s3, cat, monkeypatch)
+        [found] = cat.all_objects()
+        cat.add_alias(found.id, "photos", "copy.jpg", batch_id, 5)
+    assert manifests(s3) == []
+
+    class Refused:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def put_object(self, **kwargs: Any) -> Any:
+            if str(kwargs["Key"]).startswith("_manifests/"):
+                raise ClientError({"Error": {"Code": "SlowDown"}}, "PutObject")
+            return s3.put_object(**kwargs)
+
+    result = sync.sync(Refused(), BUCKET, folder=one)  # the catalog is saved all the same
+    assert result.action is sync.Action.UPLOADED
+    assert "An earlier unfinished run is tried again next time: batch " in result.summary()
+
+    with catalog.open_catalog(one) as cat:
+        monkeypatch.setattr(archive, "_running", {batch_id})  # a run that is still at work
+        assert archive.finish_unfinished(s3, BUCKET, cat).batches == ()
+        monkeypatch.setattr(archive, "_running", set())
+        write(tmp_path / "more" / "b.jpg", b"b")
+        cat.start_batch("20261217T000000Z-abcdef", "x", "more", BUCKET)  # something to save
+    assert "Finished the records of 2 earlier runs" in sync.sync(s3, BUCKET, folder=one).summary()
+    assert len(manifests(s3)) == 1
+    assert [line["type"] for line in read_manifest(s3, manifests(s3)[0])] == ["object", "alias"]
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
+        [found] = again.all_objects()
+        assert again.alias_paths(found.id) == ["photos/copy.jpg"]

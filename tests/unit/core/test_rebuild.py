@@ -21,6 +21,7 @@ from moto import mock_aws
 from icedepot.core import (
     archive,
     archive_delete,
+    audit,
     catalog,
     media,
     plan,
@@ -675,3 +676,61 @@ def test_archived_again_by_a_run_without_a_manifest(
         (found,) = merged.all_objects()
         assert found.sha256 == hashlib.sha256(b"new").hexdigest()
         assert merged.alias_paths(found.id) == []
+
+
+@pytest.mark.parametrize("manifest_comes_later", [True, False])
+def test_the_manifest_of_a_run_cut_off(tmp_path: Path, s3: Any, manifest_comes_later: bool) -> None:
+    """Its line replaces what the object said of itself: the real name, the camera, the other
+    paths and where the file was moved meanwhile stay or come back."""
+    first = write(tmp_path / "1" / "a.jpg", b"first")
+    second = photo(tmp_path / "2" / "a.jpg", taken="2019:07:14 16:12:33", camera=("Canon", "R5"))
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        archive_folder(first.parent, s3, cat)
+        archive_folder(second.parent, s3, cat)
+        [listed] = [one for one in cat.all_objects() if one.key.endswith("a (2).jpg")]
+        assert listed.batch_id is not None and cat.media_for(listed.id) is not None
+        key = f"_manifests/{listed.batch_id}.jsonl.gz"
+        body = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+        archive_folder(write(tmp_path / "3" / "b.jpg", second.read_bytes()).parent, s3, cat, "x")
+        if manifest_comes_later:
+            s3.delete_object(Bucket=BUCKET, Key=key)
+        base = catalog.open_in_memory()
+        if manifest_comes_later:
+            base = rebuild.rebuild(s3, BUCKET).catalog
+            [seen] = [one for one in base.all_objects() if one.key == listed.key]
+            assert seen.rel_path == "a (2).jpg"  # all that its key says
+            assert base.alias_paths(seen.id) == ["x/b.jpg"]  # a path of a recovered object
+            assert rebuild.unknown_runs(s3, BUCKET, base) == []
+            base.set_places(BUCKET, [(listed.key, "Best", "c.jpg")])
+            s3.put_object(Bucket=BUCKET, Key=key, Body=body)
+            assert rebuild.unknown_runs(s3, BUCKET, base) == [key]
+        merged = rebuild.rebuild(s3, BUCKET, base=base).catalog
+        [found] = [one for one in merged.all_objects() if one.key == listed.key]
+        assert found.rel_path == "a.jpg"
+        details, expected = merged.media_for(found.id), cat.media_for(listed.id)
+        assert details is not None and expected is not None and details.camera
+        assert dataclasses.replace(details, object_id=0) == dataclasses.replace(
+            expected, object_id=0
+        )
+        assert merged.alias_paths(found.id) == ["x/b.jpg"]
+        assert found.place == (("Best", "c.jpg") if manifest_comes_later else ("photos", "a.jpg"))
+        assert merged.batches_without_manifest(BUCKET) == set()
+        assert rebuild.unknown_runs(s3, BUCKET, merged) == []
+
+
+def test_a_path_recorded_for_other_content_is_left_out(s3: Any, tmp_path: Path) -> None:
+    """A computer that did not know of a delete recorded a path of the deleted file, and the key
+    was used again for another file."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        archive_folder(write(tmp_path / "1" / "a.txt", b"new").parent, s3, cat)
+    old = hashlib.sha256(b"old").hexdigest()
+    new = hashlib.sha256(b"new").hexdigest()
+    for number, sha256 in enumerate((old, new, None)):
+        line = {"type": "alias", "key": "data/photos/a.txt", "collection": "x"}
+        line |= {"rel_path": f"{number}.txt", "mtime_ns": 1}
+        put_manifest(s3, f"20270101T00000{number}Z-abcdef", [line | {"sha256": sha256}])
+    with rebuild.rebuild(s3, BUCKET).catalog as rebuilt:
+        [found] = rebuilt.all_objects()
+        assert rebuilt.alias_paths(found.id) == ["x/1.txt", "x/2.txt"]
+        kinds = {one.kind.name for one in audit.audit(s3, BUCKET, rebuilt).findings}
+        assert "alias" not in kinds

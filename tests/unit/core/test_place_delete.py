@@ -501,6 +501,53 @@ def test_a_run_that_did_not_save_its_catalog_counts(
     assert shown(archived)["phone/z.txt"] == "work/z.txt"
 
 
+class PowerCut:
+    """S3, for a computer that goes down when it is about to write a manifest."""
+
+    def __init__(self, s3: Any) -> None:
+        self.s3 = s3
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.s3, name)
+
+    def put_object(self, **kwargs: Any) -> Any:
+        if str(kwargs["Key"]).startswith("_manifests/"):
+            raise KeyboardInterrupt
+        return self.s3.put_object(**kwargs)
+
+
+@pytest.mark.parametrize("finished_by", ["archive", "sync"])
+def test_a_run_cut_off_whose_file_was_seen_first_counts(
+    archived: catalog.Catalog, s3: Any, two: Path, tmp_path: Path, finished_by: str
+) -> None:
+    """The other computer went down before its manifest. This one takes in the file it uploaded,
+    from the file's own details. Then the manifest comes, with a place of another file."""
+    with catalog.open_catalog(two) as other:
+        send(write(tmp_path / "alpha", {"a.txt": "a"}), s3, other, "alpha")
+    sync.sync(s3, BUCKET, folder=two, device="two")
+    with catalog.open_catalog(two) as other, pytest.raises(KeyboardInterrupt):
+        send(write(tmp_path / "work", {"n.txt": "new", "z.txt": "z"}), PowerCut(s3), other, "work")
+    send(write(tmp_path / "more", {"m.txt": "m"}), s3, archived, "more")
+    assert sync.sync(s3, BUCKET).action is sync.Action.MERGED
+    assert shown(archived)["work/n.txt"] == "work/n.txt"
+    assert len(archived.batches_without_manifest(BUCKET)) == 1
+    if finished_by == "archive":
+        with catalog.open_catalog(two) as other:
+            assert archive.finish_unfinished(s3, BUCKET, other).manifests
+    else:
+        sync.sync(s3, BUCKET, folder=two, device="two")
+        sync.sync(s3, BUCKET)
+    wanted = of(archived, "phone")
+    if finished_by == "archive":
+        with pytest.raises(place_delete.Changed):
+            run(s3, wanted)
+        wanted = of(archived, "phone")
+    assert "phone/z.txt" in [line.path for line in place_delete.staying_lines(wanted)]
+    run(s3, wanted)
+    assert "phone/z.txt" in stored(s3)
+    assert not archived.batches_without_manifest(BUCKET)
+
+
 def test_a_manifest_that_can_never_be_read_does_not_stop_a_delete(
     archived: catalog.Catalog, s3: Any
 ) -> None:
