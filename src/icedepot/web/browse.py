@@ -14,13 +14,20 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import browse, catalog, restore
 from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
+
+# The displays of a folder. The one chosen is kept in a cookie of these pages.
+THUMBNAILS = "thumbnails"
+TREE = "tree"
+VIEW_LABELS = {THUMBNAILS: "Thumbnails", TREE: "Tree"}
+VIEW_COOKIE = "icedepot_folders"
+VIEW_COOKIE_S = 365 * 24 * 3600
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +92,37 @@ def restore_context(request: Request, csrf: str) -> dict[str, Any]:
     }
 
 
+def known_view(text: str | None) -> str:
+    """The display named ``text``, or thumbnails for anything else."""
+    return next((view for view in VIEW_LABELS if view == text), THUMBNAILS)
+
+
+def keep_view(request: Request, view: str) -> Response:
+    """The same page without ``view`` in its address, now shown in that display."""
+    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "view"])
+    answer = RedirectResponse(f"/browse?{query}" if query else "/browse", 303)
+    answer.headers.append(
+        "set-cookie",
+        f"{VIEW_COOKIE}={known_view(view)}; Max-Age={VIEW_COOKIE_S}; HttpOnly; SameSite=Strict; "
+        "Path=/browse",
+    )
+    return answer
+
+
+def view_links(request: Request) -> list[dict[str, Any]]:
+    """The switch between the displays: this folder in each of them, from its first page."""
+    shown = known_view(request.cookies.get(VIEW_COOKIE))
+    place = [(k, v) for k, v in request.query_params.items() if k in ("collection", "path")]
+    return [
+        {
+            "label": label,
+            "url": f"/browse?{urlencode([*place, ('view', view)])}",
+            "on": view == shown,
+        }
+        for view, label in VIEW_LABELS.items()
+    ]
+
+
 def add_browse_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -97,31 +135,47 @@ def add_browse_routes(
 
     @app.get("/browse", response_class=HTMLResponse)
     def folders_page(
-        request: Request, collection: str = "", path: str = "", page: str = "1"
-    ) -> HTMLResponse:
+        request: Request,
+        collection: str = "",
+        path: str = "",
+        page: str = "1",
+        view: str | None = None,
+    ) -> Response:
+        if view is not None:
+            return keep_view(request, view)
         offset = (page_number(page) - 1) * browse.PAGE_SIZE
+        as_tree = known_view(request.cookies.get(VIEW_COOKIE)) == TREE
+        context: dict[str, Any] = {"view": None, "tree": None, "views": view_links(request)}
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
-                if not collection:
-                    found = browse.collections(cat, bucket)
-                    return render(request, "folders.html", {"collections": found, "view": None})
-                view = browse.folder(cat, bucket, collection, path, offset=offset)
-                states = restore_states(bucket)
+                if collection:
+                    found = browse.folder(cat, bucket, collection, path, offset=offset)
+                    context["view"] = found
+                    context["states"] = restore_states(bucket)
+                else:
+                    context["collections"] = browse.collections(cat, bucket)
+                if as_tree:
+                    context["tree"] = browse.tree(cat, bucket, collection, path)
         except browse.NotFound as error:
             return render(request, "folders.html", {"error": str(error), "view": None}, 404)
         except catalog.CatalogError as error:
             text = catalog_failed(error, "Folder view")
             return render(request, "folders.html", {"error": text, "view": None}, 503)
-        base = {"collection": collection, "path": view.path}
-        return render(
-            request,
-            "folders.html",
-            {
-                "view": view,
-                "states": states,
-                "links": _page_links(view.files, base, "/browse"),
-                "scope": [("scope", "folder"), ("collection", collection), ("path", view.path)],
-                "all_label": f"Add the whole folder ({view.total}) to the restore basket",
-            },
-        )
+        if collection:
+            place = {"collection": collection, "path": found.path}
+            context["links"] = _page_links(found.files, place, "/browse")
+            context["scope"] = [("scope", "folder"), *place.items()]
+            context["all_label"] = f"Add the whole folder ({found.total:,}) to the restore basket"
+        return render(request, "folders.html", context)
+
+    @app.get("/browse/tree", response_class=HTMLResponse)
+    def tree_branch(request: Request, collection: str = "", path: str = "") -> Response:
+        """The folders of one branch of the tree, for its arrow."""
+        try:
+            with open_catalog() as cat:
+                found = browse.branches(cat, cat.last_bucket(), collection, path)
+        except catalog.CatalogError as error:
+            text = catalog_failed(error, "Folder tree")
+            return render(request, "_folder_tree.html", {"error": text, "branches": []}, 503)
+        return render(request, "_folder_tree.html", {"branches": found})
