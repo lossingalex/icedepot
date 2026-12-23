@@ -1,6 +1,6 @@
 # Who can do what in your AWS archive
 
-This page explains, in plain words, the sign-ins and roles that the IceDepot setup creates in your AWS account, what each one can do, and when you need MFA (multi-factor authentication: besides your password, a code from an app on your phone or a security key).
+This page is part of the [user guide](guide/README.md). It explains, in plain words, the sign-ins and roles that the IceDepot setup creates in your AWS account, what each one can do, and when you need MFA (multi-factor authentication: besides your password, a code from an app on your phone or a security key).
 
 ## The short version
 
@@ -58,7 +58,7 @@ If AWS refuses the switch to IceDepotAdmin, first check the account ID and the r
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
-To delete archived files, use `icedepot delete <key>` or Delete under More in the library's viewer: IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of the file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
+To delete archived files, open the file in IceDepot and choose **More**, **Delete from the archive**, or use `icedepot delete <key>`: IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of the file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
 
 ## What the setup creates, and why
 
