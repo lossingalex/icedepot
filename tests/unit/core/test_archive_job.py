@@ -592,3 +592,27 @@ def test_a_lost_lock_stops_the_run_before_the_next_file(
     assert state.phase is Phase.STOPPED
     assert state.result is not None and state.result.archived == []
     assert marker.LOST_LOCK in state.warnings
+
+
+def test_the_lock_is_given_back_in_the_middle_of_an_upload(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The system ends the program and does not wait for the file under way."""
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.give_lock_back()  # nothing to give back yet
+    job.prepare(ready(session))
+    s3 = session.client("s3")
+    seen: list[marker.Lock | None] = []
+    original = archive_job.archive.carry_out
+
+    def ended(*args: Any, **kwargs: Any) -> Any:
+        seen.append(marker.load(s3, BUCKET).marker.lock)
+        job.give_lock_back()
+        seen.append(marker.load(s3, BUCKET).marker.lock)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(archive_job.archive, "carry_out", ended)
+    job.upload(ready(session))
+    assert seen[0] is not None and seen[1] is None
+    job.give_lock_back()  # and after the end
+    assert marker.load(s3, BUCKET).marker.lock is None

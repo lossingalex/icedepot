@@ -1390,3 +1390,25 @@ def test_runner_wait_until_a_stopped_run_ends(tmp_path: Path) -> None:
     runner.stop()
     assert runner.wait(5)
     assert not runner.busy
+
+
+@pytest.mark.parametrize("asks", ["is_file", "is_dir"])
+def test_a_path_the_system_refuses_says_why(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, asks: str
+) -> None:
+    """A folder inside one the person may not read, or a name that is too long."""
+
+    def refused(self: Path) -> bool:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    page = Page(fakes.overview())
+    monkeypatch.setattr(Path, asks, refused)
+    response = page.post("/archive/plan", folder=str(folder))
+    assert response.status_code == 400
+    assert "cannot be read: " in response.text and str(folder) in response.text
+    assert page.runner.reviews() == []
+
+
+def test_a_name_that_is_too_long_says_so(folder: Path) -> None:
+    response = Page(fakes.overview()).post("/archive/plan", folder=str(folder / ("x" * 300)))
+    assert response.status_code == 400 and "x" * 300 in response.text

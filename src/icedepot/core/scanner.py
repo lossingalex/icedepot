@@ -21,7 +21,8 @@ import threading
 import time
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -206,9 +207,15 @@ class HashResult:
         return [group for group in groups.values() if len(group) > 1]
 
 
+# Times are saved in 64 bits, which ends in the years 1677 and 2262.
+DATE_LIMIT_NS = 2**63
+
+
 def _ctime_ns(st: os.stat_result) -> int:
     """When the file was last written or changed. Windows gives its creation time instead."""
-    return 0 if sys.platform == "win32" else st.st_ctime_ns
+    if sys.platform == "win32" or not -DATE_LIMIT_NS <= st.st_ctime_ns < DATE_LIMIT_NS:
+        return 0
+    return st.st_ctime_ns
 
 
 def is_cloud_only(st: object) -> bool:
@@ -269,6 +276,16 @@ def _name_on_disk(folder_names: Sequence[str], name: str) -> str | None:
     return _nfc(found[0]) if len(found) == 1 else None
 
 
+@contextmanager
+def refusals_said(path: Path) -> Iterator[None]:
+    """Turn a refusal of the system into a ScanError with the reason: no permission, a name too
+    long, or a network share that went away."""
+    try:
+        yield
+    except OSError as error:
+        raise ScanError(f"{path} cannot be read: {_reason(error)}.") from None
+
+
 def choose(paths: Sequence[Path]) -> Target:
     """The target for the paths a user gave: one folder, or files that share a folder.
 
@@ -277,14 +294,16 @@ def choose(paths: Sequence[Path]) -> Target:
     """
     if not paths:
         raise ScanError("Choose a folder or files to archive.")
-    if len(paths) == 1 and not paths[0].is_file():
-        return Target(paths[0])  # scan() says when it is not a folder
+    with refusals_said(paths[0]):
+        if len(paths) == 1 and not paths[0].is_file():
+            return Target(paths[0])  # scan() says when it is not a folder
     files = [Path(os.path.abspath(path)) for path in paths]
     for given, path in zip(paths, files, strict=True):
-        if path.is_dir():
-            raise ScanError(f"{given} is a folder. Give one folder, or files of one folder.")
-        if not path.is_file():
-            raise ScanError(f"{given} is not a file, or does not exist.")
+        with refusals_said(path):
+            if path.is_dir():
+                raise ScanError(f"{given} is a folder. Give one folder, or files of one folder.")
+            if not path.is_file():
+                raise ScanError(f"{given} is not a file, or does not exist.")
     folders = {path.parent for path in files}
     if len(folders) > 1:
         raise ScanError("The files are in different folders. Archive them one folder at a time.")
@@ -311,12 +330,10 @@ def scan(
     With ``names``, only those files directly inside the folder are listed, by the same rules.
     """
     root = Path(folder)
-    try:
-        is_dir, parts = root.is_dir(), root.resolve().parts
-    except OSError as error:  # no permission, or a network share that went away
-        raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
-    if not is_dir:
-        raise ScanError(f"{root} is not a folder, or does not exist.")
+    with refusals_said(root):
+        if not root.is_dir():
+            raise ScanError(f"{root} is not a folder, or does not exist.")
+        parts = root.resolve().parts
     if any(_is_bundle(part) for part in parts):
         raise ScanError(
             f"{root} is inside a library bundle, which IceDepot never scans. "
@@ -406,6 +423,8 @@ def _scan_folder(
             result.skipped.append(Skipped(rel, SkipReason.GOOGLE_POINTER))
         elif _is_icloud_stub(entry.name):
             result.skipped.append(Skipped(rel, SkipReason.ICLOUD_STUB))
+        elif not -DATE_LIMIT_NS <= st.st_mtime_ns < DATE_LIMIT_NS:
+            result.unreadable.append(Problem(rel, "its modified time is not a real date"))
         elif rel in seen_names:
             result.unreadable.append(
                 Problem(rel, "another file has the same name in a different Unicode form")
@@ -430,13 +449,13 @@ def check_free_space(result: ScanResult, disk_usage: Callable[[Path], int] | Non
     cloud_bytes = result.cloud_only_bytes
     if not cloud_bytes:
         return
-    free = (disk_usage or _free_bytes)(result.root)
+    free = (disk_usage or free_bytes)(result.root)
     needed = cloud_bytes + FREE_SPACE_HEADROOM
     if free < needed:
         raise NotEnoughSpace(needed=needed, free=free)
 
 
-def _free_bytes(path: Path) -> int:
+def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 

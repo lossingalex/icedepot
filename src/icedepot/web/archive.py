@@ -757,9 +757,12 @@ def add_archive_routes(
         path = Path(os.path.abspath(os.path.expanduser(folder)))
         try:
             target = scanner.choose([path / name for name in files] or [path])
-            if target.names is None and (files or not path.is_dir()):
-                missing = path / files[0] if files else path
-                raise scanner.ScanError(f"{missing} is not a folder or a file on this computer.")
+            with scanner.refusals_said(path):
+                if target.names is None and (files or not path.is_dir()):
+                    missing = path / files[0] if files else path
+                    raise scanner.ScanError(
+                        f"{missing} is not a folder or a file on this computer."
+                    )
         except scanner.ScanError as error:
             return form_page(request, folder, collection, str(error), 400, chosen, files)
         await run_in_threadpool(

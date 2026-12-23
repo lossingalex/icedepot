@@ -13,12 +13,21 @@ from icedepot.core import config, service
 
 
 class FakeLaunchctl:
-    def __init__(self, codes: dict[str, int] | None = None) -> None:
+    def __init__(
+        self, codes: dict[str, int] | None = None, loaded: bool = False, stopping: int = 0
+    ) -> None:
         self.calls: list[list[str]] = []
         self.codes = codes or {}
+        self.loaded = loaded
+        self.stopping = stopping  # how often it is still there after it was asked to stop
 
     def __call__(self, command: Sequence[str]) -> int:
         self.calls.append(list(command))
+        if command[1] == "bootout":
+            self.loaded = False
+        if command[1] == "print" and "print" not in self.codes and not self.loaded:
+            self.stopping -= 1
+            return 0 if self.stopping >= 0 else 113
         return self.codes.get(command[1], 0)
 
 
@@ -49,14 +58,15 @@ def test_install_writes_the_agent_and_loads_it(tmp_path: Path) -> None:
     assert agent["RunAtLoad"] is True
     assert agent["KeepAlive"] == {"SuccessfulExit": False}
     assert agent["StandardOutPath"] == str(data / "logs" / "server.log")
+    assert agent["ExitTimeOut"] > service.STOP_SECONDS + 20  # time to give the lock back
     assert (data / "logs").is_dir()
     # the test environment sets its own app data folder, so the agent keeps it
     assert (
         agent["EnvironmentVariables"][config.DATA_DIR_VARIABLE]
         == os.environ[config.DATA_DIR_VARIABLE]
     )
-    assert [call[1] for call in launchctl.calls] == ["bootout", "bootstrap"]
-    assert launchctl.calls[1][-1] == str(path)
+    assert [call[1] for call in launchctl.calls] == ["print", "bootstrap"]
+    assert launchctl.calls[-1][-1] == str(path)
 
 
 def test_no_data_folder_variable_when_not_set(tmp_path: Path) -> None:
@@ -75,6 +85,28 @@ def test_install_again_replaces_the_agent(tmp_path: Path) -> None:
     assert plistlib.loads(path.read_bytes())["ProgramArguments"][0] == "/new"
 
 
+def test_install_again_waits_for_the_upload_of_the_old_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(service.time, "sleep", waits.append)
+    launchctl = FakeLaunchctl(loaded=True, stopping=2)
+    service.install(system="darwin", home=tmp_path, data=tmp_path, run=launchctl)
+    calls = [call[1] for call in launchctl.calls]
+    assert calls == ["print", "bootout", "print", "print", "print", "bootstrap"]
+    assert waits == [service.STOP_POLL_SECONDS] * 2
+
+
+def test_a_service_that_never_stops_is_not_waited_for_for_ever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "EXIT_TIME_OUT", 0.01)
+    monkeypatch.setattr(service, "STOP_POLL_SECONDS", 0.001)
+    launchctl = FakeLaunchctl(loaded=True, stopping=10**9)
+    service.install(system="darwin", home=tmp_path, data=tmp_path, run=launchctl)
+    assert launchctl.calls[-1][1] == "bootstrap"
+
+
 def test_install_refused_by_launchctl(tmp_path: Path) -> None:
     with pytest.raises(service.ServiceError, match="launchctl could not load"):
         service.install(
@@ -87,11 +119,11 @@ def test_uninstall_removes_only_the_agent(tmp_path: Path) -> None:
     path = Path(service.install(system="darwin", home=home, data=tmp_path, run=FakeLaunchctl()))
     neighbour = path.parent / "other.plist"
     neighbour.write_text("not ours")
-    launchctl = FakeLaunchctl()
+    launchctl = FakeLaunchctl(loaded=True)
     assert service.uninstall(system="darwin", home=home, run=launchctl) is True
     assert not path.exists()
     assert neighbour.read_text() == "not ours"
-    assert [call[1] for call in launchctl.calls] == ["bootout"]
+    assert [call[1] for call in launchctl.calls] == ["print", "bootout", "print"]
     assert service.uninstall(system="darwin", home=home, run=FakeLaunchctl()) is False
 
 
@@ -100,9 +132,9 @@ def test_status(tmp_path: Path) -> None:
         False, False
     )
     service.install(system="darwin", home=tmp_path, data=tmp_path, run=FakeLaunchctl())
-    assert service.status(system="darwin", home=tmp_path, run=FakeLaunchctl()) == service.Status(
-        True, True
-    )
+    assert service.status(
+        system="darwin", home=tmp_path, run=FakeLaunchctl(loaded=True)
+    ) == service.Status(True, True)
     stopped = FakeLaunchctl({"print": 113})
     assert service.status(system="darwin", home=tmp_path, run=stopped) == service.Status(
         True, False

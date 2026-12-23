@@ -165,9 +165,11 @@ def create_app(
     if steps is None:
         whole = overview
         steps = status.steps if overview is status.overview else lambda: iter([whole()])
+    provider = overview
     overview = last_overview = shell.LastOverview(overview, locks := LockWatch())
     aws = look.Look(steps, mfa_on, last_overview.keep, start=start_look or look.start_thread)
-    runner = runner or archive.ArchiveRunner(overview)
+    runner = runner or archive.ArchiveRunner(provider)
+    runner.tell(last_overview.keep)
     syncer = syncer or CatalogSyncer(runner)
     auditor = auditor or Auditor(runner)
     csrf = csrf_token(settings.token)

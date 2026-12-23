@@ -20,7 +20,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -247,11 +247,19 @@ class State:
         return len(self.result.failures) + len(self.left_out)
 
 
-def _no_space(error: scanner.NotEnoughSpace, so: str) -> str:
+def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
+    """``others``: what another folder still has to download to the same disk."""
+    if others and error.free + others >= error.needed:
+        return (
+            "Not enough free space to read the cloud-only files. They need "
+            f"{format_size(error.needed)} free (including 1 GB to spare), and the disk has "
+            f"{format_size(error.free + others)} free, of which another folder at work still "
+            f"needs {format_size(others)}. {so} Try again when the other folder is done."
+        )
     return (
         "Not enough free space to read the cloud-only files. They need "
         f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
-        f"has {format_size(error.free)} free. {so} To archive this "
+        f"has {format_size(error.free + others)} free. {so} To archive this "
         "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
         "terminal: it waits between chunks while you free space."
     )
@@ -338,13 +346,35 @@ class ArchiveJob:
         # (False: it could not be kept. It is given again with the next.)
         self.keep: Callable[[list[scanner.HashedFile]], bool] | None = None
         self._stop = threading.Event()
+        self._held: marker.Held | None = None  # the archive lock, while an upload has it
         self.pacer = pacing.Pacer()
         self._ignore = list(ignore or [])
         self._disk_usage = disk_usage
+        # Cloud-only files this job still has to read, with their size, and what the other jobs
+        # at work still download to the disk of a folder: the free space is shared.
+        self._downloads: dict[str, int] = {}
+        self.others_download: Callable[[Path], int] = lambda _: 0
+        self._others = 0  # what they needed at the last check
         self._part_size = part_size
         self._keep_awake = keep_awake
         self._given_collection = collection
         self._state = State(folder=folder, collection=collection or "")
+
+    # The disk.
+
+    def to_download(self) -> int:
+        """The bytes of the cloud-only files this job still has to read."""
+        with self._lock:
+            return sum(self._downloads.values())
+
+    def _will_download(self, files: list[scanner.ScannedFile]) -> None:
+        with self._lock:
+            self._downloads = {item.rel_path: item.size for item in files if item.cloud_only}
+
+    def _free_space(self, folder: Path) -> int:
+        """The free space the other jobs at work leave to this one."""
+        self._others = self.others_download(folder)
+        return (self._disk_usage or scanner.free_bytes)(folder) - self._others
 
     # State shared with other threads.
 
@@ -452,7 +482,7 @@ class ArchiveJob:
         except (Stopped, scanner.ReadingStopped):
             self._set(phase=Phase.STOPPED)
         except scanner.NotEnoughSpace as error:
-            self._fail(_no_space(error, "Nothing was read."))
+            self._fail(_no_space(error, "Nothing was read.", self._others))
         except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
 
@@ -481,10 +511,14 @@ class ArchiveJob:
         if state.scan is None or state.plan is None:
             return False
         files = [entry.file.file for entry in state.plan.with_action(plan.Action.UPLOAD)]
+        # Said before the check, so a folder that starts at this moment counts it. It stands until
+        # the upload ends.
+        self._will_download(files)
         try:
-            scanner.check_free_space(replace(state.scan, files=files), self._disk_usage)
+            scanner.check_free_space(replace(state.scan, files=files), self._free_space)
         except scanner.NotEnoughSpace as error:
-            self._fail(_no_space(error, "Nothing was uploaded."))
+            self._will_download([])
+            self._fail(_no_space(error, "Nothing was uploaded.", self._others))
             return False
         return True
 
@@ -531,17 +565,20 @@ class ArchiveJob:
             with self._lock:
                 self._state.hashed += 1
                 self._state.hashed_bytes += done.size
+                self._downloads.pop(done.rel_path, None)
 
+        self._will_download(fresh)
         try:
             hashes = scanner.hash_files(
                 replace(listing, files=fresh),
                 progress=progress,
-                disk_usage=self._disk_usage,
+                disk_usage=self._free_space,
                 stop=self._stop.is_set,
                 hashed=one,
             )
         finally:
             save()
+            self._will_download([])
         if known:
             read = {item.file.rel_path: item for item in hashes.hashed}
             found_now = {**known, **read}
@@ -696,6 +733,7 @@ class ArchiveJob:
         except (catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
         finally:
+            self._will_download([])
             self.resume()
 
     def _checks(self, overview: OverviewProvider) -> tuple[Any, str, str] | None:
@@ -750,6 +788,7 @@ class ArchiveJob:
         except marker.MarkerError as error:
             self._lock_failed(error)
             return
+        self._held = held
         self._set(took_over=held.took_over)
 
         def progress(done: archive.FileResult) -> None:
@@ -758,6 +797,7 @@ class ArchiveJob:
                 if done.outcome in (archive.Outcome.UPLOADED, archive.Outcome.FOUND):
                     self._state.done_bytes += done.size
                 self._state.last_file = done.rel_path
+                self._downloads.pop(done.rel_path, None)
                 self._sent_before = self.pacer.sent
 
         saved: snapshot.Saved | None = None
@@ -859,11 +899,20 @@ class ArchiveJob:
         self._set(saved=saved)
         return saved
 
+    def give_lock_back(self) -> None:
+        """Release the archive lock in the middle of an upload, when the program is about to end
+        and cannot wait. What was archived stays; the next run finishes the records."""
+        held = self._held
+        if held is not None:
+            with suppress(marker.MarkerError):
+                held.release()
+
     def _release(self, held: marker.Held, saved: snapshot.Saved | None, bucket: str) -> None:
         if held.renew_error:
             self._warn(f"The archive lock could not always be renewed: {held.renew_error}.")
         try:
             released = held.release(catalog_info(held, saved))
+            self._held = None
             if released:
                 sync.note_released(bucket, held, saved)
         except marker.MarkerError as error:

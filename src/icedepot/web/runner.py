@@ -16,6 +16,7 @@ restart. What the person agreed to upload is not: after a restart they are asked
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -62,6 +63,13 @@ def not_saved(review: Review, state: archive_job.State) -> str:
     return NOT_SAVED_WHOLE if state.unsaved else ""
 
 
+def _same_disk(one: Path, other: Path) -> bool:
+    try:
+        return os.stat(one).st_dev == os.stat(other).st_dev
+    except OSError:
+        return True
+
+
 def start_thread(work: Callable[[], None]) -> None:
     """Run ``work`` in a daemon thread.
 
@@ -87,12 +95,13 @@ class Review:
 class ArchiveRunner:
     def __init__(
         self,
-        overview: OverviewProvider,
+        provider: OverviewProvider,
         start: Start = start_thread,
         new_job: JobFactory = archive_job.ArchiveJob,
         open_store: OpenStore = saved.open_store,
     ) -> None:
-        self._overview = overview
+        self._provider = provider
+        self._told: Callable[[status.Overview], None] = lambda _: None
         self._start = start
         self._new_job = new_job
         self._open_store = open_store
@@ -112,6 +121,16 @@ class ArchiveRunner:
         self.paused_by = ""  # why the uploads still to come wait for the person
         self._paused_on: int | None = None  # the upload they wait for
         self.problem = ""  # what is wrong with the saved reviews
+
+    def tell(self, told: Callable[[status.Overview], None]) -> None:
+        """What to call with each answer of AWS a review or an upload gets, so the menu of every
+        page says the same as they do."""
+        self._told = told
+
+    def _overview(self) -> status.Overview:
+        found = self._provider()
+        self._told(found)
+        return found
 
     # What the pages show.
 
@@ -188,8 +207,20 @@ class ArchiveRunner:
             job.set_speed_limit(self._limit)
         if saved_id is not None:
             job.keep = lambda items: self._save(lambda store: store.keep(saved_id, items))
+        job.others_download = lambda folder: self._others_download(job, folder)
         job.wait()
         return job
+
+    def _others_download(self, job: archive_job.ArchiveJob, folder: Path) -> int:
+        """What the other folder at work still downloads to the disk of ``folder``."""
+        with self._guard:
+            at_work = {self._reading, self._uploading} - {None}
+            others = [one for one in self._reviews.values() if one.id in at_work]
+        return sum(
+            one.job.to_download()
+            for one in others
+            if one.job is not job and _same_disk(one.request.folder, folder)
+        )
 
     def _new(self, request: saved.Request, saved_id: int | None, stopped: bool = False) -> Review:
         with self._guard:
@@ -481,6 +512,19 @@ class ArchiveRunner:
     def uploading(self, number: int) -> bool:
         with self._guard:
             return self._uploading == number
+
+    @property
+    def at_upload(self) -> bool:
+        """Whether a folder is being uploaded, not only the catalog synced or audited."""
+        with self._guard:
+            return self._uploading is not None
+
+    def give_lock_back(self) -> None:
+        """When the program ends in the middle of an upload."""
+        with self._guard:
+            review = self._reviews.get(self._uploading) if self._uploading is not None else None
+        if review is not None:
+            review.job.give_lock_back()
 
     def pause(self, number: int) -> None:
         """Pause the upload of a folder. Nothing when it is not uploaded now."""

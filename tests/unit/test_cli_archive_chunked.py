@@ -215,7 +215,7 @@ def test_chunk_size_out_of_range(folder: Path, size: str) -> None:
 def test_not_enough_space_points_to_chunked_mode(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(scanner, "_free_bytes", lambda _: 5 * 10**8)
+    monkeypatch.setattr(scanner, "free_bytes", lambda _: 5 * 10**8)
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
     assert result.exit_code == 1
     assert "add --chunked" in result.output

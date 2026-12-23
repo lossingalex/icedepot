@@ -102,8 +102,9 @@ class Look:
                 return seen
             self._seen = Seen()
             self._since = self._clock()
-            self._ended.clear()
-        self._start(self._work)
+            # Each look has its own event: the end of an older one is not the end of this one.
+            ended = self._ended = threading.Event()
+        self._start(lambda: self._work(ended))
         return self.now()
 
     def now(self) -> Seen:
@@ -116,7 +117,9 @@ class Look:
         seen = self.open(again)
         if seen.over:
             return seen
-        self._ended.wait()
+        with self._guard:
+            ended = self._ended
+        ended.wait()
         return self.now()
 
     def renew(self) -> Seen:
@@ -124,8 +127,9 @@ class Look:
         under way may say who was signed in before."""
         with self._guard:
             under_way = self._seen is not None and not self._seen.over
+            ended = self._ended
         if under_way:
-            self._ended.wait()
+            ended.wait()
         return self.result(again=True)
 
     def _now(self, seen: Seen) -> Seen:
@@ -138,7 +142,7 @@ class Look:
             if seen.over:
                 self._since = self._clock()
 
-    def _work(self) -> None:
+    def _work(self, ended: threading.Event) -> None:
         seen = Seen()
         try:
             for step, overview in enumerate(self._steps(), start=SIGNED):
@@ -153,7 +157,7 @@ class Look:
             log.exception("AWS could not be asked for the overview")
             self._set(replace(seen, error=f"unexpected error ({type(error).__name__})"))
         finally:
-            self._ended.set()
+            ended.set()
 
 
 def look_answer(
