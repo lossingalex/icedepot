@@ -22,8 +22,8 @@
           {% for place in shell.places %}
           <li{% if place.only_wide %} class="only-wide"{% endif %}><a href="{{ place.href }}"{% if place.key == shell.active %} aria-current="{{ 'page' if place.href == request.url.path else 'true' }}"{% endif %}>{{ icon(place.icon) }} {{ place.label }}
             {%- if place.key == "restore" and shell.restore %}
-            {%- if shell.restore.ready %} <span class="count act">{{ shell.restore.ready }}<span class="sr-only"> ready to download</span></span>
-            {%- elif shell.restore.basket %} <span class="count">{{ shell.restore.basket }}<span class="sr-only"> in the basket</span></span>
+            {%- if shell.restore.ready %} <span class="count act">{{ shell.restore.ready|number }}<span class="sr-only"> ready to download</span></span>
+            {%- elif shell.restore.basket %} <span class="count">{{ shell.restore.basket|number }}<span class="sr-only"> in the basket</span></span>
             {%- endif %}{% endif %}</a></li>
           {% endfor %}
         </ul>

@@ -44,6 +44,7 @@ from icedepot.core import (
 )
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
+from icedepot.web import review_list
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_ok, csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -1316,9 +1317,9 @@ def test_time_left_in_words(seconds: float | None, text: str) -> None:
 
 
 def test_percent_is_100_only_at_the_end() -> None:
-    assert web_archive.percent(999, 1000) == 99
-    assert web_archive.percent(1000, 1000) == 100
-    assert web_archive.percent(0, 0) == 0
+    assert review_list.percent(999, 1000) == 99
+    assert review_list.percent(1000, 1000) == 100
+    assert review_list.percent(0, 0) == 0
 
 
 def test_show_the_archived_folder(folder: Path, session: boto3.Session) -> None:
@@ -1438,7 +1439,7 @@ def test_upload_progress_and_stop(folder: Path, session: boto3.Session) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(archive_job.archive, "carry_out", watch)
         held.run()
-    assert "76% 10 bytes of 13 bytes Uploading and verifying: 1 of 3 files." in seen[0]
+    assert "76% 10 bytes of 13 bytes Files done 1 of 3" in seen[0]
     assert "Last file: a.jpg" in seen[0]
     text = page.text("/archive/run")
     assert "Stopped before the end. Files already verified are kept" in text
@@ -1493,10 +1494,10 @@ def test_pause_resume_and_speed_limit(folder: Path, session: boto3.Session) -> N
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(archive_job.archive, "carry_out", watch)
         held.run()
-    assert "Paused 1 of 3 files done, 10 bytes of 13 bytes." in seen[0]
+    assert "Paused Uploaded 10 bytes of 13 bytes Files done 1 of 3" in seen[0]
     assert "Resume" in seen[0] and "Pause" not in seen[0].replace("Paused", "")
     assert "No speed limit." in seen[1]
-    assert "Uploading and verifying" in seen[2]
+    assert "10 bytes of 13 bytes Files done" in seen[2]
     assert "Pause" in seen[2]
     assert job.pacer.mbit is None
     assert not job.view().paused

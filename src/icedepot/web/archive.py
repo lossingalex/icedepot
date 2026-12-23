@@ -10,7 +10,6 @@ and file names, and the note is sent to the browser to save, never written by Ic
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
@@ -46,7 +45,15 @@ from icedepot.core import (
 )
 from icedepot.core.browse import collection_names
 from icedepot.core.processes import NO_WINDOW
-from icedepot.web.review_list import collection_of, left_out_text, moving, row
+from icedepot.web.review_list import (
+    bar,
+    collection_of,
+    fingerprint,
+    left_out_text,
+    moving,
+    progress,
+    row,
+)
 from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -465,11 +472,6 @@ def step_of(state: archive_job.State) -> int:
     return 2
 
 
-def percent(part: float, whole: float) -> int:
-    """Whole percent, rounded down, so 100 only shows when all is done."""
-    return min(100, int(100 * part / whole)) if whole > 0 else 0
-
-
 def time_left(seconds: float | None) -> str:
     """The time left in rough words: a guess should not look exact."""
     if seconds is None:
@@ -654,13 +656,12 @@ def add_archive_routes(
     def the_list() -> dict[str, object]:
         rows = [row(review, runner.uploading(review.id)) for review in runner.reviews()]
         waits = runner.paused_by
-        mark = hashlib.sha256(repr((rows, waits)).encode("utf-8", "surrogatepass")).hexdigest()
         return {
             "rows": rows,
             "moving": moving(rows),
             "waits": waits,
             "reviews_problem": runner.problem,
-            "mark": mark[:16],
+            "mark": fingerprint((rows, waits)),
         }
 
     def asked(number: str) -> Review | None:
@@ -895,6 +896,10 @@ def add_archive_routes(
             return "checking" if state.checking_again else state.phase.value
         return "next" if review.agreed else state.phase.value
 
+    def page_mark(review: Review, state: archive_job.State) -> str:
+        """What the whole run page is about: when it changes, its body is out of date."""
+        return f"{live_mark(review, state)}.{state.shown}"
+
     def is_live(review: Review, state: archive_job.State) -> bool:
         return state.running or review.agreed or state.phase is archive_job.Phase.WAITING
 
@@ -905,10 +910,7 @@ def add_archive_routes(
             "Phase": archive_job.Phase,
             "live_mark": live_mark(review, state),
             "step": step_of(state),
-            "hash_percent": percent(state.hashed_bytes, state.to_hash_bytes),
-            "upload_percent": percent(state.sent_bytes, state.to_do_bytes)
-            if state.to_do_bytes
-            else percent(state.done, state.to_do),
+            "run_percent": progress(state) or 0,
             "time_left": time_left(state.seconds_left),
             "waits": runner.paused_by if review.agreed else "",
         }
@@ -929,7 +931,8 @@ def add_archive_routes(
                 "not_checked": not_checked,
                 **run_context(review, state),
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
-                "others": len(runner.reviews()) - 1,
+                "page_mark": page_mark(review, state),
+                "bar": bar(runner.reviews(), review.id, runner.uploading),
                 "not_saved": not_saved(review, state),
                 "speed_refused": speed == "invalid",
                 "speed_range": pacing.RANGE_TEXT,
@@ -954,6 +957,23 @@ def add_archive_routes(
         ):
             return Response(headers={"HX-Refresh": "true"})
         return render(request, "_run_live.html", {**run_context(review, state), "live": True})
+
+    @app.get("/archive/run/list", response_class=HTMLResponse)
+    def bar_part(request: Request, id: str = "", mark: str = "", at: str = "") -> Response:
+        """The list at the top of a folder's page, for a page that shows ``mark``: only the run in
+        the frame when the list did not change. The whole page is asked for again when its own
+        folder is not ``at`` the same any more, so the page never contradicts its top."""
+        review = asked(id)
+        here = page_mark(review, review.job.view()) if review is not None else ""
+        if review is None or here != at:
+            return Response(headers={"HX-Refresh": "true"})
+        found = bar(runner.reviews(), review.id, runner.uploading)
+        if found.mark == mark:
+            pill = render(request, "_run_pill.html", {"oob": True})
+            pill.headers["HX-Reswap"] = "none"
+            return pill
+        parts = {"bar": found, "review": review, "page_mark": here, "live": True}
+        return render(request, "_list_bar.html", parts)
 
     @app.post("/archive/show-folder")
     async def show_the_folder(request: Request) -> Response:

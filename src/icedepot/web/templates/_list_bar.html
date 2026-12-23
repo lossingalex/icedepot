@@ -1,0 +1,20 @@
+{# The list a folder is in, at the top of its page (specs/archive-page), with the folders next to it. htmx asks for it again while something moves. Expects `bar`, `review`, `page_mark`; `live` when it is sent on its own. #}
+<div id="list-bar"{% if bar.moving %} hx-get="/archive/run/list?id={{ review.id }}&amp;mark={{ bar.mark }}&amp;at={{ page_mark }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if bar.total > 1 %}
+  <nav class="tabs" aria-label="Your list">
+    <p><strong>Your list</strong> {{ bar.total|plural("folder") }}{{ bar.summary }}</p>
+    {% if bar.moving and not refresh %}<noscript><p><a href="/archive/run?id={{ review.id }}">Refresh this page</a></p></noscript>{% endif %}
+    <ul>
+      {% for tab in bar.rows %}
+      <li><a id="tab-{{ tab.id }}" href="/archive/run?id={{ tab.id }}" title="{{ tab.folder }}"{% if tab.id == review.id %} aria-current="page"{% endif %}>
+        <strong>{{ tab.name }}</strong>
+        {% if tab.id in bar.apart %}<span class="tab-place">{{ bar.apart[tab.id] }}</span>{% endif %}
+        <span class="tab-state {{ tab.kind }}">{{ tab.state }}{% if tab.percent is not none %} <span>{{ tab.percent }}%</span>{% endif %}</span>
+        {% if tab.percent is not none %}<progress max="100" value="{{ tab.percent }}" aria-hidden="true"></progress>{% endif %}
+      </a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+{% if live %}{% set oob = true %}{% include "_run_pill.html" %}{% endif %}

@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from icedepot.core import archive_job, cost, plan
 from icedepot.web.runner import Review, not_saved
@@ -25,14 +29,31 @@ class Row:
     shown: str = ""
     upload: str = ""
     again: str = ""
-    done: int = 0
-    total: int = 0
+    percent: int | None = None  # how far it is, by size; None when nothing is counted
     removable: bool = True
     chosen: int = 0  # how many files were chosen, 0 for the whole folder
     not_saved: str = ""
 
 
 WORKING = {"Uploading", "Paused", "Finishing"}
+
+
+def percent(part: float, whole: float) -> int:
+    """Whole percent, rounded down, so 100 only shows when all is done."""
+    return min(100, int(100 * part / whole)) if whole > 0 else 0
+
+
+def progress(state: archive_job.State) -> int | None:
+    """How far the reading or the upload is, in percent. None when nothing is counted."""
+    if state.checking_again:
+        return None
+    if state.phase is Phase.HASHING:
+        return percent(state.hashed_bytes, state.to_hash_bytes)
+    if state.phase is Phase.UPLOADING:
+        if state.to_do_bytes:
+            return percent(state.sent_bytes, state.to_do_bytes)
+        return percent(state.done, state.to_do)
+    return None
 
 
 def files_text(count: int) -> str:
@@ -86,6 +107,7 @@ def row(review: Review, uploading: bool = False) -> Row:
             "chosen": len(review.request.names or ()),
             "not_saved": not_saved(review, state),
             "removable": not uploading,
+            "percent": progress(state),
             **more,
         }
         return Row(review.id, name or folder, folder, kind, word, text, state.shown, **given)  # type: ignore[arg-type]
@@ -98,14 +120,13 @@ def row(review: Review, uploading: bool = False) -> Row:
         return made("restoring", "Reading", "Listing the files")
     if phase is Phase.HASHING:
         text = f"{state.hashed:,} of {files_text(state.to_hash)}"
-        return made("restoring", "Reading", text, done=state.hashed, total=state.to_hash)
+        return made("restoring", "Reading", text)
     if phase in (Phase.UPLOADING, Phase.FINISHING):
         word = "Paused" if state.paused else "Uploading"
         text = f"{state.done:,} of {files_text(state.to_do)}"
         if phase is Phase.FINISHING:
             word, text = "Finishing", "Making the report"
-        counts = {"done": state.done, "total": state.to_do}
-        return made("restoring", word, text, **counts)
+        return made("restoring", word, text)
     if review.agreed and uploading:
         return made("restoring", "Checking", "Asking AWS who is signed in")
     if review.agreed:
@@ -138,3 +159,62 @@ def row(review: Review, uploading: bool = False) -> Row:
 def moving(rows: list[Row]) -> bool:
     """Whether a row can change by itself, so the page has to ask again."""
     return any(one.state in {"Waiting", "Reading", "Checking", "Next"} | WORKING for one in rows)
+
+
+def fingerprint(shown: object) -> str:
+    """A short text that changes with what a page shows, so a page only gets what is new."""
+    return hashlib.sha256(repr(shown).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def told_apart(rows: list[Row]) -> dict[int, str]:
+    """What tells folders with the same name apart, by their number: the shortest end of the path
+    that no other one has, or how many files were chosen."""
+    found = {}
+    parts = {one.id: Path(one.folder).parts[::-1] for one in rows}
+    for one in rows:
+        here = parts[one.id]
+        twins = [parts[other.id] for other in rows if other.name == one.name and other is not one]
+        if not twins:
+            continue
+        ends = range(1, len(here) + 1)
+        end = next((n for n in ends if all(twin[:n] != here[:n] for twin in twins)), 0)
+        if end > 1:
+            found[one.id] = f"in {Path(*reversed(here[1:end]))}"
+        elif end:
+            found[one.id] = here[0]
+        else:
+            found[one.id] = f"{files_text(one.chosen)} chosen" if one.chosen else "the whole folder"
+    return found
+
+
+TABS = 4  # folders shown at the top of a folder's page
+
+
+@dataclass(frozen=True)
+class Bar:
+    """The top of a folder's page: the list the folder is in. ``rows`` are the folder and its
+    neighbors in the list, ``apart`` what tells those of the same name apart. ``summary``
+    follows the number of folders: how many are in each state."""
+
+    total: int
+    summary: str
+    rows: list[Row]
+    apart: dict[int, str]
+    moving: bool
+    mark: str
+
+
+def bar(reviews: list[Review], here: int, uploading: Callable[[int], bool]) -> Bar:
+    """The top of the page of the folder ``here``."""
+    rows = [row(review, uploading(review.id)) for review in reviews]
+    counts = Counter("next to upload" if one.state == "Next" else one.state.lower() for one in rows)
+    if len(counts) == 1:
+        summary = f", all {next(iter(counts))}"
+    else:
+        summary = ": " + ", ".join(f"{count:,} {word}" for word, count in counts.items())
+    at = next((place for place, one in enumerate(rows) if one.id == here), 0)
+    first = max(0, min(at - 1, len(rows) - TABS))
+    near = rows[first : first + TABS]
+    apart = told_apart(rows)
+    seen = [(one.id, one.name, one.state, one.percent) for one in near]
+    return Bar(len(rows), summary, near, apart, moving(rows), fingerprint((summary, seen, apart)))
