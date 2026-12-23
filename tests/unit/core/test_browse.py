@@ -27,6 +27,22 @@ def test_collections_count_files_and_size(cat: catalog.Catalog) -> None:
     ]
 
 
+def test_collection_names(cat: catalog.Catalog) -> None:
+    assert browse.collection_names(cat, None) == []
+    sample(cat)
+    digest = add(cat, "a.jpg", collection="alpha")
+    add(cat, "b.jpg", collection="Beta")
+    add(cat, "c.jpg", collection="Under way", status=catalog.STATUS_UPLOADING)
+    add(cat, "d.jpg", collection="Elsewhere", bucket=OTHER_BUCKET)
+    # Folders whose files are all copies of archived ones: only other paths are recorded.
+    found = cat.verified_by_sha256(digest, BUCKET)
+    assert found is not None
+    cat.add_alias(found.id, "Copies", "a.jpg")
+    cat.add_alias(found.id, "Beta", "a.jpg")
+    assert browse.collection_names(cat, BUCKET) == ["alpha", "Beta", "Copies", COLLECTION]
+    assert browse.collection_names(cat, OTHER_BUCKET) == ["Elsewhere"]
+
+
 def test_nested_folders(cat: catalog.Catalog) -> None:
     sample(cat)
     top = browse.folder(cat, BUCKET, COLLECTION)
