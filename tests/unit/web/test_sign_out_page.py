@@ -555,13 +555,16 @@ def test_an_answer_from_before_does_not_come_back(page: Page) -> None:
     assert overview.last is now and now.connection.state is auth.SignIn.NOT_SIGNED_IN
 
 
-def test_offline_the_way_out_stays(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
-    offline = fakes.overview(auth.SignIn.OFFLINE)
-    monkeypatch.setattr(Page, "overview", lambda self: offline())
-    page.app = create_app(ServerSettings(port=PORT), overview=offline, desk=page.desk)
+def test_offline_the_way_out_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Offline(Page):
+        def overview(self) -> status.Overview:
+            return status.Overview(auth.Connection(auth.SignIn.OFFLINE, REGION), [])
+
+    signed_in(monkeypatch)
+    page = Offline(stand_in(tmp_path, "works"))
     page.client.get("/")
     text = page.text("/health")
-    assert text.count('href="/sign-out"') == 2
+    assert "AWS not reached" in text and text.count('href="/sign-out"') == 2
 
 
 def test_the_previews_and_the_end_of_the_server(
