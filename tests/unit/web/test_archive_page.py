@@ -825,10 +825,11 @@ def test_safe_to_delete_when_the_folder_cannot_be_read(
     monkeypatch.setattr(os, "stat", refused)
     monkeypatch.setattr(Path, "is_dir", lambda self: stat.S_ISDIR(os.stat(self).st_mode))
     text = page.text("/archive/run")
-    assert "could not check what is safe to delete now" in text and "cannot be read" in text
+    assert "could not check what is safe to delete now: the folder cannot be read" in text
     assert "folder is safe to delete" not in text
     note = page.get("/archive/note")
-    assert note.status_code == 404 and "cannot be read" in note.text
+    assert note.status_code == 404 and "the folder cannot be read" in note.text
+    assert "Permission denied" not in note.text
 
 
 def test_safe_to_delete_is_not_claimed_without_the_catalog(
@@ -843,7 +844,7 @@ def test_safe_to_delete_is_not_claimed_without_the_catalog(
 
     monkeypatch.setattr(catalog, "open_read_only", busy)
     text = page.text("/archive/run")
-    assert "could not check what is safe to delete now: the catalog is in use" in text
+    assert "could not check what is safe to delete now: the catalog cannot be read" in text
     assert "Keep the note" not in text
 
 

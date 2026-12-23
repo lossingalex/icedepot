@@ -499,7 +499,12 @@ def report_now(review: Review) -> tuple[report.Report | None, str]:
         if is_gone(folder):
             return None, f"{folder} is not on this computer any more, so there is nothing to check."
         log.warning("Safe to delete: %s", error)
-        return None, f"IceDepot could not check what is safe to delete now: {error}"
+        # The reason in words of our own: the text of an error stays in the server's log.
+        what = "the folder" if isinstance(error, scanner.ScanError) else "the catalog"
+        return None, (
+            f"IceDepot could not check what is safe to delete now: {what} cannot be read. "
+            "Open this page again in a moment. The details are in the terminal window where IceDepot runs."
+        )
 
 
 async def form_lists(request: Request, token: str) -> dict[str, list[str]] | None:
