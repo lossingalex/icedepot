@@ -1,4 +1,4 @@
-{# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`; with `csrf`, a tick box for the restore basket. #}
+{# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`, `cards` (its type and date too); with `csrf`, a tick box for the restore basket. #}
 {% set state = states.get(item.key) %}
 <li class="tile {{ item.kind }}">
   <a href="/file?id={{ item.id }}" {% include "_view_data.html" %}>
@@ -14,5 +14,6 @@
   <span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>
   {% endif %}
   {% if csrf %}<label class="pick"><input type="checkbox" name="file" value="{{ item|file_reference }}" form="restore-pick" data-size="{{ item.size }}" aria-label="Select {{ item.name }}"></label>{% endif %}
-  {% if captions or not item.thumb or item.kind == "other" %}<span class="caption" title="{{ item.name }}">{{ item.name }}</span>{% endif %}
+  {% if cards %}<span class="text"><strong title="{{ item.name }}">{{ item.name }}</strong><span class="hint">{{ item.type }}{% if item.day %}, {{ item.day|local_day }}{% endif %}</span></span>
+  {% elif captions or not item.thumb or item.kind == "other" %}<span class="caption" title="{{ item.name }}">{{ item.name }}</span>{% endif %}
 </li>

@@ -1,0 +1,5 @@
+{# A folder with a picture of its files in it (specs/archive-browsing). Expects `cover`, the SHA-256 of a file with a grid thumbnail, or none. #}
+<span class="folder-art">
+  <svg viewBox="0 0 72 60" aria-hidden="true"><path class="back" d="M0 9a8 8 0 0 1 8-8h15.5c2.4 0 4.6 1 6.2 2.8L32 6.3c1.5 1.7 3.7 2.7 6 2.7h26a8 8 0 0 1 8 8v30H0z"/>{% if cover %}<rect class="sheet" x="3.5" y="12.5" width="65" height="20" rx="5"/>{% endif %}<rect class="front" y="16" width="72" height="44" rx="8"/></svg>
+  {% if cover %}<img src="/previews/{{ cover }}/s256" alt="" loading="lazy" width="66" height="38">{% endif %}
+</span>

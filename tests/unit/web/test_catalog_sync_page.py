@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import boto3
@@ -15,6 +17,7 @@ from moto import mock_aws
 from icedepot.core import auth, marker, sync
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
+from icedepot.web import human
 from icedepot.web.app import create_app
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import csrf_token
@@ -137,6 +140,25 @@ def test_unexpected_error_is_shown_and_the_runner_is_free() -> None:
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), Calls(RuntimeError("boom")))
     assert "unexpected error (RuntimeError)" in page.text()
     assert not page.runner.busy
+
+
+def test_a_downloaded_catalog_says_when_in_local_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = datetime(2026, 12, 22, 21, 35).astimezone()
+    result = sync.SyncResult(
+        sync.Action.DOWNLOADED,
+        BUCKET,
+        device="laptop",
+        saved_at=marker.format_time(saved.astimezone(UTC)),
+        objects=3,
+    )
+    page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), Calls(result))
+
+    # One sync, looked at on three days.
+    when = human.when
+    for day, words in ((22, "today"), (23, "yesterday"), (26, "on Tue 22 Dec")):
+        now = datetime(2026, 12, day, 23, 0).astimezone()
+        monkeypatch.setattr(human, "when", partial(when, now=now))
+        assert f"Downloaded the catalog saved by laptop {words}, 21:35 (3 objects)." in page.text()
 
 
 def test_busy_lock_is_shown_as_a_problem() -> None:

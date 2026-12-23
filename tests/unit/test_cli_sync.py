@@ -8,6 +8,7 @@ temporary folders only.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -165,6 +166,7 @@ def test_sync_left_for_later_while_locked(
     assert result.exit_code == 1
     assert "the archive is in use by laptop" in result.output
     assert "The archive lock is held by laptop" in result.output
+    assert not re.search(r"\dT\d\d:\d\d:\d\dZ", result.output)  # local, not UTC
 
 
 def test_sync_needs_sign_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

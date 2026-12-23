@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Folders page shows at once what is a folder: a folder icon with a picture of its files in it, always before the files. In Thumbnails, the titles **Folders** and **Files** close and open their part, and files show their whole picture with their type and date. In Tree, the list on the right has a column for the type, and its titles sort it by name, type, date or size. No new dependency.
 - Folders of your list on the archive page are now read side by side, up to 4 at a time, instead of one after the other, so a small folder is not held up by a big one. Online-only files are still downloaded about 8 at a time in all, shared between the folders, and the first folder of the list gets the free disk space first. Uploads still go one after the other, each only after you pressed its button.
 - On the archive page, **Name and previews** is open from the start, and the collection name field suggests the collections you already have, whether you typed their name or it came from the folder. Pick one to add files to it, or type a new name. The name and the preview choices stay in the form while you choose a folder, and a folder picked from **Archived before** goes to the collection it went to before.
 - Faster review of online-only files (Google Drive for desktop, iCloud Drive, OneDrive): up to 8 are downloaded and read at the same time instead of one by one, with the same checks of the free space and of each file.
@@ -102,5 +103,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Small fixes in the web app and the terminal: the page of a file without a capture date no longer shows its date one day early west of UTC; a date outside the calendar in the catalog no longer breaks a page; the page for a missing file under `/static/` is not kept by the browser; every sync message in the terminal shows control characters as escapes.
 - Unticking every chosen file on the archive page no longer plans the whole folder, and the overview's line for an upload that ended early no longer offers the whole folder of a few chosen files. The pages look for earlier folders at plain local paths only.
 - The delete plan now says when the short video of a Live Photo stays in the archive. The pages no longer follow a link into a network folder when they check whether an earlier folder is still on this computer.
+- The setup page and `icedepot setup aws` warn that AWS closes a free plan account after 6 months at most and deletes its content 90 days later, archive included. They say how to see the plan of an account, to upgrade it, and which of AWS's two sign-ups to use for a new account: the setup does not work in an account made with the newer, shorter one.
+- The first page says that storage costs about $1 to $2 a month per terabyte in most regions. It said about $1, which is not true in Frankfurt, Singapore and Sydney.
+- The message shown when the Apple Photos part is missing gives an install line that works while IceDepot is not on PyPI, the one of the user guide.
+- Times that were in UTC are local: the last sync on the delete page and the saved catalog on the overview and the health page, in words ("today, 21:35"), and the times of the catalog sync and of the archive lock in the messages of an archive run and in the terminal, as a date and time ("2026-12-23 21:35").
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main

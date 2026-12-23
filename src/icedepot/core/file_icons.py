@@ -32,6 +32,9 @@ _TYPES: dict[str, frozenset[str]] = {
 }
 _BY_EXTENSION = {extension: icon for icon, found in _TYPES.items() for extension in found}
 
+# The type in words, for a list of files.
+_LABELS = {"pdf": "PDF", "archive": "Compressed", UNKNOWN: "File"}
+
 # Every icon, each a file ``static/icons/<name>.svg`` (a test keeps the two in step).
 ICONS = (*_TYPES, UNKNOWN)
 
@@ -40,3 +43,9 @@ def icon_for(name: str) -> str:
     """The icon of a file, by its name's extension: ``unknown`` for a type IceDepot does not
     know."""
     return _BY_EXTENSION.get(Path(name).suffix.lower(), UNKNOWN)
+
+
+def label_for(name: str) -> str:
+    """The type of a file in one word, by its name's extension: ``Photo``, ``PDF``, ``File``."""
+    icon = icon_for(name)
+    return _LABELS.get(icon, icon.capitalize())
