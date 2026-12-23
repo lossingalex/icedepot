@@ -46,7 +46,7 @@
         <summary>{{ icon("sliders-horizontal") }} Name and previews</summary>
         <div class="well">
           <label for="collection">Collection name <span class="hint">(empty: the folder's name)</span></label>
-          <input id="collection" name="collection" type="text" value="{{ collection }}" autocomplete="off"{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
+          <input id="collection" name="collection" type="text" value="{{ collection }}" autocomplete="off"{% if of_folder %} data-of-folder{% endif %}{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
           {% if collections %}
           <datalist id="collections">{% for name in collections %}<option value="{{ name }}"></option>{% endfor %}</datalist>
           <p class="hint" id="collection-hint">Pick a collection you already have, or type a new name.</p>

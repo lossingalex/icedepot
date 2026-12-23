@@ -702,6 +702,10 @@ def add_archive_routes(
                 "files": files or [],
                 "ticked": (files or []) if ticked is None else ticked,
                 "collection": collection,
+                # A name filled in for this folder does not follow to another one dropped here.
+                "of_folder": any(
+                    (batch.source, batch.collection) == (folder, collection) for batch in batches
+                ),
                 "more": Kept(collection, previews).more,
                 "collections": suggested_names([*names, *under_review]),
                 "previews": previews,
@@ -861,9 +865,10 @@ def add_archive_routes(
             return form_page(
                 request, folder, collection, NO_FILE_TICKED, 400, chosen, offered, ticked=[]
             )
+        name: str | None = None
         if collection:
             try:
-                plan.collection_name(Path(), collection)
+                name = plan.collection_name(Path(), collection)
             except (plan.PlanError, UnicodeError):
                 return form_page(request, folder, collection, BAD_COLLECTION, 400, chosen, files)
         path = Path(os.path.abspath(os.path.expanduser(folder)))
@@ -877,9 +882,11 @@ def add_archive_routes(
                     )
         except scanner.ScanError as error:
             return form_page(request, folder, collection, str(error), 400, chosen, files)
-        await run_in_threadpool(
-            runner.plan, target.folder, collection or None, chosen, target.names
-        )
+        # The folder's own name is what an empty field means: the same request, not a second one.
+        with suppress(plan.PlanError, UnicodeError):
+            if name == plan.collection_name(target.folder):
+                name = None
+        await run_in_threadpool(runner.plan, target.folder, name, chosen, target.names)
         return to("/archive")
 
     def live_mark(review: Review, state: archive_job.State) -> str:

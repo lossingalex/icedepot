@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from html import escape, unescape
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, parse_qsl, quote, urlencode
 
 import boto3
@@ -349,7 +349,26 @@ def test_a_folder_archived_before_goes_to_the_same_collection(
     page.post("/archive/upload")
     link = f"/archive?{urlencode({'folder': str(folder), 'collection': 'Family'})}"
     assert f'href="{escape(link)}"' in page.get("/archive").text
-    assert 'name="collection" type="text" value="Family"' in page.get(link).text
+    html = page.get(link).text
+    assert 'name="collection" type="text" value="Family"' in html
+    # drop.js does not take that name along to another folder; a typed name it does.
+    assert "data-of-folder" in html
+    typed = page.get(f"/archive?folder={quote(str(folder))}&collection=Trips").text
+    assert "data-of-folder" not in typed
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
+def test_the_name_of_the_folder_is_the_same_request_as_no_name(
+    tmp_path: Path, form: Literal["NFC", "NFD"]
+) -> None:
+    folder = tmp_path / unicodedata.normalize("NFC", "Été")
+    write(folder / "a.jpg", b"a photo")
+    page = Page(fakes.overview())
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/plan", folder=str(folder), collection=unicodedata.normalize(form, "Été"))
+    assert len(page.runner.reviews()) == 1
+    page.post("/archive/plan", folder=str(folder), collection="Family")
+    assert [review.request.collection for review in page.runner.reviews()] == [None, "Family"]
 
 
 def test_home_page_links_to_the_archive_page() -> None:

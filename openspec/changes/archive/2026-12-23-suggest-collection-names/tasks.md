@@ -6,6 +6,7 @@
 - [x] 1.4 The name and the preview choices are kept while a folder is chosen, with tests
 - [x] 1.5 "Archived before" fills in the collection, with a test
 - [x] 1.6 A name that cannot be used is refused in the form, with tests
-- [x] 1.7 Look at it in a real browser
-- [x] 1.8 README and CHANGELOG
-- [x] 1.9 `uv run poe check` and `openspec validate --all --strict` pass
+- [x] 1.7 The folder's own name is the same request as no name, with tests
+- [x] 1.8 Look at it in a real browser
+- [x] 1.9 README and CHANGELOG
+- [x] 1.10 `uv run poe check` and `openspec validate --all --strict` pass

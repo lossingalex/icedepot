@@ -201,7 +201,7 @@ The archive form SHALL take a folder, the path of one file, or a folder with cho
 - **THEN** no plan is made, and the form lists the files again and says to tick at least one file or archive the whole folder
 
 ### Requirement: Native file dialog
-On macOS and Windows the archive page SHALL offer a button that opens the system's file dialog, where several files can be chosen, with no shell. The chosen files SHALL be put in the form. Cancelling SHALL leave the form empty. Elsewhere the button SHALL not be shown and its route SHALL answer 404.
+On macOS and Windows the archive page SHALL offer a button that opens the system's file dialog, where several files can be chosen, with no shell. The chosen files SHALL be put in the form. Cancelling SHALL leave the page as it is. Elsewhere the button SHALL not be shown and its route SHALL answer 404.
 
 #### Scenario: Files chosen in Finder
 - **WHEN** the user on macOS presses the button and chooses two files of a folder
@@ -389,8 +389,19 @@ A typed name that cannot be a collection name SHALL show the form again with the
 - **THEN** the form says that the name cannot be used and why, and nothing is read
 
 ### Requirement: A folder archived before keeps its collection
-The link of a folder archived before SHALL also fill in the collection that folder went to last.
+The link of a folder archived before SHALL also fill in the collection that folder went to last. That name SHALL NOT follow when another folder is dropped on the page.
 
 #### Scenario: New files of a named folder
 - **WHEN** the folder `phone` was archived as `Family`, and the user follows its link under "Archived before"
 - **THEN** the form shows the folder and `Family`, and its new files go to `Family`
+
+#### Scenario: Another folder dropped after all
+- **WHEN** the user follows the link of `phone`, which fills in `Family`, and then drops the folder `Alps` on the page
+- **THEN** the form shows `Alps` with no collection name
+
+### Requirement: The folder's own name is no other choice
+A typed or picked name that is the folder's own name SHALL count as no name, so the folder is not listed or read a second time.
+
+#### Scenario: Archived before, still in the list
+- **WHEN** the folder `2019` was archived with no name typed and is still in the list, and the user takes it from "Archived before"
+- **THEN** the list shows `2019` once
