@@ -14,7 +14,7 @@ After an upload the page SHALL show the safe-to-delete report built by the same 
 ## ADDED Requirements
 
 ### Requirement: Safe to delete is checked again
-The report SHALL be made again, from the folder and the catalog as they are, each time the page or the note is opened, and the page SHALL say when the files were checked. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
+The report SHALL be made again, from the folder and the catalog as they are, each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
 
 #### Scenario: A file changed after the upload
 - **WHEN** a file of the folder is changed, or a new one added, and the page is opened again
@@ -23,6 +23,14 @@ The report SHALL be made again, from the folder and the catalog as they are, eac
 #### Scenario: Deleted from the archive
 - **WHEN** an archived copy is deleted from the archive and the page is opened again
 - **THEN** the file on this computer is listed as not archived, and is not in the note
+
+#### Scenario: An edit that kept its date
+- **WHEN** a file was edited in place with its size and date kept, the review found the change, and its upload failed or was stopped
+- **THEN** the page and the note do not call that file safe
+
+#### Scenario: Folder that cannot be read
+- **WHEN** the folder is on a network share that went away, or its permission was taken back
+- **THEN** the page opens and says that IceDepot could not check it now
 
 #### Scenario: Folder gone
 - **WHEN** the user deleted the folder and opens the page again

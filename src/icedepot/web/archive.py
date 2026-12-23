@@ -17,6 +17,7 @@ import math
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -479,13 +480,23 @@ def details(
     return out
 
 
+def is_gone(folder: Path) -> bool:
+    """Whether the folder is not there, not only impossible to read now."""
+    try:
+        return not stat.S_ISDIR(os.stat(folder).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
 def report_now(review: Review) -> tuple[report.Report | None, str]:
     """Which files are safe to delete now, or why that is not known."""
     folder = review.request.folder
     try:
         return review.job.report_now(), ""
     except (scanner.ScanError, catalog.CatalogError) as error:
-        if not folder.is_dir():
+        if is_gone(folder):
             return None, f"{folder} is not on this computer any more, so there is nothing to check."
         log.warning("Safe to delete: %s", error)
         return None, f"IceDepot could not check what is safe to delete now: {error}"

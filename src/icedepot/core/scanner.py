@@ -311,9 +311,13 @@ def scan(
     With ``names``, only those files directly inside the folder are listed, by the same rules.
     """
     root = Path(folder)
-    if not root.is_dir():
+    try:
+        is_dir, parts = root.is_dir(), root.resolve().parts
+    except OSError as error:  # no permission, or a network share that went away
+        raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
+    if not is_dir:
         raise ScanError(f"{root} is not a folder, or does not exist.")
-    if any(_is_bundle(part) for part in root.resolve().parts):
+    if any(_is_bundle(part) for part in parts):
         raise ScanError(
             f"{root} is inside a library bundle, which IceDepot never scans. "
             "Photo libraries go through the Apple Photos import."

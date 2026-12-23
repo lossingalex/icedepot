@@ -825,8 +825,19 @@ class ArchiveJob:
         if state.report is None:
             return None
         listing = scanner.scan(state.folder, extra_ignore=self._ignore, names=self.names)
+        # What the run read of a file counts as long as its size and date are the same: a file
+        # edited with its date kept, and not archived since, is not the archived one. The files
+        # changed after that are matched to the catalog alone.
+        now = {item.rel_path: (item.size, item.mtime_ns) for item in listing.files}
+        hashed = {
+            item.file.rel_path: item
+            for item in (state.hashes.hashed if state.hashes is not None else [])
+            if now.get(item.file.rel_path) == (item.size, item.mtime_ns)
+        }
         with catalog.open_read_only() as archive_catalog:
-            return report.build(listing, state.collection, archive_catalog, state.report.bucket)
+            return report.build(
+                listing, state.collection, archive_catalog, state.report.bucket, hashed=hashed
+            )
 
     def _snapshot(self, s3: Any, bucket: str, held: marker.Held) -> snapshot.Saved | None:
         """Save the snapshot under the lock, merging first when another computer saved one."""
