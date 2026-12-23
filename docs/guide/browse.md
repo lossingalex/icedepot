@@ -47,7 +47,7 @@ IceDepot remembers which one you prefer.
 
 ## Sort files into other folders
 
-You can tidy your archive the way you like. Three ways to do it:
+You can tidy your archive the way you like. In **Folders**, there are three ways to do it:
 
 - **Drag** a file, several ticked files or a whole folder onto another folder.
 - **Tick files** and press **Move to…**
