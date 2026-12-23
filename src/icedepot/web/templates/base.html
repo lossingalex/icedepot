@@ -38,6 +38,7 @@
       {% endif %}
     </header>
     <main id="content" tabindex="-1">
+      {% block page_head %}{% endblock %}
       <div class="page{% block width %}{% endblock %}">
         {% block content %}{% endblock %}
       </div>
