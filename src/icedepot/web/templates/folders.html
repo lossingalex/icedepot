@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_page_head.html" import page_head %}
 {% block title %}{% if view %}{{ view.collection }}{% if view.path %}/{{ view.path }}{% endif %}: {% endif %}Folders: IceDepot{% endblock %}
 {% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block width %} wide{% endblock %}
@@ -9,48 +10,75 @@
           <span class="hint">{{ folder.files|plural("file") }}, {{ folder.size|size }}</span>
         </a></li>
 {% endmacro %}
+{% macro view_switch() %}
+      <nav class="switch" aria-label="Display">
+        {% for one in views %}<a href="{{ one.url }}"{% if one.on %} aria-current="true"{% endif %}>{{ icon("list-tree" if one.label == "Tree" else "layout-grid") }} {{ one.label }}</a>{% endfor %}
+      </nav>
+{% endmacro %}
+{% block page_head %}
+    {% if view %}
+      {% set crumbs = [("Folders", "/browse")] %}
+      {% for name, path in view.parents[:-1] %}
+        {% set _ = crumbs.append((name, "/browse?" ~ ({'collection': view.collection, 'path': path} if path else {'collection': view.collection})|urlencode)) %}
+      {% endfor %}
+      {% set lede = view.total|plural("file") ~ (", " ~ view.folders|length|plural("folder") if view.folders else "") ~ ", " ~ view.size|size %}
+      {% call page_head(crumbs, view.parents[-1][0], lede=lede, width="wide") %}
+        {% include "_restore_add.html" %}
+        {{ view_switch() }}
+      {% endcall %}
+    {% endif %}
+{% endblock %}
 {% block content %}
     {% if error %}
       <h1>Folders</h1>
       <p class="banner" role="alert">{{ error }}</p>
-      <p><a href="/browse">All collections</a></p>
-    {% elif view %}
-      <nav class="crumbs" aria-label="Path">
-        <a href="/browse">Folders</a>
-        {% for name, path in view.parents[:-1] %}
-          <span aria-hidden="true">/</span> <a href="/browse?{{ {'collection': view.collection, 'path': path}|urlencode }}">{{ name }}</a>
-        {% endfor %}
-      </nav>
-      <h1>{{ view.parents[-1][0] }}</h1>
-      <p class="lede">{{ view.total|plural("file") }}{% if view.folders %}, with {{ view.folders|length|plural("folder") }}{% endif %}</p>
-      {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
-      <div class="toolbar">{% include "_restore_add.html" %}</div>
-      {% if view.folders %}
-      <ul class="folder-cards">
-        {% for f in view.folders %}{{ card(f, view.collection) }}{% endfor %}
-      </ul>
-      {% endif %}
-      {% if view.files.total %}
-        {% if view.folders %}<h2>Files in this folder</h2>{% endif %}
-        {% set files = view.files %}{% set captions = true %}{% include "_grid.html" %}
-      {% endif %}
-    {% else %}
+      <p><a class="button secondary" href="/browse">{{ icon("chevron-left") }} All folders</a></p>
+    {% elif not view and not collections %}
       <h1>Folders</h1>
-      {% if collections %}
-      <p class="lede">Your archive as it was on your computer.</p>
-      <ul class="folder-cards">
-        {% for c in collections %}{{ card(c, c.name) }}{% endfor %}
-      </ul>
-      {% else %}
       <div class="empty">
         {{ icon("folder") }}
         <h2>Nothing is archived yet</h2>
         <p>Each folder you archive shows up here, with its subfolders.</p>
         <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
       </div>
+    {% else %}
+      {% if not view %}
+      <div class="head-row">
+        <div>
+          <h1>Folders</h1>
+          <p class="lede">Your archive as it was on your computer.</p>
+        </div>
+        {{ view_switch() }}
+      </div>
+      {% endif %}
+      {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+      {% set folders = view.folders if view else collections %}
+      {% set collection = view.collection if view else none %}
+      {% if tree %}
+      <div class="with-tree">
+        <nav class="tree" aria-label="All folders">
+          {% with branches = tree %}{% include "_folder_tree.html" %}{% endwith %}
+        </nav>
+        <div>
+          {% set files = view.files if view else none %}
+          {% include "_folder_list.html" %}
+          {% if view and view.files.total %}{% set lines = true %}{% include "_grid.html" %}{% endif %}
+        </div>
+      </div>
+      {% else %}
+        {% if folders %}
+      <ul class="folder-cards">
+        {% for f in folders %}{{ card(f, collection or f.name) }}{% endfor %}
+      </ul>
+        {% endif %}
+        {% if view and view.files.total %}
+          {% if view.folders %}<h2>Files in this folder</h2>{% endif %}
+          {% set files = view.files %}{% set captions = true %}{% include "_grid.html" %}
+        {% endif %}
       {% endif %}
     {% endif %}
 {% endblock %}
 {% block scripts %}<script src="/static/viewer.js" defer></script>
   <script src="/static/copy.js" defer></script>
-  <script src="/static/selection.js" defer></script>{% endblock %}
+  <script src="/static/selection.js" defer></script>{% if tree %}
+  <script src="/static/tree.js" defer></script>{% endif %}{% endblock %}

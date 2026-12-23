@@ -1,0 +1,6 @@
+{# What the viewer needs of a file, on its link (specs/archive-browsing). Expects `item` (browse.Item). -#}
+data-view
+     data-name="{{ item.name }}"
+     {% if item.still %}data-still="/previews/{{ item.sha256 }}/{{ item.still }}"{% else %}data-icon="/static/icons/{{ item.icon }}.svg"{% endif %}
+     {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
+     {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}
