@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Sign out of AWS: IceDepot{% endblock %}
+{% block head %}{% if attempt and not attempt.over %}<noscript><meta http-equiv="refresh" content="3"></noscript>
+  {% include "_htmx.html" %}{% endif %}{% endblock %}
+{% block content %}
+    <h1>Sign out of AWS</h1>
+    <p class="lede">This removes the AWS sign-in from this computer. Your archive and your files stay as they are.</p>
+    {% if attempt %}
+    <div role="status">{% include "_sign_out_live.html" %}</div>
+    {% elif signing_in %}
+    <p class="banner">A sign-in is under way. Finish or cancel it first.</p>
+    <div class="actions"><a class="button" href="/sign-in">Go to the sign-in</a></div>
+    {% elif profile.other_kind %}
+    <p class="banner">AWS on this computer (profile "{{ profile.name }}") is set up another way: {{ profile.other_kind }}. IceDepot did not make that sign-in, and leaves it as it is, because other programs may need it.</p>
+    {% elif not here %}
+    <p class="notice">Nobody is signed in to AWS here (profile "{{ profile.name }}"), so there is nothing to sign out of.</p>
+    <div class="actions"><a class="button" href="/sign-in">{{ icon("log-in") }} Sign in to AWS</a></div>
+    {% else %}
+    <p>Signed in as <strong>{{ person(profile.session) }}</strong>.</p>
+    {% if uploading %}<p class="banner">An upload is under way: <strong>{{ uploading.name or uploading }}</strong>. Signing out stops it. IceDepot waits about a minute for the current file; a larger file is cut short and uploaded again next time. What is archived already stays archived.</p>{% endif %}
+    {% if working %}<p class="banner">IceDepot is syncing the catalog, running an audit or deleting from the archive. It waits about a minute for that to end, then stops it.</p>{% endif %}
+    {% if downloading %}<p class="banner">Restored files are being downloaded. Signing out stops that after the current file. You can go on after you sign in again.</p>{% endif %}
+    <h2>What changes</h2>
+    <ul>
+      <li>To archive, restore, share or sync, you sign in again first.</li>
+      <li>You can still look through your archive. Only the previews already saved on this computer are shown.</li>
+      <li>Other programs that use the AWS profile "{{ profile.name }}" are signed out too.{% if profile.shared_with %} So {{ "is the profile" if profile.shared_with|length == 1 else "are the profiles" }} {% for name in profile.shared_with %}"{{ name }}"{% if not loop.last %}, {% endif %}{% endfor %}: AWS keeps one sign-in for the same user.{% endif %}</li>
+      <li>A program that is at work right now, such as IceDepot in a terminal, can go on for a little over an hour. Stop it first if that matters.</li>
+    </ul>
+    <form method="post" action="/sign-out" class="actions">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="button">{{ icon("log-out") }} {{ "Stop and sign out" if uploading or working or downloading else "Sign out" }}</button>
+      <a class="button secondary" href="/">Stay signed in</a>
+    </form>
+    {% include "_sign_out_aws.html" %}
+    <details>
+      <summary>Sign out from a terminal instead</summary>
+      <p>Run this. An IceDepot that is running can go on with its sign-in for a little over an hour, so stop it too.</p>
+      {% include "_aws_logout.html" %}
+    </details>
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/copy.js" defer></script>{% endblock %}

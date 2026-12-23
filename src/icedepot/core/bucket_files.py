@@ -14,7 +14,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import storage
+from icedepot.core import auth, storage
 
 README_KEY = "README.txt"
 MARKER_KEY = "icedepot.json"
@@ -51,7 +51,7 @@ def _check_key(key: str) -> None:
 
 def _explain(error: ClientError | BotoCoreError, what: str) -> str:
     if isinstance(error, BotoCoreError):
-        return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+        return auth.no_answer(error)
     code = str(error.response.get("Error", {}).get("Code", ""))
     if code in ("AccessDenied", "403"):
         return f"S3 refused to {what} (AccessDenied)"

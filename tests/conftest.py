@@ -80,6 +80,7 @@ def isolated_aws(
     aws_home = tmp_path / "aws-home"
     monkeypatch.setenv("AWS_CONFIG_FILE", str(aws_home / "config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(aws_home / "credentials"))
+    monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(aws_home / "login"))
     # IceDepot's own app data folder (config.toml) also goes under tmp_path.
     monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(tmp_path / "icedepot-data"))
     yield
@@ -133,3 +134,12 @@ def no_keep_awake(monkeypatch: pytest.MonkeyPatch) -> None:
     from icedepot.core import awake
 
     monkeypatch.setattr(awake, "keep_awake", partial(awake.keep_awake, "test-system"))
+
+
+@pytest.fixture(autouse=True)
+def no_lock_at_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forget the archive locks an earlier test took and never gave back: a sign-out waits for
+    the locks of its own process."""
+    from icedepot.core import marker
+
+    monkeypatch.setattr(marker, "_AT_WORK", marker._AtWork())

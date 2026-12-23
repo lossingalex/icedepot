@@ -100,7 +100,7 @@ You stay signed in for up to 90 days. After that, IceDepot asks you to sign in a
 When the menu says **Archive healthy**, you are ready to [archive your first folder](archive.md).
 
 > [!NOTE]
-> On a computer that other people use, choose a shorter time than 90 days: put a smaller number in **SignInDays** on the AWS form. Someone who copies your sign-in from the computer could use it until it ends.
+> On a computer that other people use, choose a shorter time than 90 days: put a smaller number in **SignInDays** on the AWS form. Someone who copies your sign-in from the computer could use it until it ends. And [sign out](look-after.md#sign-out) when you are done.
 
 <details>
 <summary><b>For technical users:</b> how the sign-in works</summary>

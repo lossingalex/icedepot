@@ -23,7 +23,7 @@ from typing import Any, BinaryIO
 from awscrt import checksums
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import local_paths, pacing
+from icedepot.core import auth, local_paths, pacing
 
 MIB = 1024 * 1024
 PART_SIZE = 64 * MIB
@@ -134,7 +134,7 @@ def _code(error: ClientError) -> str:
 
 def _explain(error: ClientError | BotoCoreError) -> str:
     if isinstance(error, BotoCoreError):
-        return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+        return auth.no_answer(error)
     code = _code(error)
     if code == "BadDigest":
         return "S3 refused the upload: the checksum did not match the bytes it received"

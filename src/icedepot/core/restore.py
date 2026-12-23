@@ -36,7 +36,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import browse, config, cost, live_photos, search
+from icedepot.core import auth, browse, config, cost, live_photos, search
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 
 log = logging.getLogger(__name__)
@@ -908,7 +908,7 @@ def _code(error: ClientError) -> str:
 
 def _reason(error: ClientError | BotoCoreError) -> str:
     if isinstance(error, BotoCoreError):
-        return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+        return auth.no_answer(error)
     code = _code(error)
     if code in _NOT_FOUND:
         return "the file is not in the bucket"

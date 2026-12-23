@@ -35,6 +35,10 @@ FindCli = Callable[[], aws_login.Cli | None]
 CLOSE_SECONDS = 15.0
 
 
+class SigningOut(Exception):
+    """The person signs out at this moment: no sign-in starts."""
+
+
 class Step(enum.Enum):
     STARTING = "starting"  # looking for the AWS CLI, then starting it
     BROWSER = "browser"  # AWS's page waits for the person
@@ -94,6 +98,7 @@ class SignInDesk:
         self._run: aws_login.LoginRun | None = None
         self._cancelled = False
         self._closed = False
+        self._held = False  # while the person signs out
 
     def on_signed_in(self, then: Callable[[], None]) -> None:
         """What to call after each sign-in that worked."""
@@ -108,14 +113,35 @@ class SignInDesk:
         seen = run.view()
         return replace(attempt, page=seen.page, question=seen.question, answered=seen.answered)
 
+    @property
+    def busy(self) -> bool:
+        """Whether a sign-in is under way."""
+        with self._guard:
+            return self._attempt is not None and not self._attempt.over
+
+    def hold(self) -> bool:
+        """Let no sign-in start until ``release``. False when one is under way."""
+        with self._guard:
+            if self._held or (self._attempt is not None and not self._attempt.over):
+                return False
+            self._held = True
+            return True
+
+    def release(self) -> None:
+        with self._guard:
+            self._held = False
+
     def begin(self, region: str) -> Attempt:
-        """Start a sign-in, unless one runs. Raises ValueError for an unknown region."""
+        """Start a sign-in, unless one runs. Raises ValueError for an unknown region, and
+        SigningOut."""
         if region not in aws_login.regions():
             raise ValueError("not a region of the list")
         with self._guard:
             last = self._attempt
             if last is not None and not last.over:
                 return last
+            if self._held:
+                raise SigningOut
             attempt = Attempt(last.number + 1 if last is not None else 1, region)
             if self._closed:
                 return replace(attempt, step=Step.OVER, problem=Problem.CANCELLED)
@@ -172,10 +198,9 @@ class SignInDesk:
         cli = self._find_cli()
         profile = aws_login.read_profile()
         self._set(cli=cli, profile=profile)
-        if cli is None:
-            return Problem.SILENT_CLI if aws_login.places() else Problem.NO_CLI
-        if not cli.new_enough:
-            return Problem.OLD_CLI
+        unusable = aws_login.problem_of(cli)
+        if cli is None or unusable is not None:
+            return unusable
         if profile.other_kind:
             return Problem.OTHER_KIND
         with self._guard:
@@ -227,6 +252,7 @@ def add_sign_in_routes(
             "profile": attempt.profile if attempt and attempt.profile else profile,
             "regions": aws_login.regions(),
             "known": aws_login.known_region(profile),
+            "signed_in_here": not profile.other_kind and aws_login.signed_in_here(profile),
             "live": template.startswith("_"),
             "seen": aws.now(),
             "now": newest.connection if (newest := last()) is not None else None,
@@ -241,8 +267,15 @@ def add_sign_in_routes(
         attempt = desk.view()
         if attempt is None:
             return None
-        named = request.query_params.get("run") == str(attempt.number)
-        return attempt if named or not attempt.over else None
+        if not attempt.over:
+            return attempt
+        if request.query_params.get("run") != str(attempt.number):
+            return None
+        # The person may have signed out since.
+        found = attempt.connection
+        was = found is not None and found.somebody
+        gone = was and not aws_login.signed_in_here(aws_login.read_profile())
+        return None if gone else attempt
 
     @app.get("/sign-in", response_class=HTMLResponse)
     def sign_in_page(request: Request) -> HTMLResponse:
@@ -271,6 +304,8 @@ def add_sign_in_routes(
         except ValueError:
             error = "Choose the region of your archive in the list."
             return await run_in_threadpool(render, request, "sign_in.html", None, 400, error)
+        except SigningOut:
+            return RedirectResponse("/sign-out", status_code=303)
         return back(attempt)
 
     def number(fields: dict[str, str]) -> int:

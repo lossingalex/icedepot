@@ -206,7 +206,8 @@ def recovered_lines(recovered: Recovered) -> list[str]:
         runs = "1 earlier run" if count == 1 else f"{count} earlier runs"
         lines.append(
             f"Finished the records of {runs} that stopped before the end "
-            f"(the program was closed or stopped): {', '.join(recovered.batches)}."
+            "(IceDepot was closed, lost the connection or was signed out): "
+            f"{', '.join(recovered.batches)}."
         )
     lines += [
         f"An earlier unfinished run is tried again next time: {error}."
@@ -594,7 +595,8 @@ def carry_out(
     """Upload, verify and record every file of the plan that needs it.
 
     Raises WrongBucket, before writing anything, when the plan was made for another bucket.
-    Then batches an earlier run left unfinished are finished (``finish_unfinished``). A
+    Then batches an earlier run left unfinished are finished (``finish_unfinished``), also one
+    whose manifest could not be written. A
     plan with nothing to upload or record then starts no batch and writes nothing more.
     Ctrl+C stops the run after the current file's step: what is verified keeps its manifest,
     the batch is finished, and the result says ``interrupted``. Running the same archive
@@ -653,6 +655,7 @@ def _close(
             result.manifest_key = storage.put_manifest(s3, bucket, batch_id, run.lines)
         except storage.StorageError as error:
             result.manifest_error = str(error)
+            return  # the batch stays unfinished: the next run writes its manifest
     catalog.finish_batch(
         batch_id,
         files=len(result.archived),

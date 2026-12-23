@@ -161,6 +161,9 @@ img, svg, video { max-width: 100%; }
 .foot a { display: block; padding: 11px 12px; border-radius: 12px; background: var(--abyss-well); font-size: 12.5px; line-height: 1.5; color: var(--abyss-muted); }
 .foot a:hover { background: var(--abyss-raised); }
 .foot strong { display: flex; align-items: center; gap: 7px; color: #ffffff; font-size: 13.5px; }
+.foot .minor { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 12px; background: none; font-size: 12.5px; }
+.foot .minor .icon { width: 15px; height: 15px; }
+.foot .minor:hover, .foot .minor[aria-current] { background: var(--abyss-well); color: #ffffff; }
 .foot .version { margin: 4px 0 0; }
 .foot .version a { padding: 6px 12px; background: none; font-size: 12px; }
 .foot .version a:hover, .foot .version a[aria-current] { background: var(--abyss-well); color: #ffffff; }
@@ -748,6 +751,7 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
 .head-row .mono { font-size: 13px; overflow-wrap: anywhere; }
 .command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
 .command code { flex: 0 1 260px; padding: 10px 14px; border-radius: var(--radius); background: var(--abyss); color: #ffffff; font-size: 14px; }
+.command.long code { flex: 0 1 560px; overflow-wrap: anywhere; }
 .banner > p { margin: 0 0 8px; }
 .banner > :last-child { margin-bottom: 0; }
 .total .big { margin: 0; font-size: 30px; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }

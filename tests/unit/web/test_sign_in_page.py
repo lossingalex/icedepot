@@ -20,7 +20,7 @@ from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from icedepot.web.sign_in import SignInDesk, Step
 from tests import fakes
-from tests.aws_cli import NEW, OLD, PAGE, alive, said, stand_in, wait_for
+from tests.aws_cli import NEW, OLD, PAGE, alive, said, stand_in, token_file, wait_for
 from tests.unit.web.conftest import PORT
 
 READY = fakes.overview(auth.SignIn.READY, fakes.all_ok())
@@ -32,6 +32,7 @@ def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "aws-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
+    monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(tmp_path / "aws-login"))
     monkeypatch.setattr(aws_login, "places", lambda system="linux": ["/usr/local/bin/aws"])
     path = tmp_path / "cli.log"
     monkeypatch.setenv("ICEDEPOT_TEST_CLI_LOG", str(path))
@@ -275,6 +276,16 @@ def test_another_way_to_sign_in_is_left_alone(made: Any, log: Path, tmp_path: Pa
 def test_signed_in_but_not_ready(made: Any, state: auth.SignIn, message: str) -> None:
     text = made(after=fakes.overview(state)().connection).over()
     assert message in text and "You are signed in</h2>" not in text
+
+
+def test_a_sign_in_that_cannot_be_used_says_why(made: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The AWS CLI signed in, but IceDepot finds nobody, such as with an odd profile name."""
+    page = made(after=auth.Connection(auth.SignIn.NOT_SIGNED_IN, "eu-west-3", detail="Odd name."))
+    where = page.begin()
+    page.until(lambda attempt: attempt.over)
+    token_file(NEW).unlink()
+    text = page.text(where)
+    assert "IceDepot cannot use it" in text and "Odd name." in text and "Try again" in text
 
 
 @pytest.mark.parametrize("region", ["", "mars-1", "eu-west-3 --debug", "cn-north-1"])

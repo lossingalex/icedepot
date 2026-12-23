@@ -37,7 +37,35 @@ Think about the trade-off before you choose 90 days:
 - The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose fewer days, or 0 for AWS's default of 12 hours.
 - A copy of the sign-in cannot replace or delete your archived files (`data/`) or the manifests (`_manifests/`): the bucket refuses that for everyone. It can still save a new catalog snapshot and point `icedepot.json` at it, so your computers download a wrong catalog at their next sync, and it can replace thumbnails and previews (`_thumbs/`), so the library and preview share links show other pictures. It can also add new manifests, which a merge or a rebuild reads. A wrong catalog cannot make IceDepot delete another archived file: when you delete a file from the archive, IceDepot works out its thumbnail and preview keys from the file's content instead of taking them from the catalog, refuses any other recorded key (the delete plan names it), and checks that the object in the bucket has the content and size the catalog records before anything is deleted. A sync or rebuild also drops, and lists as a warning, any thumbnail record that is not at its standard key. A wrong catalog alone cannot make a file look safe to delete either: the report also checks each file's size and modified time on your computer. It can still make the catalog list files that are not archived, or leave some out. If you think this happened, rebuild the catalog from the manifests (`icedepot rebuild-catalog --from-manifests`), and run `icedepot audit` to compare it with the bucket.
 - Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
-- Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, AWS's [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) page explains how an account administrator ends it.
+- Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, [end the sign-in at AWS](#how-to-end-a-sign-in-at-aws).
+
+## How to sign out
+
+Press **Sign out** at the bottom of IceDepot's menu. IceDepot stops an upload under way, runs AWS's own command `aws logout` for its profile, and checks that the sign-in's file is gone from this computer. From then on it uses no key it still holds in memory. Other profiles stay signed in, unless they are signed in as the same user: AWS keeps one file for both, and the page names them first.
+
+A program that already works with the sign-in, such as IceDepot in a terminal, can go on until its keys end: a little over an hour at most. Links you shared work until their own time is over.
+
+The file of somebody who was signed in before, and was replaced, stays on the computer and still works. `aws logout --all` in a terminal removes every sign-in made with `aws login`, also those of other profiles.
+
+### How to end a sign-in at AWS
+
+`aws logout` does not tell AWS. The sign-in goes on there until its time is over, and a copy of the file made earlier would still work. If a computer is lost, or somebody may have copied the file, an administrator of the account ends it. Your IceDepot user is not allowed to.
+
+1. Sign in to the AWS console as root (or another administrator), choose the region of your archive at the top right, and open **CloudShell** (the terminal icon in the bar at the top).
+2. List the sign-ins of your IceDepot user, with your own account number and user name:
+
+   ```
+   aws signin list-sessions --status ACTIVE --principal-arn arn:aws:iam::123456789012:user/icedepot
+   ```
+
+   Your other computers are in the list too. `issuedAt` says when each one was made, in seconds since 1970: `date -d @1798041600` shows such a number as a date.
+3. End the right one, with its `sessionArn`. If you are not sure which it is, end them all (up to five in one command, with a space between them) and sign in again on your other computers:
+
+   ```
+   aws signin batch-revoke-sessions --principal-arn arn:aws:iam::123456789012:user/icedepot --session-arns SESSION_ARN
+   ```
+
+It can take AWS up to one hour, and keys already given out work until they end. AWS's page on [sign-in session management](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html) says more.
 
 ## Why admin needs MFA
 
