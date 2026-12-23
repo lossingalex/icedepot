@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The About page and the ways to it: specs/about-page. No AWS call is made."""
+"""The About page and the ways to it: specs/about-page."""
 
 from __future__ import annotations
 
@@ -27,8 +27,10 @@ def no_aws() -> status.Overview:
 def test_the_notice_follows_the_license() -> None:
     text = words(browser(no_aws).get("/about").text)
     assert "at your own risk" in text
-    assert "without a warranty of any kind" in text
-    assert "As far as the law allows, that includes lost or damaged files" in text
+    # Both points carry the limit that sections 7 and 8 have ("unless required by applicable law").
+    assert "as far as the law allows, without a warranty of any kind" in text
+    assert "As far as the law allows, we are not responsible if something goes wrong." in text
+    assert "That includes lost or damaged files" in text
     assert "sections 7 and 8 of the Apache License 2.0" in text
     assert "the license is what counts" in text
     assert "Keep another copy of what you cannot replace" in text
@@ -40,6 +42,14 @@ def test_the_notice_follows_the_license() -> None:
 def test_feedback_version_and_no_affiliation() -> None:
     html = browser(no_aws).get("/about").text
     text = words(html)
+    for path, label in (
+        ("/blob/main/CHANGELOG.md", "what changed"),
+        ("/blob/main/LICENSE", "Apache License 2.0"),
+        ("", "lossingalex/icedepot"),
+        ("/blob/main/NOTICE", "Fonts, icons and packages"),
+    ):
+        link = rf'<dd>[^<]*<a href="{re.escape(PROJECT_URL + path)}"[^>]*>{re.escape(label)}</a>'
+        assert re.search(link, html), label
     assert f'href="{PROJECT_URL}/issues/new/choose"' in html
     assert f'href="{PROJECT_URL}/security/advisories/new"' in html
     assert "everyone can read what you write there" in text

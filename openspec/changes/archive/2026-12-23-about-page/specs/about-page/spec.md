@@ -3,21 +3,28 @@
 ## ADDED Requirements
 
 ### Requirement: Notice in plain words
-The page `/about` SHALL say in plain words that IceDepot is used at one's own risk, that it comes without a warranty of any kind, and that, as far as the law allows, the people who make it are not responsible for what goes wrong, lost or damaged files included. It SHALL name sections 7 and 8 of the Apache License 2.0 as the source, link to the license, and say that the license is what counts. It SHALL add no term of its own. It SHALL advise to keep another copy of files that cannot be replaced.
+The page `/about` SHALL say in plain words that IceDepot is used at one's own risk, and that, as far as the law allows, it comes without a warranty of any kind and the people who make it are not responsible for what goes wrong, lost or damaged files included. That limit SHALL stand with both points, as in the license. It SHALL name sections 7 and 8 of the Apache License 2.0 as the source, link to the license, and say that the license is what counts. It SHALL add no term of its own.
 
 #### Scenario: Reading the notice
 - **WHEN** the user opens the About page
 - **THEN** it says there is no warranty and no responsibility for lost files, and links to the license
 
+### Requirement: Advice to keep another copy
+The About page SHALL advise to keep another copy of files that cannot be replaced, and SHALL not present this advice as part of the license.
+
+#### Scenario: Files deleted from the computer
+- **WHEN** the user reads the notice
+- **THEN** it says that the archive is one copy, and may be the only one once the files on the computer are deleted
+
 ### Requirement: Feedback on GitHub
-The About page SHALL invite the user to send ideas, questions and bug reports to the project's page on GitHub, SHALL say that a GitHub account is needed and that everyone can read them, and SHALL give the private way to report a security problem.
+The About page SHALL invite the user to send ideas and bug reports to the project's page on GitHub, SHALL say that a GitHub account is needed and that everyone can read them, and SHALL give the private way to report a security problem.
 
 #### Scenario: An idea
 - **WHEN** the user presses the feedback button
 - **THEN** GitHub's page for a new issue opens in a new tab
 
 ### Requirement: About the project
-The About page SHALL show the installed version, the pre-alpha status, the license, links to the source code, the changes and the notices of included work, and that IceDepot is not affiliated with or endorsed by Amazon Web Services. It SHALL make no AWS call and load nothing from GitHub or another site.
+The About page SHALL show the installed version, the pre-alpha status, the license, links to the source code, the changes and the notices of included work, and that IceDepot is not affiliated with or endorsed by Amazon Web Services. It SHALL need no answer from AWS and load nothing from GitHub or another site.
 
 #### Scenario: Offline
 - **WHEN** the computer has no internet connection

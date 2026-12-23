@@ -14,7 +14,7 @@ Showing it is usual for this kind of tool:
 ## What Changes
 
 - A new page, **About IceDepot**, with a friendly notice in plain words: use at your own risk, no warranty, no responsibility for lost files, and the advice to keep another copy. It sums up sections 7 and 8 of the Apache License 2.0, adds no term to them, and says that the license is what counts.
-- The page asks for ideas, questions and bug reports on the project's GitHub page, and says that they are public.
+- The page asks for ideas and bug reports on the project's GitHub page, and says that they are public.
 - It shows the version, the status, the license, the source code, and that IceDepot is not affiliated with Amazon Web Services.
 - The version at the bottom of the menu becomes the link to it. The last line of the overview says "without warranty" and links to it too, which is the way there on a phone and what a person sees at the first start.
 
@@ -26,4 +26,4 @@ Showing it is usual for this kind of tool:
 
 ## Impact
 
-- `web/app.py`, a new `web/about.py` and template, `base.html`, `home.html` and the style sheet. No new dependency, no AWS call, and no request to GitHub: the links open only when pressed.
+- `web/app.py`, a new `web/about.py` and template, `base.html`, `home.html` and the style sheet. No new dependency, no AWS call of the page's own (the frame around it may read the archive lock in the background, as on every page), and no request to GitHub: the links open only when pressed.

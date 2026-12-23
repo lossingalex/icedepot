@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The About page (specs/about-page): ``/about``. The notice on warranty, where to give feedback,
-and the version. Only text and links: no AWS call, and nothing is loaded from GitHub.
+and the version. Only text and links: it needs no answer from AWS, and loads nothing
+from GitHub.
 """
 
 from __future__ import annotations

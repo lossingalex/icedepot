@@ -52,7 +52,7 @@ If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack i
 
 ### The overview
 
-The first page shows how many files are archived, their size, what storing them costs a month, and the files of each year. Below are the things that wait for you (restored files to download, folders to clean up after their upload, an upload that ended early), the last runs, and one line each on the bucket, the catalog and the audit. These numbers come from this computer's own records, so they are there without a sign-in too. `uv run icedepot status` prints the total.
+The first page shows how many files are archived, their size, what storing them costs a month, and the files of each year. Below are the things that wait for you (restored files to download, folders to clean up after their upload, an upload that ended early), the last runs, and one line each on the bucket, the catalog and the audit. These numbers come from this computer's own records, so they are there without a sign-in too. `uv run icedepot status` prints the total. The last line, and the bottom of the menu, lead to **About IceDepot**: the disclaimer in plain words, the version, the license and where to give feedback.
 
 ### Archive from the page
 
@@ -191,7 +191,7 @@ IceDepot is built with AI coding agents, using [OpenSpec](https://github.com/Fis
 
 ## Disclaimer
 
-IceDepot is provided "as is", without warranty. Use it at your own risk and keep your own backups. See the [Apache License 2.0](LICENSE), sections 7 and 8. The **About IceDepot** page of the app says the same in plain words, with the version and where to give feedback.
+IceDepot is provided "as is", without warranty. Use it at your own risk and keep your own backups. See the [Apache License 2.0](LICENSE), sections 7 and 8.
 
 IceDepot is an independent project, not affiliated with or endorsed by Amazon Web Services.
 
