@@ -170,7 +170,7 @@ img, svg, video { max-width: 100%; }
 .dot.problem { background: #ff6b7d; }
 .dot.waiting { background: var(--glacier); }
 .waits { display: flex; align-items: center; gap: 9px; color: var(--muted); }
-.top-health { display: none; }
+.top-health, .top-settings { display: none; }
 main { --pad: clamp(20px, 3.2vw, 44px); padding: 26px var(--pad) 64px; min-width: 0; }
 .page { max-width: 760px; }
 .page.roomy { max-width: 940px; }
@@ -767,6 +767,10 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
 .card-rows .when { white-space: nowrap; }
 .grid.small { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .page > .card[id] { margin-bottom: 16px; scroll-margin-top: 16px; }
+.room { margin: 14px 0 8px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.amount { display: inline-flex; align-items: center; gap: 8px; }
+.amount input { width: 110px; }
+.actions.limit { margin: 8px 0; }
 .about { display: grid; gap: 16px; margin-top: 18px; }
 .about .points { list-style: none; padding: 0; display: grid; gap: 10px; }
 .about .points li { border-left: 3px solid var(--line-strong); padding-left: 12px; max-width: 70ch; }
@@ -798,7 +802,9 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
   .app { display: block; padding-bottom: 76px; }
   .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 10px 14px; overflow: visible; }
   .brand { padding: 0; }
-  .top-health { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 8px; font-size: 13.5px; }
+  .top-health { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; margin-left: auto; padding: 0 8px; font-size: 13.5px; }
+  .top-settings { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; }
+  .top-settings .icon { width: 20px; height: 20px; }
   .foot { display: none; }
   .run-pill, .lock-sign { order: 3; width: 100%; margin-top: 8px; }
   .main-nav { position: fixed; inset: auto 0 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px max(8px, env(safe-area-inset-bottom)); }

@@ -4,7 +4,7 @@
 
 IceDepot archives your photos, videos and other files to **Amazon S3 Glacier Deep Archive** (about $1 to $2 per TB per month in most regions), verifies every file, and lets you browse, search and preview the archive without restoring anything.
 
-- **Never deletes your local files.** IceDepot only reads them (the only files it removes are its own temporary copies from the Apple Photos import, once verified): it copies them to the archive, makes thumbnails and checks every upload. Then it tells you which local copies are verified and safe to delete, and you delete them yourself.
+- **Never deletes your local files.** IceDepot only reads them (the only files it removes are its own: temporary copies from the Apple Photos import, once verified, and previews it saved on your computer, when they pass their size limit): it copies them to the archive, makes thumbnails and checks every upload. Then it tells you which local copies are verified and safe to delete, and you delete them yourself.
 - **Browse without restoring.** Thumbnails and previews live in normal S3 storage, so the archive can be scrolled and searched instantly while the originals stay in Deep Archive.
 - **Your files stay plain.** One S3 object per file, original names and folders kept, and a README in the bucket. Anyone can recover the files with the AWS console or CLI, even without IceDepot.
 - **Cost-aware.** Every upload and restore shows its cost first.

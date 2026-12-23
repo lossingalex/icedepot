@@ -77,3 +77,35 @@ def test_setup_done_round_trip() -> None:
     assert config.load().setup_done == ("stack", "email")
     config.save(config.Settings(region="us-east-1"))
     assert config.load().setup_done == ()
+
+
+def test_preview_limit_round_trip() -> None:
+    assert config.load().preview_limit == config.DEFAULT_PREVIEW_LIMIT == 5
+    config.save(config.Settings(region="us-east-1", preview_limit_gb=20))
+    assert config.load() == config.Settings(region="us-east-1", preview_limit_gb=20)
+    assert config.load().preview_limit == 20
+
+
+@pytest.mark.parametrize("value", [1, "1", " 7 ", 1000, "1000"])
+def test_good_preview_limits(value: object) -> None:
+    assert config.validate_preview_limit(value) == int(str(value))
+
+
+@pytest.mark.parametrize(
+    "value", [0, -1, 1001, 1.5, True, "", "five", "5 GB", "1e2", "\u0665", "9" * 5000]
+)
+def test_bad_preview_limits(value: object) -> None:
+    with pytest.raises(config.ConfigError, match=r"from 1 to 1,000\.$"):
+        config.validate_preview_limit(value)
+
+
+def test_bad_preview_limit_in_the_file(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_text("preview_limit_gb = 0\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError, match=r"preview_limit_gb in .*from 1 to"):
+        config.load(tmp_path)
+
+
+def test_a_file_that_is_not_utf8_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_bytes(b'region = "\xff"\n')
+    with pytest.raises(config.ConfigError, match="not valid TOML"):
+        config.load(tmp_path)

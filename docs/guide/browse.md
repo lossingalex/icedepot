@@ -82,7 +82,7 @@ Anyone who has the link can open that one file until the time is over. IceDepot 
 <details>
 <summary><b>For technical users:</b> what happens behind</summary>
 
-- The pages read the catalog on this computer. Thumbnails and previews come from the bucket (S3 Standard, under `_thumbs/`) the first time and are then kept on this computer, so files seen before also open without a sign-in.
+- The pages read the catalog on this computer. Thumbnails and previews come from the bucket (S3 Standard, under `_thumbs/`) the first time and are then kept on this computer, so files seen before also open without a sign-in. They take [5 GB at most](look-after.md#choose-how-much-room-the-pictures-take), unless you choose another limit.
 - Search matches the start of words in names, paths, dates, cameras and places, and ignores accents. `icedepot search` does the same in a terminal.
 - A Live Photo is a photo and a video of 5 seconds or less, in the same folder and with the same name. Both are always restored, moved and deleted together.
 - **A move** changes only the place recorded in the catalog. The object under `data/` keeps its name. Each move writes a small record under `_moves/` in the bucket, so the sorting survives a rebuilt catalog and reaches your other computers. In a terminal: `icedepot move`.

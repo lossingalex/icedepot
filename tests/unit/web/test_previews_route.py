@@ -7,6 +7,7 @@ specs/preview-viewing and specs/archive-page. moto and temporary folders only.
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,17 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive, auth, catalog, media, plan, previews, scanner, storage
+from icedepot.core import (
+    archive,
+    auth,
+    catalog,
+    media,
+    plan,
+    preview_cache,
+    previews,
+    scanner,
+    storage,
+)
 from icedepot.web import previews as web_previews
 from icedepot.web.app import create_app
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -97,6 +108,44 @@ def test_clip_is_served_with_byte_ranges_then_from_the_cache(
     again = browser(web_previews.PreviewSource(connect=offline, root=tmp_path / "cache"))
     assert again.get(f"/previews/{sha}/clip480-5s").content == whole.content
     assert offline.calls == 0
+
+
+def test_a_clip_marked_as_used_is_still_the_same_clip(
+    tmp_path: Path, session: boto3.Session
+) -> None:
+    sha = archived(tmp_path, session)["clip.mp4"]
+    root = tmp_path / "cache"
+    client = browser(web_previews.PreviewSource(connect=Connector(signed_in(session)), root=root))
+    url = f"/previews/{sha}/clip480-5s"
+    whole = client.get(url)
+    (copy,) = root.rglob("*.mp4")
+    os.utime(copy, (1e9, 1e9))  # looked at long ago: the next request marks it as used
+    part = client.get(url, headers={"Range": "bytes=0-99", "If-Range": whole.headers["etag"]})
+    assert copy.stat().st_mtime > 1e9
+    assert part.status_code == 206
+    assert part.headers["etag"] == whole.headers["etag"]
+
+
+def test_downloads_keep_the_cache_within_its_limit(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = archived(tmp_path, session)
+    root = tmp_path / "cache"
+    monkeypatch.setattr(preview_cache, "limit_bytes", lambda: 1)
+    source = web_previews.PreviewSource(
+        connect=Connector(signed_in(session)),
+        root=root,
+        keeper=preview_cache.Keeper(root, start=preview_cache.at_once),
+    )
+    client = browser(source)
+    assert client.get(f"/previews/{files['a.jpg']}/s256").status_code == 200
+    (first,) = root.rglob("*.webp")
+    os.utime(first, (1e9, 1e9))
+    assert client.get(f"/previews/{files['clip.mp4']}/s256").status_code == 200
+    assert not first.exists()  # looked at longest ago
+    assert len(list(root.rglob("*.webp"))) == 1  # the one just shown stays
+    again = client.get(f"/previews/{files['a.jpg']}/s256")
+    assert again.status_code == 200 and first.exists()
 
 
 def test_photo_preview_is_webp(tmp_path: Path, session: boto3.Session) -> None:

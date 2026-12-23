@@ -13,6 +13,7 @@ A *key* is the name of a file in the bucket, such as `data/trips/Samui/IMG_1.jpg
 | `icedepot` or `icedepot serve` | Start the local pages. `--no-browser` only prints the link, `--port N` picks the port |
 | `icedepot status` | What is archived, who is signed in, and the bucket checks. Exits with 1 on a problem |
 | `icedepot setup aws` | Save the setup template and print the setup steps. `--region` saves the region of your archive |
+| `icedepot settings` | The room the saved previews take, and their limit. `--preview-limit 10` sets it to 10 GB (from 1 to 1,000) |
 | `icedepot --version` | The installed version |
 
 ## Archive
