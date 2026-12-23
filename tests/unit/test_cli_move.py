@@ -122,7 +122,7 @@ def test_nothing_to_move(s3: Any) -> None:
 @pytest.mark.parametrize(
     ("args", "words"),
     [
-        (("trips/nothing", "--to", "Family"), "No archived file is in that folder."),
+        (("trips/nothing", "--to", "Family"), moves.Why.GONE.value),
         (("trips/Samui", "--to", "trips/Samui/beach"), "cannot be moved into itself"),
         (("trips/notes.txt", "--to", "/"), "a file cannot be outside every folder"),
         (("trips/Samui", "--to", "a\u200bb"), "cannot be the name of a folder"),
@@ -187,3 +187,65 @@ def test_a_rebuilt_catalog_says_the_moved_files(capsys: pytest.CaptureFixture[st
         result.moved = 3
         cli._print_rebuild(result, BUCKET)
         assert "Files shown where you moved them: 3." in capsys.readouterr().out
+
+
+def run(*args: str) -> Any:
+    return runner.invoke(cli.app, list(args))
+
+
+def test_make_move_and_remove_an_empty_folder(s3: Any) -> None:
+    result = run("new-folder", "Family/2026")
+    assert result.exit_code == 0, result.output
+    assert "Made the folder Family.\nMade the folder Family/2026." in result.output
+    assert "Family  empty" in run("folders").output
+    result = move("Family/2026", "--to", "trips", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "The folder is empty. It will show in another folder." in result.output
+    assert "Moved the folder." in result.output
+    assert "2026/  empty" in run("folders", "trips").output
+    result = run("remove-folder", "trips/2026")
+    assert result.exit_code == 0 and "Removed the empty folder trips/2026." in result.output
+    assert len(records(s3)) == 3
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (("new-folder", "trips/Samui"), moves.Why.THERE),
+        (("new-folder", "/"), moves.Why.NO_NAME),
+        (("remove-folder", "trips"), moves.Why.NOT_EMPTY),
+        (("remove-folder", "nothing"), moves.Why.GONE),
+    ],
+)
+def test_folders_that_are_refused(s3: Any, args: tuple[str, ...], why: moves.Why) -> None:
+    result = run(*args)
+    assert result.exit_code == 1 and f"Error: {why.value}" in result.output
+    assert records(s3) == []
+
+
+def test_a_move_names_the_empty_folders_that_go_along(s3: Any) -> None:
+    run("new-folder", "Family")
+    run("new-folder", "trips/Samui/to sort")
+    result = move("Family", "trips/Samui", "--to", "Work", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "2 folders made by hand will move too:\n  Family\n  trips/Samui/to sort" in result.output
+
+
+def test_the_top_is_not_removed(s3: Any) -> None:
+    result = run("remove-folder", "/")
+    assert result.exit_code == 1 and moves.Why.NO_FOLDER_CHOSEN.value in result.output
+
+
+def test_a_new_folder_needs_a_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(status, "overview", fakes.overview())
+    assert run("new-folder", "Family").exit_code == 1
+
+
+def test_a_new_folder_that_was_not_synced(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(*_args: Any, **_kwargs: Any) -> None:
+        raise sync.SyncError("no answer")
+
+    monkeypatch.setattr(sync, "sync", failing)
+    result = run("new-folder", "Family")
+    assert result.exit_code == 0
+    assert "not synced: no answer. The folder is recorded in the bucket" in result.output

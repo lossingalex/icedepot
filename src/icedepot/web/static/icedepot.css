@@ -370,6 +370,27 @@ progress::-moz-progress-bar { background: var(--glacier); }
 /* Moving files and folders */
 .drop-here, .tree a.drop-here { outline: 2px solid var(--glacier); outline-offset: -2px; background: var(--ice); }
 .drag-label { position: fixed; top: -100px; left: 0; padding: 6px 12px; border-radius: 8px; background: var(--abyss); color: #ffffff; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+/* A button that opens a small form below it. */
+.drop { position: relative; margin: 0; }
+.drop > summary { list-style: none; }
+.drop > summary::-webkit-details-marker { display: none; }
+.drop > form { position: absolute; z-index: 12; top: calc(100% + 6px); left: 0; width: min(360px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow); }
+.head-row .drop > form { left: auto; right: 0; }
+.new-folder label { display: block; margin-bottom: 6px; font-weight: 600; }
+.new-folder > div { display: flex; gap: 8px; }
+.new-folder input[type="text"] { flex: 1; min-width: 0; }
+.banner + .new-folder { max-width: 460px; margin-bottom: 18px; }
+.head-row > .actions { margin: 0; }
+/* Where the button can be anywhere in its row, the form starts where the row does. */
+@media (max-width: 1100px) {
+  .page-title .actions { position: relative; }
+  .page-title .drop { position: static; }
+}
+@media (max-width: 700px) {
+  .head-row > .actions { position: relative; flex-basis: 100%; }
+  .head-row .drop { position: static; }
+  .head-row .drop > form { left: 0; right: auto; }
+}
 .notice.moved { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
 .notice.moved > * { margin: 0; }
 .how { margin-bottom: 18px; }

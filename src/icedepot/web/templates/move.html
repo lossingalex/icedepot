@@ -4,9 +4,9 @@
 {% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block width %} roomy{% endblock %}
 {% block page_head %}
-  {% set title = "Move" if not what else ("Move " ~ (names[0] if names|length == 1 and not more else total|plural("file"))) %}
-  {% set lede = "" if not what else (total|plural("file") if folders and names|length == 1 else "") %}
-  {{ page_head([("Folders", "/browse")], title, here="Move", back="Back", back_to=back, icon_name="folder-input", lede=lede, width="roomy") }}
+  {% set title = ("New folder" if folder_form else "Move") if not what else ("Move " ~ (names[0] if names|length == 1 and not more else total|plural("file"))) %}
+  {% set lede = "" if not what else (total|plural("file") if folders and names|length == 1 and total else "") %}
+  {{ page_head([("Folders", "/browse")], title, here="New folder" if folder_form else "Move", back="Back", back_to=back, icon_name="folder-input", lede=lede, width="roomy") }}
 {% endblock %}
 {% block content %}
   {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
@@ -38,6 +38,7 @@
     </div>
   </form>
   {% else %}
+  {% if folder_form %}{% include "_new_folder.html" %}{% endif %}
   <p><a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back</a></p>
   {% endif %}
 {% endblock %}

@@ -1,7 +1,10 @@
 {# What was just moved, with a button to undo it (specs/move-files). Expects `moved` (move.LastMove or none), `csrf`, `csrf_field`, `back`. #}
 {% if moved %}
 <div class="notice moved" role="status">
-  <p>{% if moved.undone %}Undone: {{ moved.plan.files|length|plural("file") }} back where {{ "it was" if moved.plan.files|length == 1 else "they were" }}.
+  <p>{% if moved.did == "made" %}{% if moved.undone %}Undone: the new folder is gone.{% else %}New folder: <a href="{{ moved.url }}">{{ moved.folder }}</a>.{% endif %}
+    {% elif moved.did == "removed" %}{% if moved.undone %}Undone: the folder is back.{% else %}The empty folder {{ moved.folder }} is removed.{% endif %}
+    {% elif not moved.plan.files %}{% if moved.undone %}Undone: the empty folder is back where it was.{% else %}Empty folder moved to <a href="{{ moved.url }}">{{ moved.folder or "All folders" }}</a>.{% endif %}
+    {% elif moved.undone %}Undone: {{ moved.plan.files|length|plural("file") }} back where {{ "it was" if moved.plan.files|length == 1 else "they were" }}.
     {% elif moved.target %}{{ moved.plan.files|length|plural("file") }} moved to <a href="{{ moved.url }}">{{ moved.folder or "All folders" }}</a>.
     {% else %}{{ moved.plan.files|length|plural("file") }} back in the folder {{ "it was" if moved.plan.files|length == 1 else "they were" }} archived from.{% endif %}
     {% if moved.plan.renamed and not moved.undone and moved.target %}A name was taken there, so {{ moved.plan.renamed|length|plural("file") }} got a number.{% endif %}</p>
