@@ -38,6 +38,14 @@ The overview downloads the list of your files and all is back.
 
 If the lost computer was still signed in, also end that sign-in. AWS explains how on its page about [sign-in sessions](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html).
 
+## Choose how much room the pictures take
+
+The first time you look at a picture or a video, IceDepot downloads its preview and keeps a copy on your computer. Next time it opens at once.
+
+These copies take **5 GB at most**. When that is full, the ones you looked at longest ago are removed from your computer, and downloaded again when you open them. Your own files and your archive are not touched.
+
+To choose another limit, press **Settings** in the menu, type a number from 1 to 1,000 GB and press **Save**. On a phone, Settings is the small gear at the top. The limit is for this computer only.
+
 ## Delete from the archive
 
 This removes the archived copy **for good**. It cannot be undone, and files on your computer are not touched.

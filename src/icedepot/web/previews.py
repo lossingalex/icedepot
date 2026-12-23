@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from icedepot.core import auth, catalog, previews
+from icedepot.core import auth, catalog, preview_cache, previews
 
 log = logging.getLogger(__name__)
 
@@ -50,10 +50,12 @@ class PreviewSource:
         connect: Connect = auth.connect,
         open_catalog: OpenCatalog = catalog.open_read_only,
         root: Path | None = None,
+        keeper: preview_cache.Keeper | None = None,
     ) -> None:
         self._connect = connect
         self.open_catalog = open_catalog
         self.root = root
+        self.keeper = keeper or preview_cache.Keeper(root)
         self._lock = threading.Lock()
         self._client: Any = None
         self._bucket: str | None = None
@@ -90,7 +92,12 @@ def add_preview_routes(app: FastAPI, source: PreviewSource) -> None:
         try:
             with source.open_catalog() as archive_catalog:
                 path = previews.fetch(
-                    archive_catalog, sha256, variant, s3_for=source.s3_for, root=source.root
+                    archive_catalog,
+                    sha256,
+                    variant,
+                    s3_for=source.s3_for,
+                    root=source.root,
+                    saved=source.keeper.saved,
                 )
         except previews.NotFound:
             return _text(NOT_FOUND, 404)
@@ -107,4 +114,10 @@ def add_preview_routes(app: FastAPI, source: PreviewSource) -> None:
         except catalog.CatalogError as error:
             log.warning("Preview %s/%s: catalog not read: %s", sha256, variant, error)
             return _text(NO_CATALOG, 503)
-        return FileResponse(path, media_type=previews.content_type(variant))
+        # The usual ETag comes from the file's time, which changes when the copy is marked as used:
+        # a browser playing a clip would think that it is another one.
+        return FileResponse(
+            path,
+            media_type=previews.content_type(variant),
+            headers={"etag": f'"{sha256}-{variant}"'},
+        )

@@ -7,7 +7,8 @@ time. Nothing is ever read under ``data/`` and no restore is ever requested.
 
 A download goes to a private temporary folder inside the cache, then is linked into place in
 one step, so a stopped download never leaves a partial copy in use. Nothing is deleted, moved
-or renamed (safety rule 2): the temporary folder is IceDepot's own and goes away by itself.
+or renamed here (safety rule 2): the temporary folder is IceDepot's own and goes away by itself.
+``core/preview_cache.py`` keeps the cache within its size limit.
 """
 
 from __future__ import annotations
@@ -17,19 +18,17 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import config, media, storage
+from icedepot.core import media, preview_cache, storage
 from icedepot.core.catalog import Catalog
 
-CACHE_FOLDER = "previews"
 # Larger than any thumbnail or clip IceDepot makes: a bigger object is not what it stored.
 MAX_BYTES = 2 * media.CLIP_MAX_BYTES
-# Copies of one variant the cache may hold: more means earlier copies keep failing.
-CACHE_COPIES = 3
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # The largest variant first: what a viewer shows when it can. One order serves every kind
@@ -61,19 +60,13 @@ class OtherBucket(PreviewError):
         super().__init__(f"This file is archived in the bucket {bucket}, not in {where}.")
 
 
-def cache_root(folder: Path | None = None) -> Path:
-    """The local preview cache: ``previews/`` in the app data folder."""
-    return (folder or config.data_dir()) / CACHE_FOLDER
-
-
 def cache_path(root: Path, sha256: str, variant: str, copy: int = 0) -> Path:
     """``<root>/<sha[0:2]>/<sha>/<variant>.<ext>``, as in the bucket's ``_thumbs/``.
 
     ``copy`` 1, 2... give ``<variant>.<copy>.<ext>``: where a new copy goes when an earlier one
     has the wrong size (a copy that stopped part way is left where it is, never replaced).
     """
-    extension = storage.thumbnail_extension(variant)
-    name = f"{variant}.{extension}" if copy == 0 else f"{variant}.{copy}.{extension}"
+    name = preview_cache.copy_name(variant, copy)
     base = os.path.normpath(root)
     full = os.path.normpath(os.path.join(base, sha256[:2], sha256, name))
     # valid() already allows only hex names; this keeps any other name inside the cache.
@@ -104,33 +97,37 @@ def fetch(
     *,
     s3_for: S3ForBucket,
     root: Path | None = None,
+    saved: Callable[[int], None] | None = None,
 ) -> Path:
     """A local copy of a thumbnail or preview of the content ``sha256``.
 
     The cache is used when it holds the file with the size the catalog records: then
     ``s3_for`` is not called. Otherwise
     ``s3_for(bucket)`` gives an S3 client for the object's bucket (or raises OtherBucket),
-    and the file is downloaded from ``_thumbs/``. Raises NotFound or PreviewError.
+    and the file is downloaded from ``_thumbs/``; ``saved`` is then told its size.
+    Raises NotFound or PreviewError.
     """
     if not valid(sha256, variant):
         raise NotFound(f"IceDepot makes no {variant!r} for {sha256!r}.")
     found = catalog.stored_thumb(sha256, variant)
     if found is None:
         raise NotFound(f"The catalog holds no {variant} for this file.")
-    root = root or cache_root()
+    root = root or preview_cache.cache_root()
     bucket, thumb = found
     target: Path | None = None
-    for copy in range(CACHE_COPIES):
+    for copy in range(preview_cache.CACHE_COPIES):
         path = cache_path(root, sha256, variant, copy)
         try:
             size = path.stat().st_size
         except FileNotFoundError:
-            target = path
-            break
+            # A later copy may still be good: an earlier, damaged one was removed to make room.
+            target = target or path
+            continue
         except OSError:
             continue
         # A copy that does not have the recorded size was not written in full: skip it.
         if path.is_file() and (thumb.bytes <= 0 or size == thumb.bytes):
+            preview_cache.mark_used(path)
             return path
     if target is None:
         raise PreviewError(f"The preview cache holds only damaged copies of this {variant}.")
@@ -139,6 +136,9 @@ def fetch(
     if thumb.key != storage.thumbnail_key(sha256, variant):
         raise PreviewError(f"The catalog records an unexpected key for this {variant}.")
     download(s3_for(bucket), bucket, thumb.key, target, size=thumb.bytes or None)
+    if saved is not None:
+        with suppress(OSError):
+            saved(target.stat().st_size)
     return target
 
 
@@ -149,8 +149,7 @@ def download(s3: Any, bucket: str, key: str, target: Path, *, size: int | None =
     """
     if not key.startswith(storage.THUMBS_PREFIX):
         raise PreviewError(f"{key} is not a thumbnail or preview.")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".download-", dir=target.parent) as folder:
+    with _temporary_folder(target.parent) as folder:
         part = Path(folder) / target.name
         try:
             response = s3.get_object(Bucket=bucket, Key=key)
@@ -170,6 +169,19 @@ def download(s3: Any, bucket: str, key: str, target: Path, *, size: int | None =
                 f"{key} holds {copied} bytes in the bucket, not the {size} the catalog records."
             )
         _place(part, target)
+
+
+def _temporary_folder(parent: Path) -> tempfile.TemporaryDirectory[str]:
+    """A temporary folder in ``parent``, which is made first. When room is made at the same
+    moment, the still empty ``parent`` may go away in between: then both are made again."""
+    problem: OSError | None = None
+    for _ in range(10):
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+            return tempfile.TemporaryDirectory(prefix=".download-", dir=parent)
+        except OSError as error:
+            problem = error
+    raise PreviewError(f"The folder {parent} cannot be made ({problem}).")
 
 
 def _copy(body: Any, handle: Any) -> int:

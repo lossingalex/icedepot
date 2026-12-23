@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Settings page: specs/settings-page. Temporary folders only, and no AWS call."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from icedepot.core import config, preview_cache, status
+from icedepot.web.security import csrf_token
+from icedepot.web.settings import TOKEN_COOKIE
+from tests.unit.web.test_shell import browser, words
+
+
+def no_aws() -> status.Overview:
+    raise AssertionError("The Settings page asked AWS")
+
+
+@pytest.fixture(autouse=True)
+def small_gigabytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A "GB" of the limit is one million bytes here, so the tests need no real room."""
+    monkeypatch.setattr(preview_cache, "GB", 10**6)
+
+
+@pytest.fixture
+def page() -> TestClient:
+    return browser(no_aws)
+
+
+def saved_previews(*sizes: int) -> list[Path]:
+    """Saved copies in the app data folder, the first one looked at longest ago."""
+    paths = []
+    for number, size in enumerate(sizes):
+        sha = f"{number:02x}" * 32
+        path = preview_cache.cache_root() / sha[:2] / sha / "s256.webp"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(bytes(size))
+        os.utime(path, (1e9 + number, 1e9 + number))
+        paths.append(path)
+    return paths
+
+
+def send(page: TestClient, limit: str, csrf: str | None = None) -> tuple[int, str]:
+    token = page.cookies[TOKEN_COOKIE]
+    answer = page.post(
+        "/settings/previews", data={"limit": limit, "csrf": csrf or csrf_token(token)}
+    )
+    return answer.status_code, words(answer.text)
+
+
+def test_shows_the_room_taken_the_limit_and_the_folder(page: TestClient) -> None:
+    saved_previews(1_200_000)
+    html = page.get("/settings").text
+    text = words(html)
+    assert "1.2 MB of 5 GB used" in text
+    assert str(preview_cache.cache_root()) in text
+    assert "Your own files and your archive are never touched." in text
+    assert re.search(r'<progress max="5000000" value="1200000"', html)
+    assert re.search(r'<input type="number"[^>]* min="1" max="1000"[^>]* value="5"', html)
+
+
+def test_nothing_saved_yet(page: TestClient) -> None:
+    assert "0 bytes of 5 GB used" in words(page.get("/settings").text)
+    assert not preview_cache.cache_root().exists()  # looking makes no folder
+
+
+def test_a_new_limit_is_kept_with_the_other_settings(page: TestClient) -> None:
+    config.save(config.Settings(region="eu-west-3", setup_done=("email",)))
+    code, text = send(page, "20")
+    assert code == 200 and "Saved." in text and "of 20 GB used" in text
+    assert config.load() == config.Settings("eu-west-3", None, ("email",), 20)
+
+
+def test_a_smaller_limit_makes_room_at_once(page: TestClient) -> None:
+    oldest, middle, newest = saved_previews(2 * 10**6, 10**6, 10**6)
+    _, text = send(page, "2")
+    assert "1.0 MB of 2 GB used" in text
+    assert not oldest.exists() and not middle.exists() and newest.exists()
+
+
+@pytest.mark.parametrize("limit", ["", "0", "1001", "five", "1.5", '"><b>'])
+def test_a_limit_that_is_not_possible(page: TestClient, limit: str) -> None:
+    (copy,) = saved_previews(6 * 10**6)
+    code, text = send(page, limit)
+    assert code == 400
+    assert "The limit must be a whole number of GB, from 1 to 1,000." in text
+    assert "<b>" not in text
+    assert config.load().preview_limit == 5
+    assert copy.exists()
+
+
+def test_settings_that_cannot_be_read(page: TestClient) -> None:
+    config.data_dir().mkdir(parents=True)
+    file = config.data_dir() / config.CONFIG_FILE
+    file.write_text("region = [broken", encoding="utf-8")
+    answer = page.get("/settings")
+    assert answer.status_code == 500
+    assert "cannot be read or written" in words(answer.text)
+    assert "<form" not in answer.text
+    assert send(page, "20")[0] == 500
+    assert file.read_text(encoding="utf-8") == "region = [broken"
+
+
+def test_settings_that_cannot_be_written(page: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(settings: config.Settings) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", full)
+    (copy,) = saved_previews(4 * 10**6)
+    code, text = send(page, "2")
+    assert code == 500 and "nothing was changed" in text and "disk full" not in text
+    assert copy.exists()
+
+
+def test_the_form_needs_its_token(page: TestClient) -> None:
+    code, _ = send(page, "2", csrf="wrong")
+    assert code == 403
+    assert config.load().preview_limit == 5
+
+
+def test_a_phone_reaches_the_page_from_the_top_bar(page: TestClient) -> None:
+    html = page.get("/settings").text
+    assert re.search(r'<a class="top-settings" href="/settings" aria-current="page">', html)

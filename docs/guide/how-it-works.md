@@ -36,10 +36,13 @@ The app data folder holds IceDepot's own files, never yours:
 | `reviews.sqlite` | Your list on the Archive page, with the hashes read so far. Never sent to the bucket |
 | `restores.sqlite` | Restore baskets, requests and downloads |
 | `catalog-sync.json` | Which catalog of the bucket this computer last matched |
-| `previews/` | Previews already fetched |
+| `previews/` | Previews already fetched, 5 GB at most unless you choose another limit |
+| `config.toml` | Your settings: the region, the setup steps you marked as done, the limit on the previews. No secrets |
 | `logs/` | Messages of the background service |
 
 Set `ICEDEPOT_DATA_DIR` to use another folder.
+
+When `previews/` takes more than its limit, IceDepot removes the copies shown longest ago until it is 90% full. Copies shown in the last 5 minutes stay. It removes only files it saved there itself, recognised by their folder and name, and never follows a link. The room is counted in the background, now and then, so the folder can be a little over its limit for a moment.
 
 ## How a file is verified
 
