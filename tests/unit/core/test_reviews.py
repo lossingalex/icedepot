@@ -236,7 +236,13 @@ def test_no_upload_without_room_for_its_downloads(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     free = [10**12]
-    job = archive_job.ArchiveJob(folder, disk_usage=lambda _: free[0])
+    said: list[int] = []
+
+    def disk(_: Path) -> int:
+        said.append(job.to_download())
+        return free[0]
+
+    job = archive_job.ArchiveJob(folder, disk_usage=disk)
     monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
     job.prepare(fakes.overview())
     free[0] = 100
@@ -244,8 +250,11 @@ def test_no_upload_without_room_for_its_downloads(
     found = job.view()
     assert found.phase is Phase.FAILED and found.can_upload
     assert "Not enough free space" in found.error and "Nothing was uploaded." in found.error
+    assert job.to_download() == 0
     free[0] = 10**12
     assert job.check_again(fakes.overview())
+    # Said before the disk was asked, so a folder that starts at that moment counts it.
+    assert said and all(said) and job.to_download() == said[-1]
 
 
 def test_a_new_date_alone_is_not_a_change(folder: Path, read: list[str]) -> None:

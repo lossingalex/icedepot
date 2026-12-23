@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `icedepot` command."""
 
+import asyncio
 import json
+import logging
 import os
 import shutil
 import signal
@@ -122,6 +124,11 @@ def make_runner(overview: OverviewProvider = status.overview) -> ArchiveRunner:
 SHUTDOWN_S = 10  # how long the server waits for pages still loading when it stops
 
 
+def _no_cut_short_page(record: logging.LogRecord) -> bool:
+    """A page cut short because the server stops is no error, so its trace is not shown."""
+    return not (record.exc_info and isinstance(record.exc_info[1], asyncio.CancelledError))
+
+
 def make_server(
     settings: ServerSettings,
     overview: OverviewProvider = status.overview,
@@ -136,6 +143,7 @@ def make_server(
         # A page still loading, or a paused video, must not hold up the end of an upload.
         timeout_graceful_shutdown=SHUTDOWN_S,
     )
+    logging.getLogger("uvicorn.error").addFilter(_no_cut_short_page)
     return uvicorn.Server(config)
 
 

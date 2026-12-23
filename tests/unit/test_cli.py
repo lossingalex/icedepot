@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `icedepot` command: specs/command-line. The server and the browser are fakes."""
 
+import asyncio
+import logging
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
-from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 
@@ -117,6 +119,22 @@ def test_server_settings_are_quiet() -> None:
     assert server.config.access_log is False
     assert server.config.server_header is False
     assert server.config.timeout_graceful_shutdown == cli.SHUTDOWN_S
+
+
+def test_a_page_cut_short_by_the_stop_shows_no_trace(caplog: pytest.LogCaptureFixture) -> None:
+    from icedepot.web.settings import ServerSettings
+
+    cli.make_server(ServerSettings(port=1))
+    log = logging.getLogger("uvicorn.error")
+    log.addHandler(caplog.handler)
+    try:
+        for error in (asyncio.CancelledError(), ValueError("a real one")):
+            log.error("Exception in ASGI application", exc_info=error)
+        log.error("no exception at all")
+    finally:
+        log.removeHandler(caplog.handler)
+    shown = [record.exc_info[1] if record.exc_info else None for record in caplog.records]
+    assert {repr(one) for one in shown} == {"ValueError('a real one')", "None"}
 
 
 class _FakeRunner:
@@ -277,10 +295,15 @@ def test_sigterm_to_a_real_server(tmp_path: Path) -> None:
         while time.monotonic() < until and not (link.is_file() and link.read_text().strip()):
             time.sleep(0.05)
         url = link.read_text().strip()
-        while time.monotonic() < until:  # until it answers
-            with suppress(OSError), urllib.request.urlopen(url, timeout=5):  # noqa: S310 - our own
+        while time.monotonic() < until:  # until it answers, also with a refusal
+            try:
+                urllib.request.urlopen(url, timeout=5).close()  # noqa: S310 - our own
                 break
-            time.sleep(0.05)
+            except urllib.error.HTTPError:
+                break
+            except OSError:
+                time.sleep(0.05)
+        assert time.monotonic() < until
         server.terminate()
         output, _ = server.communicate(timeout=60)
     assert server.returncode == 0, output

@@ -249,7 +249,7 @@ class State:
 
 def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
     """``others``: what another folder still has to download to the same disk."""
-    if others:
+    if others and error.free + others >= error.needed:
         return (
             "Not enough free space to read the cloud-only files. They need "
             f"{format_size(error.needed)} free (including 1 GB to spare), and the disk has "
@@ -259,7 +259,7 @@ def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
     return (
         "Not enough free space to read the cloud-only files. They need "
         f"{format_size(error.needed)} free (including 1 GB to spare), and the disk "
-        f"has {format_size(error.free)} free. {so} To archive this "
+        f"has {format_size(error.free + others)} free. {so} To archive this "
         "folder a few GB at a time, run `icedepot archive FOLDER --chunked` in a "
         "terminal: it waits between chunks while you free space."
     )
@@ -511,12 +511,15 @@ class ArchiveJob:
         if state.scan is None or state.plan is None:
             return False
         files = [entry.file.file for entry in state.plan.with_action(plan.Action.UPLOAD)]
+        # Said before the check, so a folder that starts at this moment counts it. It stands until
+        # the upload ends.
+        self._will_download(files)
         try:
             scanner.check_free_space(replace(state.scan, files=files), self._free_space)
         except scanner.NotEnoughSpace as error:
+            self._will_download([])
             self._fail(_no_space(error, "Nothing was uploaded.", self._others))
             return False
-        self._will_download(files)  # until the upload ends
         return True
 
     def read_so_far(self) -> dict[str, reviews.Known]:

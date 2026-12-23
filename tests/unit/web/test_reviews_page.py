@@ -868,4 +868,11 @@ def test_downloads_of_two_folders_share_the_free_space(
     assert "1.0 GB free (including 1 GB to spare), and the disk has 2.5 GB free" in state.error
     assert "another folder at work still needs 2.0 GB" in state.error
     assert two.job.to_download() == 0  # it gave up
+
+    # When it would not fit alone either, waiting for the other folder is no help.
+    monkeypatch.setattr(archive_job.scanner, "free_bytes", lambda path: gb // 2)
+    two.job.prepare(ready(session))
+    error = two.job.view().error
+    assert "the disk has 500.0 MB free" in error and "--chunked" in error
+    assert "other folder" not in error
     assert one.job.others_download(folders[0]) == 0
