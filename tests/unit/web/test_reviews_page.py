@@ -254,6 +254,7 @@ def test_the_first_folder_of_the_list_gets_the_room(
     page.post("/archive/again", id="1")
     assert begun.wait(20)
     monkeypatch.setattr(web_runner, "ROOM_WAIT_S", 0.05)
+    write(folders[1] / "a.jpg", b"new")  # something to read, or it asks for no room
     page.post("/archive/again", id="2")
     until = time.monotonic() + 10
     while page.runner.reviews()[1].job.view().running and time.monotonic() < until:
@@ -266,6 +267,65 @@ def test_the_first_folder_of_the_list_gets_the_room(
     while phases(page)["two"] is not Phase.STOPPED and time.monotonic() < until:
         time.sleep(0.01)
     assert phases(page)["two"] is Phase.STOPPED
+    listed.set()
+    assert page.runner.wait(20)
+
+
+def test_a_folder_waits_for_the_room_of_the_one_before_it_not_for_its_end(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_job.scanner, "is_cloud_only", lambda st: True)
+    original = archive_job.scanner.sha256_of
+    go_on = threading.Event()
+
+    def slow_first(path: Path, stopped: threading.Event | None = None) -> str:
+        if path.parent.name == "one":
+            assert go_on.wait(20)
+        return original(path, stopped)
+
+    monkeypatch.setattr(archive_job.scanner, "sha256_of", slow_first)
+    page = Page(fakes.overview(), start=web_runner.start_thread)
+    add(page, folders[0], folders[1])
+    until = time.monotonic() + 10
+    while phases(page)["two"] is not Phase.PLANNED and time.monotonic() < until:
+        time.sleep(0.01)
+    found = phases(page)
+    go_on.set()
+    assert found["one"] is Phase.HASHING and found["two"] is Phase.PLANNED
+    assert page.runner.wait(20)
+
+
+def test_a_folder_stopped_while_it_waits_for_its_room_begins_no_download(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_job.scanner, "is_cloud_only", lambda st: True)
+    scan, read_file = archive_job.scanner.scan, archive_job.scanner.sha256_of
+    listed = threading.Event()
+    read: list[str] = []
+
+    def slow_first(folder: Path, *given: Any, **more: Any) -> Any:
+        if folder.name == "one":
+            assert listed.wait(20)
+        return scan(folder, *given, **more)
+
+    def noted(path: Path, stopped: threading.Event | None = None) -> str:
+        read.append(path.parent.name)
+        return read_file(path, stopped)
+
+    monkeypatch.setattr(archive_job.scanner, "scan", slow_first)
+    monkeypatch.setattr(archive_job.scanner, "sha256_of", noted)
+    page = Page(fakes.overview(), start=web_runner.start_thread)
+    add(page, folders[0], folders[1])
+    second = page.runner.reviews()[1]
+    until = time.monotonic() + 10
+    while not second.job.view().to_hash and time.monotonic() < until:
+        time.sleep(0.01)
+    time.sleep(0.1)  # it was listed, and waits for the room of the first
+    page.post("/archive/stop", id="2")
+    while second.job.view().running and time.monotonic() < until:
+        time.sleep(0.01)
+    assert second.job.view().phase is Phase.STOPPED
+    assert read == []
     listed.set()
     assert page.runner.wait(20)
 

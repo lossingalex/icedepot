@@ -392,7 +392,6 @@ class ArchiveJob:
         try:
             found = {item.rel_path: item.size for item in listing.cloud_only}
             if found:
-                self.room_turn()
                 self._take(listing, found)
         finally:
             self.room_asked = True
@@ -598,6 +597,10 @@ class ArchiveJob:
                 self._downloads.pop(done.rel_path, None)
 
         to_read = replace(listing, files=fresh)
+        if to_read.cloud_only:
+            self.room_turn()
+            if self._stop.is_set():  # it takes no room, and begins no download
+                raise Stopped
         self._take_room(to_read)
         try:
             hashes = scanner.hash_files(
