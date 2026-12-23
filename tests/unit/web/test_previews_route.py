@@ -161,7 +161,7 @@ def test_form_offers_both_previews_ticked(authed: TestClient) -> None:
     assert 'name="preview_size" value="1024">' in html
     assert 'name="clip_length" value="5" checked' in html
     assert 'name="clip_length" value="10">' in html
-    assert "1600" not in html
+    assert 'value="1600"' not in html  # the number alone can be part of the form's random key
 
 
 def form_page(tmp_path: Path, **fields: Any) -> tuple[Any, Any]:
