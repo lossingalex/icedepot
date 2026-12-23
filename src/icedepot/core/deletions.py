@@ -15,6 +15,7 @@ versions read such a file as a deletion of nothing.
 from __future__ import annotations
 
 import json
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 PREFIX = "_deletions/"
 KIND = "icedepot-deletion"
+VERSION = 1
 
 
 def reason(error: Exception) -> str:
@@ -31,6 +33,40 @@ def reason(error: Exception) -> str:
     if isinstance(error, ClientError):
         return str(error.response.get("Error", {}).get("Code", "")) or "refused"
     return type(error).__name__
+
+
+def write(
+    s3: Any,
+    bucket: str,
+    moment: datetime,
+    device: str,
+    *,
+    objects: Iterable[dict[str, object]] = (),
+    paths: Iterable[tuple[str, str, str]] = (),
+) -> str:
+    """Write a record: the deleted ``objects``, and the ``paths`` taken out of the records, each
+    as (key, collection, path). Its key. Raises ClientError or BotoCoreError."""
+    document: dict[str, object] = {
+        "kind": KIND,
+        "version": VERSION,
+        "deleted_at": moment.isoformat(timespec="seconds"),
+        "device": device,
+        "objects": list(objects),
+    }
+    listed = [
+        {"key": key, "collection": collection, "rel_path": path} for key, collection, path in paths
+    ]
+    if listed:
+        document["paths"] = listed
+    key = f"{PREFIX}{moment.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}.json"
+    s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=json.dumps(document, indent=1, ensure_ascii=True).encode("ascii"),
+        ContentType="application/json",
+        IfNoneMatch="*",
+    )
+    return key
 
 
 @dataclass(frozen=True)

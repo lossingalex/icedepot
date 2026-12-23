@@ -656,18 +656,13 @@ class Catalog:
         )
         return [f"{row[0]}/{row[1]}" for row in rows]
 
-    def content_kept_elsewhere(self, sha256: str, bucket: str | None, ids: Iterable[int]) -> bool:
-        """Whether another object of ``bucket`` than ``ids`` has this content (any status).
+    def contents_kept(self, bucket: str, ids: Iterable[int]) -> set[str]:
+        """The SHA-256 of every object of ``bucket`` other than ``ids`` (any status).
 
-        Thumbnails are named by content, so they stay while such an object does."""
-        skip = sorted(set(ids))
-        marks = ", ".join("?" for _ in skip) or "NULL"
-        rows = self._rows(
-            f"SELECT 1 FROM objects WHERE bucket = ? AND sha256 = ? "  # noqa: S608 - marks only
-            f"AND id NOT IN ({marks}) LIMIT 1",
-            (bucket, sha256, *skip),
-        )
-        return bool(rows)
+        Thumbnails are named by content, so they stay while such an object has it."""
+        skip = set(ids)
+        rows = self._rows("SELECT id, sha256 FROM objects WHERE bucket = ?", (bucket,))
+        return {str(sha256) for number, sha256 in rows if number not in skip}
 
     def has_alias(self, object_id: int, collection: str, rel_path: str) -> bool:
         rows = self._rows(
@@ -1286,17 +1281,36 @@ class Catalog:
             (object_id, variant, key, size),
         )
 
-    def remove_object(self, object_id: int) -> None:
-        """Remove an object's records (thumbnails, media, aliases, the object), in one step.
-
-        Only for an object deleted from the archive (specs/archive-delete). Its batch stays.
-        The search index follows by its triggers."""
+    def _in_one_step(self, work: Callable[[sqlite3.Connection], object]) -> None:
+        """Run several writes in one transaction: all of them, or none."""
         if self.read_only:
             raise CatalogError("The catalog was opened read-only; nothing was written.")
         db = self._db
         try:
             db.execute("BEGIN IMMEDIATE")
             try:
+                work(db)
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+
+    def remove_object(self, object_id: int) -> None:
+        """Remove an object's records (thumbnails, media, aliases, the object), in one step.
+
+        Only for an object deleted from the archive (specs/archive-delete). Its batch stays.
+        The search index follows by its triggers."""
+        self.remove_objects([object_id])
+
+    def remove_objects(self, object_ids: Iterable[int]) -> None:
+        """``remove_object`` for several objects, in one step: all of them, or none."""
+        ids = list(object_ids)
+
+        def remove(db: sqlite3.Connection) -> None:
+            for object_id in ids:
                 for table in ("thumbs", "media", "aliases"):
                     db.execute(
                         f"DELETE FROM {table} WHERE object_id = ?",  # noqa: S608 - fixed names
@@ -1307,13 +1321,8 @@ class Catalog:
                         f"The object with id {object_id} was not found in the catalog; "
                         "nothing was changed."
                     )
-                db.execute("COMMIT")
-            except BaseException:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
-        except sqlite3.Error as error:
-            raise _explain(error, self.path) from None
+
+        self._in_one_step(remove)
 
     def remove_alias(self, object_id: int, collection: str, rel_path: str) -> None:
         """Remove one other path of an object (specs/remove-path); the object stays."""
@@ -1321,6 +1330,20 @@ class Catalog:
             "DELETE FROM aliases WHERE object_id = ? AND collection = ? AND rel_path = ?",
             (object_id, collection, rel_path),
         )
+
+    def remove_aliases(self, bucket: str, paths: Iterable[tuple[str, str, str]]) -> None:
+        """Remove other paths of objects of ``bucket``, each as (key, collection, path), in one
+        step; the objects stay."""
+        rows = [(collection, path, bucket, key) for key, collection, path in paths]
+
+        def remove(db: sqlite3.Connection) -> None:
+            db.executemany(
+                "DELETE FROM aliases WHERE collection = ? AND rel_path = ? "
+                "AND object_id = (SELECT id FROM objects WHERE bucket = ? AND key = ?)",
+                rows,
+            )
+
+        self._in_one_step(remove)
 
     def set_places(
         self,
@@ -1376,6 +1399,13 @@ class Catalog:
         if status not in STATUSES:
             raise CatalogError(f"Unknown object status {status!r}.")
         self._write("UPDATE objects SET status = ? WHERE id = ?", (status, object_id))
+
+    def set_missing(self, object_ids: Iterable[int]) -> None:
+        """Record several objects as missing, in one step."""
+        rows = [(STATUS_MISSING, object_id) for object_id in object_ids]
+        self._in_one_step(
+            lambda db: db.executemany("UPDATE objects SET status = ? WHERE id = ?", rows)
+        )
 
 
 def _connect(target: str, *, uri: bool = False) -> sqlite3.Connection:

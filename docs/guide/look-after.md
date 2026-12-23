@@ -40,17 +40,27 @@ If the lost computer was still signed in, also end that sign-in. AWS explains ho
 
 ## Delete from the archive
 
-This removes the archived copy **for good**. It cannot be undone, and files on your computer are not touched.
+This removes archived copies **for good**. It cannot be undone, and files on your computer are not touched.
 
-1. Open the file, press **More**, then **Delete from the archive**.
-2. Read what will go, and whether there is a charge. A file stored for less than 180 days is still billed for the days left.
-3. Type `delete` and press **Delete for good**.
+First choose what to delete:
+
+- **A folder:** open it in Folders and press **Delete this folder**. Everything in it goes, with its subfolders.
+- **Several files:** tick them in Folders or in the Library and press **Delete…**
+- **One file:** open it and press **Delete from the archive**.
+
+Nothing is deleted yet. Then:
+
+1. Read what will go, and whether there is a charge. Deleting itself is free or costs a few cents, but a file stored for less than 180 days is still billed for the days left.
+2. Type `delete` and press the red button.
+
+A large folder takes a while. The page shows how far it is, and you can press **Stop**. What is left stays in the folder, so you can delete the folder again to go on.
 
 You need MFA, and a sign-in with your code in the last 12 hours. If yours is older, sign in again first.
 
-You delete one file at a time on the page. There is no button to delete a whole folder.
+> [!NOTE]
+> **Is a file in several folders?** IceDepot stores the same file only once, and shows it in the other folders where it was found too. Deleting one folder takes the file out of that folder only. The archived copy goes when you delete it from its last folder. The page tells you which files go for good and which ones stay, and where.
 
-**Found in several places?** When the same file was archived from several folders, the delete page also lets you remove just one of those places from the list. The file stays.
+If a folder you deleted is still on your computer and you archive it again, its files are archived again.
 
 ## Update IceDepot
 
@@ -91,8 +101,10 @@ Your files are kept. Afterwards, sign in again in IceDepot.
 - **Rebuild:** `icedepot rebuild-catalog` makes the catalog again from the bucket alone. It only reads the bucket.
 - **The lock** is kept in `icedepot.json`, lasts 15 minutes and is renewed every 5 minutes while a run goes on. In a terminal: `icedepot unlock`.
 - **The audit** is `icedepot audit` in a terminal. It exits with 1 when it finds a problem.
-- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes a record under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. In a terminal, `icedepot delete` takes several files.
-- **Several places:** `icedepot remove-path KEY PATH` does the same as the button.
+- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes a record under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. In a terminal, `icedepot delete` takes several files, and `icedepot delete --place trips/Samui` a folder.
+- **Deleting a folder** first syncs the catalog, so a place recorded by another computer counts. If the files are not the ones the page showed, nothing is deleted. Files go in groups of 100, with several requests at the same time; 1,000 files take about $0.02 of requests, as S3 does not charge for delete requests.
+- **A file that stays** is shown at its other place with a record under `_moves/`, and the places taken out are listed in a record under `_deletions/`. So the result survives a rebuild. The path it was archived from stays recorded, and the local file there still counts as archived.
+- **Several places:** `icedepot remove-path KEY PATH` does the same as **Remove this path** on the delete page of a file.
 
 More: [How it works behind](how-it-works.md) and [Who can do what in AWS](../aws-access.md).
 

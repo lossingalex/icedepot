@@ -895,9 +895,13 @@ def test_a_refused_thumbnail_is_left_and_the_run_goes_on(
             return getattr(s3, name)
 
         def delete_objects(self, **kwargs: Any) -> Any:
-            if kwargs["Delete"]["Objects"][0]["Key"] == a_thumbs[0]:
-                raise ClientError({"Error": {"Code": "SlowDown"}}, "DeleteObjects")
-            return s3.delete_objects(**kwargs)
+            wanted = kwargs["Delete"]["Objects"]
+            kept = [one for one in wanted if one["Key"] != a_thumbs[0]]
+            if kept:
+                s3.delete_objects(**{**kwargs, "Delete": {"Objects": kept}})
+            if kept == wanted:
+                return {}
+            return {"Errors": [{"Code": "SlowDown", "Key": a_thumbs[0]}]}
 
     deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg", "data/photos/b.jpg"])
     result = archive_delete.delete(
@@ -920,10 +924,10 @@ def test_catalog_failure_after_the_original_is_gone(
     found = archived(tmp_path, s3, cat)
     assert "a.jpg" in safe_names(tmp_path, cat)
 
-    def refuse(_object_id: int) -> None:
+    def refuse(_object_ids: Any) -> None:
         raise catalog.CatalogError("The disk is full.")
 
-    monkeypatch.setattr(cat, "remove_object", refuse)
+    monkeypatch.setattr(cat, "remove_objects", refuse)
     deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg", "data/photos/b.jpg"])
     result = archive_delete.delete(deletion, s3=s3, admin_s3=admin(s3), cat=cat, confirmed=True)
     assert result.deleted == ["data/photos/a.jpg"]

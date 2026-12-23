@@ -154,6 +154,7 @@ def add_delete_routes(
         return {
             "stale": sync.staleness_line(found.bucket),
             "file": shown.reference(found),
+            "file_id": found.id,
             "seen": archive_delete.fingerprint(deletion),
             "name": found.name,
             "thumb": f"/previews/{found.sha256}/{picture}" if picture else None,

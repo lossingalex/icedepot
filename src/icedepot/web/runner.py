@@ -6,8 +6,8 @@ Each worker has its own thread:
 
 * **Reading.** Up to ``READERS`` folders are read side by side, in the order they were added.
   Reading only reads: local files, and the catalog.
-* **Writing.** Uploads, one after the other, and other work on the catalog (a sync, an audit):
-  only one of them at any time, so the bucket's lock and the catalog are never shared.
+* **Writing.** Uploads, one after the other, and other work on the catalog (a sync, an audit,
+  a delete): only one of them at any time, so the bucket's lock and the catalog are never shared.
 
 The reviews are saved on this computer (``core.reviews``), so they are still there after a
 restart. What the person agreed to upload is not: after a restart they are asked again.
@@ -112,7 +112,7 @@ class ArchiveRunner:
         self._reading: set[int] = set()
         self._uploading: int | None = None
         self._readers = 0  # reading threads at work
-        self._writer = False  # an upload, a sync or an audit is at work
+        self._writer = False  # an upload, a sync, an audit or a delete is at work
         self._syncing = False  # the sync that comes with a review
         self._closed = False
         self._stopping: set[int] = set()  # stopped by the person, not with the server
@@ -162,6 +162,12 @@ class ArchiveRunner:
         """Whether anything is being read, uploaded, synced or audited."""
         with self._guard:
             return self._readers > 0 or self._writer
+
+    @property
+    def closing(self) -> bool:
+        """Whether IceDepot is about to end, so that other work stops where it can."""
+        with self._guard:
+            return self._closed
 
     @property
     def writing(self) -> bool:
@@ -439,8 +445,8 @@ class ArchiveRunner:
         return True
 
     def run_other(self, work: Callable[[], None]) -> bool:
-        """Run other work on the catalog (a catalog sync, an audit), so it never overlaps an
-        upload. False when one is under way. ``work`` must not raise."""
+        """Run other work on the catalog (a catalog sync, an audit, a delete), so it never
+        overlaps an upload. False when one is under way. ``work`` must not raise."""
         if not self._claim():
             return False
 

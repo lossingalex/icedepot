@@ -289,6 +289,13 @@ def _same(record: Record | None, info: marker.CatalogInfo) -> bool:
     )
 
 
+def behind(s3: Any, bucket: str, held: marker.Held, folder: Path | None = None) -> bool:
+    """Whether another computer saved a catalog of ``bucket`` that this one has not taken over
+    yet, as seen under the archive lock. Raises SyncError."""
+    info = bucket_catalog(s3, bucket, marker.Found(held.marker, None))
+    return info is not None and not _same(load_records(folder).get(bucket), info)
+
+
 # The sync
 
 

@@ -14,7 +14,7 @@ IceDepot is a Python program that runs on your computer. It serves its pages on 
 | `_thumbs/` | Thumbnails, previews and video clips, named by the SHA-256 of the original | Standard |
 | `_manifests/` | One list per archive run: key, size, SHA-256, dates, details | Standard |
 | `_catalog/` | The newest 10 copies of the catalog | Standard |
-| `_moves/` | One record per move in Folders | Standard |
+| `_moves/` | One record per move in Folders, and for files that stay when a folder is deleted | Standard |
 | `_restores/` | The files of each restore request, for the email | Standard |
 | `_deletions/` | One record per delete, so a rebuild leaves the files out | Standard |
 | `icedepot.json` | Marks the bucket: layout version, newest catalog, lock | Standard |
@@ -57,7 +57,7 @@ A local file is **safe to delete** when the catalog has a verified object for th
 - The everyday role is denied deletes under `data/`.
 - The bucket keeps older versions for 180 days.
 
-Deleting is the one exception. It goes through the `IceDepotAdmin` role, which needs a sign-in with MFA in the last 12 hours, and always asks you to type `delete`.
+Deleting is the one exception. It goes through the `IceDepotAdmin` role, which needs a sign-in with MFA in the last 12 hours, and always asks you to type `delete`. A file found in several folders leaves the archive only with its last one.
 
 ## Several computers
 

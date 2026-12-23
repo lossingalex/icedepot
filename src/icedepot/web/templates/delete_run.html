@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Delete: IceDepot{% endblock %}
+{% block head %}{% if run.running %}{% include "_htmx.html" %}{% endif %}{% endblock %}
+{% block width %} roomy{% endblock %}
+{% block content %}{% include "_delete_run.html" %}{% endblock %}

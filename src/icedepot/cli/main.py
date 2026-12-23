@@ -214,7 +214,8 @@ def end_page_run(runner: ArchiveRunner, limit: float | None = None) -> None:
         )
     else:
         typer.echo(
-            "A catalog sync or an audit is still going, and IceDepot waits for its end. "
+            "A catalog sync, an audit or a delete is still going, and IceDepot waits for its "
+            "end. A delete stops after the files under way. "
             "Press Ctrl+C again to quit at once."
         )
     until = None if limit is None else time.monotonic() + limit
@@ -231,7 +232,9 @@ def end_page_run(runner: ArchiveRunner, limit: float | None = None) -> None:
         return
     except KeyboardInterrupt:
         if not uploads:
-            typer.echo("Quit before the catalog sync or the audit ended. Start it again later.")
+            typer.echo(
+                "Quit before the catalog sync, the audit or the delete ended. Start it again later."
+            )
             return
         typer.echo(
             "Quit before the archive run ended. The next archive run finishes its records, "

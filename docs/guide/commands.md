@@ -87,11 +87,12 @@ icedepot share "data/2019/clip.mp4" --preview       # its preview, no restore ne
 ## Delete from the archive
 
 ```sh
+icedepot delete --place trips/Samui           # a folder, as `icedepot folders` shows it
 icedepot delete data/2019/IMG_1.jpg data/2019/IMG_2.jpg
 icedepot remove-path data/2019/IMG_1.jpg phone/IMG_1.jpg
 ```
 
-`delete` shows what goes and the early-deletion charge, then asks you to type `delete`. No option skips the question. It needs a sign-in with MFA in the last 12 hours. `remove-path` only takes one of several recorded places out of the records.
+`delete` shows what goes and the early-deletion charge, then asks you to type `delete`. No option skips the question. It needs a sign-in with MFA in the last 12 hours. With `--place` (a folder or a file, given as many times as you like), a file that is in another folder too stays in the archive and is shown there. When every file stays, a yes is enough and MFA is not needed. With keys, a file goes with all its places. `remove-path` only takes one of several recorded places out of the records.
 
 ## Keep the catalog in order
 

@@ -9,6 +9,7 @@ real AWS account, unless the maintainer has set ICEDEPOT_TEST_BUCKET and the tes
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -82,6 +83,28 @@ def isolated_aws(
     # IceDepot's own app data folder (config.toml) also goes under tmp_path.
     monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(tmp_path / "icedepot-data"))
     yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def one_moto_request_at_a_time() -> Iterator[None]:
+    """Answer the requests to moto one after another, as its buckets are plain dictionaries.
+
+    The app sends some requests side by side. S3 takes that; moto does not: listing a bucket
+    while another thread deletes from it fails with a TypeError.
+    """
+    from threading import RLock
+
+    from moto.core.botocore_stubber import BotocoreStubber
+
+    lock, answer = RLock(), BotocoreStubber.process_request
+
+    def one_at_a_time(self: BotocoreStubber, request: Any) -> Any:
+        with lock:
+            return answer(self, request)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(BotocoreStubber, "process_request", one_at_a_time)
+        yield
 
 
 @pytest.fixture(autouse=True)

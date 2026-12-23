@@ -290,7 +290,7 @@ class Details:
 
     item: Item
     media: MediaRecord | None = None
-    other_paths: tuple[str, ...] = ()
+    other_paths: tuple[str, ...] = ()  # without the place where it is shown
     archived_at: str | None = None  # when its archive run started
     moved_from: str | None = None  # the path it was archived from, when shown in another place
 
@@ -310,7 +310,9 @@ def details(cat: Catalog, bucket: str | None, object_id: int) -> Details:
     return Details(
         item=item,
         media=cat.media_for(object_id),
-        other_paths=tuple(cat.alias_paths(object_id)),
+        other_paths=tuple(
+            path for path in cat.alias_paths(object_id) if path != places.join(*found.place)
+        ),
         archived_at=batch.started_at if batch else None,
         moved_from=None
         if found.place == (found.collection, found.rel_path)
