@@ -203,9 +203,7 @@ def end_page_run(runner: ArchiveRunner, limit: float | None = None) -> None:
     if not runner.busy:
         return
     if not writing:
-        typer.echo(
-            "A folder is still being read. IceDepot goes on with it the next time it starts."
-        )
+        typer.echo("The reading is not finished. IceDepot goes on with it the next time it starts.")
         with suppress(KeyboardInterrupt):
             runner.wait(READ_WAIT_S)
         return

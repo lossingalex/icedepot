@@ -604,7 +604,7 @@ def hash_files(
     again ``READ_TRIES`` times in all, ``wait`` seconds apart, then reported as in use.
 
     Several cloud-only files are read at once. One that cannot be read then is tried once more
-    at the end, alone, in case its download was refused because of the others; after
+    at the end, one file at a time, in case its download was refused because of the others; after
     ``FAILED_RETRIES`` failures in a row the rest is not tried again. The result is in the order
     of the scan, whichever file was read first. ``progress`` is called in the calling thread,
     once per file, when the file was read or failed for the first time; what it raises ends the

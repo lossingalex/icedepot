@@ -179,6 +179,47 @@ def test_the_end_of_the_app_stops_every_folder_being_read(
         assert store.stopped() == set()  # they go on by themselves at the next start
 
 
+def test_one_thread_at_a_time_writes_the_saved_list(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite's own waiting is no queue: one of several writers could lose for seconds."""
+    guard, now, most = threading.Lock(), 0, 0
+    original = reviews.open_store
+
+    @contextmanager
+    def watched() -> Iterator[reviews.Store]:
+        nonlocal now, most
+        with guard:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.01)
+        with original() as store:
+            yield store
+        with guard:
+            now -= 1
+
+    runner = web_runner.ArchiveRunner(fakes.overview(), new_job=new_job, open_store=watched)  # type: ignore[arg-type]
+    for folder in folders:
+        runner.plan(folder, None)
+    assert runner.wait(20)
+    assert most == 1
+    assert {review.job.view().phase for review in runner.reviews()} == {Phase.PLANNED}
+
+
+def test_a_folder_whose_upload_ends_at_this_moment_is_not_listed_twice(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    add(page, folders[0])
+    page.post("/archive/upload", **about(page, "one"))
+    page.runner._uploading = 1  # the thread has not put it down yet
+    add(page, folders[0])
+    assert [review.id for review in page.runner.reviews()] == [1]
+    page.runner._uploading = None
+    add(page, folders[0])
+    assert [review.id for review in page.runner.reviews()] == [2]
+
+
 def test_a_review_waits_for_the_sync_of_another_one(
     folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -982,7 +1023,12 @@ def test_downloads_of_two_folders_share_the_free_space(
     error = two.job.view().error
     assert "the disk has 500.0 MB free" in error and "--chunked" in error
     assert "other folder" not in error
-    assert one.job.others_download(folders[0]) == 0
+    assert one.job.others_download(None) == 0
+
+    # What goes to another disk does not count. One that is not known counts.
+    one.job.disk = 7
+    assert two.job.others_download(8) == 0
+    assert two.job.others_download(7) == two.job.others_download(None) == 2 * gb
 
     # They share the downloads at the same time too, as long as both download.
     assert two.job.cloud_reads() == archive_job.scanner.CLOUD_READS // 2

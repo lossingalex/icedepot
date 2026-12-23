@@ -49,7 +49,7 @@ Several folders may be read while another is uploaded. The free space check of o
 ## ADDED Requirements
 
 ### Requirement: Folders share the downloads
-The folders at work SHALL download at most 8 online-only files at the same time in all when they are read, each folder with an equal share. A folder with more downloads under way than its share SHALL begin no other until it is back to it, and SHALL use more again when others are done.
+The folders at work SHALL share the 8 downloads at a time that one folder may have when online-only files are read, in equal parts. When another folder starts, the downloads under way SHALL end first, so there can be more than 8 for a short while. A folder SHALL use more again when others are done.
 
 #### Scenario: Two online-only folders
 - **WHEN** two folders with online-only files are read at once

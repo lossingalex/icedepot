@@ -16,7 +16,6 @@ restart. What the person agreed to upload is not: after a restart they are asked
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -65,13 +64,6 @@ def not_saved(review: Review, state: archive_job.State) -> str:
     return NOT_SAVED_WHOLE if state.unsaved else ""
 
 
-def _same_disk(one: Path, other: Path) -> bool:
-    try:
-        return os.stat(one).st_dev == os.stat(other).st_dev
-    except OSError:
-        return True
-
-
 def start_thread(work: Callable[[], None]) -> None:
     """Run ``work`` in a daemon thread.
 
@@ -109,6 +101,9 @@ class ArchiveRunner:
         self._open_store = open_store
         self._guard = threading.RLock()
         self._idle = threading.Condition(self._guard)
+        # One thread at a time writes the saved reviews: SQLite's own waiting is no queue, and
+        # one of several could lose for seconds. It is taken last, also under the guard.
+        self._saving = threading.Lock()
         self._reviews: dict[int, Review] = {}  # in the order they were added
         self._number = 0
         self._to_read: list[int] = []
@@ -184,7 +179,7 @@ class ArchiveRunner:
 
     def _save(self, work: Callable[[saved.Store], None]) -> bool:
         try:
-            with self._open_store() as store:
+            with self._saving, self._open_store() as store:
                 work(store)
         except saved.ReviewError as error:
             log.warning("Reviews: %s", error)
@@ -194,16 +189,20 @@ class ArchiveRunner:
     def load(self) -> None:
         """Bring back the reviews saved by an earlier run of IceDepot, and go on with them."""
 
+        found: dict[int, saved.Request] = {}
+        stopped: set[int] = set()
+
         def bring_back(store: saved.Store) -> None:
             lost = store.drop_damaged()
             if lost:
                 self.problem = f"{NOT_BROUGHT_BACK} {', '.join(lost)}"
-            stopped = store.stopped()
-            for saved_id, request in store.reviews().items():
-                self._new(request, saved_id, saved_id in stopped)
+            stopped.update(store.stopped())
+            found.update(store.reviews())
 
         if not self._save(bring_back):
             self.problem = NOT_READ
+        for saved_id, request in found.items():
+            self._new(request, saved_id, saved_id in stopped)
         self._read_next()
 
     # Adding and removing.
@@ -216,7 +215,7 @@ class ArchiveRunner:
             job.set_speed_limit(self._limit)
         if saved_id is not None:
             job.keep = lambda items: self._save(lambda store: store.keep(saved_id, items))
-        job.others_download = lambda folder: self._others_download(job, folder)
+        job.others_download = lambda disk: self._others_download(job, disk)
         job.cloud_reads = lambda: self._share(job)
         job.wait()
         return job
@@ -229,12 +228,13 @@ class ArchiveRunner:
                 one for one in self._reviews.values() if one.id in at_work and one.job is not job
             ]
 
-    def _others_download(self, job: archive_job.ArchiveJob, folder: Path) -> int:
-        """What the other folders at work still download to the disk of ``folder``."""
+    def _others_download(self, job: archive_job.ArchiveJob, disk: int | None) -> int:
+        """What the other folders at work still download to ``disk``. A disk that is not known
+        counts as the same one."""
         return sum(
             one.job.to_download()
             for one in self._others(job)
-            if _same_disk(one.request.folder, folder)
+            if disk is None or one.job.disk in (None, disk)
         )
 
     def _share(self, job: archive_job.ArchiveJob) -> int:
@@ -269,8 +269,8 @@ class ArchiveRunner:
             if same is not None and same.job.view().phase is not Phase.DONE:
                 self.again(same.id)  # looks at the folder again, unless it is being worked on
                 return same.id
-            if same is not None:
-                self.remove(same.id)
+            if same is not None and not self.remove(same.id):
+                return same.id  # its upload ends at this moment: it stays the one in the list
             numbers: list[int] = []
             self._save(lambda store: numbers.append(store.add(request)))
             review = self._new(request, numbers[0] if numbers else None)
