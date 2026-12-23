@@ -55,7 +55,7 @@ def test_folder_page(authed: TestClient, shas: dict[str, str]) -> None:
     assert 'href="/browse?collection=photos-2019&path=Koh+Samui"' in text
     assert "<strong>Koh Samui</strong>" in text
     assert "2 files, 3.0 KB" in text
-    assert "4 files, with 1 folder" in text
+    assert "<p>4 files, 1 folder, 8.0 KB</p>" in text
     assert f'<img src="/previews/{shas["Koh Samui/beach/IMG_2.jpg"]}/s256" alt=""' in text
     clip = shas["clip.mp4"]
     assert f'src="/previews/{clip}/s256"' in text
@@ -77,7 +77,6 @@ def test_nested_folder_and_parents(authed: TestClient, shas: dict[str, str]) -> 
     photo = shas["Koh Samui/IMG_1.jpg"]
     assert f'data-still="/previews/{photo}/p1600"' in text
     assert 'href="/browse?collection=photos-2019&path=Koh+Samui%2Fbeach"' in text
-    assert 'href="/browse?collection=photos-2019&path="' in text
     assert "<h1>Koh Samui</h1>" in text
     beach = unescape(authed.get("/browse?collection=photos-2019&path=Koh+Samui/beach").text)
     assert f'data-still="/previews/{shas["Koh Samui/beach/IMG_2.jpg"]}/s256"' in beach
@@ -175,3 +174,202 @@ def test_live_photo_is_one_tile(authed: TestClient) -> None:
     assert "IMG_9.MOV" not in text
     script = authed.get("/static/viewer.js").text
     assert "data.motion" in script
+
+
+def samui(client: TestClient, view: str = "", path: str = "Koh+Samui") -> str:
+    """The page of a folder, after choosing ``view`` in its switch."""
+    address = f"/browse?collection={COLLECTION}&path={path}"
+    if view:
+        client.get(f"{address}&view={view}")
+    return unescape(client.get(address).text)
+
+
+def shown_display(text: str) -> str:
+    """The display marked in the switch."""
+    found = re.search(r'aria-current="true"><svg.*?</svg> (\w+)</a>', text)
+    return found[1] if found else ""
+
+
+def test_way_back(authed: TestClient, shas: dict[str, str]) -> None:
+    beach = samui(authed, path="Koh+Samui/beach")
+    back = re.search(r'id="page-back" href="([^"]*)">.*?</svg> ([^<]*)</a>', beach)
+    assert back is not None
+    assert back.groups() == (
+        "/browse?collection=photos-2019&path=Koh+Samui",
+        "Back to Koh Samui",
+    )
+    trail = re.search(r'<nav aria-label="Path">.*?</nav>', beach, re.S)
+    assert trail is not None
+    assert re.findall(r'<a href="([^"]*)"[^>]*>([^<]*)</a>', trail[0]) == [
+        ("/browse", "Folders"),
+        ("/browse?collection=photos-2019", "photos-2019"),
+        ("/browse?collection=photos-2019&path=Koh+Samui", "Koh Samui"),
+    ]
+    assert '<span aria-current="page" title="beach">beach</span>' in trail[0]
+    assert beach.count("<h1") == 1
+    top = samui(authed, path="")
+    assert "Back to Folders" in top
+
+
+def test_first_page_and_errors_have_one_title(authed: TestClient, shas: dict[str, str]) -> None:
+    for url in ("/browse", "/browse?collection=nothing"):
+        text = authed.get(url).text
+        assert text.count("<h1") == 1
+        assert "<h1>Folders</h1>" in text
+        assert 'class="page-head"' not in text
+
+
+def test_display_is_kept(authed: TestClient, shas: dict[str, str]) -> None:
+    text = authed.get("/browse").text
+    assert shown_display(text) == "Thumbnails"
+    assert 'class="folder-cards"' in text and 'class="tree"' not in text
+    answer = authed.get(
+        "/browse?collection=photos-2019&path=Koh+Samui&view=tree", follow_redirects=False
+    )
+    assert answer.status_code == 303
+    assert answer.headers["location"] == "/browse?collection=photos-2019&path=Koh+Samui"
+    cookie = answer.headers["set-cookie"]
+    assert cookie.startswith("icedepot_folders=tree; ")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    text = authed.get("/browse").text
+    assert 'class="tree"' in text and 'class="folder-cards"' not in text
+    assert shown_display(text) == "Tree"
+    authed.get("/browse?view=thumbnails")
+    assert 'class="tree"' not in authed.get("/browse").text
+
+
+@pytest.mark.parametrize("view", ["", "list", "tree; Path=/", "tree%0d%0aX-Evil: 1"])
+def test_unknown_display_is_thumbnails(authed: TestClient, view: str) -> None:
+    answer = authed.get(f"/browse?view={view}", follow_redirects=False)
+    assert answer.headers["location"] == "/browse"
+    assert answer.headers["set-cookie"].startswith("icedepot_folders=thumbnails; ")
+    assert "x-evil" not in answer.headers
+    authed.cookies.set("icedepot_folders", "nonsense")
+    assert authed.get("/browse").status_code == 200
+
+
+def test_switch_starts_at_the_first_page(authed: TestClient) -> None:
+    with catalog.open_catalog() as cat:
+        many_rows(cat)
+        for number in range(201):
+            add(cat, f"IMG_{number:04d}.jpg", collection="many")
+    text = unescape(authed.get("/browse?collection=many&page=2&added=3").text)
+    assert 'href="/browse?collection=many&view=tree"' in text
+    authed.get("/browse?view=tree")
+    tree = unescape(authed.get("/browse?collection=many").text)
+    assert tree.count('<label class="pick">') == 200
+    assert 'href="/browse?collection=many&path=&page=2">Next page' in tree
+
+
+def test_tree(authed: TestClient, shas: dict[str, str]) -> None:
+    with catalog.open_catalog() as cat:
+        add(cat, "x/y.jpg", collection="other")
+        add(cat, "flat.jpg", collection="flat")
+    text = samui(authed, "tree")
+    tree = re.search(r'<nav class="tree".*?</nav>', text, re.S)
+    assert tree is not None
+    assert re.findall(r'<a href="([^"]*)"( aria-current="page")?>', tree[0]) == [
+        ("/browse?collection=flat", ""),
+        ("/browse?collection=other", ""),
+        ("/browse?collection=photos-2019", ""),
+        ("/browse?collection=photos-2019&path=Koh+Samui", ' aria-current="page"'),
+        ("/browse?collection=photos-2019&path=Koh+Samui%2Fbeach", ""),
+    ]
+    assert tree[0].count("<details open>") == 2
+    assert tree[0].count("<details") == 3  # "flat" and "beach" have no arrow
+    assert 'hx-get="/browse/tree?collection=other"' in tree[0]
+    assert '<script src="/static/tree.js" defer></script>' in text
+
+
+def test_a_name_with_a_backslash(authed: TestClient, shas: dict[str, str]) -> None:
+    """Such a name exists on a Mac and on Linux."""
+    with catalog.open_catalog() as cat:
+        add(cat, "AC\\DC/live/a.jpg", collection="music")
+    assert samui(authed, "tree")
+    text = unescape(authed.get("/browse?collection=music&path=AC%5CDC").text)
+    assert "<h1>AC\\DC</h1>" in text and "path=AC%5CDC%2Flive" in text
+
+
+def test_columns_of_the_list(authed: TestClient, shas: dict[str, str]) -> None:
+    """No column for ticks and dates where no file is listed."""
+    assert '<th scope="col" class="when">Date</th>' in samui(authed, "tree")
+    table = re.search(r'<table class="lines">.*?</table>', authed.get("/browse").text, re.S)
+    assert table is not None
+    assert 'class="when"' not in table[0] and "<td></td>" not in table[0]
+
+
+def test_branch_of_the_tree(authed: TestClient, shas: dict[str, str]) -> None:
+    text = unescape(authed.get(f"/browse/tree?collection={COLLECTION}").text)
+    assert "<html" not in text
+    assert 'href="/browse?collection=photos-2019&path=Koh+Samui"' in text
+    assert 'hx-get="/browse/tree?collection=photos-2019&path=Koh+Samui"' in text
+    beach = unescape(authed.get(f"/browse/tree?collection={COLLECTION}&path=Koh+Samui").text)
+    assert ">beach</span>" in beach and "<details" not in beach
+    assert "<li>" not in authed.get("/browse/tree?collection=nothing").text
+
+
+def test_list_of_a_folder(authed: TestClient, shas: dict[str, str]) -> None:
+    text = samui(authed, "tree")
+    rows = re.findall(r"<tr>.*?</tr>", text.split("<tbody>")[1], re.S)
+    assert len(rows) == 2
+    assert ">beach</span>" in rows[0] and "1 file<" in rows[0] and "2.0 KB" in rows[0]
+    photo = shas["Koh Samui/IMG_1.jpg"]
+    assert f'<img class="thumb" src="/previews/{photo}/s256" alt=""' in rows[1]
+    assert f'data-still="/previews/{photo}/p1600"' in rows[1]
+    assert 'data-name="IMG_1.jpg"' in rows[1]
+    assert "Tue 2 Jul 2019" in rows[1] and "1.0 KB" in rows[1]
+    assert 'form="restore-pick"' in rows[1]
+    assert text.count('<dialog class="viewer') == 1
+    assert text.count('id="restore-pick"') == 1
+    assert 'class="tile' not in text
+    top = samui(authed, "tree", path="")
+    assert '<img class="thumb kind" src="/static/icons/text.svg"' in top
+
+
+def test_live_photo_is_one_line(authed: TestClient) -> None:
+    from icedepot.core import media
+
+    with catalog.open_catalog() as cat:
+        add(cat, "IMG_9.HEIC", kind=media.PHOTO, variants=(media.GRID,))
+        motion = add(cat, "IMG_9.MOV", kind=media.VIDEO, duration_s=2.8, variants=(media.CLIP_5S,))
+    text = samui(authed, "tree", path="")
+    assert text.count('<label class="pick">') == 1
+    assert '<span class="hint">Live</span>' in text
+    assert f'data-motion="/previews/{motion}/clip480-5s"' in text
+
+
+def test_names_are_text_in_the_tree(authed: TestClient) -> None:
+    with catalog.open_catalog() as cat:
+        add(cat, '<b>"x"</b> & y/<i>/a.jpg')
+    authed.get("/browse?view=tree")
+    text = authed.get(f"/browse?collection={COLLECTION}").text
+    text += authed.get(f"/browse/tree?collection={COLLECTION}").text
+    assert "<b>" not in text and "<i>" not in text
+    assert "&lt;b&gt;" in text
+
+
+def test_unreadable_catalog_in_the_tree(authed: TestClient) -> None:
+    path = catalog.catalog_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a database" * 100)
+    response = authed.get("/browse/tree?collection=x")
+    assert response.status_code == 503
+    assert "terminal window" in response.text and str(path) not in response.text
+
+
+def test_tree_needs_the_session(client: TestClient) -> None:
+    assert client.get("/browse/tree").status_code == 403
+
+
+def test_ticked_in_the_tree_comes_back_to_it(authed: TestClient, shas: dict[str, str]) -> None:
+    text = samui(authed, "tree")
+    fields = dict(re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)"', text))
+    ticked = re.search(r'name="file" value="([^"]*)" form="restore-pick"', text)
+    assert ticked is not None
+    sent = {**fields, "file": ticked[1]}
+    sent.pop("scope")
+    answer = authed.post("/restore/add", data=sent)
+    assert answer.status_code == 303
+    after = authed.get(answer.headers["location"]).text
+    assert "1 file added to the restore basket" in after
+    assert 'class="tree"' in after and "<h1>Koh Samui</h1>" in after

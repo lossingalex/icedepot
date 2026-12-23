@@ -115,11 +115,33 @@ class FolderView:
     folders: list[Folder]
     files: Page
     parents: list[tuple[str, str]] = field(default_factory=list)
+    files_size: int = 0  # of the files directly in the folder, on every page
 
     @property
     def total(self) -> int:
         """Files in the folder and in every folder below it."""
         return self.files.total + sum(folder.files for folder in self.folders)
+
+    @property
+    def size(self) -> int:
+        """Bytes of the files in the folder and in every folder below it."""
+        return self.files_size + sum(folder.size for folder in self.folders)
+
+
+@dataclass(frozen=True)
+class Branch:
+    """A collection or a folder in the tree of the archive.
+
+    ``folders`` holds the folders in it when the branch is open; they are not read otherwise.
+    """
+
+    name: str
+    collection: str
+    path: str  # empty for a collection
+    files: int  # in it and in every folder below it
+    has_folders: bool
+    folders: tuple[Branch, ...] = ()
+    current: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,7 +164,7 @@ def _check_page(offset: int, limit: int) -> None:
 
 def clean_path(path: str) -> str:
     """A folder path with no empty, ``.`` or leading and trailing parts."""
-    return "/".join(part for part in path.replace("\\", "/").split("/") if part not in ("", "."))
+    return "/".join(part for part in path.split("/") if part not in ("", "."))
 
 
 def parse_month(text: str) -> tuple[int, int]:
@@ -310,9 +332,10 @@ def folder(
         )
     ]
     files_where = f"{where} AND instr({rest}, '/') = 0"
-    total = int(
-        cat.query(f"SELECT count(*) FROM objects o WHERE {files_where}", params)[0][0]  # noqa: S608
-    )
+    total, size = cat.query(
+        f"SELECT count(*), coalesce(sum(o.size), 0) FROM objects o WHERE {files_where}",  # noqa: S608
+        params,
+    )[0]
     if not folders and not total:
         place = f"{collection}/{path}" if path else collection
         raise NotFound(f"No archived file is in {place}.")
@@ -332,9 +355,53 @@ def folder(
         collection=collection,
         path=path,
         folders=folders,
-        files=Page(items(cat, ids), total, offset, limit),
+        files=Page(items(cat, ids), int(total), offset, limit),
         parents=parents,
+        files_size=int(size),
     )
+
+
+def branches(cat: Catalog, bucket: str | None, collection: str, path: str = "") -> list[Branch]:
+    """The folders directly in a folder, closed, sorted by name ignoring case. Empty when it
+    has none or does not exist."""
+    path = clean_path(path)
+    prefix = f"{path}/" if path else ""
+    # The rest of the path after the folder's prefix, then what follows its first part.
+    rest = f"substr(o.rel_path, {len(prefix) + 1})"
+    after = f"substr({rest}, instr({rest}, '/') + 1)"
+    rows = cat.query(
+        f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, count(*), "  # noqa: S608
+        f"max(instr({after}, '/') > 0) FROM objects o WHERE {_VERIFIED} AND o.collection = ? "
+        f"AND substr(o.rel_path, 1, ?) = ? AND instr({rest}, '/') > 0 "
+        "GROUP BY name ORDER BY name COLLATE NOCASE, name",
+        (bucket, collection, len(prefix), prefix),
+    )
+    return [
+        Branch(row[0], collection, f"{prefix}{row[0]}", int(row[1]), bool(row[2])) for row in rows
+    ]
+
+
+def tree(
+    cat: Catalog, bucket: str | None, collection: str = "", path: str = ""
+) -> tuple[Branch, ...]:
+    """Every collection of ``bucket``, with the way to one folder open and that folder marked."""
+    path = clean_path(path)
+    rows = cat.query(
+        "SELECT o.collection, count(*), max(instr(o.rel_path, '/') > 0) FROM objects o "  # noqa: S608
+        f"WHERE {_VERIFIED} GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
+        (bucket,),
+    )
+
+    def grown(branch: Branch) -> Branch:
+        inside = f"{branch.path}/" if branch.path else ""
+        if branch.collection != collection or not f"{path}/".startswith(inside):
+            return branch
+        below = branches(cat, bucket, collection, branch.path) if branch.has_folders else []
+        return replace(
+            branch, folders=tuple(grown(one) for one in below), current=branch.path == path
+        )
+
+    return tuple(grown(Branch(row[0], row[0], "", int(row[1]), bool(row[2]))) for row in rows)
 
 
 def timeline(cat: Catalog, bucket: str | None) -> list[Month]:
