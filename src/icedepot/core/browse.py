@@ -159,11 +159,12 @@ class FolderView:
     files: Page
     parents: list[tuple[str, str]] = field(default_factory=list)
     files_size: int = 0  # of the files directly in the folder, on every page
+    files_total: int = 0  # the same files; ``files.total`` leaves out the videos of Live Photos
 
     @property
     def total(self) -> int:
         """Files in the folder and in every folder below it."""
-        return self.files.total + sum(folder.files for folder in self.folders)
+        return self.files_total + sum(folder.files for folder in self.folders)
 
     @property
     def size(self) -> int:
@@ -385,27 +386,40 @@ _BY_NAME_SQL = "o.place_path COLLATE NOCASE, o.id"
 
 def _sorted_files(
     cat: Catalog, where: str, params: list[object], sort: Sort, offset: int, limit: int
-) -> list[int]:
-    """The ids of one page of the files of a folder."""
-    if sort.by == "type":  # the catalog does not hold it
-        rows = cat.query(
-            f"SELECT o.id, o.place_path FROM objects o WHERE {where} ORDER BY {_BY_NAME_SQL}",  # noqa: S608
-            params,
-        )
-        rows.sort(key=lambda row: file_icons.label_for(row[1]), reverse=sort.down)
-        return [int(row[0]) for row in rows[offset : offset + limit]]
+) -> tuple[list[int], int]:
+    """The ids of one page of the files of a folder, and how many the videos of Live Photos
+    leave to show on all pages. Those videos are on the line of their photo: they are taken out
+    before the page is cut, or it could hold few lines or none."""
     way = "DESC" if sort.down else "ASC"
     order = {
         "name": f"o.place_path COLLATE NOCASE {way}, o.id {way}",
         "size": f"o.size {way}, {_BY_NAME_SQL}",
         "date": f"{WHEN_SQL} {way}, {_BY_NAME_SQL}",
+        "type": _BY_NAME_SQL,  # the catalog does not hold it
     }[sort.by]
-    rows = cat.query(
-        f"SELECT o.id FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where} "  # noqa: S608
-        f"ORDER BY {order} LIMIT ? OFFSET ?",
-        [*params, limit, offset],
-    )
-    return [int(row[0]) for row in rows]
+    files = f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where}"
+    videos = [
+        int(row[0])
+        for row in cat.query(
+            f"SELECT o.id {files} AND m.kind = ? AND m.duration_s <= ?",
+            [*params, media.VIDEO, live_photos.MAX_MOTION_SECONDS],
+        )
+    ]
+    paired = live_photos.partners(cat, videos)
+    if sort.by != "type" and not paired:
+        rows = cat.query(
+            f"SELECT o.id {files} ORDER BY {order} LIMIT ? OFFSET ?", [*params, limit, offset]
+        )
+        return [int(row[0]) for row in rows], int(
+            cat.query(f"SELECT count(*) {files}", params)[0][0]
+        )
+    rows = cat.query(f"SELECT o.id, o.place_path {files} ORDER BY {order}", params)
+    if sort.by == "type":
+        rows.sort(key=lambda row: file_icons.label_for(row[1]), reverse=sort.down)
+    here = {int(row[0]) for row in rows}
+    # The video of a photo that is shown in another folder has a line of its own.
+    ids = [int(row[0]) for row in rows if paired.get(int(row[0])) not in here]
+    return ids[offset : offset + limit], len(ids)
 
 
 def folder(
@@ -449,7 +463,7 @@ def folder(
     if not folders and not total:
         place = f"{collection}/{path}" if path else collection
         raise NotFound(f"No archived file is in {place}.")
-    ids = _sorted_files(cat, files_where, params, sort, offset, limit)
+    ids, shown = _sorted_files(cat, files_where, params, sort, offset, limit)
     parts = path.split("/") if path else []
     parents = [(collection, "")] + [
         (part, "/".join(parts[: index + 1])) for index, part in enumerate(parts)
@@ -458,9 +472,10 @@ def folder(
         collection=collection,
         path=path,
         folders=_sorted(folders, sort),
-        files=Page(items(cat, ids), int(total), offset, limit),
+        files=Page(items(cat, ids), shown, offset, limit),
         parents=parents,
         files_size=int(size),
+        files_total=int(total),
     )
 
 

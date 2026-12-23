@@ -303,6 +303,38 @@ def test_orders_of_a_folder(cat: catalog.Catalog, sort: str, expected: list[str]
     ]
 
 
+@pytest.mark.parametrize("sort", ["name", "-name", "type", "-type", "date", "size", "-size"])
+def test_a_live_photo_is_one_line_in_the_place_of_its_photo(
+    cat: catalog.Catalog, sort: str
+) -> None:
+    """Its video has no line: cut into pages with the others, it would leave them half empty."""
+    cat.start_batch("b1", "x", COLLECTION, bucket=BUCKET)
+    for n in range(6):
+        add(cat, f"IMG_{n}.HEIC", size=10 + n, captured_at=f"2020-01-0{n + 1}T10:00:00")
+        video = f"IMG_{n}.MOV"
+        add(cat, video, kind=media.VIDEO, duration_s=3.0, size=90 - n, mtime="2019-01-01T12:00:00")
+    add(cat, "IMG_9.MOV", kind=media.VIDEO, duration_s=3.0, size=50)  # its photo is not here
+    add(cat, "long.mov", kind=media.VIDEO, duration_s=60.0, size=1, mtime="2018-01-01T12:00:00")
+    order = browse.parse_sort(sort)
+    first, last = (
+        browse.folder(cat, BUCKET, COLLECTION, sort=order, offset=offset, limit=5)
+        for offset in (0, 5)
+    )
+    assert (len(first.files.items), len(last.files.items), first.files.total) == (5, 3, 8)
+    assert first.files.has_next and not last.files.has_next
+    assert first.total == 14  # the header counts all files
+    found = [
+        (item.name, item.motion.name if item.motion else "")
+        for item in first.files.items + last.files.items
+    ]
+    photos = [(f"IMG_{n}.HEIC", f"IMG_{n}.MOV") for n in range(6)]
+    if order.down and order.by != "type":  # equal ones stay by name
+        photos.reverse()
+    videos = {("IMG_9.MOV", ""), ("long.mov", "")}
+    assert [line for line in found if line not in videos] == photos
+    assert videos < set(found)
+
+
 def test_orders_of_the_collections(cat: catalog.Catalog) -> None:
     add(cat, "1.txt", collection="b", size=1, mtime="2020-01-01T12:00:00")
     add(cat, "1.txt", collection="a", size=5, mtime="2019-01-01T12:00:00")

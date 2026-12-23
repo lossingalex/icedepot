@@ -27,9 +27,9 @@
         <a class="line" href="/file?id={{ item.id }}" {% include "_view_data.html" %}>
           {% if item.thumb %}<img class="thumb" src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="" loading="lazy" width="48" height="48">
           {% else %}<img class="thumb kind" src="/static/icons/{{ item.icon }}.svg" alt="" width="48" height="48">{% endif %}
-          <span class="name">{{ item.name }}</span>
+          <span class="text"><span class="name">{{ item.name }}</span>
           {% if item.motion %}<span class="hint">Live</span>{% endif %}
-          {% if state %}<span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>{% endif %}
+          {% if state %}<span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>{% endif %}</span>
         </a>
       </td>
       <td class="type">{{ item.type }}</td>

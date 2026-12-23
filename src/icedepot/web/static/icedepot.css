@@ -404,6 +404,7 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .line .name { min-width: min(9ch, 100%); font-weight: 500; }
 .line strong.name { font-weight: 600; }
 .line .hint { white-space: nowrap; }
+.line .state { justify-self: start; }
 .line .thumb { width: 48px; height: 48px; border-radius: 9px; }
 .line .kind { padding: 9px; background: var(--well); }
 .line .folder-art { width: 48px; }
@@ -411,6 +412,12 @@ progress::-moz-progress-bar { background: var(--glacier); }
 /* Where the list is narrow, its names need the room. */
 @media (max-width: 860px), (min-width: 1101px) and (max-width: 1260px) {
   .lines .type { display: none; }
+}
+@media (max-width: 345px), (min-width: 701px) and (max-width: 725px) {
+  .line { gap: 8px; }
+  .line .thumb, .line .folder-art { width: 36px; height: auto; }
+  .line .thumb { height: 36px; }
+  .line .kind { padding: 6px; }
 }
 .name { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
@@ -443,7 +450,7 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .grid.framed { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 22px 18px; }
 .framed .tile a { aspect-ratio: 4 / 3; border-radius: var(--radius-card); }
 .framed .tile a > img { object-fit: contain; padding: 12px; }
-.framed .tile a .placeholder { aspect-ratio: auto; }
+.framed .tile a .placeholder.icon { aspect-ratio: auto; height: 100%; }
 .framed .tile .placeholder.icon img { width: 30%; }
 .framed .tile strong { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The viewer is always dark: photos look best on it. Same values as the dark theme above. */

@@ -42,7 +42,7 @@ In the Tree display, the content of the folder SHALL be a list with the columns 
 ## ADDED Requirements
 
 ### Requirement: Order of the list
-The title of each column of the list SHALL sort it by that column, over all its pages, from the first page; choosing the title again SHALL turn the order round. Folders SHALL come before files in every order, and equal ones SHALL be sorted by name. A date and a size SHALL start with the newest and the largest.
+The title of each column of the list SHALL sort it by that column, over all its pages, from the first page; choosing the title again SHALL turn the order round. Folders SHALL come before files in every order, and equal ones SHALL be sorted by name. A date and a size SHALL start with the newest and the largest. A Live Photo SHALL be one line, in the place of its photo, and SHALL count as one file for the pages.
 
 #### Scenario: Largest first
 - **WHEN** the user presses "Size" in a folder with two subfolders and 250 files
@@ -51,6 +51,10 @@ The title of each column of the list SHALL sort it by that column, over all its 
 #### Scenario: Turned round
 - **WHEN** the user presses "Size" again
 - **THEN** the smaller subfolder is first, then the other, then the files from the smallest
+
+#### Scenario: Live Photos by type
+- **WHEN** a folder holds 200 Live Photos, and the user sorts it by type
+- **THEN** one page lists the 200 photos
 
 ### Requirement: Order is shown and kept
 The title of the column SHALL show the order, also to a screen reader. The order SHALL be kept in this browser for the list of other folders and for later visits. An unknown order SHALL count as by name. The Thumbnails display SHALL stay sorted by name.
