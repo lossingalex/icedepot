@@ -33,6 +33,7 @@ PAGES = (
     "/restore",
     "/health",
     "/setup",
+    "/about",
     "/share?id=1",
     "/delete?id=1",
     "/share?id=999",

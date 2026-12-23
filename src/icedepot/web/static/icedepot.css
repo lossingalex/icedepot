@@ -161,7 +161,9 @@ img, svg, video { max-width: 100%; }
 .foot a { display: block; padding: 11px 12px; border-radius: 12px; background: var(--abyss-well); font-size: 12.5px; line-height: 1.5; color: var(--abyss-muted); }
 .foot a:hover { background: var(--abyss-raised); }
 .foot strong { display: flex; align-items: center; gap: 7px; color: #ffffff; font-size: 13.5px; }
-.foot .version { margin: 8px 12px 0; font-size: 12px; color: var(--abyss-muted); }
+.foot .version { margin: 4px 0 0; }
+.foot .version a { padding: 6px 12px; background: none; font-size: 12px; }
+.foot .version a:hover, .foot .version a[aria-current] { background: var(--abyss-well); color: #ffffff; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #8aa3aa; }
 .dot.ok { background: #3ccf84; }
 .dot.warning { background: var(--amber); }
@@ -685,6 +687,9 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
 .card-rows .when { white-space: nowrap; }
 .grid.small { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .page > .card[id] { margin-bottom: 16px; scroll-margin-top: 16px; }
+.about { display: grid; gap: 16px; margin-top: 18px; }
+.about .points { list-style: none; padding: 0; display: grid; gap: 10px; }
+.about .points li { border-left: 3px solid var(--line-strong); padding-left: 12px; max-width: 70ch; }
 .card h3 { font-size: 15px; margin: 14px 0 6px; }
 .card .facts { margin-bottom: 12px; }
 .card form { margin: 12px 0 0; }
