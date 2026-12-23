@@ -220,6 +220,56 @@ def test_a_folder_whose_upload_ends_at_this_moment_is_not_listed_twice(
     assert [review.id for review in page.runner.reviews()] == [2]
 
 
+def test_the_first_folder_of_the_list_gets_the_room(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when it takes longer to list, as a big one does."""
+    gb = 10**9
+    monkeypatch.setattr(archive_job.scanner, "is_cloud_only", lambda st: True)
+    monkeypatch.setattr(archive_job.scanner, "free_bytes", lambda path: gb + 6)  # for one
+    original = archive_job.scanner.scan
+    listed, begun = threading.Event(), threading.Event()
+
+    def slow_first(folder: Path, *given: Any, **more: Any) -> Any:
+        if folder.name == "one":
+            begun.set()
+            assert listed.wait(20)
+        return original(folder, *given, **more)
+
+    monkeypatch.setattr(archive_job.scanner, "scan", slow_first)
+    page = Page(fakes.overview(), start=web_runner.start_thread)
+    write(folders[0] / "one.jpg", b"123456")
+    add(page, folders[0], folders[1])
+    assert begun.wait(20)
+    time.sleep(0.2)
+    second = page.runner.reviews()[1].job
+    assert second.view().running and not second.room_asked  # it waits for the first
+    listed.set()
+    assert page.runner.wait(20)
+    assert phases(page)["one"] is Phase.PLANNED
+
+    # A folder that waits can be stopped, and one that never asks is not waited for long.
+    begun.clear()
+    listed.clear()
+    page.post("/archive/again", id="1")
+    assert begun.wait(20)
+    monkeypatch.setattr(web_runner, "ROOM_WAIT_S", 0.05)
+    page.post("/archive/again", id="2")
+    until = time.monotonic() + 10
+    while page.runner.reviews()[1].job.view().running and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not page.runner.reviews()[1].job.view().running
+    monkeypatch.setattr(web_runner, "ROOM_WAIT_S", 60.0)
+    write(folders[1] / "a.jpg", b"a")
+    page.post("/archive/again", id="2")
+    page.post("/archive/stop", id="2")
+    while phases(page)["two"] is not Phase.STOPPED and time.monotonic() < until:
+        time.sleep(0.01)
+    assert phases(page)["two"] is Phase.STOPPED
+    listed.set()
+    assert page.runner.wait(20)
+
+
 def test_a_review_waits_for_the_sync_of_another_one(
     folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -238,6 +288,35 @@ def test_a_review_waits_for_the_sync_of_another_one(
     add(page, *folders)
     assert page.runner.wait(20)
     assert order == [1, 1, 1]  # each one synced, and never two at once
+
+
+def test_a_review_that_waits_for_a_sync_can_be_stopped(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, go_on = threading.Event(), threading.Event()
+
+    def sync_first(self: archive_job.ArchiveJob, *_: Any) -> None:
+        started.set()
+        assert go_on.wait(20)
+
+    monkeypatch.setattr(archive_job.ArchiveJob, "_sync_first", sync_first)
+    page = Page(ready(session), start=web_runner.start_thread)
+    add(page, folders[0])
+    assert started.wait(20)
+    add(page, folders[1])
+    second = page.runner.reviews()[1]
+    until = time.monotonic() + 10
+    while not second.job.view().hashed and time.monotonic() < until:
+        time.sleep(0.01)
+    time.sleep(0.1)  # it was read, and waits for the sync of the first
+    assert second.job.view().running
+    page.runner.stop(second.id)
+    while second.job.view().running and time.monotonic() < until:
+        time.sleep(0.01)
+    ended = not second.job.view().running  # while the first still syncs
+    go_on.set()
+    assert ended
+    assert page.runner.wait(20)
 
 
 def test_the_list_is_sent_again_only_when_it_changed(folders: list[Path]) -> None:
