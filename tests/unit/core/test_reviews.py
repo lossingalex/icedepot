@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -236,13 +237,7 @@ def test_no_upload_without_room_for_its_downloads(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     free = [10**12]
-    said: list[int] = []
-
-    def disk(_: Path) -> int:
-        said.append(job.to_download())
-        return free[0]
-
-    job = archive_job.ArchiveJob(folder, disk_usage=disk)
+    job = archive_job.ArchiveJob(folder, disk_usage=lambda _: free[0])
     monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
     job.prepare(fakes.overview())
     free[0] = 100
@@ -253,8 +248,42 @@ def test_no_upload_without_room_for_its_downloads(
     assert job.to_download() == 0
     free[0] = 10**12
     assert job.check_again(fakes.overview())
-    # Said before the disk was asked, so a folder that starts at that moment counts it.
-    assert said and all(said) and job.to_download() == said[-1]
+    assert job.to_download() > 0  # until the upload ends
+
+
+def test_two_folders_that_start_at_once_never_take_the_same_room(tmp_path: Path) -> None:
+    def cloud(root: Path) -> scanner.ScanResult:
+        item = scanner.ScannedFile("a.jpg", root / "a.jpg", 5 * 10**9, 5, cloud_only=True)
+        return scanner.ScanResult(root, [item])
+
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow_disk(_: Path) -> int:
+        asked.set()
+        assert answer.wait(20)
+        return 8 * 10**9  # enough for one of them
+
+    jobs = [archive_job.ArchiveJob(tmp_path / name, disk_usage=slow_disk) for name in "ab"]
+    jobs[0].others_download = lambda _: jobs[1].to_download()
+    jobs[1].others_download = lambda _: jobs[0].to_download()
+    refused: list[archive_job.ArchiveJob] = []
+
+    def start(job: archive_job.ArchiveJob) -> None:
+        try:
+            job._take_room(cloud(tmp_path))
+        except scanner.NotEnoughSpace:
+            refused.append(job)
+
+    threads = [threading.Thread(target=start, args=(job,)) for job in jobs]
+    for thread in threads:
+        thread.start()
+    assert asked.wait(20)
+    answer.set()
+    for thread in threads:
+        thread.join(20)
+    [second] = refused  # one, and not both
+    assert sorted(job.to_download() for job in jobs) == [0, 5 * 10**9]
+    assert second.to_download() == 0
 
 
 def test_a_new_date_alone_is_not_a_change(folder: Path, read: list[str]) -> None:

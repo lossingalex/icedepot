@@ -6,9 +6,11 @@ The work is held until a test lets it run, on moto and temporary folders.
 
 from __future__ import annotations
 
+import queue
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -76,7 +78,7 @@ def test_folders_are_added_while_others_are_read(
     page = Page(ready(session), start=held)
     assert "Your list" not in page.text("/archive")
     add(page, *folders)
-    assert len(held.work) == 1  # one folder after the other, in one thread
+    assert len(held.work) == 3  # side by side, each in its own thread
     assert list(phases(page).values()) == [Phase.WAITING] * 3
     html = page.get("/archive").text
     assert "Add another folder" in html
@@ -91,6 +93,110 @@ def test_folders_are_added_while_others_are_read(
     assert "Remove one from the list" in text
     assert "htmx" not in page.get("/archive").text  # nothing moves any more
     assert data_keys(session) == []
+
+
+class Reads:
+    """Real reading threads, where each folder waits with its first file until it may go on."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.begun: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self.go: dict[str, threading.Event] = {}
+        original = archive_job.scanner.sha256_of
+
+        def wait_first(path: Path, *given: Any) -> str:
+            name = path.parent.name
+            self.begun.put(name)
+            assert self.go.setdefault(name, threading.Event()).wait(20)
+            return original(path, *given)
+
+        monkeypatch.setattr(archive_job.scanner, "sha256_of", wait_first)
+
+    def seen(self, count: int) -> set[str]:
+        return {self.begun.get(timeout=20) for _ in range(count)}
+
+    def let(self, *names: str) -> None:
+        for name in names:
+            self.go.setdefault(name, threading.Event()).set()
+
+
+def test_folders_are_read_side_by_side_and_uploaded_in_turn(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["a", "b", "c", "d", "e"]
+    for name in names:
+        write(tmp_path / name / f"{name}.jpg", name.encode())
+    reads = Reads(monkeypatch)
+    page = Page(ready(session), start=web_runner.start_thread)
+    add(page, *(tmp_path / name for name in names))
+    assert reads.seen(web_runner.READERS) == {"a", "b", "c", "d"}  # all at the same time
+    assert phases(page)["e"] is Phase.WAITING
+    assert "Waits for its turn to be read" in page.text("/archive")
+
+    reads.let("c")  # the last one takes the place of the first that is done
+    assert reads.seen(1) == {"e"}
+    assert page.text("/archive").count("Archive for under $0.01") == 1  # and c can be answered
+    assert data_keys(session) == []
+    page.post("/archive/upload", **about(page, "c"))
+    reads.let(*names)
+    assert page.runner.wait(20)
+    assert data_keys(session) == ["data/c/c.jpg"]  # the others wait for their answer
+    assert phases(page) == {name: Phase.PLANNED for name in names} | {"c": Phase.DONE}
+
+
+def test_one_of_the_folders_being_read_is_stopped_or_removed(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for root in folders:
+        write(root / "z.jpg", b"z")  # not read before the first one is done
+    reads = Reads(monkeypatch)
+    page = Page(fakes.overview(), start=web_runner.start_thread)
+    add(page, *folders)
+    assert reads.seen(3) == {"one", "two", "three"}
+    page.post("/archive/stop", id="1")
+    page.post("/archive/remove", id="2")
+    reads.let("one", "two", "three")
+    assert page.runner.wait(20)
+    assert phases(page) == {"one": Phase.STOPPED, "three": Phase.PLANNED}
+    assert saved() == ["one", "three"]
+    with reviews.open_store() as store:
+        assert store.stopped() == {1}
+
+
+def test_the_end_of_the_app_stops_every_folder_being_read(
+    folders: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for root in folders:
+        write(root / "z.jpg", b"z")
+    reads = Reads(monkeypatch)
+    page = Page(fakes.overview(), start=web_runner.start_thread)
+    add(page, *folders)
+    reads.seen(3)
+    page.runner.stop()
+    reads.let("one", "two", "three")
+    assert page.runner.wait(20)
+    assert set(phases(page).values()) == {Phase.STOPPED}
+    with reviews.open_store() as store:
+        assert store.stopped() == set()  # they go on by themselves at the next start
+
+
+def test_a_review_waits_for_the_sync_of_another_one(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard, now, order = threading.Lock(), [0], []
+
+    def sync_first(self: archive_job.ArchiveJob, *_: Any) -> None:
+        with guard:
+            now[0] += 1
+            order.append(now[0])
+        time.sleep(0.05)
+        with guard:
+            now[0] -= 1
+
+    monkeypatch.setattr(archive_job.ArchiveJob, "_sync_first", sync_first)
+    page = Page(ready(session), start=web_runner.start_thread)
+    add(page, *folders)
+    assert page.runner.wait(20)
+    assert order == [1, 1, 1]  # each one synced, and never two at once
 
 
 def test_the_list_is_sent_again_only_when_it_changed(folders: list[Path]) -> None:
@@ -249,6 +355,7 @@ def test_the_computer_stays_awake_from_the_first_folder_to_the_last(
     add(page, *folders)
     asked.clear()
     held.run()  # reads the three
+    held.work.clear()
     assert kept.log == [("on", False)] and asked and all(asked)
     for name in ("one", "two", "three"):
         page.post("/archive/upload", **about(page, name))
@@ -860,13 +967,13 @@ def test_downloads_of_two_folders_share_the_free_space(
     page = Page(ready(session), start=Held())
     add(page, *folders[:2])
     one, two = page.runner.reviews()
-    page.runner._uploading, page.runner._reading = one.id, two.id
+    page.runner._uploading, page.runner._reading = one.id, {two.id}
     one.job._downloads = {"one.jpg": 2 * gb}
     two.job.prepare(ready(session))
     state = two.job.view()
     assert state.phase is Phase.FAILED
     assert "1.0 GB free (including 1 GB to spare), and the disk has 2.5 GB free" in state.error
-    assert "another folder at work still needs 2.0 GB" in state.error
+    assert "other folders at work still need 2.0 GB" in state.error
     assert two.job.to_download() == 0  # it gave up
 
     # When it would not fit alone either, waiting for the other folder is no help.
@@ -876,3 +983,9 @@ def test_downloads_of_two_folders_share_the_free_space(
     assert "the disk has 500.0 MB free" in error and "--chunked" in error
     assert "other folder" not in error
     assert one.job.others_download(folders[0]) == 0
+
+    # They share the downloads at the same time too, as long as both download.
+    assert two.job.cloud_reads() == archive_job.scanner.CLOUD_READS // 2
+    assert one.job.cloud_reads() == archive_job.scanner.CLOUD_READS
+    one.job._downloads = {}
+    assert two.job.cloud_reads() == archive_job.scanner.CLOUD_READS

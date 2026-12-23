@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Folders of your list on the archive page are now read side by side, up to 4 at a time, instead of one after the other, so a small folder is not held up by a big one. Online-only files are still downloaded 8 at a time in all, shared between the folders, and the folders share the free disk space. Uploads still go one after the other, each only after you pressed its button.
 - Faster review of online-only files (Google Drive for desktop, iCloud Drive, OneDrive): up to 8 are downloaded and read at the same time instead of one by one, with the same checks of the free space and of each file.
 - The overview and the health page open at once with what this computer knows, and fill in the sign-in and the bucket checks as AWS answers. The bucket checks are asked at the same time.
 - A new look for the web pages: a sidebar with every part of the app (tabs at the bottom on a phone), the run under way and the archive's health on each page, clearer buttons and titles, a dark version that follows the system, and readable pages for an old tab or a wrong address. Fonts and icons are included in the app; nothing is loaded from the internet.
