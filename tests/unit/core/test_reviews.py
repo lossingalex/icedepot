@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -236,13 +237,7 @@ def test_no_upload_without_room_for_its_downloads(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     free = [10**12]
-    said: list[int] = []
-
-    def disk(_: Path) -> int:
-        said.append(job.to_download())
-        return free[0]
-
-    job = archive_job.ArchiveJob(folder, disk_usage=disk)
+    job = archive_job.ArchiveJob(folder, disk_usage=lambda _: free[0])
     monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
     job.prepare(fakes.overview())
     free[0] = 100
@@ -253,8 +248,71 @@ def test_no_upload_without_room_for_its_downloads(
     assert job.to_download() == 0
     free[0] = 10**12
     assert job.check_again(fakes.overview())
-    # Said before the disk was asked, so a folder that starts at that moment counts it.
-    assert said and all(said) and job.to_download() == said[-1]
+    assert job.to_download() > 0  # until the upload ends
+
+
+def test_two_folders_that_start_at_once_never_take_the_same_room(tmp_path: Path) -> None:
+    def cloud(root: Path) -> scanner.ScanResult:
+        item = scanner.ScannedFile("a.jpg", root / "a.jpg", 5 * 10**9, 5, cloud_only=True)
+        return scanner.ScanResult(root, [item])
+
+    def room(_: Path) -> int:
+        return 8 * 10**9  # enough for one of them
+
+    def asked_slowly(other: archive_job.ArchiveJob) -> int:
+        needed = other.to_download()
+        time.sleep(0.1)  # time for the other thread to ask too, were it let in
+        return needed
+
+    jobs = [archive_job.ArchiveJob(tmp_path / name, disk_usage=room) for name in "ab"]
+    jobs[0].others_download = lambda _: asked_slowly(jobs[1])
+    jobs[1].others_download = lambda _: asked_slowly(jobs[0])
+    refused: list[archive_job.ArchiveJob] = []
+
+    def start(job: archive_job.ArchiveJob) -> None:
+        try:
+            job._take_room(cloud(tmp_path))
+        except scanner.NotEnoughSpace:
+            refused.append(job)
+
+    threads = [threading.Thread(target=start, args=(job,)) for job in jobs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    [second] = refused  # one, and not both
+    assert sorted(job.to_download() for job in jobs) == [0, 5 * 10**9]
+    assert second.to_download() == 0
+    [first] = [job for job in jobs if job is not second]
+    assert first.disk == os.stat(tmp_path).st_dev  # what the other folders compare with
+
+
+def test_a_review_downloads_no_more_files_at_once_than_its_share(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(12):
+        (folder / f"cloud{number}.jpg").write_bytes(b"%d" % number)
+    guard, now, most = threading.Lock(), 0, 0
+    real = scanner.sha256_of
+
+    def count(path: Path, stopped: threading.Event | None = None) -> str:
+        nonlocal now, most
+        with guard:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.01)
+        with guard:
+            now -= 1
+        return real(path, stopped)
+
+    monkeypatch.setattr(scanner, "sha256_of", count)
+    monkeypatch.setattr(scanner, "is_cloud_only", lambda _: True)
+    monkeypatch.setattr(scanner, "SHARE_SECONDS", 0.001)
+    job = archive_job.ArchiveJob(folder)
+    job.cloud_reads = lambda: 2
+    job.prepare(fakes.overview())
+    assert job.view().phase is archive_job.Phase.PLANNED
+    assert most == 2
 
 
 def test_a_new_date_alone_is_not_a_change(folder: Path, read: list[str]) -> None:
@@ -270,3 +328,24 @@ def test_check_again_when_the_folder_is_gone(folder: Path, tmp_path: Path) -> No
     folder.rename(tmp_path / "moved")
     assert not job.check_again(fakes.overview())
     assert job.view().phase is Phase.FAILED
+
+
+def test_a_drive_that_does_not_answer_holds_up_no_other_folder(tmp_path: Path) -> None:
+    item = scanner.ScannedFile("a.jpg", tmp_path / "a.jpg", 5, 5, cloud_only=True)
+    listing = scanner.ScanResult(tmp_path, [item])
+    asked, answer = threading.Event(), threading.Event()
+
+    def dead(_: Path) -> int:
+        asked.set()
+        answer.wait(20)
+        return 10**12
+
+    stuck = archive_job.ArchiveJob(tmp_path, disk_usage=dead)
+    waiting = threading.Thread(target=stuck._take_room, args=(listing,))
+    waiting.start()
+    assert asked.wait(20)
+    other = archive_job.ArchiveJob(tmp_path, disk_usage=lambda _: 10**12)
+    other._take_room(listing)
+    assert other.to_download() == 5 and stuck.to_download() == 0
+    answer.set()
+    waiting.join(20)

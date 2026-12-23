@@ -5,7 +5,7 @@
   {% elif review.agreed and not s.running %}
     <p class="status">Waiting for its turn to upload.{% if waits %} {{ waits }} <a href="/archive">Go on from your list</a>{% endif %}</p>
   {% elif s.phase == Phase.WAITING %}
-    <p class="status">Waiting for its turn: the folders before it are read first. You can close this tab.</p>
+    <p class="status">Waiting for its turn to be read. You can close this tab.</p>
   {% elif s.phase == Phase.SCANNING %}
     <p class="status">Reading the folder.</p>
   {% elif s.phase == Phase.HASHING %}

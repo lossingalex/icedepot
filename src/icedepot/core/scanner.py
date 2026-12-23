@@ -91,6 +91,7 @@ READ_RETRY_SECONDS = 2.0
 # over their own limit in a queue (Apple lets an app set it from 1 to 128). Google gives an app
 # about 1,600 downloads per minute and user: 8 small files at once stay under that.
 CLOUD_READS = 8
+SHARE_SECONDS = 0.2  # how often a download that waits for its share asks again
 # When this many second tries in a row fail, the sync app itself is the problem (offline, signed
 # out): the other files that failed are reported without a second try.
 FAILED_RETRIES = 3
@@ -505,10 +506,12 @@ def _hash_side_by_side(
     wait: Callable[[float], None],
     take: Callable[[int, HashResult], None],
     stop: Callable[[], bool] | None = None,
+    cloud_reads: Callable[[], int] | None = None,
 ) -> None:
     """Hash ``files`` in threads and give each result to ``take``, in the calling thread, as it
     comes: cloud-only files ``CLOUD_READS`` at a time, and the files of this computer one at a
     time beside them (a hard disk reads several files at once more slowly than one by one).
+    ``cloud_reads`` lowers the number of downloads from now on, asked before each of them.
 
     When ``stop`` says so (asked twice a second, also during long downloads), ReadingStopped is
     raised. Then, or when ``take`` or a file raises or Ctrl+C is pressed, the threads start no
@@ -521,8 +524,13 @@ def _hash_side_by_side(
     done: queue.SimpleQueue[tuple[int, HashResult | BaseException]] = queue.SimpleQueue()
     stopped = threading.Event()
 
-    def read(waiting: queue.SimpleQueue[int]) -> None:
+    def read(waiting: queue.SimpleQueue[int], number: int) -> None:
         while not stopped.is_set():
+            if number and cloud_reads is not None and number >= cloud_reads():
+                if waiting.empty():
+                    return
+                stopped.wait(SHARE_SECONDS)  # until another folder needs fewer downloads
+                continue
             try:
                 index = waiting.get_nowait()
             except queue.Empty:
@@ -535,10 +543,12 @@ def _hash_side_by_side(
                 return
             done.put_nowait((index, part))
 
-    lanes = [cloud] * min(CLOUD_READS, cloud.qsize()) + [local] * min(1, local.qsize())
+    lanes = [(cloud, number) for number in range(min(CLOUD_READS, cloud.qsize()))]
+    if local.qsize():
+        lanes.append((local, 0))
     # Daemon threads: a download that hangs never keeps the program alive after Ctrl+C.
     threads = [
-        threading.Thread(target=read, args=(lane,), name="icedepot-read", daemon=True)
+        threading.Thread(target=read, args=lane, name="icedepot-read", daemon=True)
         for lane in lanes
     ]
     try:
@@ -584,6 +594,8 @@ def hash_files(
     wait: Callable[[float], None] = time.sleep,
     stop: Callable[[], bool] | None = None,
     hashed: Callable[[HashedFile], None] | None = None,
+    cloud_reads: Callable[[], int] | None = None,
+    check_space: bool = True,
 ) -> HashResult:
     """SHA-256 of every scanned file. Checks free space first, before reading anything.
 
@@ -592,15 +604,17 @@ def hash_files(
     again ``READ_TRIES`` times in all, ``wait`` seconds apart, then reported as in use.
 
     Several cloud-only files are read at once. One that cannot be read then is tried once more
-    at the end, alone, in case its download was refused because of the others; after
+    at the end, one file at a time, in case its download was refused because of the others; after
     ``FAILED_RETRIES`` failures in a row the rest is not tried again. The result is in the order
     of the scan, whichever file was read first. ``progress`` is called in the calling thread,
     once per file, when the file was read or failed for the first time; what it raises ends the
     hashing. ``hashed`` is called in the same thread with each hash as it is known. When ``stop``
     returns True the hashing ends with ReadingStopped, within a few seconds even when a download
-    hangs.
+    hangs. ``cloud_reads`` says how many downloads this folder may have at once now, when others
+    are read beside it. Not ``check_space``: the caller checked the free space.
     """
-    check_free_space(result, disk_usage)
+    if check_space:
+        check_free_space(result, disk_usage)
     files = result.files
     parts = [HashResult() for _ in files]
     again: list[int] = []
@@ -618,7 +632,7 @@ def hash_files(
         if progress is not None:
             progress(files[index])
 
-    _hash_side_by_side(files, wait, take, stop)
+    _hash_side_by_side(files, wait, take, stop, cloud_reads)
     failed = 0
     for index in sorted(again):
         if failed == FAILED_RETRIES:

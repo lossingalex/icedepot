@@ -93,7 +93,7 @@ def row(review: Review, uploading: bool = False) -> Row:
     if state.checking_again and state.running:
         return made("restoring", "Checking", "Looking for changes since the review")
     if phase is Phase.WAITING:
-        return made("", "Waiting", "To be read after the folders before it")
+        return made("", "Waiting", "Waits for its turn to be read")
     if phase is Phase.SCANNING:
         return made("restoring", "Reading", "Listing the files")
     if phase is Phase.HASHING:

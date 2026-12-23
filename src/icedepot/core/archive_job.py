@@ -247,14 +247,27 @@ class State:
         return len(self.result.failures) + len(self.left_out)
 
 
+# One folder at a time takes free space, so two that start at the same moment never count the
+# same bytes. Nothing slow is done under it: a network drive that does not answer would hold up
+# the other folders.
+_room = threading.Lock()
+
+
+def _disk_of(folder: Path) -> int | None:
+    try:
+        return os.stat(folder).st_dev
+    except OSError:
+        return None
+
+
 def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
-    """``others``: what another folder still has to download to the same disk."""
+    """``others``: what the other folders still have to download to the same disk."""
     if others and error.free + others >= error.needed:
         return (
             "Not enough free space to read the cloud-only files. They need "
             f"{format_size(error.needed)} free (including 1 GB to spare), and the disk has "
-            f"{format_size(error.free + others)} free, of which another folder at work still "
-            f"needs {format_size(others)}. {so} Try again when the other folder is done."
+            f"{format_size(error.free + others)} free, of which other folders at work still "
+            f"need {format_size(others)}. {so} Free up space, then try again."
         )
     return (
         "Not enough free space to read the cloud-only files. They need "
@@ -353,8 +366,14 @@ class ArchiveJob:
         # Cloud-only files this job still has to read, with their size, and what the other jobs
         # at work still download to the disk of a folder: the free space is shared.
         self._downloads: dict[str, int] = {}
-        self.others_download: Callable[[Path], int] = lambda _: 0
+        self.others_download: Callable[[int | None], int] = lambda _: 0
+        self.disk: int | None = None  # the number of the disk they go to, None when not known
         self._others = 0  # what they needed at the last check
+        # Waits until the folders that come first have taken theirs, and whether this one has.
+        self.room_turn: Callable[[], None] = lambda: None
+        self.room_asked = False
+        # How many of its files may be downloaded at once now.
+        self.cloud_reads: Callable[[], int] = lambda: scanner.CLOUD_READS
         self._part_size = part_size
         self._keep_awake = keep_awake
         self._given_collection = collection
@@ -367,14 +386,28 @@ class ArchiveJob:
         with self._lock:
             return sum(self._downloads.values())
 
-    def _will_download(self, files: list[scanner.ScannedFile]) -> None:
-        with self._lock:
-            self._downloads = {item.rel_path: item.size for item in files if item.cloud_only}
+    def _take_room(self, listing: scanner.ScanResult) -> None:
+        """Say that the cloud-only files of ``listing`` will be downloaded, when the disk has room
+        for them beside what the other jobs download. Raises NotEnoughSpace."""
+        try:
+            found = {item.rel_path: item.size for item in listing.cloud_only}
+            if found:
+                self._take(listing, found)
+        finally:
+            self.room_asked = True
 
-    def _free_space(self, folder: Path) -> int:
-        """The free space the other jobs at work leave to this one."""
-        self._others = self.others_download(folder)
-        return (self._disk_usage or scanner.free_bytes)(folder) - self._others
+    def _take(self, listing: scanner.ScanResult, found: dict[str, int]) -> None:
+        disk = _disk_of(listing.root)
+        free = (self._disk_usage or scanner.free_bytes)(listing.root)
+        with _room:
+            self._others = self.others_download(disk)
+            scanner.check_free_space(listing, lambda _: free - self._others)
+            with self._lock:
+                self.disk, self._downloads = disk, found
+
+    def _downloads_over(self) -> None:
+        with self._lock:
+            self._downloads = {}
 
     # State shared with other threads.
 
@@ -511,13 +544,9 @@ class ArchiveJob:
         if state.scan is None or state.plan is None:
             return False
         files = [entry.file.file for entry in state.plan.with_action(plan.Action.UPLOAD)]
-        # Said before the check, so a folder that starts at this moment counts it. It stands until
-        # the upload ends.
-        self._will_download(files)
         try:
-            scanner.check_free_space(replace(state.scan, files=files), self._free_space)
+            self._take_room(replace(state.scan, files=files))  # until the upload ends
         except scanner.NotEnoughSpace as error:
-            self._will_download([])
             self._fail(_no_space(error, "Nothing was uploaded.", self._others))
             return False
         return True
@@ -567,18 +596,24 @@ class ArchiveJob:
                 self._state.hashed_bytes += done.size
                 self._downloads.pop(done.rel_path, None)
 
-        self._will_download(fresh)
+        to_read = replace(listing, files=fresh)
+        if to_read.cloud_only:
+            self.room_turn()
+            if self._stop.is_set():  # it takes no room, and begins no download
+                raise Stopped
+        self._take_room(to_read)
         try:
             hashes = scanner.hash_files(
-                replace(listing, files=fresh),
+                to_read,
                 progress=progress,
-                disk_usage=self._free_space,
                 stop=self._stop.is_set,
                 hashed=one,
+                cloud_reads=self.cloud_reads,
+                check_space=False,
             )
         finally:
             save()
-            self._will_download([])
+            self._downloads_over()
         if known:
             read = {item.file.rel_path: item for item in hashes.hashed}
             found_now = {**known, **read}
@@ -733,7 +768,7 @@ class ArchiveJob:
         except (catalog.CatalogError, scanner.ScanError) as error:
             self._fail(str(error))
         finally:
-            self._will_download([])
+            self._downloads_over()
             self.resume()
 
     def _checks(self, overview: OverviewProvider) -> tuple[Any, str, str] | None:
