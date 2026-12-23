@@ -160,7 +160,7 @@ def test_first_start_leads_to_the_setup() -> None:
     assert "Nothing archived yet" in text
     assert "Set up your archive" in text
     assert "Nothing waits for you." in text
-    assert "about $1 to $2 a month per terabyte, depending on the region" in text
+    assert "about $1 to $2 a month per terabyte in most regions" in text
     text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
     assert "Nothing archived yet" in text
     assert "Set up your archive" not in text

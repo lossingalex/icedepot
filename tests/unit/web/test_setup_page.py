@@ -29,7 +29,10 @@ def test_setup_page_lists_the_steps(authed: TestClient) -> None:
     assert 'href="/setup/icedepot-setup.yaml"' in text
     assert re.findall(r"<script[^>]*>[^<]", text) == []
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
-        assert url.startswith(("/", "#")) or url == setup_guide.AWS_PLANS, url
+        assert url.startswith(("/", "#")) or url in (
+            setup_guide.AWS_PLANS,
+            setup_guide.AWS_SIGN_UP,
+        ), url
 
 
 @pytest.mark.parametrize("state", list(SignIn))
@@ -38,19 +41,23 @@ def test_the_free_plan_warning_comes_before_the_steps(state: SignIn) -> None:
     text = html.unescape(client.get("/setup").text)
     assert text.index(setup_guide.FREE_PLAN_TITLE) < text.index('<ol class="phases">')
     assert setup_guide.FREE_PLAN in text
-    assert f'href="{setup_guide.AWS_PLANS}"' in text
+    assert setup_guide.NEW_ACCOUNT in text
+    for link in (setup_guide.AWS_PLANS, setup_guide.AWS_SIGN_UP):
+        assert f'href="{link}"' in text
 
 
 def test_free_plan_warning_says_when_who_and_what_to_do() -> None:
     for words in (
         "after 6 months, or sooner when its credits are used up",
         "deletes everything in it 90 days later",
-        "Choose the paid plan",
-        "upgrade the account before you archive anything",
-        "created since 15 July 2025",
+        "first page shows the days left",
+        "upgrade the account to the paid plan before you archive anything",
+        "created before 15 July 2025",
         "cannot see which plan",
     ):
         assert words in setup_guide.FREE_PLAN
+    assert '"Sign up for AWS (advanced)", and choose the paid plan' in setup_guide.NEW_ACCOUNT
+    assert "does not work in an account made with AWS's newer" in setup_guide.NEW_ACCOUNT
 
 
 def test_mfa_step_says_what_needs_it() -> None:

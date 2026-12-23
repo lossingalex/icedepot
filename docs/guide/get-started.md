@@ -58,10 +58,12 @@ uv tool install "icedepot[video] @ https://github.com/lossingalex/icedepot/archi
 
 ## Set up your space at AWS
 
-You need an AWS account of your own. If you have none, create one at [aws.amazon.com](https://aws.amazon.com/). AWS asks for a payment card.
+You need an AWS account of your own. If you have none, create one with the sign-up that AWS calls [Sign up for AWS (advanced)](https://docs.aws.amazon.com/accounts/latest/reference/getting-started.html), and choose the **paid plan** when it asks. AWS asks for a payment card. Do not use AWS's newer, shorter sign-up: the setup below does not work in an account made with it, because AWS does not allow the everyday user that IceDepot needs there.
 
 > [!WARNING]
-> **Choose the paid plan, not the free plan.** AWS closes a free plan account after 6 months, or sooner when its credits are used up, and deletes what is in it 90 days later. With the paid plan you pay only for what you use. If you already have a free plan account, [upgrade it](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) before you archive anything. Accounts created before 15 July 2025 have no free plan. The setup page of IceDepot shows this warning too, because it cannot see which plan your account is on.
+> **Do not archive in an account on the free plan.** AWS closes a free plan account after 6 months, or sooner when its credits are used up, and deletes what is in it 90 days later. With the paid plan you pay only for what you use.
+>
+> To check your account, sign in to AWS: its first page shows the days left of a free plan. If you see them, [upgrade the account](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) before you archive anything. Accounts created before 15 July 2025 have no free plan.
 
 Then start IceDepot and press **Set up your archive** on the first page. It shows every step, one after the other, and marks the ones it finds done. There are four parts:
 

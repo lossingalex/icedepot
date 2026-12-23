@@ -65,11 +65,19 @@ def put_data(s3: Any, name: str, sha: str) -> None:
     )
 
 
-def test_local_time() -> None:
-    at = datetime(2026, 12, 23, 21, 35).astimezone()
-    assert sync.local_time(at.astimezone(UTC).isoformat()) == "at 2026-12-23 21:35"
-    for text in ("soon", "9999-12-31T23:59:59-12:00"):
-        assert sync.local_time(text) == "at an unknown time"
+@pytest.mark.parametrize(
+    ("device", "saved_at", "expected"),
+    [
+        ("laptop", "2026-12-17T10:00:00Z", " saved by laptop SOON"),
+        ("laptop", "", " saved by laptop"),
+        ("", "2026-12-17T10:00:00Z", " saved SOON"),
+        ("", "", ""),
+    ],
+)
+def test_the_downloaded_line_says_what_is_known(device: str, saved_at: str, expected: str) -> None:
+    result = sync.SyncResult(sync.Action.DOWNLOADED, BUCKET, device=device, saved_at=saved_at)
+    line = result.summary(lambda _text: "SOON")
+    assert line == f"Downloaded the catalog{expected} (0 objects)."
 
 
 def test_nothing_on_either_side(tmp_path: Path, s3: Any) -> None:

@@ -63,12 +63,8 @@ class Action(enum.Enum):
     BUSY = "left for later"  # local changes, and another computer holds the lock
 
 
-def local_time(text: str) -> str:
-    """An ISO time in UTC as ``at 2026-12-23 21:35``, in this computer's time zone."""
-    try:
-        return f"at {datetime.fromisoformat(text).astimezone():%Y-%m-%d %H:%M}"
-    except (OverflowError, ValueError):
-        return "at an unknown time"
+def _at(text: str) -> str:
+    return f"at {marker.local_time(text)}"
 
 
 @dataclass(frozen=True)
@@ -98,7 +94,7 @@ class SyncResult:
     missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
-    def summary(self, when: Callable[[str], str] = local_time) -> str:
+    def summary(self, when: Callable[[str], str] = _at) -> str:
         """One plain line on what the sync did. ``when`` puts the time of a saved catalog in
         words, with its "at" or "on"."""
         if self.moved:
@@ -112,9 +108,10 @@ class SyncResult:
         if self.action is Action.NOTHING:
             return "No catalog in the bucket or on this computer yet: nothing to sync."
         if self.action is Action.DOWNLOADED:
-            who = f" saved by {self.device}" if self.device else ""
-            saved = f" {when(self.saved_at)}" if self.saved_at else ""
-            return f"Downloaded the catalog{who}{saved} ({_count(self.objects)})."
+            who = f" by {self.device}" if self.device else ""
+            since = f" {when(self.saved_at)}" if self.saved_at else ""
+            saved = f" saved{who}{since}" if who or since else ""
+            return f"Downloaded the catalog{saved} ({_count(self.objects)})."
         if self.action is Action.UPLOADED:
             return f"Uploaded this computer's catalog to the bucket ({_count(self.objects)})."
         if self.action is Action.MERGED:
@@ -163,7 +160,7 @@ def load_records(folder: Path | None = None) -> dict[str, Record]:
 def staleness_line(
     bucket: str | None,
     folder: Path | None = None,
-    when: Callable[[str], str] = local_time,
+    when: Callable[[str], str] = _at,
 ) -> str:
     """When this computer's catalog last matched ``bucket``, and what that can mean. ``when``
     puts the time in words, with its "at" or "on"."""

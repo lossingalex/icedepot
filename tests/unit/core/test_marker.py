@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import boto3
@@ -122,7 +122,7 @@ def test_lock_held_by_another_computer_is_busy(s3: Any) -> None:
         marker.acquire(s3, BUCKET, device="studio", clock=FakeClock())
     assert busy.value.lock is not None and busy.value.lock.device == "laptop"
     assert "in use by laptop" in str(busy.value)
-    assert "until 2026-12-17T14:10:00Z" in str(busy.value)
+    assert f"until {marker.local_time('2026-12-17T14:10:00Z')} unless" in str(busy.value)
     with pytest.raises(marker.LockBusy):
         marker.check(s3, BUCKET, now=START)
     assert stored(s3)["lock"]["device"] == "laptop"
@@ -385,3 +385,10 @@ def test_read_errors_become_marker_errors(s3: Any) -> None:
     s3.meta.events.register("before-call.s3.GetObject", fail)
     with pytest.raises(marker.MarkerError, match="AccessDenied"):
         marker.acquire(s3, BUCKET)
+
+
+def test_local_time() -> None:
+    zone = timezone(timedelta(hours=7))
+    assert marker.local_time("2026-12-23T18:35:00Z", zone) == "2026-12-24 01:35"
+    for text in ("soon", "9999-12-31T23:59:59Z"):
+        assert marker.local_time(text, zone) == "an unknown time"

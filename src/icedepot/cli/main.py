@@ -485,6 +485,10 @@ def setup_aws(
     typer.echo(f"   {setup_guide.FREE_PLAN}")
     typer.echo(f"   {setup_guide.AWS_PLANS}")
     typer.echo("")
+    typer.echo(setup_guide.NEW_ACCOUNT_TITLE)
+    typer.echo(f"   {setup_guide.NEW_ACCOUNT}")
+    typer.echo(f"   {setup_guide.AWS_SIGN_UP}")
+    typer.echo("")
     _print_steps(setup_guide.steps())
 
 
@@ -548,8 +552,10 @@ def run_status(
         return 1
     if result.lock is not None and not result.lock.expired(datetime.now(UTC)):
         typer.echo(
-            f"The archive is locked by {result.lock.device} since {result.lock.since}, until "
-            f"{result.lock.expires} unless renewed (`icedepot unlock` removes the lock)."
+            f"The archive is locked by {result.lock.device} since "
+            f"{marker.local_time(result.lock.since)}, until "
+            f"{marker.local_time(result.lock.expires)} unless renewed "
+            "(`icedepot unlock` removes the lock)."
         )
     for check in result.results:
         typer.echo(f"[{check.status.value}] {check.title}")
@@ -1147,7 +1153,7 @@ def _take_lock(s3: object, bucket: str, nothing_done: str) -> marker.Held | None
     if held.took_over is not None:
         typer.echo(
             f"Took over the archive lock left by {held.took_over.device}: it expired at "
-            f"{held.took_over.expires}."
+            f"{marker.local_time(held.took_over.expires)}."
         )
     return held
 
@@ -1283,9 +1289,10 @@ def run_unlock(yes: bool, overview: OverviewProvider = status.overview) -> int:
     state = (
         "it has expired"
         if lock.expired(datetime.now(UTC))
-        else f"it expires at {lock.expires} unless renewed"
+        else f"it expires at {marker.local_time(lock.expires)} unless renewed"
     )
-    typer.echo(f"The archive is locked by {lock.device} since {lock.since} ({state}).")
+    since = marker.local_time(lock.since)
+    typer.echo(f"The archive is locked by {lock.device} since {since} ({state}).")
     question = (
         f"Remove the archive lock held by {lock.device}? "
         "Only do this if IceDepot is not running there."
@@ -1310,7 +1317,8 @@ def _print_sync(result: sync.SyncResult) -> None:
         typer.echo(f"Catalog snapshot saved: {result.snapshot}.")
     if result.action is sync.Action.BUSY and result.lock is not None:
         typer.echo(
-            f"The archive lock is held by {result.lock.device} since {result.lock.since}. "
+            f"The archive lock is held by {result.lock.device} since "
+            f"{marker.local_time(result.lock.since)}. "
             "Run `icedepot sync` again later.",
             err=True,
         )

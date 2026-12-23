@@ -40,7 +40,9 @@ def test_setup_aws_saves_the_template_and_prints_steps(
     warning = result.output.index(f"Warning: {setup_guide.FREE_PLAN_TITLE}.")
     assert warning < result.output.index(f"1. {setup_guide.steps()[0].title}")
     assert setup_guide.FREE_PLAN in result.output
+    assert setup_guide.NEW_ACCOUNT in result.output
     assert setup_guide.AWS_PLANS in result.output
+    assert setup_guide.AWS_SIGN_UP in result.output
     assert "password" in result.output  # only to say it is never asked for
     assert "Password:" not in result.output
 
@@ -237,7 +239,9 @@ def test_status_names_who_holds_the_lock(
     ready = replace(fakes.overview(SignIn.READY, fakes.all_ok())(), lock=lock)
     assert cli.run_status(lambda: ready, mfa_on=lambda _: None) == 0
     output = capsys.readouterr().out
-    assert (f"The archive is locked by laptop since {since}" in output) is shown
+    assert (
+        f"The archive is locked by laptop since {marker.local_time(since)}, until" in output
+    ) is shown
 
 
 def test_saving_the_region_keeps_the_setup_marks(tmp_path: Path) -> None:
