@@ -6,6 +6,7 @@
   "use strict";
 
   var MOST_NAMES = 2000;
+  var KEPT = ["collection", "previews", "preview_size", "clips", "clip_length"];
   var form = document.querySelector("form[data-drop]");
   var over = document.querySelector("[data-drop-over]");
   if (!form || !over || !window.DataTransferItem || !DataTransferItem.prototype.webkitGetAsEntry) {
@@ -59,7 +60,30 @@
     });
   }
 
+  // What is already in the page's form goes along, so that it is still there afterwards.
+  function keep() {
+    var main = document.getElementById("archive-form");
+    var collection = main.elements.collection;
+    // The name filled in for a folder archived before is that folder's, not the dropped one's.
+    var filledIn =
+      collection.hasAttribute("data-of-folder") && collection.value === collection.defaultValue;
+    Array.prototype.forEach.call(form.querySelectorAll("[data-kept]"), function (input) {
+      input.remove();
+    });
+    new FormData(main).forEach(function (value, name) {
+      if (KEPT.indexOf(name) >= 0 && !(filledIn && name === "collection")) {
+        var input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        input.setAttribute("data-kept", "");
+        form.appendChild(input);
+      }
+    });
+  }
+
   function send(items) {
+    keep();
     form.elements.items.value = JSON.stringify(items);
     form.submit();
   }
