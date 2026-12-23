@@ -43,6 +43,66 @@ def test_nested_folders(cat: catalog.Catalog) -> None:
     assert inside.parents == [(COLLECTION, ""), ("Koh Samui", "Koh Samui")]
 
 
+def test_size_of_a_folder_counts_every_page(cat: catalog.Catalog) -> None:
+    sample(cat)
+    assert browse.folder(cat, BUCKET, COLLECTION).size == 8010
+    assert browse.folder(cat, BUCKET, COLLECTION, limit=1).size == 8010
+    assert browse.folder(cat, BUCKET, COLLECTION, "Koh Samui").size == 3000
+
+
+def test_tree_opens_the_way_to_a_folder(cat: catalog.Catalog) -> None:
+    sample(cat)
+    add(cat, "Alps/a.jpg")
+    add(cat, "x/y.jpg", collection="other")
+    add(cat, "flat.jpg", collection="Flat")
+    flat, other, photos = browse.tree(cat, BUCKET, COLLECTION, "Koh Samui")
+    assert (flat.name, flat.files, flat.has_folders, flat.folders) == ("Flat", 1, False, ())
+    assert (other.name, other.files, other.has_folders, other.folders) == ("other", 1, True, ())
+    assert (photos.path, photos.files, photos.current) == ("", 5, False)
+    alps, samui = photos.folders
+    assert (alps.name, alps.has_folders, alps.current) == ("Alps", False, False)
+    assert (samui.path, samui.files, samui.current) == ("Koh Samui", 2, True)
+    assert [(one.name, one.path, one.current) for one in samui.folders] == [
+        ("beach", "Koh Samui/beach", False)
+    ]
+
+
+def test_tree_is_closed_without_a_folder(cat: catalog.Catalog) -> None:
+    sample(cat)
+    (photos,) = browse.tree(cat, BUCKET)
+    assert (photos.has_folders, photos.folders, photos.current) == (True, (), False)
+    (photos,) = browse.tree(cat, BUCKET, COLLECTION)
+    assert photos.current
+    assert [one.current for one in photos.folders] == [False]
+    assert browse.tree(cat, None) == ()
+
+
+def test_tree_does_not_open_a_folder_with_a_longer_name(cat: catalog.Catalog) -> None:
+    add(cat, "2019/jan/a.jpg")
+    add(cat, "2019 old/feb/b.jpg")
+    (photos,) = browse.tree(cat, BUCKET, COLLECTION, "2019 old/feb")
+    assert [(one.name, bool(one.folders)) for one in photos.folders] == [
+        ("2019", False),
+        ("2019 old", True),
+    ]
+
+
+def test_branches(cat: catalog.Catalog) -> None:
+    sample(cat)
+    add(cat, "a_b/deep/x.jpg")
+    add(cat, "axb/z.jpg")
+    add(cat, "gone/w.jpg", status=catalog.STATUS_MISSING)
+    found = browse.branches(cat, BUCKET, COLLECTION)
+    assert [(one.name, one.files, one.has_folders) for one in found] == [
+        ("a_b", 1, True),
+        ("axb", 1, False),
+        ("Koh Samui", 2, True),
+    ]
+    assert [one.path for one in browse.branches(cat, BUCKET, COLLECTION, "a_b/")] == ["a_b/deep"]
+    assert browse.branches(cat, BUCKET, COLLECTION, "axb") == []
+    assert browse.branches(cat, BUCKET, "nothing") == []
+
+
 def test_unknown_folder(cat: catalog.Catalog) -> None:
     sample(cat)
     with pytest.raises(browse.NotFound, match="photos-2019/nowhere"):
