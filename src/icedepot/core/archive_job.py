@@ -247,9 +247,17 @@ class State:
         return len(self.result.failures) + len(self.left_out)
 
 
-# One folder at a time asks for free space and takes it, so two that start at the same moment
-# never count the same bytes.
+# One folder at a time takes free space, so two that start at the same moment never count the
+# same bytes. Nothing slow is done under it: a network drive that does not answer would hold up
+# the other folders.
 _room = threading.Lock()
+
+
+def _disk_of(folder: Path) -> int | None:
+    try:
+        return os.stat(folder).st_dev
+    except OSError:
+        return None
 
 
 def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
@@ -358,7 +366,8 @@ class ArchiveJob:
         # Cloud-only files this job still has to read, with their size, and what the other jobs
         # at work still download to the disk of a folder: the free space is shared.
         self._downloads: dict[str, int] = {}
-        self.others_download: Callable[[Path], int] = lambda _: 0
+        self.others_download: Callable[[int | None], int] = lambda _: 0
+        self.disk: int | None = None  # the number of the disk they go to, None when not known
         self._others = 0  # what they needed at the last check
         # How many of its files may be downloaded at once now.
         self.cloud_reads: Callable[[], int] = lambda: scanner.CLOUD_READS
@@ -380,19 +389,17 @@ class ArchiveJob:
         found = {item.rel_path: item.size for item in listing.cloud_only}
         if not found:
             return
+        disk = _disk_of(listing.root)
+        free = (self._disk_usage or scanner.free_bytes)(listing.root)
         with _room:
-            scanner.check_free_space(listing, self._free_space)
+            self._others = self.others_download(disk)
+            scanner.check_free_space(listing, lambda _: free - self._others)
             with self._lock:
-                self._downloads = found
+                self.disk, self._downloads = disk, found
 
     def _downloads_over(self) -> None:
         with self._lock:
             self._downloads = {}
-
-    def _free_space(self, folder: Path) -> int:
-        """The free space the other jobs at work leave to this one."""
-        self._others = self.others_download(folder)
-        return (self._disk_usage or scanner.free_bytes)(folder) - self._others
 
     # State shared with other threads.
 

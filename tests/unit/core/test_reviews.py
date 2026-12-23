@@ -299,3 +299,24 @@ def test_check_again_when_the_folder_is_gone(folder: Path, tmp_path: Path) -> No
     folder.rename(tmp_path / "moved")
     assert not job.check_again(fakes.overview())
     assert job.view().phase is Phase.FAILED
+
+
+def test_a_drive_that_does_not_answer_holds_up_no_other_folder(tmp_path: Path) -> None:
+    item = scanner.ScannedFile("a.jpg", tmp_path / "a.jpg", 5, 5, cloud_only=True)
+    listing = scanner.ScanResult(tmp_path, [item])
+    asked, answer = threading.Event(), threading.Event()
+
+    def dead(_: Path) -> int:
+        asked.set()
+        answer.wait(20)
+        return 10**12
+
+    stuck = archive_job.ArchiveJob(tmp_path, disk_usage=dead)
+    waiting = threading.Thread(target=stuck._take_room, args=(listing,))
+    waiting.start()
+    assert asked.wait(20)
+    other = archive_job.ArchiveJob(tmp_path, disk_usage=lambda _: 10**12)
+    other._take_room(listing)
+    assert other.to_download() == 5 and stuck.to_download() == 0
+    answer.set()
+    waiting.join(20)
