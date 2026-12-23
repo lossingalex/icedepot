@@ -3,8 +3,8 @@
 
 The Photos library sits behind the small ``PhotosLibrary`` interface; the osxphotos adapter is
 ``icedepot.integrations.apple_photos`` (macOS, optional extra). The export writes new copies
-into a new chunk folder only. The one exception to safety rule 2 is ``remove_staged_copies``:
-it removes those copies from that chunk folder once each is verified in the archive, and
+into a new chunk folder only. ``remove_staged_copies``, one of the two exceptions to
+safety rule 2, removes those copies from that chunk folder once each is verified in the archive, and
 nothing else. The only change made in Photos is adding archived items to the album
 ``ARCHIVED_ALBUM``, where the user deletes them; the originals in Photos are never touched.
 """

@@ -42,6 +42,7 @@ from icedepot.web.lock import LockWatch, add_lock_routes
 from icedepot.web.overview import add_overview_routes
 from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
+from icedepot.web.settings_page import add_settings_routes
 from icedepot.web.setup import add_setup_routes
 from icedepot.web.sign_in import SignInDesk, add_sign_in_routes
 
@@ -279,6 +280,7 @@ def create_app(
         open_catalog=source.open_catalog,
     )
 
+    add_settings_routes(app, templates, settings, source.keeper)
     add_about_routes(app, templates)
 
     @app.get("/healthz")

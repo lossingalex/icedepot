@@ -1,0 +1,29 @@
+{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit). #}
+{% extends "base.html" %}
+{% block title %}Settings: IceDepot{% endblock %}
+{% block content %}
+    <h1>Settings</h1>
+    <p class="lede">These settings are for this computer only.</p>
+    {% if problem %}<p class="banner problem" role="alert">{{ problem }}</p>
+    {% elif saved %}<p class="notice" role="status">Saved.{% if more %} IceDepot is still removing older pictures. <a href="/settings">Look again</a> in a moment.{% endif %}</p>{% endif %}
+
+    <section class="card" aria-labelledby="previews-title">
+      <h2 id="previews-title">Pictures saved on this computer</h2>
+      <p>The first time you look at a picture or a video, IceDepot downloads its preview from your bucket and keeps a copy on this computer. Next time it opens at once, without a download.</p>
+      {% if limit %}
+      <p class="room" id="room">{{ used|size }} of {{ limit|number }} GB used</p>
+      <progress max="{{ limit_bytes }}" value="{{ [used, limit_bytes]|min }}" aria-labelledby="room"></progress>
+      <form method="post" action="/settings/previews">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <label for="limit">Use at most</label>
+        <div class="actions limit">
+          <span class="amount"><input type="number" id="limit" name="limit" min="{{ range.MIN_PREVIEW_LIMIT }}" max="{{ range.MAX_PREVIEW_LIMIT }}" step="1" required value="{{ typed or limit }}" aria-describedby="limit-hint"> GB</span>
+          <button class="button">Save</button>
+        </div>
+        <p class="hint" id="limit-hint">From {{ range.MIN_PREVIEW_LIMIT|number }} to {{ range.MAX_PREVIEW_LIMIT|number }} GB. {{ range.DEFAULT_PREVIEW_LIMIT }} GB is a good choice for most people.</p>
+      </form>
+      {% endif %}
+      <p>When the space is full, the pictures you looked at longest ago are removed from this computer. IceDepot downloads them again when you open them. Your own files and your archive are never touched.</p>
+      <p class="hint">Folder: <code>{{ folder }}</code></p>
+    </section>
+{% endblock %}
