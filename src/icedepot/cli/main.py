@@ -2556,6 +2556,13 @@ def _all_pages(read: Callable[[int], browse.Page]) -> Iterator[browse.Item]:
             return
 
 
+def _held(folder: browse.Folder) -> str:
+    """What a folder holds, for a list."""
+    if not folder.files:
+        return "empty"
+    return f"{plural(folder.files, 'file')}, {format_size(folder.size)}"
+
+
 def run_folders(collection: str | None, path: str) -> int:
     """Print the collections, or one folder's subfolders and files. Returns the exit code."""
     if os.name == "nt":  # there a path may be typed with backslashes; elsewhere one is a name's
@@ -2570,7 +2577,7 @@ def run_folders(collection: str | None, path: str) -> int:
                     return 0
                 _print_list(
                     f"Collections in {bucket}",
-                    [f"{c.name}  {plural(c.files, 'file')}, {format_size(c.size)}" for c in found],
+                    [f"{c.name}  {_held(c)}" for c in found],
                 )
                 return 0
             view = browse.folder(archive_catalog, bucket, collection, path)
@@ -2602,7 +2609,7 @@ def run_folders(collection: str | None, path: str) -> int:
     if view.folders:
         _print_list(
             "Folders",
-            [f"{f.name}/  {plural(f.files, 'file')}, {format_size(f.size)}" for f in view.folders],
+            [f"{f.name}/  {_held(f)}" for f in view.folders],
         )
     if files:
         _print_list("Files", [_file_line(item).strip() for item in files])
@@ -2694,6 +2701,12 @@ from icedepot.cli.remove_path import remove_path_command  # noqa: E402 - uses th
 
 app.command("remove-path")(remove_path_command)
 
-from icedepot.cli.move import move_command  # noqa: E402 - uses the helpers above
+from icedepot.cli.move import (  # noqa: E402 - uses the helpers above
+    move_command,
+    new_folder_command,
+    remove_folder_command,
+)
 
 app.command("move")(move_command)
+app.command("new-folder")(new_folder_command)
+app.command("remove-folder")(remove_folder_command)

@@ -121,7 +121,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Feature | Priority | Notes |
 |---|---|---|
 | Folder view (collections and original paths) | Must | As thumbnails or as a tree of the whole archive. |
-| Move files and folders into other folders | Should | Decided 2026-12-23: sorting only. It changes where IceDepot shows a file and where a restore saves it; the object keeps its key. Recorded in the bucket (7). |
+| Move files and folders into other folders | Should | Decided 2026-12-23: sorting only. It changes where IceDepot shows a file and where a restore saves it; the object keeps its key. Recorded in the bucket (7). Empty folders can be made to sort files into; they are recorded the same way. |
 | Library: grid with a full screen viewer (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
@@ -301,7 +301,7 @@ s3://icedepot-123456789012-us-east-1/
 ├── _deletions/                             STANDARD
 │   └── <UTC timestamp>-<6 hex>.json        keys, sizes and SHA-256 of files deleted from the archive
 └── _moves/                                 STANDARD
-    └── <UTC timestamp>-<6 hex>.jsonl.gz    keys of files moved in IceDepot, and the folder each is shown in
+    └── <UTC timestamp>-<6 hex>.jsonl.gz    keys of files moved in IceDepot, and the folder each is shown in; folders made or removed
 ```
 
 **Conventions**
@@ -316,7 +316,7 @@ s3://icedepot-123456789012-us-east-1/
 - **Packs (after 1.0):** `_packs/` is reserved for bundling very small files into standard ZIP files. Not built in 1.0: every file is its own object.
 - **Manifests make the catalog rebuildable:** list the bucket, read the manifests, match thumbnails by hash. Objects missing from every manifest (a crash between upload and manifest) are recovered from their object metadata.
 - **Deletion records.** Manifests are never replaced, so they still list a file deleted from the archive. Before deleting, the app writes `_deletions/<UTC timestamp>-<6 hex>.json` (with `If-None-Match: *`, by the everyday role): the keys, sizes and SHA-256 of the files. A rebuild or merge leaves out a key that a record names and `data/` no longer holds, instead of marking it missing. Removing one other path of a file (`icedepot remove-path`) writes the same kind of record, with no deleted file and the path under `paths`: a rebuild or merge leaves the path out unless a later archive run recorded it again.
-- **Move records.** Moving files in IceDepot only changes the place where they are shown; their keys never change. Each move writes `_moves/<UTC timestamp>-<6 hex>.jsonl.gz` (with `If-None-Match: *`, never replaced): one line per file with its key, collection and path. A rebuild or merge applies them in the order S3 received them, and the last one wins. The catalog keeps the names of the records it followed; a sync that finds another one in the bucket follows them all again. A file archived again under its key later is shown where it was archived.
+- **Move records.** Moving files in IceDepot only changes the place where they are shown; their keys never change. Each move writes `_moves/<UTC timestamp>-<6 hex>.jsonl.gz` (with `If-None-Match: *`, never replaced): one line per file with its key, collection and path. A rebuild or merge applies them in the order S3 received them, and the last one wins. The catalog keeps the names of the records it followed; a sync that finds another one in the bucket follows them all again. A file archived again under its key later is shown where it was archived. A folder the user makes, or removes while it is empty, is a line in the same records (then of version 2, which an IceDepot from before empty folders does not follow); every other folder is only shown because files are in it.
 - **README.txt** explains in plain language: what the bucket is, how to restore a file in the AWS console (Restore, Bulk, wait up to 48 hours, then download), and where the manifests are.
 
 ---
@@ -326,6 +326,7 @@ s3://icedepot-123456789012-us-east-1/
 | Table | Key columns |
 |---|---|
 | `objects` | id, key, collection, rel_path, size, sha256, mtime, storage_class, s3_checksum, version_id, mime, batch_id, source_path, uploaded_at, status (uploading, verified, missing), shown_collection and shown_path (where a moved file is shown; empty for the others) |
+| `folders` | bucket, collection, path (folders the user made, shown with no file in them too; an empty path is a folder at the top) |
 | `aliases` | object_id, collection, rel_path, batch_id (other paths where the same content was found) |
 | `media` | object_id, kind (photo, video, other), captured_at, width, height, duration_s, camera, lens, lat, lon, place |
 | `thumbs` | object_id, variant (s256, poster, p512, p1024, p1600, clip480-5s, clip480), key, bytes |

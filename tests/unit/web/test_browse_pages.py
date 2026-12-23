@@ -85,7 +85,7 @@ def test_nested_folder_and_parents(authed: TestClient, shas: dict[str, str]) -> 
 def test_unknown_folder(authed: TestClient, shas: dict[str, str]) -> None:
     response = authed.get("/browse?collection=photos-2019&path=nowhere")
     assert response.status_code == 404
-    assert "No archived file is in photos-2019/nowhere." in response.text
+    assert "There is no folder photos-2019/nowhere in the archive." in response.text
 
 
 def test_pages(authed: TestClient) -> None:
