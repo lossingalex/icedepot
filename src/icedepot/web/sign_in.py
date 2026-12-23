@@ -267,8 +267,13 @@ def add_sign_in_routes(
         attempt = desk.view()
         if attempt is None:
             return None
-        named = request.query_params.get("run") == str(attempt.number)
-        return attempt if named or not attempt.over else None
+        if not attempt.over:
+            return attempt
+        if request.query_params.get("run") != str(attempt.number):
+            return None
+        # The person may have signed out since.
+        gone = attempt.problem is None and not aws_login.signed_in_here(aws_login.read_profile())
+        return None if gone else attempt
 
     @app.get("/sign-in", response_class=HTMLResponse)
     def sign_in_page(request: Request) -> HTMLResponse:

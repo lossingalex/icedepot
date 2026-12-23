@@ -45,6 +45,8 @@ Press **Sign out** at the bottom of IceDepot's menu. IceDepot stops an upload un
 
 A program that already works with the sign-in, such as IceDepot in a terminal, can go on until its keys end: a little over an hour at most. Links you shared work until their own time is over.
 
+The file of somebody who was signed in before, and was replaced, stays on the computer and still works. `aws logout --all` in a terminal removes every sign-in made with `aws login`, also those of other profiles.
+
 ### How to end a sign-in at AWS
 
 `aws logout` does not tell AWS. The sign-in goes on there until its time is over, and a copy of the file made earlier would still work. If a computer is lost, or somebody may have copied the file, an administrator of the account ends it. Your IceDepot user is not allowed to.
@@ -56,8 +58,8 @@ A program that already works with the sign-in, such as IceDepot in a terminal, c
    aws signin list-sessions --status ACTIVE --principal-arn arn:aws:iam::123456789012:user/icedepot
    ```
 
-   Your other computers are in the list too: look at the time each one was made.
-3. End one, with its `sessionArn`:
+   Your other computers are in the list too. `issuedAt` says when each one was made, in seconds since 1970: `date -d @1798041600` shows such a number as a date.
+3. End the right one, with its `sessionArn`. If you are not sure which it is, end them all (up to five in one command, with a space between them) and sign in again on your other computers:
 
    ```
    aws signin batch-revoke-sessions --principal-arn arn:aws:iam::123456789012:user/icedepot --session-arns SESSION_ARN

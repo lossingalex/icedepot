@@ -87,7 +87,7 @@ Each file planned as a duplicate of an archived file SHALL be recorded as an ali
 - **THEN** one object is uploaded for `a.jpg`, and `copy/a.jpg` is recorded as its alias with its own modified time
 
 ### Requirement: Batch manifest
-After the files of a batch are processed, IceDepot SHALL write `_manifests/<batch-id>.jsonl.gz` in `STANDARD`: gzip-compressed UTF-8 JSON lines, one per object verified in the batch (`"type": "object"`) and one per alias recorded (`"type": "alias"`). A batch that recorded nothing SHALL write no manifest.
+After the files of a batch are processed, IceDepot SHALL write `_manifests/<batch-id>.jsonl.gz` in `STANDARD`: gzip-compressed UTF-8 JSON lines, one per object verified in the batch (`"type": "object"`) and one per alias recorded (`"type": "alias"`). A batch that recorded nothing SHALL write no manifest. A batch whose manifest could not be written SHALL stay unfinished, and the next archive run SHALL write it.
 
 #### Scenario: Manifest written
 - **WHEN** a batch uploads `a.jpg` and records `copy/a.jpg` as its alias
@@ -95,7 +95,11 @@ After the files of a batch are processed, IceDepot SHALL write `_manifests/<batc
 
 #### Scenario: Manifest cannot be written
 - **WHEN** S3 refuses the manifest upload
-- **THEN** the objects stay verified in the catalog and the report says the manifest was not written
+- **THEN** the objects stay verified in the catalog and the run says the manifest was not written
+
+#### Scenario: Manifest written by the next run
+- **WHEN** the manifest of a batch could not be written, and the person archives again
+- **THEN** that run writes the manifest of the earlier batch first, with its objects and its aliases
 
 ### Requirement: Manifest lines
 An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. The object line of a photo, video or PDF SHALL also hold its media metadata and the key and size of each thumbnail stored for it. An alias line SHALL hold the object's key, the collection, the relative path, the modified time of the file found there and the batch ID.

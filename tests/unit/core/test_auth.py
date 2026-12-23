@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import boto3
 import pytest
 from botocore.credentials import RefreshableCredentials
 from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
@@ -330,6 +331,50 @@ def test_a_sign_out_while_connecting(moto: None) -> None:
     connection = connect_with(Leaves())
     assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
     assert connection.session is None
+
+
+def test_a_sign_out_while_the_sign_in_is_read(moto: None) -> None:
+    def read_then_leave() -> boto3.Session:
+        session = boto3.Session()
+        auth.let_go()
+        return session
+
+    connection = auth.connect(read_then_leave, config.Settings(region="eu-west-3"))
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
+
+
+def test_a_sign_out_while_aws_gives_the_role(moto: None) -> None:
+    class Leaves(FakeSts):
+        def assume_role(self, **_: Any) -> Any:
+            auth.let_go()
+            return self.assume
+
+    answer = boto3.client("sts").assume_role(RoleArn=auth.role_arn(ACCOUNT), RoleSessionName="test")
+    connection = connect_with(Leaves(USER, answer))
+    assert connection.ended
+    with pytest.raises(auth.SignedOut):
+        connection.client("s3").list_buckets()
+
+
+def test_nobody_connects_while_the_sign_in_is_removed(moto: None) -> None:
+    before = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert not before.ended and before.somebody
+    with auth.signing_out():
+        meanwhile = auth.connect(lambda: pytest.fail("the sign-in must not be read now"))
+        assert meanwhile.state is SignIn.NOT_SIGNED_IN and meanwhile.detail == auth.ENDED
+        assert not meanwhile.somebody
+        with pytest.raises(auth.SignedOut):
+            before.client("s3").list_buckets()
+    assert before.ended
+    with pytest.raises(RuntimeError), auth.signing_out():
+        raise RuntimeError
+    again = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert again.state is SignIn.READY and not again.ended
+
+
+def test_why_aws_did_not_answer() -> None:
+    assert auth.no_answer(auth.SignedOut()) == "You signed out of AWS"
+    assert "(EndpointConnectionError)" in auth.no_answer(EndpointConnectionError(endpoint_url="x"))
 
 
 # --- A real sign-in file ---------------------------------------------------------------

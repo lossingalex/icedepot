@@ -111,3 +111,12 @@ def no_keep_awake(monkeypatch: pytest.MonkeyPatch) -> None:
     from icedepot.core import awake
 
     monkeypatch.setattr(awake, "keep_awake", partial(awake.keep_awake, "test-system"))
+
+
+@pytest.fixture(autouse=True)
+def no_lock_at_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forget the archive locks an earlier test took and never gave back: a sign-out waits for
+    the locks of its own process."""
+    from icedepot.core import marker
+
+    monkeypatch.setattr(marker, "_AT_WORK", marker._AtWork())

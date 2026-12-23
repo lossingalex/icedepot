@@ -4,26 +4,43 @@ that a sign-out stops."""
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import re
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
+from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive_job, auth, aws_login, config, marker, status
+from icedepot.core import (
+    archive,
+    archive_delete,
+    archive_job,
+    auth,
+    aws_login,
+    catalog,
+    config,
+    marker,
+    status,
+    sync,
+)
+from icedepot.web import previews, shell, sign_in, sign_out
 from icedepot.web import runner as web_runner
-from icedepot.web import sign_in, sign_out
+from icedepot.web.app import create_app
 from icedepot.web.archive import ArchiveRunner
+from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from icedepot.web.sign_out import SignOutDesk, Step
 from tests import fakes
 from tests.aws_cli import NEW, OLD, said, signed_in, stand_in, token_file, wait_for
 from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
 from tests.unit.web import test_sign_in_page
+from tests.unit.web.conftest import PORT
 from tests.unit.web.test_archive_page import data_keys, new_job, write
 
 log = test_sign_in_page.log  # the AWS settings of each test, and the notes of the stand-in
@@ -216,8 +233,9 @@ def test_no_sign_out_during_a_sign_in(tmp_path: Path, monkeypatch: pytest.Monkey
 class Uploading:
     """A server with real sessions on moto, whose first upload of a file waits for the test."""
 
-    def __init__(self, tmp_path: Path, wait_seconds: float) -> None:
+    def __init__(self, tmp_path: Path, wait_seconds: float, held: str = "data/") -> None:
         self.begun, self.go_on = threading.Event(), threading.Event()
+        self.held = held
         make_bucket(boto3.client("s3", region_name=REGION))
         self.connection = auth.connect(settings=config.Settings(region=REGION))
         session = self.connection.session
@@ -244,7 +262,7 @@ class Uploading:
         assert self.begun.wait(20)
 
     def _hold(self, params: dict[str, Any], **_: Any) -> None:
-        if str(params.get("Key")).startswith("data/"):
+        if str(params.get("Key")).startswith(self.held):
             self.begun.set()
             assert self.go_on.wait(20)
 
@@ -319,6 +337,133 @@ def test_work_that_never_ends_does_not_hold_the_sign_out(
     assert server.runner.wait(20)
 
 
+def test_the_records_of_a_cut_upload_come_with_the_next(
+    cloud: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first file is archived, the second one is cut."""
+    server = Uploading(tmp_path, wait_seconds=0.2, held="data/one/b.jpg")
+    server.desk.begin()
+    wait_for(lambda: server.lock() is None)
+    server.go_on.set()
+    wait_for(lambda: server.step() is Step.OVER)
+    assert server.runner.wait(20)
+    result = server.first.job.view().result
+    assert result is not None and result.manifest_error == "You signed out of AWS"
+    assert data_keys(boto3.Session(region_name=REGION)) == ["data/one/a.jpg"]
+    s3 = boto3.client("s3", region_name=REGION)
+    with catalog.open_catalog() as cat:
+        recovered = archive.finish_unfinished(s3, BUCKET, cat)
+    assert recovered.batches == (result.batch_id,) and recovered.manifests
+
+
+def test_the_button_ends_the_keys_in_memory(cloud: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    server = Uploading(tmp_path, wait_seconds=60)
+    cloud.setattr(server.desk, "_find_cli", lambda: stand_in(tmp_path, "logout slowly"))
+    before = server.connection.client("s3")
+    server.go_on.set()
+    server.desk.begin()
+    wait_for(lambda: server.step() is Step.REMOVING)
+    meanwhile = auth.connect(settings=config.Settings(region=REGION))
+    assert server.step() is Step.REMOVING
+    assert meanwhile.state is auth.SignIn.NOT_SIGNED_IN  # the sign-in is on its way out
+    wait_for(lambda: server.step() is Step.OVER)
+    with pytest.raises(auth.SignedOut):
+        before.list_objects_v2(Bucket=BUCKET)
+    assert server.runner.wait(20)
+
+
+class Deleting:
+    """A delete under way, as the delete page starts it: outside the runner, with the lock."""
+
+    def __init__(self, tmp_path: Path, wait_seconds: float) -> None:
+        self.server = Uploading(tmp_path, wait_seconds=60)
+        self.server.go_on.set()
+        assert self.server.runner.wait(20)
+        self.server.desk._wait_seconds = wait_seconds
+        with catalog.open_catalog() as cat:
+            self.plan = archive_delete.plan(cat, BUCKET, ["data/one/a.jpg"])
+        self.begun, self.go_on = threading.Event(), threading.Event()
+        self.admin = auth.admin_client(self.server.connection)
+        self.admin.meta.events.register("before-parameter-build.s3.DeleteObjects", self._hold)
+        self.s3 = self.server.connection.client("s3")
+        self.outcomes: list[archive_delete.Outcome] = []
+        self.thread = threading.Thread(target=self._run)
+        self.thread.start()
+        assert self.begun.wait(20)
+
+    def _hold(self, **_: Any) -> None:
+        self.begun.set()
+        assert self.go_on.wait(20)
+
+    def _run(self) -> None:
+        self.outcomes.append(
+            archive_delete.run(self.plan, s3=self.s3, admin_s3=self.admin, confirmed=True)
+        )
+
+    def end(self) -> archive_delete.Outcome:
+        self.go_on.set()
+        wait_for(lambda: self.server.step() is Step.OVER)
+        self.thread.join(20)
+        assert not token_file(NEW).exists() and self.server.lock() is None
+        [outcome] = self.outcomes
+        return outcome
+
+
+def test_a_delete_ends_first(cloud: pytest.MonkeyPatch, tmp_path: Path, page: Page) -> None:
+    delete = Deleting(tmp_path, wait_seconds=60)
+    assert "deleting from the archive" in page.text("/sign-out")
+    delete.server.desk.begin()
+    time.sleep(0.3)
+    assert delete.server.step() is Step.STOPPING and token_file(NEW).exists()
+    outcome = delete.end()
+    assert outcome.result.deleted and not outcome.result.failed and outcome.saved is not None
+    keys = data_keys(boto3.Session(region_name=REGION))
+    assert "data/one/a.jpg" not in keys and "data/one/b.jpg" in keys
+
+
+def test_a_delete_that_takes_too_long_gives_the_lock_back(
+    cloud: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    delete = Deleting(tmp_path, wait_seconds=0.2)
+    delete.server.desk.begin()
+    wait_for(lambda: delete.server.lock() is None)
+    assert delete.thread.is_alive()
+    assert delete.end().result.failed
+    assert "data/one/a.jpg" in data_keys(boto3.Session(region_name=REGION))
+
+
+def test_a_sync_that_takes_too_long_gives_the_lock_back(
+    cloud: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    server = Uploading(tmp_path, wait_seconds=60)
+    server.go_on.set()
+    assert server.runner.wait(20)
+    server.desk._wait_seconds = 0.2
+    with catalog.open_catalog() as cat:  # something new to save
+        cat.set_places(BUCKET, [("data/one/a.jpg", "elsewhere", "a.jpg")], {})
+    begun, go_on = threading.Event(), threading.Event()
+    s3 = server.connection.client("s3")
+
+    def hold(params: dict[str, Any], **_: Any) -> None:
+        if str(params["Key"]).startswith("_catalog/"):
+            begun.set()
+            assert go_on.wait(20)
+
+    s3.meta.events.register("before-parameter-build.s3.PutObject", hold)
+
+    def save() -> None:
+        with pytest.raises(sync.SyncError, match="You signed out of AWS"):
+            sync.sync(s3, BUCKET)
+
+    assert server.runner.run_other(save) and begun.wait(20)
+    assert server.lock() is not None
+    server.desk.begin()
+    wait_for(lambda: server.lock() is None)
+    go_on.set()
+    wait_for(lambda: server.step() is Step.OVER)
+    assert server.runner.wait(20) and not token_file(NEW).exists()
+
+
 def test_a_folder_that_waits_for_an_audit(cloud: pytest.MonkeyPatch, tmp_path: Path) -> None:
     runner = ArchiveRunner(fakes.overview(), new_job=new_job)
     write(tmp_path / "one" / "a.jpg", b"a")
@@ -361,7 +506,9 @@ def test_the_page_names_the_work_it_stops(
     runner: ArchiveRunner = page.out._runner
     monkeypatch.setattr(web_runner.ArchiveRunner, "writing", property(lambda self: True))
     text = page.text("/sign-out")
-    assert "syncing the catalog or running an audit" in text and "Stop and sign out" in text
+    assert (
+        "syncing the catalog, running an audit or deleting" in text and "Stop and sign out" in text
+    )
     write(tmp_path / "Tom & Ann" / "a.jpg", b"a")
     number = runner.plan(tmp_path / "Tom & Ann", None)
     monkeypatch.setattr(runner, "uploading", lambda asked: asked == number)
@@ -374,3 +521,63 @@ def test_no_button_when_signed_out(page: Page) -> None:
     """The card on the health page shows its button only to somebody signed in."""
     token_file(NEW).unlink()
     assert 'href="/sign-out"' not in page.text("/health")
+
+
+# --- What was true before -----------------------------------------------------------------
+
+
+def test_old_addresses_say_what_is_so_now(page: Page) -> None:
+    token_file(NEW).unlink()
+    first = page.begin()
+    page.until(lambda attempt: attempt.over)
+    assert "You are signed in</h2>" in page.text(first)
+    assert "You are signed out" in page.ended()
+    assert "You are signed in</h2>" not in page.text(first)
+    out = "/sign-out?run=1"
+    assert "You are signed out" in page.text(out)
+    page.begin()
+    page.until(lambda attempt: attempt.over)
+    assert "You are signed out" not in page.text(out) and "Signed in as" in page.text(out)
+    live = page.client.get("/sign-out/live?run=1&mark=removing")
+    assert live.headers["hx-refresh"] == "true"
+
+
+def test_an_answer_from_before_does_not_come_back(page: Page) -> None:
+    """A look at AWS that began before the sign-out is answered after it."""
+    overview = shell.LastOverview(page.overview)
+    before = dataclasses.replace(READY().connection, made=auth._sign_outs.count())
+    late = status.Overview(before, fakes.all_ok())
+    overview.keep(late)
+    assert overview.last is late
+    page.ended()
+    now = overview()
+    overview.keep(late)
+    assert overview.last is now and now.connection.state is auth.SignIn.NOT_SIGNED_IN
+
+
+def test_offline_the_way_out_stays(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    offline = fakes.overview(auth.SignIn.OFFLINE)
+    monkeypatch.setattr(Page, "overview", lambda self: offline())
+    page.app = create_app(ServerSettings(port=PORT), overview=offline, desk=page.desk)
+    page.client.get("/")
+    text = page.text("/health")
+    assert text.count('href="/sign-out"') == 2
+
+
+def test_the_previews_and_the_end_of_the_server(
+    page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Previews sign in again after a sign-out, and a server that stops ends a sign-out first."""
+    settings, source = ServerSettings(port=PORT), previews.PreviewSource()
+    forgotten: list[bool] = []
+    monkeypatch.setattr(source, "forget", lambda: forgotten.append(True))
+    cli = stand_in(tmp_path, "logout slowly")
+    app = create_app(settings, overview=page.overview, preview_source=source, find_cli=lambda: cli)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.cookies.set(TOKEN_COOKIE, settings.token)
+        desk: SignOutDesk = app.state.sign_out_desk
+        assert desk.begin() is not None
+        wait_for(lambda: desk.view().step is Step.REMOVING)  # type: ignore[union-attr]
+        assert not forgotten
+    assert desk.view().over and not token_file(NEW).exists()  # type: ignore[union-attr]
+    assert forgotten == [True]

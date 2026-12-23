@@ -5,6 +5,7 @@
   <p class="waits">{% if seen.error %}Your sign-in could not be checked.{% else %}<span class="dot waiting"></span> Asking AWS who is signed in…{% endif %}</p>
   {% elif not seen.signed_in %}
   <p class="hint">Not signed in to your archive.</p>
+  {% if connection.somebody %}<p class="actions"><a class="button secondary" href="/sign-out">{{ icon("log-out") }} Sign out</a></p>{% endif %}
   {% else %}
   <dl class="facts">
     <div><dt>User</dt><dd>{{ connection.identity.name }}</dd></div>

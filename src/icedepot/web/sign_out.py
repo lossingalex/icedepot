@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from icedepot import setup_guide
-from icedepot.core import auth, aws_login, sign_in
+from icedepot.core import auth, aws_login, marker, sign_in
 from icedepot.core.aws_login import Problem
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.look import Look
@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 WAIT_SECONDS = 60.0
 CUT_SECONDS = 15.0  # then for the work that lost its keys to end
 STEP_SECONDS = 0.5
+LOOK_SECONDS = 0.1  # between two looks at work outside the runner
 CLOSE_SECONDS = 2 * aws_login.LOGOUT_SECONDS
 
 HELD = "You signed out of AWS, so the uploads wait for you."
@@ -147,9 +148,8 @@ class SignOutDesk:
 
         def remove() -> None:
             self._set(step=Step.REMOVING)
-            auth.let_go()
-            gone.append(aws_login.sign_out(cli, profile))
-            auth.let_go()  # a page may have signed in meanwhile, with what was still there
+            with auth.signing_out():
+                gone.append(aws_login.sign_out(cli, profile))
 
         if self._alone(remove):
             self._then()
@@ -166,18 +166,20 @@ class SignOutDesk:
         cut = False
         while not self._closing.is_set():
             self._runner.hold_uploads(HELD)
-            if self._runner.alone(remove):
+            # A delete does not run in the runner, but it holds the archive lock.
+            if not marker.at_work() and self._runner.alone(remove):
                 return True
             if self._clock() >= until:
                 if cut:  # it does not end, but it has no keys
                     remove()
                     return True
                 log.warning("The work under way did not end in time, so the sign-out cuts it")
-                self._runner.give_lock_back()
+                marker.give_back()
                 auth.let_go()
                 cut = True
                 until = self._clock() + CUT_SECONDS
-            self._runner.wait(STEP_SECONDS)
+            if self._runner.wait(STEP_SECONDS):
+                self._closing.wait(LOOK_SECONDS)
         return False
 
 
@@ -210,7 +212,7 @@ def add_sign_out_routes(
             "here": aws_login.signed_in_here(profile),
             "signing_in": sign_in_desk.busy,
             "uploading": uploading.request.folder if uploading is not None else None,
-            "working": runner.writing and uploading is None,
+            "working": (runner.writing or marker.at_work()) and uploading is None,
             "downloading": downloading(),
             "user_arn": arn if sign_in.iam_user_name(arn) else "",
             "region": aws_login.known_region(profile),
@@ -226,8 +228,13 @@ def add_sign_out_routes(
         attempt = desk.view()
         if attempt is None:
             return None
-        named = request.query_params.get("run") == str(attempt.number)
-        return attempt if named or not attempt.over else None
+        if not attempt.over:
+            return attempt
+        if request.query_params.get("run") != str(attempt.number):
+            return None
+        # Somebody may have signed in again since.
+        back = attempt.problem is None and aws_login.signed_in_here(aws_login.read_profile())
+        return None if back else attempt
 
     @app.get("/sign-out", response_class=HTMLResponse)
     def sign_out_page(request: Request) -> HTMLResponse:

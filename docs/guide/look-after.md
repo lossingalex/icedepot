@@ -29,12 +29,12 @@ If that computer was switched off in the middle, the lock goes away by itself af
 
 ## Sign out
 
-Do this before you give a computer away, or when other people use it.
+Do this when other people use the computer, or before you [give it away](#before-you-give-a-computer-away).
 
 1. Press **Sign out** at the bottom of the menu, or on the **Health** page.
 2. Read what changes, then press **Sign out**.
 
-This removes the AWS sign-in from the computer. Your archive and your files stay as they are. If an upload is under way, IceDepot stops it first, and you can go on with it after you sign in again.
+This removes the AWS sign-in from the computer. Your archive and your files stay as they are. If an upload is under way, IceDepot stops it first, and you can go on with it after you sign in again. If you can, let it end before you sign out.
 
 It also signs out other programs that use the same AWS profile. Links you shared keep working until their time is over.
 
@@ -44,6 +44,21 @@ It also signs out other programs that use the same AWS profile. Links you shared
 IceDepot runs `aws logout` for the profile it uses and checks that the sign-in is gone. It then uses no key it still holds in memory. AWS itself is not told: a copy of the sign-in made earlier would work until its time is over. The **Sign out** page shows how an administrator ends it at AWS too, and so does [How to end a sign-in at AWS](../aws-access.md#how-to-end-a-sign-in-at-aws).
 
 `aws logout` in a terminal removes the same sign-in, but an IceDepot that is running can go on for a little over an hour.
+
+</details>
+
+### Before you give a computer away
+
+Signing out is not enough: the list of your files, with the places your photos were taken, and the previews IceDepot saved stay on the computer.
+
+1. Let uploads end, then sign out as above.
+2. Erase the whole computer, as its maker explains. That is the safest way, for IceDepot and for everything else on it.
+
+<details>
+<summary><b>For technical users:</b> if you do not erase it</summary>
+
+- Run `aws logout --all` in a terminal. It removes every sign-in made with `aws login`, also of other AWS profiles. **Sign out** removes only the newest one of IceDepot's profile: if you once replaced somebody's sign-in, theirs is still there and still works.
+- Close IceDepot and delete its app data folder. [How it works](how-it-works.md#on-your-computer) says where it is and what it holds.
 
 </details>
 

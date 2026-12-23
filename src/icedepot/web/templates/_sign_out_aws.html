@@ -8,9 +8,9 @@
     <li><strong>Sign in to the AWS console</strong> as root (your account email) or another administrator.{% if region %} At the top right, choose the region of your archive: {{ region }}.{% endif %}</li>
     <li><strong>Open CloudShell</strong>, the terminal icon in the bar at the top.</li>
     {% if user_arn %}
-    <li><strong>List the sign-ins</strong> of your IceDepot user. Those of your other computers are in the list too: look at the time they were made.
+    <li><strong>List the sign-ins</strong> of your IceDepot user. Those of your other computers are in the list too. <code>issuedAt</code> says when each was made, in seconds: type <code>date -d @</code> and that number to read it as a date.
       <div class="command long"><code id="aws-sessions">aws signin list-sessions --status ACTIVE --principal-arn {{ user_arn }}</code><button type="button" class="button secondary needs-js" data-copy="aws-sessions">{{ icon("copy") }} <span>Copy</span></button></div></li>
-    <li><strong>End one</strong>: put its <code>sessionArn</code> at the end of this command.
+    <li><strong>End the right one</strong>: put its <code>sessionArn</code> at the end of this command. Not sure which? End them all, up to five in one command, and sign in again on your other computers.
       <div class="command long"><code id="aws-revoke">aws signin batch-revoke-sessions --principal-arn {{ user_arn }} --session-arns</code><button type="button" class="button secondary needs-js" data-copy="aws-revoke">{{ icon("copy") }} <span>Copy</span></button></div></li>
     {% else %}
     <li><strong>List the sign-ins and end the right one</strong>, as AWS's page below explains.</li>

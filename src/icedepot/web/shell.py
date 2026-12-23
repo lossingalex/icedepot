@@ -85,6 +85,9 @@ class LastOverview:
         return found
 
     def keep(self, found: status.Overview) -> None:
+        """Not an answer from before a sign-out: it would show that person again."""
+        if found.connection.ended:
+            return
         with self._guard:
             self._last = found
         if self._locks is not None:
@@ -230,7 +233,7 @@ def context(request: Request) -> dict[str, Any]:
     if found is not None:
         values.update(
             health=health_line(last := found.overview.last),
-            signed_in=last is not None and last.connection.identity is not None,
+            signed_in=last is not None and last.connection.somebody,
             run=run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),

@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
+import json
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -457,20 +459,30 @@ def test_manifest_failure_keeps_objects(
     def refuse(*_: Any, **__: Any) -> str:
         raise storage.StorageError("S3 refused the request (AccessDenied)")
 
-    monkeypatch.setattr(storage, "put_manifest", refuse)
     folder = tmp_path / "photos"
     write(folder / "a.jpg", b"one")
-    _, result = run(folder, s3, cat)
+    write(folder / "copy" / "a.jpg", b"one")
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "put_manifest", refuse)
+        _, result = run(folder, s3, cat)
     assert not result.ok
     assert result.manifest_error == "S3 refused the request (AccessDenied)"
     obj = cat.object_by_key("data/photos/a.jpg", bucket=BUCKET)
     assert obj is not None
     assert obj.status == catalog.STATUS_VERIFIED
     assert result.batch_id is not None
-    batch = cat.batch(result.batch_id)
-    assert batch is not None
-    assert batch.report is not None
-    assert "AccessDenied" in batch.report
+    # The next run writes it, with the path of the copy too: a rebuild needs both.
+    assert [batch.id for batch in cat.unfinished_batches(BUCKET)] == [result.batch_id]
+    write(folder / "b.jpg", b"two")
+    _, later = run(folder, s3, cat)
+    assert later.recovered.batches == (result.batch_id,) and later.manifest_key is not None
+    [manifest] = later.recovered.manifests
+    lines = gzip.decompress(s3.get_object(Bucket=BUCKET, Key=manifest)["Body"].read())
+    assert [json.loads(line)["rel_path"] for line in lines.splitlines() if line] == [
+        "a.jpg",
+        "copy/a.jpg",
+    ]
+    assert list(cat.unfinished_batches(BUCKET)) == []
 
 
 def test_empty_files_are_each_uploaded(

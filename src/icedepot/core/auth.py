@@ -8,8 +8,9 @@ in this process: IceDepot never asks for, shows, logs or stores them (safety rul
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
@@ -67,12 +68,20 @@ _SIGNED_OUT = (
 )
 
 
+def no_answer(error: BotoCoreError) -> str:
+    """Why a request got no answer from AWS, for a message to the person."""
+    if isinstance(error, SignedOut):
+        return SignedOut.fmt
+    return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+
+
 class _SignOuts:
-    """How many sign-outs this process has seen."""
+    """How many sign-outs this process has seen, and whether one is under way."""
 
     def __init__(self) -> None:
         self._guard = threading.Lock()
         self._count = 0
+        self._under_way = False
 
     def count(self) -> int:
         with self._guard:
@@ -82,6 +91,20 @@ class _SignOuts:
         with self._guard:
             self._count += 1
 
+    def begin(self) -> None:
+        with self._guard:
+            self._count += 1
+            self._under_way = True
+
+    def end(self) -> None:
+        with self._guard:
+            self._under_way = False
+
+    def to_connect(self) -> int | None:
+        """The count for a new session, or None while the sign-in is being removed."""
+        with self._guard:
+            return None if self._under_way else self._count
+
 
 _sign_outs = _SignOuts()
 
@@ -90,6 +113,17 @@ def let_go() -> None:
     """Never use again any credentials this process holds. Each session and client made until
     now raises SignedOut instead of asking AWS; ``connect`` makes new ones."""
     _sign_outs.add()
+
+
+@contextmanager
+def signing_out() -> Iterator[None]:
+    """While the sign-in is removed: ``let_go``, and ``connect`` finds nobody signed in. A session
+    made meanwhile could renew the sign-in, and botocore would save it after it was removed."""
+    _sign_outs.begin()
+    try:
+        yield
+    finally:
+        _sign_outs.end()
 
 
 def _until_sign_out(session: boto3.Session, made: int) -> None:
@@ -144,6 +178,18 @@ class Connection:
     detail: str = ""
     session: boto3.Session | None = field(default=None, repr=False, compare=False)
     sign_in_session: boto3.Session | None = field(default=None, repr=False, compare=False)
+    made: int | None = field(default=None, repr=False, compare=False)  # how many sign-outs before
+
+    @property
+    def ended(self) -> bool:
+        """Whether the person signed out since: what it says about them is no longer so."""
+        return self.made is not None and self.made != _sign_outs.count()
+
+    @property
+    def somebody(self) -> bool:
+        """Whether somebody is signed in on this computer, also when AWS does not answer or they
+        cannot use the archive."""
+        return self.identity is not None or self.state is SignIn.OFFLINE
 
     @property
     def bucket(self) -> str | None:
@@ -229,7 +275,15 @@ def connect(
     settings: config.Settings | None = None,
 ) -> Connection:
     """Find the sign-in session, check who it is, and assume IceDepotUser."""
-    made = _sign_outs.count()
+    made = _sign_outs.to_connect()
+    if made is None:
+        return Connection(SignIn.NOT_SIGNED_IN, config.DEFAULT_REGION, detail=ENDED)
+    return replace(_connect(session_factory, settings, made), made=made)
+
+
+def _connect(
+    session_factory: Callable[[], boto3.Session], settings: config.Settings | None, made: int
+) -> Connection:
     try:
         settings = settings if settings is not None else config.load()
     except config.ConfigError as error:
