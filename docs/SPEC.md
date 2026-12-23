@@ -728,7 +728,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 ## 22. No local deletes (2026-12-16)
 
-The app never deletes, moves or trashes a local file, in any story, apart from the Apple Photos import's own staging copies once verified (5.4, added December 18, 2026). It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
+The app never deletes, moves or trashes a local file, in any story, apart from the Apple Photos import's own staging copies once verified (5.4, added December 18, 2026) and its own saved copies of previews when they pass their size limit (5.2, added December 23, 2026). It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
 
 | Area | Change |
 |---|---|
