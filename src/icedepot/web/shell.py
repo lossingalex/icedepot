@@ -147,7 +147,7 @@ def run_pill(review: Review | None) -> RunPill | None:
     if state.phase is phase.UPLOADING:
         return RunPill(
             "Upload paused" if state.paused else "Uploading",
-            f"{state.done} of {state.to_do} files",
+            f"{state.done:,} of {state.to_do:,} files",
             state.done,
             state.to_do,
             review.id,
@@ -155,7 +155,7 @@ def run_pill(review: Review | None) -> RunPill | None:
     if state.checking_again:
         return RunPill("Checking for changes", state.folder.name, id=review.id)
     if state.phase is phase.HASHING:
-        detail = f"{state.hashed} of {state.to_hash} files"
+        detail = f"{state.hashed:,} of {state.to_hash:,} files"
         return RunPill("Reading files", detail, state.hashed, state.to_hash, review.id)
     title = "Finishing" if state.phase is phase.FINISHING else "Reading the folder"
     return RunPill(title, state.folder.name, id=review.id)

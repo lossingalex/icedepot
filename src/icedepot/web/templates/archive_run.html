@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_page_head.html" import page_head %}
 {% block title %}Archive {{ s.collection or s.folder.name }}: IceDepot{% endblock %}
-{% block head %}{% if refresh %}<noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>
-  {% include "_htmx.html" %}{% endif %}{% endblock %}
+{% block head %}{% if refresh %}<noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>{% endif %}
+  {% if refresh or bar.moving %}{% include "_htmx.html" %}{% endif %}{% endblock %}
 {% macro listing(title, lines) -%}
   {% if lines %}
   <details>
@@ -47,15 +48,21 @@
       {{ listing("Changed while reading, not included: try again later", plan_lists.changed) }}
       {{ listing("Ignored", plan_lists.ignored) }}
 {% endmacro %}
+{% block width %} roomy{% endblock %}
+{% block page_head %}
+{% set titles = {1: "Archive", 2: "Review", 3: "Upload", 4: "Clean up"} %}
+{% set title = "Reading" if s.phase in (Phase.WAITING, Phase.SCANNING, Phase.HASHING) and not s.checking_again else titles[step] %}
+{% set list_bar %}{% include "_list_bar.html" %}{% endset %}
+{% call page_head([("Archive", "/archive")], title, s.collection or s.folder.name, back="Back to your list", lede=s.folder, mono=true, width="roomy", under=list_bar) %}
+<a class="button secondary" href="/archive#add">{{ icon("plus") }} Add a folder</a>
+{% endcall %}
+{% endblock %}
 {% block content %}
-    {% set titles = {1: "Archive", 2: "Review", 3: "Upload", 4: "Clean up"} %}
-    <p class="crumbs"><a href="/archive">{% if others %}Your list, {{ others|plural("other folder") }}{% else %}Add another folder{% endif %}</a></p>
-    <h1>{% if s.phase in (Phase.WAITING, Phase.SCANNING, Phase.HASHING) and not s.checking_again %}Reading{% else %}{{ titles[step] }}{% endif %} <span class="of">{{ s.collection or s.folder.name }}</span></h1>
-    <p class="lede mono">{{ s.folder }}</p>
     {% include "_stepper.html" %}
     {% if not_saved %}<p class="hint">{{ not_saved }}</p>{% endif %}
 
     {% if refresh %}
+      <section class="card run" aria-label="Progress">
       {% include "_run_live.html" %}
       <div class="actions">
       {% if s.stop_requested %}
@@ -76,12 +83,16 @@
         {% if s.running and s.phase != Phase.FINISHING %}
         <form method="post" action="/archive/stop">
           {{ hidden() }}
-          <button type="submit" class="button quiet">{{ "Stop after this file" if s.phase == Phase.UPLOADING else "Stop" }}</button>
+          <button type="submit" class="button secondary">{{ icon("square") }} {{ "Stop after this file" if s.phase == Phase.UPLOADING else "Stop" }}</button>
         </form>
         {% endif %}
         {% if s.phase not in (Phase.UPLOADING, Phase.FINISHING) and not s.checking_again %}{{ take_off() }}{% endif %}
       {% endif %}
       </div>
+      </section>
+      {% if s.phase == Phase.HASHING and not s.checking_again %}
+      <p class="reassure">{{ icon("info") }} <span>IceDepot reads every file to check its content (SHA-256). Nothing is uploaded at this step: you see the cost first, then decide. You can close this tab, the reading goes on while IceDepot runs.</span></p>
+      {% endif %}
       {% if s.phase == Phase.UPLOADING %}{{ speed_form() }}{% endif %}
       {% if s.phase in (Phase.UPLOADING, Phase.FINISHING) %}
       <p class="reassure">{{ icon("info") }} <span>Keep this computer on and connected. You can close this tab: the run goes on while IceDepot runs.</span></p>
@@ -133,8 +144,8 @@
         <div>
           <dl class="numbers">
             <div><dt>To upload</dt><dd>{{ s.to_do_bytes|size }}</dd><dd class="hint">{{ plan_counts.upload|plural("file") }}</dd></div>
-            <div><dt>Already archived</dt><dd>{{ plan_counts.already }}</dd><dd class="hint">not uploaded again</dd></div>
-            <div><dt>Copies, stored once</dt><dd>{{ plan_counts.dup_archive + plan_counts.dup_batch }}</dd><dd class="hint">{% if plan_counts.dup_archive and plan_counts.dup_batch %}{{ plan_counts.dup_archive }} of archived files, {{ plan_counts.dup_batch }} inside this folder{% elif plan_counts.dup_archive %}of archived files{% elif plan_counts.dup_batch %}inside this folder{% else %}none found{% endif %}</dd></div>
+            <div><dt>Already archived</dt><dd>{{ plan_counts.already|number }}</dd><dd class="hint">not uploaded again</dd></div>
+            <div><dt>Copies, stored once</dt><dd>{{ (plan_counts.dup_archive + plan_counts.dup_batch)|number }}</dd><dd class="hint">{% if plan_counts.dup_archive and plan_counts.dup_batch %}{{ plan_counts.dup_archive|number }} of archived files, {{ plan_counts.dup_batch|number }} inside this folder{% elif plan_counts.dup_archive %}of archived files{% elif plan_counts.dup_batch %}inside this folder{% else %}none found{% endif %}</dd></div>
           </dl>
           {% if composition|length > 1 %}
           <svg class="shares" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">{% for part in composition %}<rect class="{{ part.kind }}" x="{{ part.start }}" y="0" width="{{ part.width }}" height="4"/>{% endfor %}</svg>

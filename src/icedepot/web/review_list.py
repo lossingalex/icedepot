@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from icedepot.core import archive_job, cost, plan
@@ -27,12 +30,31 @@ class Row:
     again: str = ""
     done: int = 0
     total: int = 0
+    percent: int | None = None  # how far it is, by size; None when nothing is counted
     removable: bool = True
     chosen: int = 0  # how many files were chosen, 0 for the whole folder
     not_saved: str = ""
 
 
 WORKING = {"Uploading", "Paused", "Finishing"}
+
+
+def percent(part: float, whole: float) -> int:
+    """Whole percent, rounded down, so 100 only shows when all is done."""
+    return min(100, int(100 * part / whole)) if whole > 0 else 0
+
+
+def progress(state: archive_job.State) -> int | None:
+    """How far the reading or the upload is, in percent. None when nothing is counted."""
+    if state.checking_again:
+        return None
+    if state.phase is Phase.HASHING:
+        return percent(state.hashed_bytes, state.to_hash_bytes)
+    if state.phase is Phase.UPLOADING:
+        if state.to_do_bytes:
+            return percent(state.sent_bytes, state.to_do_bytes)
+        return percent(state.done, state.to_do)
+    return None
 
 
 def files_text(count: int) -> str:
@@ -80,6 +102,7 @@ def row(review: Review, uploading: bool = False) -> Row:
             "chosen": len(review.request.names or ()),
             "not_saved": not_saved(review, state),
             "removable": not uploading,
+            "percent": progress(state),
             **more,
         }
         return Row(review.id, name or folder, folder, kind, word, text, state.shown, **given)  # type: ignore[arg-type]
@@ -132,3 +155,38 @@ def row(review: Review, uploading: bool = False) -> Row:
 def moving(rows: list[Row]) -> bool:
     """Whether a row can change by itself, so the page has to ask again."""
     return any(one.state in {"Waiting", "Reading", "Checking", "Next"} | WORKING for one in rows)
+
+
+def fingerprint(shown: object) -> str:
+    """A short text that changes with what a page shows, so a page only gets what is new."""
+    return hashlib.sha256(repr(shown).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+TABS = 4  # folders shown at the top of a folder's page
+
+
+@dataclass(frozen=True)
+class Bar:
+    """The top of a folder's page: the list the folder is in. ``rows`` are the folder and its
+    neighbors in the list. ``summary`` follows the number of folders: how many are in each state."""
+
+    total: int
+    summary: str
+    rows: list[Row]
+    moving: bool
+    mark: str
+
+
+def bar(reviews: list[Review], here: int, uploading: Callable[[int], bool]) -> Bar:
+    """The top of the page of the folder ``here``."""
+    rows = [row(review, uploading(review.id)) for review in reviews]
+    counts = Counter("next to upload" if one.state == "Next" else one.state.lower() for one in rows)
+    if len(counts) == 1:
+        summary = f", all {next(iter(counts))}"
+    else:
+        summary = ": " + ", ".join(f"{count:,} {word}" for word, count in counts.items())
+    at = next((place for place, one in enumerate(rows) if one.id == here), 0)
+    first = max(0, min(at - 1, len(rows) - TABS))
+    near = rows[first : first + TABS]
+    seen = [(one.id, one.name, one.state, one.percent) for one in near]
+    return Bar(len(rows), summary, near, moving(rows), fingerprint((summary, seen)))

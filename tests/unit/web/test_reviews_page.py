@@ -20,6 +20,7 @@ import boto3
 import pytest
 
 from icedepot.core import archive_job, auth, awake, catalog, config, marker, reviews, storage
+from icedepot.web import review_list
 from icedepot.web import runner as web_runner
 from tests import fakes
 from tests.s3_checksums import BUCKET
@@ -989,3 +990,110 @@ def test_downloads_of_two_folders_share_the_free_space(
     assert one.job.cloud_reads() == archive_job.scanner.CLOUD_READS
     one.job._downloads = {}
     assert two.job.cloud_reads() == archive_job.scanner.CLOUD_READS
+
+
+# --- The list at the top of a folder's page ---------------------------------------------
+
+
+def reading(folder: Path, hashed: int, size: int) -> archive_job.State:
+    """A folder of 26,840 files and 100 bytes, partly read."""
+    return archive_job.State(
+        folder,
+        folder.name,
+        Phase.HASHING,
+        to_hash=26840,
+        hashed=hashed,
+        to_hash_bytes=100,
+        hashed_bytes=size,
+    )
+
+
+def show(page: Page, name: str, state: archive_job.State) -> None:
+    """Let the pages show ``state`` for the folder ``name``."""
+    [review] = [r for r in page.runner.reviews() if r.request.folder.name == name]
+    review.job.view = lambda: state  # type: ignore[method-assign]
+
+
+def top(page: Page, number: int) -> str:
+    """The words of the list at the top of the page of folder ``number``."""
+    return page.text(f"/archive/run/list?id={number}").split("Reading files")[0].strip()
+
+
+def test_the_list_is_at_the_top_of_a_folders_page(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    """specs/archive-page, "The list at the top of a folder's page"."""
+    page = Page(ready(session), start=Held())
+    add(page, folders[0])
+    html = page.get("/archive/run?id=1").text
+    assert "Back to your list" in html
+    assert 'href="/archive#add"' in html
+    assert "Your list" not in html  # one folder: nothing to go to
+    add(page, folders[1])
+    show(page, "one", reading(folders[0], 12407, 64))
+    show(page, "two", reading(folders[1], 9, 12))
+    text = page.text("/archive/run?id=1")
+    assert "Your list 2 folders, all reading one Reading 64% two Reading 12%" in text
+    assert "64% 12,407 of 26,840 files Read so far 64 bytes of 100 bytes" in text
+    html = page.get("/archive/run?id=1").text
+    assert re.search(r'id="tab-1" [^>]*aria-current="page"', html)
+    assert not re.search(r'id="tab-2" [^>]*aria-current', html)
+    assert html.count("<h1>") == 1
+
+
+def test_the_top_shows_the_neighbors_in_a_long_list(tmp_path: Path, session: boto3.Session) -> None:
+    page = Page(ready(session), start=Held())
+    names = [f"f{number}" for number in range(1, 9)]
+    for name in names:
+        write(tmp_path / name / "a.jpg", name.encode())
+    add(page, *(tmp_path / name for name in names))
+    show(page, "f1", reading(tmp_path / "f1", 1, 1))
+
+    def shown(number: int) -> list[str]:
+        return re.findall(r"f\d", top(page, number))
+
+    assert top(page, 1).startswith("Your list 8 folders: 1 reading, 7 waiting")
+    assert shown(1) == shown(2) == ["f1", "f2", "f3", "f4"]
+    assert shown(6) == ["f5", "f6", "f7", "f8"]
+    assert shown(8) == ["f5", "f6", "f7", "f8"]
+
+
+def test_the_top_moves_while_another_folder_is_read(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    held = Held()
+    page = Page(ready(session), start=held)
+    add(page, folders[0])
+    held.run()  # "one" is reviewed
+    add(page, folders[1])
+    html = page.get("/archive/run?id=1").text
+    assert "What it costs" in html
+    assert "htmx.min.js" in html
+    assert 'http-equiv="refresh"' not in html  # it would wipe what is typed
+    found = re.search(r'hx-get="(/archive/run/list[^"]+)"', html)
+    assert found is not None
+    asking = found[1].replace("&amp;", "&")
+    same = page.get(asking)
+    assert same.text == "" and same.headers["hx-reswap"] == "none"
+    show(page, "two", reading(folders[1], 1, 30))
+    part = page.get(asking).text
+    assert "<html" not in part and 'id="list-bar"' in part and "30%" in part
+    assert 'id="run-pill"' in part
+    page.runner.remove(2)
+    assert "htmx" not in page.get("/archive/run?id=1").text  # nothing moves any more
+    assert "hx-get" not in page.get(asking).text
+    page.runner.remove(1)
+    assert page.get(asking).headers["hx-refresh"] == "true"
+
+
+def test_progress_is_by_size() -> None:
+    state = archive_job.State(Path("x"), "x", Phase.UPLOADING, to_do=4, done=1)
+    assert review_list.progress(state) == 25  # empty files only: by number
+    state.to_do_bytes, state.sent_bytes = 200, 20
+    assert review_list.progress(state) == 10
+    state.phase, state.to_hash_bytes, state.hashed_bytes = Phase.HASHING, 10, 9
+    assert review_list.progress(state) == 90
+    state.checking_again = True
+    assert review_list.progress(state) is None
+    state.checking_again, state.phase = False, Phase.PLANNED
+    assert review_list.progress(state) is None
