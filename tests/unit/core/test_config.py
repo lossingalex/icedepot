@@ -103,3 +103,9 @@ def test_bad_preview_limit_in_the_file(tmp_path: Path) -> None:
     (tmp_path / config.CONFIG_FILE).write_text("preview_limit_gb = 0\n", encoding="utf-8")
     with pytest.raises(config.ConfigError, match=r"preview_limit_gb in .*from 1 to"):
         config.load(tmp_path)
+
+
+def test_a_file_that_is_not_utf8_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / config.CONFIG_FILE).write_bytes(b'region = "\xff"\n')
+    with pytest.raises(config.ConfigError, match="not valid TOML"):
+        config.load(tmp_path)

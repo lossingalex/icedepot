@@ -82,6 +82,18 @@ def test_a_smaller_limit_makes_room_at_once(page: TestClient) -> None:
     assert not oldest.exists() and not middle.exists() and newest.exists()
 
 
+def test_removing_many_copies_does_not_hold_the_page(
+    page: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        preview_cache.Keeper, "make_room_soon", lambda self, limit, seconds: seconds > 60
+    )
+    code, text = send(page, "2")
+    assert code == 200
+    assert "Saved. IceDepot is still removing older pictures. Look again in a moment." in text
+    assert config.load().preview_limit == 2
+
+
 @pytest.mark.parametrize("limit", ["", "0", "1001", "five", "1.5", '"><b>'])
 def test_a_limit_that_is_not_possible(page: TestClient, limit: str) -> None:
     (copy,) = saved_previews(6 * 10**6)

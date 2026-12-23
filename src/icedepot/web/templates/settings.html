@@ -1,11 +1,11 @@
-{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved` and `range` (the lowest and highest limit). #}
+{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit). #}
 {% extends "base.html" %}
 {% block title %}Settings: IceDepot{% endblock %}
 {% block content %}
     <h1>Settings</h1>
     <p class="lede">These settings are for this computer only.</p>
     {% if problem %}<p class="banner problem" role="alert">{{ problem }}</p>
-    {% elif saved %}<p class="notice" role="status">Saved.</p>{% endif %}
+    {% elif saved %}<p class="notice" role="status">Saved.{% if more %} IceDepot is still removing older pictures. <a href="/settings">Look again</a> in a moment.{% endif %}</p>{% endif %}
 
     <section class="card" aria-labelledby="previews-title">
       <h2 id="previews-title">Pictures saved on this computer</h2>

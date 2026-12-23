@@ -19,7 +19,17 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, cost, health, pacing, scanner, status, storage
+from icedepot.core import (
+    auth,
+    catalog,
+    cost,
+    health,
+    pacing,
+    preview_cache,
+    scanner,
+    status,
+    storage,
+)
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -593,6 +603,21 @@ def test_preview_command_fetches_the_clip_then_uses_the_cache(
     assert photo_result.exit_code == 1  # not cached yet and not signed in
     assert "the preview is not saved locally" in photo_result.output
     assert asked == [1]
+
+
+def test_preview_command_keeps_the_limit_after_a_download(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert archive_photo_and_video(tmp_path, session, monkeypatch).exit_code == 0
+    monkeypatch.setattr(preview_cache, "limit_bytes", lambda: 1)
+    old = preview_cache.cache_root() / "ab" / ("ab" * 32) / "s256.webp"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"seen long ago")
+    os.utime(old, (1e9, 1e9))
+    result = preview("data/2019/a.jpg")
+    assert result.exit_code == 0, result.output
+    assert not old.exists()
+    assert Path(result.output.split(": ", 1)[1].strip()).exists()  # the one just shown stays
 
 
 def test_preview_command_never_replaces_a_file(

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -83,6 +85,8 @@ def test_other_files_in_the_folder_are_never_counted_or_removed(tmp_path: Path) 
         root / "ab" / "holidays" / "s256.webp",
         root / "ab" / sha(1) / "s256.webp",  # the SHA-256 does not start with ab
         root / "AB" / ("AB" * 32) / "s256.webp",
+        root / "abc" / ("abc" + "0" * 61) / "s256.webp",
+        root / "ab" / ("ab" * 32 + " copy") / "s256.webp",
         root / sha(2)[:2] / sha(2) / "deeper" / "s256.webp",
         folder / "holiday.jpg",
         folder / "s256.jpg",
@@ -128,8 +132,49 @@ def test_links_are_left_alone(tmp_path: Path) -> None:
     assert all(link.is_symlink() for link in links)
     # Showing a link does not change the time of the file it leads to.
     preview_cache.mark_used(links[1], NOW)
+    preview_cache.mark_used(links[0] / "s256.webp", NOW)
+    preview_cache.mark_used(links[2] / sha(1) / "s256.webp", NOW)
     assert photo.stat().st_mtime == NOW - 99 * DAY
     assert photo.read_bytes() == b"my photo"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are folder links of Windows")
+def test_junctions_are_left_alone(tmp_path: Path) -> None:
+    import _winapi
+
+    root = tmp_path / "previews"
+    photo = save(tmp_path / "Pictures", 1, 100, 99 * DAY)
+    first = root / sha(1)[:2]  # a first folder that leads elsewhere
+    second = root / sha(2)[:2] / sha(2)  # a folder of copies that leads elsewhere
+    second.parent.mkdir(parents=True)
+    _winapi.CreateJunction(str(photo.parent.parent), str(first))
+    _winapi.CreateJunction(str(photo.parent), str(second))
+    assert preview_cache.usage(root) == 0
+    assert preview_cache.trim(root, 0, now=NOW) == preview_cache.Trimmed(0, 0, 0)
+    preview_cache.mark_used(first / sha(1) / "s256.webp", NOW)
+    preview_cache.mark_used(second / "s256.webp", NOW)
+    assert photo.stat().st_mtime == NOW - 99 * DAY
+    assert first.exists() and second.exists()
+
+
+def test_a_copy_another_program_removed_counts_as_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`icedepot settings` and the web app may make room at the same moment."""
+    paths = [save(tmp_path, n, 100, (20 - n) * DAY) for n in range(1, 11)]
+    copies = list(preview_cache.saved_copies(tmp_path))
+    monkeypatch.setattr(preview_cache, "saved_copies", lambda root: iter(copies))
+    for path in paths[:5]:
+        path.unlink()  # by the other program, after this one listed them
+    assert preview_cache.trim(tmp_path, 500, now=NOW) == preview_cache.Trimmed(1, 600, 400)
+    assert [path.exists() for path in paths] == [False] * 6 + [True] * 4
+
+
+def test_marking_a_copy_says_whether_it_is_still_there(tmp_path: Path) -> None:
+    path = save(tmp_path, 1, 1, DAY)
+    assert preview_cache.mark_used(path, NOW)
+    path.unlink()
+    assert not preview_cache.mark_used(path, NOW)
 
 
 def test_a_copy_shown_since_it_was_listed_stays(tmp_path: Path) -> None:
@@ -293,3 +338,23 @@ def test_the_limit_comes_from_the_settings() -> None:
     assert preview_cache.limit_bytes() == 5 * 10**9
     config.save(config.Settings(preview_limit_gb=12))
     assert preview_cache.limit_bytes() == 12 * 10**9
+
+
+def test_making_room_soon_does_not_hold_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    old = save(tmp_path, 1, 100, 9 * DAY)
+    keeper = preview_cache.Keeper(tmp_path)
+    assert keeper.make_room_soon(10, 30)
+    assert not old.exists()
+    go = threading.Event()
+
+    def slow(root: Path, limit: int) -> preview_cache.Trimmed:
+        go.wait(30)
+        raise ValueError("broken")
+
+    monkeypatch.setattr(preview_cache, "trim", slow)
+    assert not keeper.make_room_soon(10, 0.01)
+    go.set()
+    assert keeper.make_room_soon(10, 30)  # waits for the first one, then fails too
+    assert caplog.text.count("could not be kept within their limit") == 2

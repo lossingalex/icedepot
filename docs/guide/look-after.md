@@ -44,7 +44,7 @@ The first time you look at a picture or a video, IceDepot downloads its preview 
 
 These copies take **5 GB at most**. When that is full, the ones you looked at longest ago are removed from your computer, and downloaded again when you open them. Your own files and your archive are not touched.
 
-To choose another limit, press **Settings** in the menu, type a number from 1 to 1,000 GB and press **Save**. On a phone, Settings is the small gear at the top. The limit is for this computer only.
+To choose another limit, press **Settings** in the menu, type a number from 1 to 1,000 GB and press **Save**. In a narrow window, Settings is the small gear at the top. The limit is for this computer only.
 
 ## Delete from the archive
 

@@ -18,12 +18,20 @@ The local preview cache SHALL have a maximum size, 5 GB by default (1 GB = 10^9 
 ### Requirement: Copies that stay
 A copy used in the last 5 minutes SHALL stay, even when the cache is then over its limit. A copy that cannot be removed SHALL be skipped without an error for the user.
 
+#### Scenario: Two programs make room
+- **WHEN** `icedepot settings` and the web app make room at the same moment
+- **THEN** a copy the other one removed counts as room, and no more copies go than needed
+
+#### Scenario: Removed at the moment it is shown
+- **WHEN** a copy is removed just when its picture is asked for
+- **THEN** the preview is downloaded again and shown
+
 #### Scenario: Pictures on the page
 - **WHEN** the limit is reached while a page loads its pictures
 - **THEN** none of the pictures just shown is removed
 
 ### Requirement: Only saved previews are ever removed
-To keep the limit, IceDepot SHALL remove only regular files at `previews/<first two characters of the SHA-256>/<SHA-256>/<name>` in the app data folder, where the name is one it gives to a saved copy, and the folders of these copies once they are empty. It SHALL NOT follow, count or remove a link inside that folder, SHALL NOT count or remove any other file, and SHALL NOT remove anything from the bucket.
+To keep the limit, IceDepot SHALL remove only regular files at `previews/<first two characters of the SHA-256>/<SHA-256>/<name>` in the app data folder, where the name is one it gives to a saved copy, and the folders of these copies once they are empty. It SHALL NOT follow, count or remove a link inside that folder (a symbolic link, or a junction on Windows), SHALL NOT change what one leads to, SHALL NOT count or remove any other file, and SHALL NOT remove anything from the bucket.
 
 #### Scenario: A file of the user in the folder
 - **WHEN** the user has put `holiday.jpg` in the previews folder and the limit is reached
@@ -64,7 +72,7 @@ IceDepot SHALL keep a local copy of each thumbnail or preview it fetches, in the
 - **THEN** the bucket is read once
 
 ### Requirement: Cached copies of the wrong size
-When a cached copy has another size than the catalog records, IceDepot SHALL leave it where it is and fetch a new copy beside it (`<variant>.1.<extension>`, then `.2.`), up to three copies, and SHALL say so when all three are damaged. A downloaded object of another size than the catalog records SHALL be refused and not cached.
+When a cached copy has another size than the catalog records, IceDepot SHALL not replace it, and SHALL fetch a new copy beside it (`<variant>.1.<extension>`, then `.2.`), up to three copies, and SHALL say so when all three are damaged. A downloaded object of another size than the catalog records SHALL be refused and not cached.
 
 #### Scenario: Copy written part way
 - **WHEN** the cache holds a copy of a `p512` preview that is shorter than the size the catalog records

@@ -127,8 +127,9 @@ def fetch(
             continue
         # A copy that does not have the recorded size was not written in full: skip it.
         if path.is_file() and (thumb.bytes <= 0 or size == thumb.bytes):
-            preview_cache.mark_used(path)
-            return path
+            if preview_cache.mark_used(path):
+                return path
+            target = target or path  # removed to make room just now
     if target is None:
         raise PreviewError(f"The preview cache holds only damaged copies of this {variant}.")
     if bucket is None:

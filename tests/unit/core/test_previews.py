@@ -14,7 +14,16 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, previews, scanner, storage
+from icedepot.core import (
+    archive,
+    catalog,
+    media,
+    plan,
+    preview_cache,
+    previews,
+    scanner,
+    storage,
+)
 from tests.media_fixtures import photo, video
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
 
@@ -252,6 +261,29 @@ def test_a_shown_copy_is_marked_as_used_and_only_a_download_is_reported(
     previews.fetch(cat, sha, media.GRID, s3_for=Counting(None), root=root, saved=sizes.append)
     assert len(sizes) == 1
     assert abs(path.stat().st_mtime - time.time()) < 60
+
+
+def test_a_copy_removed_at_the_moment_it_is_shown_is_downloaded_again(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+    root = tmp_path / "cache"
+    first = previews.fetch(cat, sha_of(jpg), media.GRID, s3_for=Counting(s3), root=root)
+    mark = preview_cache.mark_used
+
+    def just_removed(path: Path) -> bool:
+        path.unlink()  # room is made between the look at the copy and its mark
+        return mark(path)
+
+    monkeypatch.setattr(preview_cache, "mark_used", just_removed)
+    path = previews.fetch(cat, sha_of(jpg), media.GRID, s3_for=Counting(s3), root=root)
+    assert path == first and path.is_file()
 
 
 def test_the_folder_is_made_again_when_it_went_away(

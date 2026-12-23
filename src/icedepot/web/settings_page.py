@@ -26,6 +26,8 @@ NOT_SAVED = (
     "The IceDepot settings cannot be read or written, so nothing was changed. "
     "The details are in the terminal window where IceDepot runs."
 )
+# How long Save waits for room to be made before it answers. The rest goes on meanwhile.
+WAIT_SECONDS = 3.0
 
 
 def add_settings_routes(
@@ -53,7 +55,8 @@ def add_settings_routes(
                 "folder": keeper.root,
                 "typed": typed,
                 "problem": problem,
-                "saved": request.query_params.get("saved") == "1",
+                "saved": request.query_params.get("saved") in ("1", "more"),
+                "more": request.query_params.get("saved") == "more",
                 "range": config,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
@@ -72,8 +75,8 @@ def add_settings_routes(
         except (config.ConfigError, OSError) as error:
             log.warning("Settings page: the settings cannot be saved: %s", error)
             return page(request, NOT_SAVED, typed, 500)
-        keeper.make_room(preview_cache.limit_bytes(chosen))
-        return RedirectResponse("/settings?saved=1", status_code=303)
+        done = keeper.make_room_soon(preview_cache.limit_bytes(chosen), WAIT_SECONDS)
+        return RedirectResponse(f"/settings?saved={'1' if done else 'more'}", status_code=303)
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request) -> HTMLResponse:
@@ -84,5 +87,5 @@ def add_settings_routes(
         fields = await archive.form_fields(request, settings.token)
         if fields is None:
             return archive.REFUSED
-        # In a thread: making room may remove many files.
+        # In a thread: making room may take a few seconds.
         return await run_in_threadpool(save, request, fields.get("limit", ""))

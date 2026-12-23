@@ -8,11 +8,15 @@ The page `/settings` SHALL show how much room the saved previews take on this co
 - **THEN** it shows, for example, "1.2 GB of 5 GB used"
 
 ### Requirement: Choose the limit
-The page SHALL let the user choose the limit in whole GB, from 1 to 1,000. Saving SHALL keep it for the next runs, leave the other settings as they are, and make room at once when the saved previews take more. A value outside the range SHALL be refused with the range, and nothing SHALL change. When the settings file cannot be read or written, the page SHALL say so.
+The page SHALL let the user choose the limit in whole GB, from 1 to 1,000. Saving SHALL keep it for the next runs, leave the other settings as they are, and start making room at once when the saved previews take more. When that takes more than a few seconds, the page SHALL answer and say that it goes on. A value outside the range SHALL be refused with the range, and nothing SHALL change. When the settings file cannot be read or written, the page SHALL say so.
 
 #### Scenario: A smaller limit
 - **WHEN** the saved previews take 4 GB and the user saves a limit of 2 GB
 - **THEN** the oldest copies are removed and the page shows at most 2 GB used
+
+#### Scenario: Very many pictures to remove
+- **WHEN** a much smaller limit is saved and removing the copies takes a minute
+- **THEN** the page answers after a few seconds, says that older pictures are still being removed, and the program can be stopped meanwhile
 
 #### Scenario: Not a possible limit
 - **WHEN** the user sends 0 or a text as the limit

@@ -26,7 +26,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from icedepot.core import config, media, storage
+from icedepot.core import config, media, scanner, storage
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,9 @@ MARK_EVERY_SECONDS = 60
 
 _PREFIX = re.compile(r"[0-9a-f]{2}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+
+# A copy is marked as used, or removed, by one thread at a time.
+_ONE = threading.Lock()
 
 Start = Callable[[Callable[[], None]], None]
 
@@ -95,7 +98,9 @@ def _folders(parent: str | Path, name: re.Pattern[str]) -> Iterator[tuple[str, s
             found = [
                 (entry.name, entry.path)
                 for entry in entries
-                if name.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False)
+                if name.fullmatch(entry.name)
+                and entry.is_dir(follow_symlinks=False)
+                and not (os.name == "nt" and _is_link(entry.stat(follow_symlinks=False)))
             ]
     except OSError:
         return  # not there yet, or it cannot be read: nothing to count
@@ -119,18 +124,31 @@ def saved_copies(root: Path) -> Iterator[SavedCopy]:
                             yield SavedCopy(entry.path, found.st_size, found.st_mtime)
 
 
+def _is_link(found: os.stat_result) -> bool:
+    """A symbolic link, or a Windows junction, which Python reports as a plain folder."""
+    tag = getattr(found, "st_reparse_tag", 0)
+    return stat.S_ISLNK(found.st_mode) or tag == scanner.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def usage(root: Path | None = None) -> int:
     """The bytes the saved copies take."""
     return sum(copy.size for copy in saved_copies(root or cache_root()))
 
 
-def mark_used(path: Path, now: float | None = None) -> None:
-    """Remember that the copy at ``path`` was shown. Never changes what a link leads to."""
+def mark_used(path: Path, now: float | None = None) -> bool:
+    """Remember that the copy at ``path`` was shown. False when it is not there any more.
+    Never changes what a link leads to."""
     moment = time.time() if now is None else now
-    with suppress(OSError):
-        found = os.lstat(path)
+    with _ONE:
+        try:
+            found = os.lstat(path)
+        except OSError:
+            return False
         if stat.S_ISREG(found.st_mode) and abs(moment - found.st_mtime) >= MARK_EVERY_SECONDS:
-            os.utime(path, (moment, moment))
+            with suppress(OSError):
+                if not any(_is_link(os.lstat(one)) for one in (path.parent, path.parent.parent)):
+                    os.utime(path, (moment, moment))
+    return True
 
 
 def trim(root: Path, limit: int, *, now: float | None = None) -> Trimmed:
@@ -150,26 +168,32 @@ def trim(root: Path, limit: int, *, now: float | None = None) -> Trimmed:
             break
         if abs(moment - copy.used) < IN_USE_SECONDS:
             continue
-        if _remove(copy):
-            removed += 1
+        gone = _remove(copy)
+        if gone is not None:
+            removed += gone
             freed += copy.size
     return Trimmed(removed, freed, left - freed)
 
 
-def _remove(copy: SavedCopy) -> bool:
+def _remove(copy: SavedCopy) -> bool | None:
     """Remove one copy found by ``saved_copies``, then its folders when they are empty.
 
-    A copy shown or written again since it was listed is no longer that copy: it stays.
+    A copy shown or written again since it was listed is no longer that copy: it stays. Returns
+    None then, True when the copy was removed, and False when it was gone already (another
+    IceDepot made room too): its room is free all the same.
     """
     path = Path(copy.path)
     try:
-        found = os.lstat(path)
-        same = (found.st_size, found.st_mtime) == (copy.size, copy.used)
-        if not stat.S_ISREG(found.st_mode) or not same:
-            return False
-        path.unlink()
-    except OSError:
+        with _ONE:
+            found = os.lstat(path)
+            same = (found.st_size, found.st_mtime) == (copy.size, copy.used)
+            if not stat.S_ISREG(found.st_mode) or not same:
+                return None
+            path.unlink()
+    except FileNotFoundError:
         return False
+    except OSError:
+        return None
     with suppress(OSError):  # the system refuses to remove a folder that is not empty
         for folder in (path.parent, path.parent.parent):
             folder.rmdir()
@@ -228,6 +252,23 @@ class Keeper:
     def make_room(self, limit: int) -> Trimmed:
         """Bring the cache within ``limit`` now, and wait for it."""
         return self._trim(self.root, limit)
+
+    def make_room_soon(self, limit: int, seconds: float) -> bool:
+        """Bring the cache within ``limit`` in the background, and wait ``seconds`` for it at
+        most: removing many copies takes long, and the program can end meanwhile. True when
+        it is done."""
+        root = self.root
+
+        def work() -> None:
+            try:
+                self._trim(root, limit)
+            except Exception:
+                log.exception("The saved previews could not be kept within their limit")
+
+        thread = threading.Thread(target=work, name="icedepot-preview-room", daemon=True)
+        thread.start()
+        thread.join(seconds)
+        return not thread.is_alive()
 
     def _due(self, limit: int) -> bool:
         """At the first download, after a tenth of the limit, and when the limit is passed. In
