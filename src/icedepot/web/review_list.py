@@ -68,10 +68,16 @@ def _planned(state: archive_job.State) -> tuple[str, str]:
     return text, f"Archive for {cost.format_money(estimate.upload)}"
 
 
+def collection_of(review: Review) -> str:
+    """The collection the files of ``review`` go to: its name, or else the folder's."""
+    given = review.job.view().collection or review.request.collection
+    return given or review.request.folder.name
+
+
 def row(review: Review, uploading: bool = False) -> Row:
     """``uploading``: its upload has begun, be it only with the checks before it."""
     state = review.job.view()
-    name = state.collection or review.request.collection or review.request.folder.name
+    name = collection_of(review)
     phase = state.phase
 
     def made(kind: str, word: str, text: str = "", **more: object) -> Row:

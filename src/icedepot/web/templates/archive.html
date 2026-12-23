@@ -42,11 +42,15 @@
       <ul class="paths plain">{% for name in files %}<li><input type="hidden" name="offered" value="{{ name }}"><label class="option"><input type="checkbox" name="file" value="{{ name }}"{% if name in ticked %} checked{% endif %}> {{ name }}</label></li>{% endfor %}</ul>
       <p><a href="/archive?folder={{ folder|urlencode }}">Archive the whole folder instead</a></p>
       {% endif %}
-      <details class="more"{% if collection or not previews.photos or not previews.clips or error %} open{% endif %}>
+      <details class="more" open>
         <summary>{{ icon("sliders-horizontal") }} Name and previews</summary>
         <div class="well">
           <label for="collection">Collection name <span class="hint">(empty: the folder's name)</span></label>
-          <input id="collection" name="collection" type="text" value="{{ collection }}">
+          <input id="collection" name="collection" type="text" value="{{ collection }}"{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
+          {% if collections %}
+          <datalist id="collections">{% for name in collections %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+          <p class="hint" id="collection-hint">Pick a collection you already have, or type a new name.</p>
+          {% endif %}
           <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
           <fieldset class="choices-inline">
             <legend>Photo preview size</legend>

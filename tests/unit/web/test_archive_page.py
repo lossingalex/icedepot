@@ -18,6 +18,7 @@ import threading
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from html import unescape
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -170,6 +171,74 @@ def test_archive_form() -> None:
 def test_form_keeps_a_chosen_folder() -> None:
     page = Page(fakes.overview())
     assert 'value="/photos/2019"' in page.get("/archive?folder=/photos/2019").text
+
+
+def suggested(page: Page, url: str = "/archive") -> list[str]:
+    """The collection names the form suggests."""
+    html = page.get(url).text
+    found = [unescape(name) for name in re.findall(r'<option value="([^"]*)"></option>', html)]
+    # The field names the list only when there is one.
+    assert ('list="collections"' in html) == ('<datalist id="collections">' in html) == bool(found)
+    return found
+
+
+def test_the_collection_name_is_in_sight() -> None:
+    html = Page(fakes.overview()).get("/archive").text
+    opened = html.index('<details class="more" open>')
+    assert opened < html.index('name="collection"') < html.index("</details>", opened)
+
+
+def test_collections_of_the_archive_are_suggested(
+    folder: Path, tmp_path: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    assert suggested(page) == []
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    other = tmp_path / "phone"
+    write(other / "d.jpg", b"another photo")
+    page.post("/archive/plan", folder=str(other), collection='Family & "friends"')
+    page.post("/archive/upload")
+
+    # A new start: the list of reviews is empty, and the names come from the catalog.
+    later = Page(ready(session))
+    for review in later.runner.reviews():
+        later.post("/archive/remove", id=str(review.id))
+    assert later.runner.reviews() == []
+    assert suggested(later) == ["2019", 'Family & "friends"']
+    # Also once a folder is chosen, and when the form comes back with an error.
+    assert suggested(later, f"/archive?folder={quote(str(other))}") == suggested(later)
+
+    more = tmp_path / "camera"
+    write(more / "e.jpg", b"one more photo")
+    later.post("/archive/plan", folder=str(more), collection='Family & "friends"')
+    later.post("/archive/upload")
+    assert data_keys(session)[-2:] == [
+        'data/Family & "friends"/d.jpg',
+        'data/Family & "friends"/e.jpg',
+    ]
+
+
+def test_collections_under_review_are_suggested(folder: Path, tmp_path: Path) -> None:
+    page = Page(fakes.overview())
+    page.post("/archive/plan", folder=str(folder), collection="Trips")
+    other = tmp_path / "phone"
+    write(other / "d.jpg", b"another photo")
+    page.post("/archive/plan", folder=str(other))
+    assert suggested(page) == ["phone", "Trips"]
+
+
+def test_only_names_the_plan_takes_are_suggested() -> None:
+    odd = ["", "..", "a/b", "a\\b", " a", "a\u200b", "a\nb", "x" * 256, "\udcff", "Caf\u00e9"]
+    names = web_archive.known_collections(catalog.open_read_only, [*odd, "Cafe\u0301", "alps"])
+    assert names == ["alps", "Caf\u00e9"]
+
+
+def test_the_form_opens_without_a_readable_catalog() -> None:
+    def broken() -> catalog.Catalog:
+        raise catalog.CatalogError("locked")
+
+    assert web_archive.known_collections(broken, ["Trips"]) == ["Trips"]
 
 
 def test_home_page_links_to_the_archive_page() -> None:

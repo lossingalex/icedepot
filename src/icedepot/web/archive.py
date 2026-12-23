@@ -20,7 +20,7 @@ import re
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -43,8 +43,9 @@ from icedepot.core import (
     reveal,
     scanner,
 )
+from icedepot.core.browse import collection_names
 from icedepot.core.processes import NO_WINDOW
-from icedepot.web.review_list import left_out_text, moving, row
+from icedepot.web.review_list import collection_of, left_out_text, moving, row
 from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -334,6 +335,26 @@ def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFold
     return list(found.values())
 
 
+def known_collections(open_catalog: OpenCatalog, under_review: Iterable[str] = ()) -> list[str]:
+    """The names to suggest for a collection: those of the archive and of ``under_review``.
+
+    A name the plan would refuse is left out.
+    """
+    names = set(under_review)
+    try:
+        with open_catalog() as cat:
+            names.update(collection_names(cat, cat.last_bucket()))
+    except catalog.CatalogError as error:
+        log.warning("Archive page: the collections cannot be read: %s", error)
+    found = set()
+    for name in names:
+        try:
+            found.add(plan.collection_name(Path(), name))
+        except (plan.PlanError, UnicodeError):
+            continue
+    return sorted(found, key=lambda name: (name.casefold(), name))
+
+
 @dataclass(frozen=True)
 class Share:
     """One part of the bar that shows what a plan does with the files found."""
@@ -611,6 +632,9 @@ def add_archive_routes(
                 "files": files or [],
                 "ticked": (files or []) if ticked is None else ticked,
                 "collection": collection,
+                "collections": known_collections(
+                    open_catalog, [collection_of(review) for review in runner.reviews()]
+                ),
                 "previews": previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
                 "clip_lengths": tuple(media.CLIP_LENGTHS),
