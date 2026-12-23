@@ -69,6 +69,17 @@ def test_photo_and_short_video_are_partners(cat: catalog.Catalog) -> None:
     assert live_photos.partners(cat, []) == {}
 
 
+def test_more_files_than_one_query_takes(
+    cat: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live_pair(cat)
+    live_pair(cat, "2020")
+    every = list(ids(cat).values())
+    whole = live_photos.partners(cat, every)
+    monkeypatch.setattr(live_photos, "QUERY_IDS", 3)
+    assert len(whole) == 4 and live_photos.partners(cat, every) == whole
+
+
 @pytest.mark.parametrize("duration", [40.0, None, 5.01])
 def test_long_or_unknown_video_stays_alone(cat: catalog.Catalog, duration: float | None) -> None:
     live_pair(cat, duration=duration)

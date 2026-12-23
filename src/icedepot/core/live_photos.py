@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from typing import Any
 
 from icedepot.core import media
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 
 MAX_MOTION_SECONDS = 5.0
+QUERY_IDS = 10_000  # SQLite takes 32,766 values in one query
 _NUMBER = re.compile(r" \(\d+\)$")  # added by core.plan.numbered_key
 
 
@@ -87,12 +89,15 @@ def partners(cat: Catalog, object_ids: Iterable[int]) -> dict[int, int]:
     ids = list(dict.fromkeys(object_ids))
     if not ids:
         return {}
-    marks = ", ".join("?" for _ in ids)
-    rows = cat.query(
-        "SELECT o.id, o.key, o.rel_path, m.kind, m.duration_s FROM objects o "  # noqa: S608
-        f"LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks}) AND o.status = ?",
-        [*ids, STATUS_VERIFIED],
-    )
+    rows: list[tuple[Any, ...]] = []
+    for start in range(0, len(ids), QUERY_IDS):
+        some = ids[start : start + QUERY_IDS]
+        marks = ", ".join("?" for _ in some)
+        rows += cat.query(
+            "SELECT o.id, o.key, o.rel_path, m.kind, m.duration_s FROM objects o "  # noqa: S608
+            f"LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks}) AND o.status = ?",
+            [*some, STATUS_VERIFIED],
+        )
     result: dict[int, int] = {}
     for object_id, key, path, kind, duration in rows:
         path_stem = stem(str(path))

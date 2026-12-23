@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Folders page shows at once what is a folder: a folder icon with a picture of its files in it, always before the files. In Thumbnails, the titles **Folders** and **Files** close and open their part, and files show their whole picture with their type and date. In Tree, the list on the right has a column for the type, and its titles sort it by name, type, date or size. No new dependency.
 - Folders of your list on the archive page are now read side by side, up to 4 at a time, instead of one after the other, so a small folder is not held up by a big one. Online-only files are still downloaded about 8 at a time in all, shared between the folders, and the first folder of the list gets the free disk space first. Uploads still go one after the other, each only after you pressed its button.
 - On the archive page, **Name and previews** is open from the start, and the collection name field suggests the collections you already have, whether you typed their name or it came from the folder. Pick one to add files to it, or type a new name. The name and the preview choices stay in the form while you choose a folder, and a folder picked from **Archived before** goes to the collection it went to before.
 - Faster review of online-only files (Google Drive for desktop, iCloud Drive, OneDrive): up to 8 are downloaded and read at the same time instead of one by one, with the same checks of the free space and of each file.
