@@ -1,0 +1,101 @@
+# 5. Look after your archive
+
+[Guide](README.md) · Before: [4. Get files back](restore.md) · Next: [6. Import from Apple Photos](apple-photos.md)
+
+## The overview
+
+The first page shows how much you have archived, what it costs each month, and what waits for you under **To do**: files ready to download, folders waiting for your answer, or an upload that ended early.
+
+It works without a sign-in too, because the numbers are kept on your computer.
+
+## Is all well?
+
+The bottom of the menu says **Archive healthy**, or what needs a look. Press **Health** to see more:
+
+- **Sign-in:** who is signed in, whether MFA is on, and how long your sign-in lasts.
+- **Bucket:** checks that your space at AWS is private, encrypted and protected against mistakes. If one is not OK, the page says what to do.
+- **Catalog:** the list of your archived files. **Sync now** brings it level with your other computers.
+- **Audit:** compares the list with what is really in your bucket. Press **Run the audit** now and then, for example every few months. It changes nothing.
+
+## Use several computers
+
+Install IceDepot on the other computer and sign in with the same IceDepot user. Do **not** set up AWS again. The overview brings in the list of your archive by itself, and you see everything there too.
+
+Keep IceDepot up to date on all of them.
+
+Only one computer can change the archive at a time. If the menu says **Archive locked**, another computer is working. Wait until it is done.
+
+If that computer was switched off in the middle, the lock goes away by itself after about 15 minutes. To remove it sooner, press **Archive locked**, make sure IceDepot is not working on the other computer, and press **Remove the lock**.
+
+## If your computer is lost or broken
+
+Your archive is safe: it is at AWS, not on the computer.
+
+1. [Install IceDepot](get-started.md#install-icedepot) on the new computer.
+2. [Sign in](get-started.md#sign-in) with your IceDepot user, and choose the region of your archive.
+
+The overview downloads the list of your files and all is back.
+
+If the lost computer was still signed in, also end that sign-in. AWS explains how on its page about [sign-in sessions](https://docs.aws.amazon.com/signin/latest/userguide/oauth-sign-in-session-management.html).
+
+## Delete from the archive
+
+This removes the archived copy **for good**. It cannot be undone, and files on your computer are not touched.
+
+1. Open the file, press **More**, then **Delete from the archive**.
+2. Read what will go, and whether there is a charge. A file stored for less than 180 days is still billed for the days left.
+3. Type `delete` and press **Delete for good**.
+
+You need MFA, and a sign-in with your code in the last 12 hours. If yours is older, sign in again first.
+
+You delete one file at a time on the page. There is no button to delete a whole folder.
+
+**Found in several places?** When the same file was archived from several folders, the delete page also lets you remove just one of those places from the list. The file stays.
+
+## Update IceDepot
+
+IceDepot is still changing often. To get the latest version:
+
+1. Stop IceDepot with Ctrl+C. If it runs in the background, type `icedepot service uninstall`.
+2. Type this in a terminal:
+
+   ```sh
+   uv tool install --reinstall https://github.com/lossingalex/icedepot/archive/refs/heads/main.zip
+   ```
+
+   If you added video previews or the Apple Photos import, use the longer line you installed it with, and put `--reinstall` after `install`.
+3. Start it again, with `icedepot` or `icedepot service install`.
+
+Update every computer that uses the archive. [The list of changes](../../CHANGELOG.md) says what is new.
+
+## Update your AWS setup
+
+If Health says a check needs your setup to be updated, for example **Archived originals cannot be replaced**:
+
+1. On the Health page, press **download the setup template again**.
+2. Sign in to the AWS console with your account email, choose the region of your archive, and open **CloudFormation**.
+3. Choose the stack named `icedepot`, then **Update**, then **Replace existing template**, and upload the file.
+4. Keep every answer as it is. For the password, choose **Use existing value**.
+5. Tick the box that says AWS may create IAM resources, and press **Submit**.
+
+Your files are kept. Afterwards, sign in again in IceDepot.
+
+## Tell us what you think
+
+**About IceDepot**, at the bottom of the menu, has the version, the conditions of use in plain words, and a link to send an idea or report a problem on GitHub.
+
+<details>
+<summary><b>For technical users:</b> what happens behind</summary>
+
+- **Sync:** when only the bucket has a newer catalog, it is downloaded. When only this computer changed, its catalog is sent. When both changed, they are merged from the lists in the bucket, and the old local catalog is kept as `catalog-before-sync-<time>.sqlite`. In a terminal: `icedepot sync`.
+- **Rebuild:** `icedepot rebuild-catalog` makes the catalog again from the bucket alone. It only reads the bucket.
+- **The lock** is kept in `icedepot.json`, lasts 15 minutes and is renewed every 5 minutes while a run goes on. In a terminal: `icedepot unlock`.
+- **The audit** is `icedepot audit` in a terminal. It exits with 1 when it finds a problem.
+- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes a record under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. In a terminal, `icedepot delete` takes several files.
+- **Several places:** `icedepot remove-path KEY PATH` does the same as the button.
+
+More: [How it works behind](how-it-works.md) and [Who can do what in AWS](../aws-access.md).
+
+</details>
+
+[Guide](README.md) · Before: [4. Get files back](restore.md) · Next: [6. Import from Apple Photos](apple-photos.md)
