@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import browse, catalog, restore
+from icedepot.core import browse, catalog, places, restore
 from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
@@ -176,7 +176,12 @@ def add_browse_routes(
         offset = (page_number(page) - 1) * browse.PAGE_SIZE
         as_tree = known_view(request.cookies.get(VIEW_COOKIE)) == TREE
         order = browse.BY_NAME
-        context: dict[str, Any] = {"view": None, "tree": None, "views": view_links(request)}
+        context: dict[str, Any] = {
+            "view": None,
+            "tree": None,
+            "views": view_links(request),
+            "place": "",
+        }
         if as_tree:
             order = browse.parse_sort(request.cookies.get(SORT_COOKIE))
             context |= {"sort": order, "columns": sort_links(request, order)}
@@ -198,11 +203,14 @@ def add_browse_routes(
             return render(request, "folders.html", {"error": text, "view": None}, 503)
         if collection:
             place = {"collection": collection, "path": found.path}
+            context["place"] = places.join(collection, found.path)
             context["links"] = _page_links(found.files, place, "/browse")
             if found.folders and found.files.total:
                 context["closed"] = request.cookies.get(CLOSED_COOKIE, "").split(".")
-            context["scope"] = [("scope", "folder"), *place.items()]
-            context["all_label"] = f"Add the whole folder ({found.total:,}) to the restore basket"
+            if found.total:
+                context["scope"] = [("scope", "folder"), *place.items()]
+                label = f"Add the whole folder ({found.total:,}) to the restore basket"
+                context["all_label"] = label
         return render(request, "folders.html", context)
 
     @app.get("/browse/tree", response_class=HTMLResponse)

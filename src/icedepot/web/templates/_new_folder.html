@@ -1,0 +1,11 @@
+{# The form that makes an empty folder (specs/move-files). Expects `inside`, the folder it goes in ("" for the top), `back`, `csrf`, `csrf_field`; `name` typed before. #}
+<form method="post" action="/move/new" class="new-folder">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <input type="hidden" name="in" value="{{ inside }}">
+  <label for="folder-name">Name of the new folder</label>
+  <div>
+    <input type="text" id="folder-name" name="name" value="{{ name }}" autocomplete="off" required>
+    <button type="submit" class="button">Create</button>
+  </div>
+</form>

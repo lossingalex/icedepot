@@ -168,6 +168,21 @@
     leave();
   });
 
+  // The form of "New folder" is ready to type in when it opens, and Escape closes it.
+  Array.prototype.forEach.call(document.querySelectorAll(".drop"), function (drop) {
+    drop.addEventListener("toggle", function () {
+      if (drop.open) {
+        drop.querySelector('input[type="text"]').focus();
+      }
+    });
+    drop.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && drop.open) {
+        drop.open = false;
+        drop.querySelector("summary").focus();
+      }
+    });
+  });
+
   // The Back button can bring this page back as it was left.
   window.addEventListener("pageshow", function () {
     status.hidden = true;

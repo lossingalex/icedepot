@@ -6,7 +6,8 @@ archive batches, and the media metadata and thumbnails of photos and videos. Eve
 belongs to one bucket: lookups take the bucket, and an object counts as archived only there.
 The schema version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the
 file one version up. Version 5 adds the full-text search index used by ``core.search``, version
-6 the place where a moved file is shown (``core.moves``). Tables for jobs and restores are added
+6 the place where a moved file is shown (``core.moves``), version 7 the folders the user made.
+Tables for jobs and restores are added
 by the pieces that use them, as new migrations.
 """
 
@@ -268,6 +269,17 @@ MIGRATIONS: tuple[str, ...] = (
         )
     }
     """,
+    # Version 7: the folders the user made (specs/move-files). They are shown with no file in
+    # them too; every other folder is there because of the files shown in it. An empty path is
+    # a folder at the top.
+    """
+    CREATE TABLE folders (
+        bucket TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        path TEXT NOT NULL,
+        PRIMARY KEY (bucket, collection, path)
+    );
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -311,6 +323,10 @@ _BUCKET_TABLES: tuple[tuple[str, str], ...] = (
         "ORDER BY t.object_id, t.variant",
     ),
     ("moves", "SELECT {columns} FROM moves t WHERE t.bucket = ? ORDER BY t.record"),
+    (
+        "folders",
+        "SELECT {columns} FROM folders t WHERE t.bucket = ? ORDER BY t.collection, t.path",
+    ),
 )
 # Removes the records of one bucket, children first; a batch stays while a kept record uses it.
 _DROP_BUCKET: tuple[str, ...] = (
@@ -319,6 +335,7 @@ _DROP_BUCKET: tuple[str, ...] = (
     "DELETE FROM aliases WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
     "DELETE FROM objects WHERE bucket = ?",
     "DELETE FROM moves WHERE bucket = ?",
+    "DELETE FROM folders WHERE bucket = ?",
     "DELETE FROM batches WHERE bucket = ? "
     "AND id NOT IN (SELECT batch_id FROM objects WHERE batch_id IS NOT NULL) "
     "AND id NOT IN (SELECT batch_id FROM aliases WHERE batch_id IS NOT NULL)",
@@ -352,7 +369,14 @@ def _drop_unexpected_thumbs(
 def _drop_unusable_places(
     incoming: dict[str, tuple[list[str], list[tuple[Any, ...]]]],
 ) -> None:
-    """Show the objects of ``incoming`` whose place cannot be used where they were archived."""
+    """Show the objects of ``incoming`` whose place cannot be used where they were archived,
+    and leave out the folders that cannot be shown."""
+    columns, rows = incoming["folders"]
+    at_collection, at_path = (columns.index(name) for name in ("collection", "path"))
+    incoming["folders"] = (
+        columns,
+        [row for row in rows if places.is_folder(row[at_collection], row[at_path])],
+    )
     columns, rows = incoming["objects"]
     at_collection, at_path = (columns.index(name) for name in ("shown_collection", "shown_path"))
     kept = []
@@ -777,6 +801,14 @@ class Catalog:
         rows = self._rows("SELECT record, applied FROM moves WHERE bucket = ?", (bucket,))
         return {str(row[0]): bool(row[1]) for row in rows}
 
+    def folders(self, bucket: str | None) -> list[tuple[str, str]]:
+        """The folders the user made in ``bucket``, each as (collection, path)."""
+        rows = self._rows(
+            "SELECT collection, path FROM folders WHERE bucket = ? ORDER BY collection, path",
+            (bucket,),
+        )
+        return [(str(row[0]), str(row[1])) for row in rows]
+
     def holds_bucket(self, bucket: str) -> bool:
         """Whether any object or batch of ``bucket`` is recorded."""
         return bool(
@@ -1029,8 +1061,9 @@ class Catalog:
 
         columns, rows = incoming["batches"]
         db.executemany(_insert_sql("batches", columns, "INSERT OR IGNORE"), rows)
-        columns, rows = incoming["moves"]
-        db.executemany(_insert_sql("moves", columns), rows)
+        for table in ("moves", "folders"):
+            columns, rows = incoming[table]
+            db.executemany(_insert_sql(table, columns), rows)
         columns, rows = incoming["objects"]
         at = columns.index("id")
         taken = {int(row[0]) for row in db.execute("SELECT id FROM objects")}
@@ -1328,12 +1361,17 @@ class Catalog:
         found: Iterable[tuple[str, str, str]],
         records: Mapping[str, bool] | None = None,
         check: Callable[[], None] | None = None,
+        folders: Iterable[tuple[str, str]] | None = None,
+        made: Iterable[tuple[str, str]] = (),
+        gone: Iterable[tuple[str, str]] = (),
     ) -> int:
         """Show files at a place, each as (key, collection, path), in one step. Returns how
         many are in the catalog.
 
         ``records`` are the move records that say so, as ``move_records`` gives them. ``check``
         runs once nothing else can write to this catalog; what it raises changes nothing.
+        ``folders``, when given, are from then on all the folders the user made. ``made`` are
+        added to them and ``gone`` taken out, and the others stay as they are then.
 
         Only the place changes: the path the file was archived from and its key stay. A place
         that is that path is not recorded: the file is back where it was."""
@@ -1363,6 +1401,17 @@ class Catalog:
                     "WHERE bucket = :bucket AND key = :key",
                     rows,
                 ).rowcount
+                if folders is not None:
+                    db.execute("DELETE FROM folders WHERE bucket = ?", (bucket,))
+                    made = folders
+                db.executemany(
+                    "DELETE FROM folders WHERE bucket = ? AND collection = ? AND path = ?",
+                    [(bucket, *folder) for folder in gone],
+                )
+                db.executemany(
+                    "INSERT OR IGNORE INTO folders (bucket, collection, path) VALUES (?, ?, ?)",
+                    [(bucket, *folder) for folder in made],
+                )
                 db.execute("COMMIT")
             except BaseException:
                 if db.in_transaction:

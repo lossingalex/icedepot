@@ -25,7 +25,7 @@ The library, the folder view, the page of a file and the viewer SHALL read only 
 - **THEN** its top folder shows the folder `Koh Samui` with 2 files and the file `notes.txt`, and `Koh Samui` shows the folder `beach` with 1 file and the file `IMG_1.jpg`
 
 #### Scenario: Unknown folder
-- **WHEN** the browser asks for a folder with no archived file below it
+- **WHEN** the browser asks for a folder that holds no archived file and that the user did not make
 - **THEN** the server answers 404
 
 #### Scenario: Moved file
@@ -326,3 +326,10 @@ In the Thumbnails display, each file SHALL show its whole picture, not cut, with
 #### Scenario: Upright photo
 - **WHEN** a folder holds a photo taken upright
 - **THEN** its tile shows all of it, with "Photo" and its date under its name
+
+### Requirement: Empty folder on the pages
+A folder the user made SHALL be shown in both displays, in the tree and by `icedepot folders`, also with no file in it, in its order among the others and marked as empty. Its page SHALL say that it is empty and how to fill it. It SHALL NOT be a choice in the library's collections while no file is in it.
+
+#### Scenario: Empty folder opened
+- **WHEN** the user made `Family` and opens it
+- **THEN** the page says "This folder is empty" and how to move files into it

@@ -59,7 +59,7 @@ def test_all_files_of_a_large_folder() -> None:
 def test_unknown_folder(archived: dict[str, str]) -> None:
     result = runner.invoke(cli.app, ["folders", COLLECTION, "nowhere"])
     assert result.exit_code == 1
-    assert "No archived file is in photos-2019/nowhere." in result.output
+    assert "There is no folder photos-2019/nowhere in the archive." in result.output
 
 
 def test_months(archived: dict[str, str]) -> None:

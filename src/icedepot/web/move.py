@@ -4,9 +4,10 @@
 ``GET /move`` (a folder, or one file) and ``POST /move`` (ticked files) show where they can go
 and change nothing. ``POST /move/run`` moves them: from that page, or from a file or a folder
 dropped on another folder. ``POST /move/undo`` takes the last move back. A move writes one
-record in the bucket and changes the catalog; the files in Deep Archive are not touched, and
-nothing on this computer is. The pages get fixed texts only: an error's own text goes to the
-server's log.
+record in the bucket and changes the catalog. ``POST /move/new`` makes an empty folder and
+``POST /move/remove`` removes one, in the same way, and both can be undone too. The files in
+Deep Archive are not touched, and nothing on this computer is. The pages get fixed texts only: an
+error's own text goes to the server's log.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ Connect = Callable[[], auth.Connection]
 OpenCatalog = Callable[[], catalog.Catalog]
 
 LISTED = 5
+MOVED, MADE, REMOVED = "moved", "made", "removed"
 MOVED_FIELD = "moved"
 OTHER_BUCKET = "These files are not in the bucket you are signed in to. Nothing was moved."
 UNDO_GONE = "This move cannot be undone any more. Choose the files and move them again."
@@ -52,6 +54,7 @@ class LastMove:
     plan: moves.MovePlan
     target: moves.Place | None  # None: back where the files were archived from
     undone: bool = False
+    did: str = MOVED  # or MADE, REMOVED: then ``target`` is that folder
 
     @property
     def folder(self) -> str:
@@ -70,9 +73,13 @@ class Moves:
         self._last: LastMove | None = None
 
     def keep(
-        self, plan: moves.MovePlan, target: moves.Place | None, undone: bool = False
+        self,
+        plan: moves.MovePlan,
+        target: moves.Place | None,
+        undone: bool = False,
+        did: str = MOVED,
     ) -> LastMove:
-        made = LastMove(secrets.token_hex(8), plan, target, undone)
+        made = LastMove(secrets.token_hex(8), plan, target, undone, did)
         with self._guard:
             self._last = made
         return made
@@ -148,7 +155,7 @@ def add_move_routes(
                 bucket = cat.last_bucket() or ""
                 what = chosen(cat, bucket, fields)
                 home = moves.plan_back(cat, bucket, keys=what.keys, folders=what.folders)
-                if not home.files and not home.already:
+                if not home.files and not home.already and not what.folders:
                     raise moves.MoveError(moves.Why.NOTHING)
                 here = _here(cat, what)
                 names = [places.join(*one).rpartition("/")[2] for one in what.folders]
@@ -247,7 +254,7 @@ def add_move_routes(
                 inside = moves.parse(_one(fields, "to"))  # "/" is the top
                 target = moves.folder(cat, bucket, inside, _one(fields, "new"))
                 plan = moves.plan(cat, bucket, target, keys=what.keys, folders=what.folders)
-        if not plan.files:
+        if plan.nothing:
             raise moves.MoveError(moves.Why.THERE_ALREADY)
         carry_out(plan)
         made = done.keep(plan, target)
@@ -296,7 +303,7 @@ def add_move_routes(
         except catalog.CatalogError as error:
             log.warning("Undo a move: catalog not read: %s", error)
             return url, NO_CATALOG
-        made = done.keep(plan, None, undone=True)
+        made = done.keep(plan, None, undone=True, did=last.did)
         return with_moved(back_to(url, None), made.id), ""
 
     @app.post("/move/undo", response_class=HTMLResponse)
@@ -312,6 +319,62 @@ def add_move_routes(
                 409,
             )
         return RedirectResponse(url, 303)
+
+    def new_folder(fields: dict[str, list[str]]) -> str:
+        """Make the folder a form names. The address to go to. Raises MoveError, CatalogError."""
+        inside = moves.parse(_one(fields, "in"))
+        with open_catalog() as cat:
+            bucket = cat.last_bucket() or ""
+            plan = moves.plan_new(cat, bucket, inside, _one(fields, "name"))
+        carry_out(plan)
+        made = done.keep(plan, max(plan.made, key=lambda place: len(places.join(*place))), did=MADE)
+        return with_moved(back_to(local_url(_one(fields, "back"), "/browse"), inside), made.id)
+
+    def remove_folder(fields: dict[str, list[str]]) -> str:
+        """Remove the empty folder of a form, as ``new_folder`` makes one."""
+        folder = moves.parse(_one(fields, "folder"))
+        with open_catalog() as cat:
+            plan = moves.plan_remove(cat, cat.last_bucket() or "", folder)
+        carry_out(plan)
+        above = moves.parse(places.join(*folder).rpartition("/")[0])
+        made = done.keep(plan, folder, did=REMOVED)
+        return with_moved(back_to(local_url(_one(fields, "back"), "/browse"), above), made.id)
+
+    async def change(
+        request: Request, work: Callable[[dict[str, list[str]]], str], again: bool
+    ) -> Response:
+        """Do ``work``, or say why not; with ``again``, on a page that asks for the name again."""
+        fields = await form_lists(request, settings.token)
+        if fields is None:
+            return REFUSED
+        problem = NO_CATALOG
+        try:
+            return RedirectResponse(await run_in_threadpool(work, fields), 303)
+        except NotReady as error:
+            problem = error.text
+        except moves.MoveError as error:
+            log.warning("Folder: %s", error)
+            problem = error.why.value
+        except catalog.CatalogError as error:
+            log.warning("Folder: catalog not read: %s", error)
+        context = {
+            "error": problem,
+            "sign_in": problem == NOT_SIGNED_IN,
+            "back": local_url(_one(fields, "back"), "/browse"),
+            "what": None,
+            "folder_form": again,
+            "inside": places.join(*moves.parse(_one(fields, "in"))),
+            "name": _one(fields, "name"),
+        }
+        return page(request, context, 409)
+
+    @app.post("/move/new", response_class=HTMLResponse)
+    async def make_folder(request: Request) -> Response:
+        return await change(request, new_folder, again=True)
+
+    @app.post("/move/remove", response_class=HTMLResponse)
+    async def remove_empty_folder(request: Request) -> Response:
+        return await change(request, remove_folder, again=False)
 
 
 class NotReady(Exception):
