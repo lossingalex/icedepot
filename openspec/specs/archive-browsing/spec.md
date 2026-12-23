@@ -237,7 +237,7 @@ The folder pages SHALL offer two displays, Thumbnails and Tree, in a switch that
 - **THEN** the tree is shown
 
 ### Requirement: Folder tree
-The Tree display SHALL show all collections with the folders below them, and mark the folder shown. The chosen folder and those above it SHALL be open. The arrow of a folder SHALL open it in the tree without leaving the page, and the name SHALL show its content. A folder without subfolders SHALL have no arrow. A tree longer than the screen SHALL start at the folder shown. Without JavaScript, the name of a folder SHALL still open it in the tree.
+The Tree display SHALL show all collections with the folders below them, and mark the folder shown. The chosen folder and those above it SHALL be open. The arrow of a folder SHALL open it in the tree without leaving the page, and the name SHALL show its content. A folder without subfolders SHALL have no arrow. A tree longer or deeper than its place on the page SHALL start at the folder shown, and the name of a folder SHALL stay readable at any depth. Without JavaScript, the name of a folder SHALL still open it in the tree.
 
 #### Scenario: Open a branch
 - **WHEN** the user presses the arrow of `photos-2019` while another collection is shown
@@ -246,6 +246,13 @@ The Tree display SHALL show all collections with the folders below them, and mar
 #### Scenario: Another branch
 - **WHEN** the user shows `Koh Samui/beach` and presses the name of another collection in the tree
 - **THEN** the content of that collection is shown
+
+### Requirement: Branch that cannot be read
+When the folders of a branch of the tree cannot be read, the tree SHALL say so in their place, and opening the arrow again SHALL read them again.
+
+#### Scenario: No answer
+- **WHEN** the user presses an arrow while IceDepot is stopped, then again once it runs
+- **THEN** the branch first says that IceDepot did not answer, then shows its folders
 
 ### Requirement: List of a folder
 In the Tree display, the content of the folder SHALL be a list: its subfolders with the number and size of their files, then its files with a small thumbnail or the icon of their type, their date and their size, 200 per page. Choosing a file, ticking files, adding to the restore basket and the state words SHALL work as in the thumbnail grid.

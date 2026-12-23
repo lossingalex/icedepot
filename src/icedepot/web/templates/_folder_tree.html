@@ -1,17 +1,17 @@
-{# Folders of the archive's tree, each with an arrow that opens it (specs/archive-browsing). Expects `branches` (browse.Branch). A branch that is not open yet asks for its folders once, when its arrow is pressed. #}
+{# Folders of the archive's tree, each with an arrow that opens it (specs/archive-browsing). Expects `branches` (browse.Branch). A branch that is not open yet asks for its folders when its arrow is pressed, until it has them (tree.js). #}
 {% macro address(branch) %}{{ ({'collection': branch.collection, 'path': branch.path} if branch.path else {'collection': branch.collection})|urlencode }}{% endmacro %}
 {% macro level(branches) %}
 <ul>
   {% for branch in branches %}
   <li>
-    <a href="/browse?{{ address(branch) }}"{% if branch.current %} aria-current="page"{% endif %}>{{ icon("folder-open" if branch.folders or branch.current else "folder") }}<span class="name">{{ branch.name }}</span> <span class="hint">{{ branch.files }}<span class="sr-only"> {{ "file" if branch.files == 1 else "files" }}</span></span></a>
+    <a href="/browse?{{ address(branch) }}"{% if branch.current %} aria-current="page"{% endif %}>{% if branch.has_folders %}{{ icon("folder", "shut") }}{{ icon("folder-open", "open") }}{% else %}{{ icon("folder-open" if branch.current else "folder") }}{% endif %}<span class="name">{{ branch.name }}</span> <span class="hint">{{ "{:,}".format(branch.files) }}<span class="sr-only"> {{ "file" if branch.files == 1 else "files" }}</span></span></a>
     {% if branch.folders %}
     <details open>
       <summary>{{ icon("chevron-right") }}<span class="sr-only">Folders in {{ branch.name }}</span></summary>
       {{ level(branch.folders) }}
     </details>
     {% elif branch.has_folders %}
-    <details hx-get="/browse/tree?{{ address(branch) }}" hx-trigger="toggle once" hx-target="find div">
+    <details hx-get="/browse/tree?{{ address(branch) }}" hx-trigger="toggle" hx-target="find div">
       <summary>{{ icon("chevron-right") }}<span class="sr-only">Folders in {{ branch.name }}</span></summary>
       <div><p class="hint"><noscript>Choose {{ branch.name }} to see its folders.</noscript></p></div>
     </details>

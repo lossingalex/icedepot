@@ -164,7 +164,7 @@ def _check_page(offset: int, limit: int) -> None:
 
 def clean_path(path: str) -> str:
     """A folder path with no empty, ``.`` or leading and trailing parts."""
-    return "/".join(part for part in path.replace("\\", "/").split("/") if part not in ("", "."))
+    return "/".join(part for part in path.split("/") if part not in ("", "."))
 
 
 def parse_month(text: str) -> tuple[int, int]:

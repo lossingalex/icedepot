@@ -281,6 +281,23 @@ def test_tree(authed: TestClient, shas: dict[str, str]) -> None:
     assert '<script src="/static/tree.js" defer></script>' in text
 
 
+def test_a_name_with_a_backslash(authed: TestClient, shas: dict[str, str]) -> None:
+    """Such a name exists on a Mac and on Linux."""
+    with catalog.open_catalog() as cat:
+        add(cat, "AC\\DC/live/a.jpg", collection="music")
+    assert samui(authed, "tree")
+    text = unescape(authed.get("/browse?collection=music&path=AC%5CDC").text)
+    assert "<h1>AC\\DC</h1>" in text and "path=AC%5CDC%2Flive" in text
+
+
+def test_columns_of_the_list(authed: TestClient, shas: dict[str, str]) -> None:
+    """No column for ticks and dates where no file is listed."""
+    assert '<th scope="col" class="when">Date</th>' in samui(authed, "tree")
+    table = re.search(r'<table class="lines">.*?</table>', authed.get("/browse").text, re.S)
+    assert table is not None
+    assert 'class="when"' not in table[0] and "<td></td>" not in table[0]
+
+
 def test_branch_of_the_tree(authed: TestClient, shas: dict[str, str]) -> None:
     text = unescape(authed.get(f"/browse/tree?collection={COLLECTION}").text)
     assert "<html" not in text

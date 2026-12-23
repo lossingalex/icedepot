@@ -217,7 +217,7 @@ def test_month_parsed() -> None:
 
 def test_clean_path() -> None:
     assert browse.clean_path("/a//b/./c/") == "a/b/c"
-    assert browse.clean_path("a\\b") == "a/b"
+    assert browse.clean_path("AC\\DC/live") == "AC\\DC/live"  # a name on a Mac or Linux
     assert browse.clean_path("") == ""
 
 

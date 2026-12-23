@@ -2546,6 +2546,8 @@ def _all_pages(read: Callable[[int], browse.Page]) -> Iterator[browse.Item]:
 
 def run_folders(collection: str | None, path: str) -> int:
     """Print the collections, or one folder's subfolders and files. Returns the exit code."""
+    if os.name == "nt":  # there a path may be typed with backslashes; elsewhere one is a name's
+        path = path.replace("\\", "/")
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()

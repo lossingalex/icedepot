@@ -166,7 +166,7 @@ def add_browse_routes(
             place = {"collection": collection, "path": found.path}
             context["links"] = _page_links(found.files, place, "/browse")
             context["scope"] = [("scope", "folder"), *place.items()]
-            context["all_label"] = f"Add the whole folder ({found.total}) to the restore basket"
+            context["all_label"] = f"Add the whole folder ({found.total:,}) to the restore basket"
         return render(request, "folders.html", context)
 
     @app.get("/browse/tree", response_class=HTMLResponse)
