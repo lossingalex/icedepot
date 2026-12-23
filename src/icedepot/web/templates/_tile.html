@@ -1,11 +1,7 @@
 {# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`; with `csrf`, a tick box for the restore basket. #}
 {% set state = states.get(item.key) %}
 <li class="tile {{ item.kind }}">
-  <a href="/file?id={{ item.id }}" data-view
-     data-name="{{ item.name }}"
-     {% if item.still %}data-still="/previews/{{ item.sha256 }}/{{ item.still }}"{% else %}data-icon="/static/icons/{{ item.icon }}.svg"{% endif %}
-     {% if item.clip %}data-clip="/previews/{{ item.sha256 }}/{{ item.clip }}"{% endif %}
-     {% if item.motion and item.motion.clip %}data-motion="/previews/{{ item.motion.sha256 }}/{{ item.motion.clip }}"{% endif %}>
+  <a href="/file?id={{ item.id }}" {% include "_view_data.html" %}>
     {% if item.thumb %}
     <img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
     {% else %}

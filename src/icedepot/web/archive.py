@@ -20,7 +20,8 @@ import re
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -43,8 +44,9 @@ from icedepot.core import (
     reveal,
     scanner,
 )
+from icedepot.core.browse import collection_names
 from icedepot.core.processes import NO_WINDOW
-from icedepot.web.review_list import left_out_text, moving, row
+from icedepot.web.review_list import collection_of, left_out_text, moving, row
 from icedepot.web.runner import ArchiveRunner, Review, not_saved
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -124,6 +126,8 @@ SHOW_LABELS = {MACOS: "Show in Finder", WINDOWS: "Show in File Explorer"}
 PICK_FILES_LABELS = {MACOS: "Choose files in Finder", WINDOWS: "Choose files"}
 # Chosen files travel in the page's address, and the folder browser lists this many files.
 MAX_CHOSEN_URL = 30_000
+# A longer name is refused anyway, and still is once cut here.
+MAX_KEPT_NAME = plan.MAX_COLLECTION_BYTES + 1
 MAX_LISTED_FILES = 500
 TOO_MANY_FILES = (
     "Too many files to choose at once. Choose fewer, or archive the whole folder: files "
@@ -316,14 +320,8 @@ def on_this_computer(source: str) -> bool:
     return folder is not None and os.path.isdir(folder)
 
 
-def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFolder]:
-    """Folders archived before that are still on this computer, the latest first."""
-    try:
-        with open_catalog() as cat:
-            batches = cat.recent_batches(cat.last_bucket(), 50)
-    except catalog.CatalogError as error:
-        log.warning("Archive page: the recent folders cannot be read: %s", error)
-        return []
+def recent_folders(batches: Iterable[catalog.Batch], limit: int = 5) -> list[RecentFolder]:
+    """The folders of ``batches``, latest first, that are still on this computer."""
     found: dict[str, RecentFolder] = {}
     for batch in batches:
         source = batch.source
@@ -332,6 +330,91 @@ def recent_folders(open_catalog: OpenCatalog, limit: int = 5) -> list[RecentFold
             if len(found) == limit:
                 break
     return list(found.values())
+
+
+def suggested_names(names: Iterable[str]) -> list[str]:
+    """``names`` sorted, each once, without those the plan would refuse."""
+    found = set()
+    for name in names:
+        try:
+            found.add(plan.collection_name(Path(), name))
+        except (plan.PlanError, UnicodeError):
+            continue
+    return sorted(found, key=lambda name: (name.casefold(), name))
+
+
+def archived_before(open_catalog: OpenCatalog) -> tuple[list[str], list[catalog.Batch]]:
+    """The collection names and the latest runs of the last archived bucket.
+
+    Read in one go: while something else holds the catalog, each opening waits for it.
+    """
+    try:
+        with open_catalog() as cat:
+            bucket = cat.last_bucket()
+            return collection_names(cat, bucket), cat.recent_batches(bucket, 50)
+    except catalog.CatalogError as error:
+        log.warning("Archive page: what was archived before cannot be read: %s", error)
+        return [], []
+
+
+def previews_of_form(fields: Mapping[str, str]) -> media.Previews:
+    """The preview choices of the posted form. ValueError for a size it does not offer."""
+    return media.Previews(  # a box left unticked is not sent at all
+        photos="previews" in fields,
+        clips="clips" in fields,
+        photo_size=int(fields.get("preview_size", "") or media.DEFAULT_PHOTO_SIZE),
+        clip_seconds=int(fields.get("clip_length", "") or media.DEFAULT_CLIP_SECONDS),
+    )
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What the form keeps, in the page's address, while the person chooses a folder."""
+
+    collection: str = ""
+    previews: media.Previews = media.ALL_PREVIEWS
+
+    @classmethod
+    def from_form(cls, fields: Mapping[str, str]) -> Kept:
+        previews = media.ALL_PREVIEWS
+        if "preview_size" in fields:  # the form's own choices are there
+            with suppress(ValueError):
+                previews = previews_of_form(fields)
+        return cls(fields.get("collection", "").strip()[:MAX_KEPT_NAME], previews)
+
+    @classmethod
+    def from_address(cls, params: Mapping[str, str]) -> Kept:
+        """``params`` with "0" for a box without its tick, and nothing for the usual choice."""
+        sent = {"preview_size": "", **params}
+        for box in ("previews", "clips"):
+            if sent.pop(box, "") != "0":
+                sent[box] = "1"
+        return cls.from_form(sent)
+
+    @property
+    def address(self) -> dict[str, str]:
+        """What differs from an untouched form, as ``from_address`` reads it."""
+        usual, mine = media.ALL_PREVIEWS, self.previews
+        return {
+            **({"collection": self.collection} if self.collection else {}),
+            **({} if mine.photos else {"previews": "0"}),
+            **(
+                {}
+                if mine.photo_size == usual.photo_size
+                else {"preview_size": f"{mine.photo_size}"}
+            ),
+            **({} if mine.clips else {"clips": "0"}),
+            **(
+                {}
+                if mine.clip_seconds == usual.clip_seconds
+                else {"clip_length": f"{mine.clip_seconds}"}
+            ),
+        }
+
+    @property
+    def more(self) -> str:
+        """The end of an address that already has a question mark."""
+        return "&" + urlencode(self.address) if self.address else ""
 
 
 @dataclass(frozen=True)
@@ -523,7 +606,13 @@ async def form_fields(request: Request, token: str) -> dict[str, str] | None:
 
 
 MAX_DIGITS = 12  # of the number of a review
+BAD_COLLECTION = (
+    "This collection name cannot be used. A name is at most 255 bytes long (about 255 letters, "
+    "fewer with accents), with no / or \\ and no invisible character, and is not . or .. alone."
+)
 NO_FILE_TICKED = "Tick at least one file, or archive the whole folder."
+# The answer to a cancelled dialog: with no content, the browser stays on the page as it is.
+AS_IT_WAS = Response(status_code=204)
 REFUSED = PlainTextResponse("This form expired. Reload the page and try again.\n", 403)
 
 
@@ -603,6 +692,8 @@ def add_archive_routes(
     ) -> HTMLResponse:
         """The list and the form. ``ticked`` are the chosen ``files`` with their box ticked
         (default: all)."""
+        names, batches = archived_before(open_catalog)
+        under_review = [collection_of(review) for review in runner.reviews()]
         return render(
             request,
             "archive.html",
@@ -611,6 +702,12 @@ def add_archive_routes(
                 "files": files or [],
                 "ticked": (files or []) if ticked is None else ticked,
                 "collection": collection,
+                # A name filled in for this folder does not follow to another one dropped here.
+                "of_folder": any(
+                    (batch.source, batch.collection) == (folder, collection) for batch in batches
+                ),
+                "more": Kept(collection, previews).more,
+                "collections": suggested_names([*names, *under_review]),
                 "previews": previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
                 "clip_lengths": tuple(media.CLIP_LENGTHS),
@@ -619,26 +716,31 @@ def add_archive_routes(
                 "pick_files_label": pick_files_label,
                 "can_drop": can_drop,
                 **the_list(),
-                "recent": [] if folder else recent_folders(open_catalog),
+                "recent": [] if folder else recent_folders(batches),
                 "step": 1,
             },
             code,
         )
 
-    def form_for(request: Request, paths: list[Path]) -> Response:
-        """The form with the folder or files of ``paths``, or with the reason they are refused."""
+    def form_for(request: Request, paths: list[Path], kept: Kept) -> Response:
+        """The form with the folder or files of ``paths``, or with the reason they are refused,
+        and with what was ``kept`` of the form before."""
+        name, previews = kept.collection, kept.previews
         try:
             target = scanner.choose(paths)
         except scanner.ScanError as error:
-            return form_page(request, error=str(error), code=400)
-        query = urlencode({"folder": str(target.folder), "file": target.names or ()}, doseq=True)
+            return form_page(request, "", name, str(error), 400, previews)
+        chosen = {"folder": str(target.folder), "file": target.names or (), **kept.address}
+        query = urlencode(chosen, doseq=True)
         if len(query) > MAX_CHOSEN_URL:
-            return form_page(request, str(target.folder), error=TOO_MANY_FILES, code=400)
+            return form_page(request, str(target.folder), name, TOO_MANY_FILES, 400, previews)
         return to("/archive?" + query)
 
     @app.get("/archive", response_class=HTMLResponse)
     def archive_page(request: Request, folder: str = "") -> Response:
-        return form_page(request, folder, files=request.query_params.getlist("file"))
+        kept = Kept.from_address(request.query_params)
+        files = request.query_params.getlist("file")
+        return form_page(request, folder, kept.collection, previews=kept.previews, files=files)
 
     @app.get("/archive/list", response_class=HTMLResponse)
     def list_part(request: Request, mark: str = "") -> Response:
@@ -660,10 +762,13 @@ def add_archive_routes(
                 drives = windows_drives(drives_in_use())
             except (OSError, AttributeError):
                 drives = []
+        kept = Kept.from_address(request.query_params)
         return render(
             request,
             "browse.html",
             {
+                "kept": kept.address,
+                "more": kept.more,
                 "here": str(here),
                 "parent": str(parent) if parent is not None else "",
                 "folders": [(name, str(here / name)) for name in names],
@@ -674,27 +779,38 @@ def add_archive_routes(
             },
         )
 
+    @app.post("/archive/browse")
+    async def browse_from_form(request: Request) -> Response:
+        """The folder browser, with what the form holds in its address."""
+        fields = await form_fields(request, settings.token)
+        if fields is None:
+            return REFUSED
+        kept = Kept.from_form(fields).address
+        return to("/archive/browse" + ("?" + urlencode(kept) if kept else ""))
+
     @app.post("/archive/pick")
     async def pick(request: Request) -> Response:
         if pick_label is None or picker is None:
             return PlainTextResponse("This system has no folder dialog for IceDepot.\n", 404)
-        if await form_fields(request, settings.token) is None:
+        fields = await form_fields(request, settings.token)
+        if fields is None:
             return REFUSED
         chosen = await run_in_threadpool(picker)
         if not chosen:
-            return to("/archive")
-        return to("/archive?" + urlencode({"folder": chosen}))
+            return AS_IT_WAS
+        return to("/archive?" + urlencode({"folder": chosen, **Kept.from_form(fields).address}))
 
     @app.post("/archive/pick-files")
     async def pick_some_files(request: Request) -> Response:
         if pick_files_label is None or files_picker is None:
             return PlainTextResponse("This system has no file dialog for IceDepot.\n", 404)
-        if await form_fields(request, settings.token) is None:
+        fields = await form_fields(request, settings.token)
+        if fields is None:
             return REFUSED
         chosen = await run_in_threadpool(files_picker)
         if not chosen:
-            return to("/archive")
-        return form_for(request, [Path(path) for path in chosen])
+            return AS_IT_WAS
+        return form_for(request, [Path(path) for path in chosen], Kept.from_form(fields))
 
     @app.post("/archive/drop")
     async def drop(request: Request) -> Response:
@@ -705,13 +821,14 @@ def add_archive_routes(
         fields = await form_fields(request, settings.token)
         if fields is None:
             return REFUSED
+        kept = Kept.from_form(fields)
         try:
             items = dropped.from_page(fields.get("items", ""))
             paths = await run_in_threadpool(drag_reader)
             found = await run_in_threadpool(dropped.match, items, paths)
         except dropped.DropError as error:
-            return form_page(request, error=str(error), code=400)
-        return form_for(request, found)
+            return form_page(request, "", kept.collection, str(error), 400, kept.previews)
+        return form_for(request, found, kept)
 
     @app.post("/archive/plan")
     async def start_plan(request: Request) -> Response:
@@ -722,14 +839,8 @@ def add_archive_routes(
         files = lists.get("file", [])
         folder = fields.get("folder", "").strip()
         collection = fields.get("collection", "").strip()
-        # A box left unticked is not sent at all. Sizes the form does not offer are refused.
         try:
-            chosen = media.Previews(
-                photos="previews" in fields,
-                clips="clips" in fields,
-                photo_size=int(fields.get("preview_size", "") or media.DEFAULT_PHOTO_SIZE),
-                clip_seconds=int(fields.get("clip_length", "") or media.DEFAULT_CLIP_SECONDS),
-            )
+            chosen = previews_of_form(fields)
         except ValueError:
             return form_page(
                 request,
@@ -754,6 +865,12 @@ def add_archive_routes(
             return form_page(
                 request, folder, collection, NO_FILE_TICKED, 400, chosen, offered, ticked=[]
             )
+        name: str | None = None
+        if collection:
+            try:
+                name = plan.collection_name(Path(), collection)
+            except (plan.PlanError, UnicodeError):
+                return form_page(request, folder, collection, BAD_COLLECTION, 400, chosen, files)
         path = Path(os.path.abspath(os.path.expanduser(folder)))
         try:
             target = scanner.choose([path / name for name in files] or [path])
@@ -765,9 +882,11 @@ def add_archive_routes(
                     )
         except scanner.ScanError as error:
             return form_page(request, folder, collection, str(error), 400, chosen, files)
-        await run_in_threadpool(
-            runner.plan, target.folder, collection or None, chosen, target.names
-        )
+        # The folder's own name is what an empty field means: the same request, not a second one.
+        with suppress(plan.PlanError, UnicodeError):
+            if name == plan.collection_name(target.folder):
+                name = None
+        await run_in_threadpool(runner.plan, target.folder, name, chosen, target.names)
         return to("/archive")
 
     def live_mark(review: Review, state: archive_job.State) -> str:

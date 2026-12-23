@@ -1,4 +1,4 @@
-{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none; with `csrf`, tick boxes and the selection bar. #}
+{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none, `lines` when the files were already listed; with `csrf`, tick boxes and the selection bar. #}
 {% if groups %}
   {% set seen = namespace(year="") %}
   {% for group in groups %}
@@ -14,7 +14,7 @@
     </ul>
   </section>
   {% endfor %}
-{% else %}
+{% elif not lines %}
   <ul class="grid">
     {% for item in files.items %}{% include "_tile.html" %}{% endfor %}
   </ul>
