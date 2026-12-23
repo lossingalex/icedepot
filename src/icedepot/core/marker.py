@@ -11,10 +11,12 @@ deleting it.
 from __future__ import annotations
 
 import json
+import logging
 import platform
 import re
 import secrets
 import threading
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -23,6 +25,8 @@ from importlib import metadata as package_metadata
 from typing import Any
 
 from icedepot.core import bucket_files, storage
+
+log = logging.getLogger(__name__)
 
 KIND = "bucket marker"
 LAYOUT_VERSION = int(storage.LAYOUT_VERSION)
@@ -321,6 +325,59 @@ def is_ours(lock: Lock) -> bool:
     return lock.id in _OURS
 
 
+class _AtWork:
+    """The locks this process holds now, and those it is just asking the bucket for."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._held: weakref.WeakSet[Held] = weakref.WeakSet()  # work that is gone needs no lock
+        self._taking = 0
+
+    @contextmanager
+    def taking(self) -> Iterator[None]:
+        with self._guard:
+            self._taking += 1
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._taking -= 1
+
+    def add(self, held: Held) -> None:
+        with self._guard:
+            self._held.add(held)
+
+    def remove(self, held: Held) -> None:
+        with self._guard:
+            self._held.discard(held)
+
+    def held(self) -> list[Held]:
+        with self._guard:
+            return list(self._held)
+
+    def any(self) -> bool:
+        with self._guard:
+            return self._taking > 0 or len(self._held) > 0
+
+
+_AT_WORK = _AtWork()
+
+
+def at_work() -> bool:
+    """Whether this process holds the archive lock for any work, or is just taking it."""
+    return _AT_WORK.any()
+
+
+def give_back() -> None:
+    """Release every lock this process holds, in the middle of the work: it is about to lose its
+    keys and could not do that itself any more. Never raises."""
+    for held in _AT_WORK.held():
+        try:
+            held.release()
+        except MarkerError as error:
+            log.warning("The archive lock was not released: %s", error)
+
+
 LOST_LOCK = (
     "Stopped: the archive lock was taken over by another run, or removed from another computer, "
     "so this one uploads nothing more. What it verified is kept. Archive the folder again to "
@@ -404,9 +461,9 @@ class Held:
             if self.released:
                 return not self.lost
             self.released = True
-            if self.lost:
-                return False
             try:
+                if self.lost:
+                    return False
                 return self._rewrite(
                     lambda marker: replace(
                         marker,
@@ -417,6 +474,8 @@ class Held:
             except MarkerError:
                 _OURS.discard(self._own.id)
                 raise
+            finally:
+                _AT_WORK.remove(self)  # only now: a sign-out waits until the lock is given back
 
     @contextmanager
     def keep_alive(self, every: timedelta = RENEW_EVERY) -> Iterator[Held]:
@@ -442,7 +501,13 @@ class Held:
 
 def acquire(s3: Any, bucket: str, *, device: str | None = None, clock: Clock = _utc_now) -> Held:
     """Take the lock. Raises LockBusy, Unreadable, NewerLayout or MarkerError."""
-    name = device or device_name()
+    with _AT_WORK.taking():
+        held = _acquire(s3, bucket, device or device_name(), clock)
+        _AT_WORK.add(held)
+        return held
+
+
+def _acquire(s3: Any, bucket: str, name: str, clock: Clock) -> Held:
     for _ in range(TRIES):
         found = load(s3, bucket)
         now = clock()

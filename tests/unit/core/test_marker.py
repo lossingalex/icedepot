@@ -394,3 +394,43 @@ def test_local_time() -> None:
     assert marker.local_time("2026-12-23T18:35:00Z", zone) == "2026-12-24 01:35"
     for text in ("soon", "9999-12-31T23:59:59Z"):
         assert marker.local_time(text, zone) == "an unknown time"
+
+
+def test_the_work_of_this_process(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[bool] = []
+    write = marker._write
+
+    def look(*args: Any) -> str:
+        seen.append(marker.at_work())
+        return write(*args)
+
+    assert not marker.at_work()
+    with monkeypatch.context() as patch:
+        patch.setattr(marker, "_write", look)
+        held = marker.acquire(s3, BUCKET)
+    assert seen == [True]  # already while it asks for the lock
+    assert marker.at_work()
+    with pytest.raises(marker.LockBusy):
+        marker.acquire(s3, BUCKET)
+    assert marker.at_work()
+    monkeypatch.setattr(marker, "_write", look)
+    assert held.release() and not marker.at_work()
+    assert seen == [True, True]  # and until the lock is given back
+
+
+def test_every_lock_is_given_back(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker.give_back()  # nothing to give back
+    held = marker.acquire(s3, BUCKET)
+    marker.give_back()
+    assert stored(s3)["lock"] is None and not marker.at_work()
+    assert held.released and not held.renew()
+    assert held.release()  # its own work ends later: nothing more is written
+
+    again = marker.acquire(s3, BUCKET)
+
+    def refuse(*_: Any) -> str:
+        raise marker.MarkerError("S3 refused to write icedepot.json (AccessDenied)")
+
+    monkeypatch.setattr(marker, "_write", refuse)
+    marker.give_back()
+    assert not marker.at_work() and not marker.is_ours(again.lock)

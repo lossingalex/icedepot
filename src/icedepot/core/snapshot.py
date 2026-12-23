@@ -20,7 +20,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, storage
+from icedepot.core import auth, catalog, storage
 
 PREFIX = "_catalog/"
 KEEP = 10
@@ -75,7 +75,7 @@ def snapshot_key(now: datetime | None = None) -> str:
 
 def _explain(error: ClientError | BotoCoreError, what: str) -> str:
     if isinstance(error, BotoCoreError):
-        return f"AWS could not be reached or answered in an unexpected way ({type(error).__name__})"
+        return auth.no_answer(error)
     code = str(error.response.get("Error", {}).get("Code", ""))
     if code in ("AccessDenied", "403"):
         return f"S3 refused to {what} (AccessDenied)"

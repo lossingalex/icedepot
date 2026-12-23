@@ -5,15 +5,26 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import json
+import os
+import threading
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
+import boto3
 import pytest
+from botocore.credentials import RefreshableCredentials
 from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from botocore.hooks import HierarchicalEmitter
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from moto import mock_aws
 
 from icedepot.core import auth, config
 from icedepot.core.auth import SignIn
+from tests.aws_cli import signed_in
 
 ACCOUNT = "123456789012"
 
@@ -121,6 +132,7 @@ class FakeSession:
     def __init__(self, sts: FakeSts, credentials: Any = "present") -> None:
         self.sts = sts
         self.credentials = credentials
+        self.events = HierarchicalEmitter()
 
     def get_credentials(self) -> Any:
         if isinstance(self.credentials, Exception):
@@ -264,3 +276,170 @@ def test_missing_profile_is_not_signed_in(monkeypatch: pytest.MonkeyPatch) -> No
     connection = auth.connect(settings=config.Settings())
     assert connection.state is SignIn.NOT_SIGNED_IN
     assert "no-such-profile" in connection.detail
+
+
+# --- After a sign-out ----------------------------------------------------------------
+
+
+def test_nothing_made_before_a_sign_out_asks_aws(moto: None) -> None:
+    before = auth.connect(settings=config.Settings(region="eu-west-3"))
+    held = before.client("s3")
+    held.list_buckets()
+    auth.let_go()
+    with pytest.raises(auth.SignedOut):
+        held.list_buckets()
+    with pytest.raises(auth.SignedOut):
+        before.client("s3").list_buckets()  # a client made after it, from the old session
+    with pytest.raises(auth.SignedOut):
+        before.sign_in_client("sts").get_caller_identity()
+    with pytest.raises(auth.AdminUnavailable, match="has ended"):
+        auth.admin_client(before)
+    again = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert again.client("s3").list_buckets()["Buckets"] == []  # a new sign-in works
+
+
+def test_admin_keys_end_with_a_sign_out_too(moto: None) -> None:
+    admin = auth.admin_client(auth.connect(settings=config.Settings(region="eu-west-3")))
+    admin.list_buckets()
+    auth.let_go()
+    with pytest.raises(auth.SignedOut):
+        admin.list_buckets()
+
+
+def test_role_keys_are_not_renewed_after_a_sign_out(moto: None) -> None:
+    connection = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert connection.session is not None
+    credentials = connection.session.get_credentials()
+    assert isinstance(credentials, RefreshableCredentials)
+    auth.let_go()
+    credentials._expiry_time = dt.datetime.now(dt.UTC)
+    with pytest.raises(auth.SignedOut):
+        credentials.get_frozen_credentials()
+
+
+def test_a_sign_out_while_connecting(moto: None) -> None:
+    """Signed out between the two questions of ``connect``: nobody is signed in."""
+
+    class Leaves(FakeSts):
+        def get_caller_identity(self) -> dict[str, str]:
+            auth.let_go()
+            return USER
+
+        def assume_role(self, **_: Any) -> dict[str, Any]:
+            raise auth.SignedOut
+
+    connection = connect_with(Leaves())
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
+    assert connection.session is None
+
+
+def test_a_sign_out_while_the_sign_in_is_read(moto: None) -> None:
+    def read_then_leave() -> boto3.Session:
+        session = boto3.Session()
+        auth.let_go()
+        return session
+
+    connection = auth.connect(read_then_leave, config.Settings(region="eu-west-3"))
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
+
+
+def test_a_sign_out_while_aws_gives_the_role(moto: None) -> None:
+    class Leaves(FakeSts):
+        def assume_role(self, **_: Any) -> Any:
+            auth.let_go()
+            return self.assume
+
+    answer = boto3.client("sts").assume_role(RoleArn=auth.role_arn(ACCOUNT), RoleSessionName="test")
+    connection = connect_with(Leaves(USER, answer))
+    assert connection.ended
+    with pytest.raises(auth.SignedOut):
+        connection.client("s3").list_buckets()
+
+
+def test_nobody_connects_while_the_sign_in_is_removed(moto: None) -> None:
+    before = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert not before.ended and before.somebody
+    with auth.signing_out():
+        meanwhile = auth.connect(lambda: pytest.fail("the sign-in must not be read now"))
+        assert meanwhile.state is SignIn.NOT_SIGNED_IN and meanwhile.detail == auth.ENDED
+        assert not meanwhile.somebody
+        with pytest.raises(auth.SignedOut):
+            before.client("s3").list_buckets()
+    assert before.ended
+    with pytest.raises(RuntimeError), auth.signing_out():
+        raise RuntimeError
+    again = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert again.state is SignIn.READY and not again.ended
+
+
+def test_why_aws_did_not_answer() -> None:
+    assert auth.no_answer(auth.SignedOut()) == "You signed out of AWS"
+    assert "(EndpointConnectionError)" in auth.no_answer(EndpointConnectionError(endpoint_url="x"))
+
+
+# --- A real sign-in file ---------------------------------------------------------------
+
+
+@pytest.fixture
+def sign_in_file(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, list[str]]]:
+    """A sign-in as ``aws login`` keeps it, whose keys have to be renewed, and a stand-in for
+    AWS's sign-in service on this computer that signs the person out before it answers."""
+    for name in [name for name in os.environ if name.startswith("AWS_") and "KEY" in name]:
+        monkeypatch.delenv(name)
+    monkeypatch.delenv("AWS_SESSION_TOKEN")
+    token = signed_in(monkeypatch)
+    key = ec.generate_private_key(ec.SECP256R1())
+    form = (serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL)
+    old = {"accessKeyId": "ASIAOLD", "secretAccessKey": "x", "sessionToken": "x"}
+    kept = {
+        "accessToken": {**old, "accountId": ACCOUNT, "expiresAt": "2026-01-01T00:00:00Z"},
+        "refreshToken": "r",
+        "clientId": "c",
+        "dpopKey": key.private_bytes(*form, serialization.NoEncryption()).decode(),
+    }
+    token.write_text(json.dumps(kept), encoding="utf-8")
+    asked: list[str] = []
+
+    class SignInService(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(self.path)
+            auth.let_go()
+            token.unlink()
+            new = {"accessKeyId": "ASIANEW", "secretAccessKey": "x", "sessionToken": "x"}
+            body = json.dumps({"accessToken": new, "expiresIn": 900, "refreshToken": "n"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SignInService)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("AWS_ENDPOINT_URL_SIGNIN", here)
+    monkeypatch.setenv("AWS_ENDPOINT_URL_STS", here)
+    monkeypatch.setenv("NO_PROXY", "*")
+    yield token, asked
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_renewal_under_way_does_not_bring_the_sign_in_back(
+    sign_in_file: tuple[Path, list[str]],
+) -> None:
+    token, asked = sign_in_file
+    connection = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert len(asked) == 1  # AWS renewed it, but too late
+    assert not token.exists()
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
+
+
+def test_no_sign_in_file(sign_in_file: tuple[Path, list[str]]) -> None:
+    token, asked = sign_in_file
+    token.unlink()
+    connection = auth.connect(settings=config.Settings(region="eu-west-3"))
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
+    assert not asked

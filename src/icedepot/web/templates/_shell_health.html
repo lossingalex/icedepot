@@ -7,4 +7,9 @@
   {% if shell.health.detail %}{{ shell.health.detail }}{% endif %}
   {% if shell.synced %}<br>Catalog synced {{ shell.synced }}{% endif %}
 </a>
+{% if shell.signed_in %}
+<a id="sign-out-link" class="minor" href="/sign-out"{% if request.url.path == "/sign-out" %} aria-current="page"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ icon("log-out") }} Sign out</a>
+{% else %}
+<span id="sign-out-link" hidden{% if oob %} hx-swap-oob="true"{% endif %}></span>
+{% endif %}
 {% endif %}

@@ -1,0 +1,29 @@
+{# How far a sign-out is (specs/aws-sign-in): asked for again every second by htmx until it is over. Expects `attempt`, `Step`, `Problem`, `person`, `profile`; `live` and `seen` when it is sent on its own. #}
+{% set a = attempt %}
+<div id="sign-out-live"{% if not a.over %} hx-get="/sign-out/live?run={{ a.number }}&amp;mark={{ a.step.value }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
+{% if not a.over %}
+  <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.STOPPING %}Stopping the work that needs AWS…{% else %}Removing the sign-in from this computer…{% endif %}</p>
+  {% if a.step == Step.STOPPING %}<p class="hint">If a file is being uploaded, this can take a minute or two. You can close this page: it goes on.</p>{% endif %}
+{% elif a.problem == Problem.NO_CLI %}
+  <p class="banner"><strong>You are still signed in.</strong> IceDepot signs out with the AWS CLI, AWS's own free program, and did not find it on this computer.</p>
+  {% with again = "/sign-out" %}{% include "_cli_steps.html" %}{% endwith %}
+{% elif a.problem == Problem.OLD_CLI %}
+  <p class="banner"><strong>You are still signed in.</strong> The AWS CLI of this computer is version {{ a.cli.text }}. Signing out needs {{ min_version }} or newer. Install the new one over it like this:</p>
+  {% with again = "/sign-out" %}{% include "_cli_steps.html" %}{% endwith %}
+{% elif a.problem == Problem.SILENT_CLI %}
+  <p class="banner"><strong>You are still signed in.</strong> There is an AWS CLI on this computer, but it does not start or does not say its version. Install it again like this:</p>
+  {% with again = "/sign-out" %}{% include "_cli_steps.html" %}{% endwith %}
+{% elif a.problem %}
+  <p class="banner problem"><strong>Signing out did not work.</strong> The sign-in may still be on this computer. Try again, or run this in a terminal: it says more.</p>
+  {% include "_aws_logout.html" %}
+  <div class="actions"><a class="button" href="/sign-out">{{ icon("refresh-cw") }} Try again</a></div>
+{% else %}
+  <section class="success">
+    {{ icon("circle-check") }}
+    <div><h2>You are signed out</h2><p>The sign-in of {{ person(a.profile.session) }} is gone from this computer.</p></div>
+  </section>
+  <div class="actions"><a class="button" href="/sign-in">{{ icon("log-in") }} Sign in again</a> <a class="button secondary" href="/">Open the overview</a></div>
+  {% include "_sign_out_aws.html" %}
+{% endif %}
+</div>
+{% if live and a.over and not a.problem %}{% with oob = true %}{% include "_frame_health.html" %}{% include "_run_pill.html" %}{% endwith %}{% endif %}

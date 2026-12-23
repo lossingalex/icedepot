@@ -1,0 +1,2 @@
+{# The sign-out command with a Copy button; the page loads /static/copy.js. Expects `profile`. #}
+<div class="command"><code id="aws-logout">aws logout{% if profile.name != "default" %} --profile "{{ profile.name }}"{% endif %}</code><button type="button" class="button secondary needs-js" data-copy="aws-logout">{{ icon("copy") }} <span>Copy</span></button></div>

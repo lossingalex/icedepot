@@ -1,8 +1,8 @@
-{# How to install or update the AWS CLI on this system. Expects `cli_steps`. #}
+{# How to install or update the AWS CLI on this system. Expects `cli_steps`; `again` is the page to go back to, the sign-in when it is not given. #}
 <ol class="steps">
   {% for step in cli_steps %}
   <li><strong>{{ step.title }}.</strong> {{ step.detail }}{% if step.link %} <a href="{{ step.link }}" target="_blank" rel="noopener noreferrer">{{ step.link_text }}</a>{% endif %}
     {% if step.command %}<div class="command"><code id="cli-{{ loop.index }}">{{ step.command }}</code><button type="button" class="button secondary needs-js" data-copy="cli-{{ loop.index }}">{{ icon("copy") }} <span>Copy</span></button></div>{% endif %}</li>
   {% endfor %}
 </ol>
-<div class="actions"><a class="button" href="/sign-in">{{ icon("refresh-cw") }} Check again</a></div>
+<div class="actions"><a class="button" href="{{ again or '/sign-in' }}">{{ icon("refresh-cw") }} Check again</a></div>

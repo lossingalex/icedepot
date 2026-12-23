@@ -49,6 +49,7 @@ No. IceDepot runs on a computer, and its page opens only on that computer.
 | `icedepot` is not found in the terminal | Close the terminal and open it again. If that does not help, type `uv tool update-shell` and open it once more |
 | **This IceDepot session is not open in this browser tab** | The link of an earlier start does not work any more. Use the page that opened when you last started IceDepot. If it runs in the background, type `icedepot service open` |
 | **Not signed in** | Press **Sign in to AWS**. Your sign-in lasts up to 90 days |
+| You want to sign out | Press **Sign out** at the bottom of the menu. [What it does](look-after.md#sign-out) |
 | You are signed in as the root user | You used your account email. Sign in with your everyday IceDepot user instead |
 | AWS cannot be reached | Check your internet connection. You can still look at the library |
 | IceDepot looks in the wrong region | Press **Sign in to AWS** again and choose the region of your archive |
