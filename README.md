@@ -112,7 +112,7 @@ Moving only changes where IceDepot shows a file. The files in Deep Archive are n
 
 In a terminal: `uv run icedepot move trips/Samui phone/IMG_1.jpg --to Family/2019` (it asks first; `--to /` puts a folder at the top), and `uv run icedepot move Family/2019/Samui --back`.
 
-For technical users: each move writes a small record under `_moves/` in the bucket, so the sorting comes back with `icedepot rebuild-catalog` and reaches your other computers with the catalog sync. All your computers need the same version of IceDepot for this: an older one asks to be updated when it finds the new catalog.
+For technical users: each move writes a small record under `_moves/` in the bucket, so the sorting comes back with `icedepot rebuild-catalog` and reaches your other computers with the catalog sync. Update IceDepot on every computer that uses the archive: an older version cannot read the new catalog, so it does not show the moves. It cannot lose them either: when it saves its own catalog, the next sync of an updated computer reads the records and puts the files back in the folders you chose.
 
 ### Restore files
 

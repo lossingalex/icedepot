@@ -7,5 +7,6 @@
 - [x] 1.5 `icedepot move`, with tests
 - [x] 1.6 The Move page, drag and drop, Undo, Put back, and the explanation on the Folders page, with tests
 - [x] 1.7 Looked at in a browser: light, dark, phone, keyboard, without JavaScript
-- [x] 1.8 README, `README.txt` of the bucket, SPEC and CHANGELOG
-- [x] 1.9 `uv run poe check` and `openspec validate --all --strict` pass
+- [x] 1.8 Records followed again when a catalog misses one: saved by an older version, or a move that stopped, with tests
+- [x] 1.9 README, `README.txt` of the bucket, SPEC and CHANGELOG
+- [x] 1.10 `uv run poe check` and `openspec validate --all --strict` pass

@@ -25,7 +25,7 @@ A file in Deep Archive cannot be renamed. A real move means restoring the file, 
 
 ## Impact
 
-- Catalog version 6: `objects` gets the place shown. An older IceDepot refuses a catalog of a newer version and asks to be updated, so every computer that uses the archive needs this version.
+- Catalog version 6: `objects` gets the place shown, and a new table keeps the names of the move records followed. An older IceDepot cannot download a catalog of version 6. It can still archive, and then saves a merge made from its own catalog, without any move. So every sync compares the names with the bucket's records and follows them again when one is missing. Every computer should be updated all the same, to show the moves.
 - New: `core/places.py`, `core/moves.py`, `cli/move.py`, `web/move.py`, `move.js`. Changed: browsing, search, totals, restore basket, share, rebuild and sync read the place shown. `README.txt` in the bucket names `_moves/` (text version 2).
-- Costs one PUT for each move, and one GET per record in a rebuild or merge. The setup stack does not change: the everyday role may already write there.
+- Costs one PUT for each move, one LIST per sync, and one GET per record in a rebuild, a merge or when records are followed again. The setup stack does not change: the everyday role may already write there.
 - No new dependency.

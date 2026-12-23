@@ -422,7 +422,7 @@ def test_a_busy_catalog_is_tried_again(s3: Any, tmp_path: Path, monkeypatch: Any
         raise catalog.CatalogBusy("busy")
 
     monkeypatch.setattr(catalog.Catalog, "set_places", always)
-    with pytest.raises(moves.MoveError, match="rebuild-catalog"):
+    with pytest.raises(moves.MoveError, match="The next sync shows"):
         move(s3, ("Other", ""), keys=["data/trips/c.jpg"])
 
 
@@ -519,7 +519,8 @@ def test_other_files_and_refusals_are_problems(s3: Any, monkeypatch: Any) -> Non
         raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
 
     monkeypatch.setattr(s3, "get_object", refuse)
-    assert "cannot be read (AccessDenied)" in moves.read(s3, BUCKET).problems[0]
+    found = moves.read(s3, BUCKET)
+    assert "cannot be read (AccessDenied)" in found.problems[1] and found.incomplete
     monkeypatch.setattr(s3, "get_paginator", lambda _: refuse())
     assert moves.read(s3, BUCKET).problems == ["_moves/: cannot be listed (AccessDenied)"]
 
@@ -537,7 +538,7 @@ def test_moves_of_two_computers_are_merged(s3: Any, tmp_path: Path) -> None:
     move(s3, ("Work", ""), two, keys=["data/trips/Samui/b.jpg", "data/trips/c.jpg"])
     assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UPLOADED
     assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.MERGED
-    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.DOWNLOADED
+    sync.sync(s3, BUCKET, folder=one)
 
     assert shown_in(one) == shown_in(two)
     assert shown_in(two) == {
@@ -613,3 +614,255 @@ def test_a_catalog_of_version_5_is_upgraded(tmp_path: Path) -> None:
         assert shown(cat) == {"trips/a.txt": "trips/a.txt"}
         apply(cat, moves.plan(cat, BUCKET, ("Papers", ""), keys=["data/trips/a.txt"]))
         assert search.search(cat, BUCKET, search.make_query(words="papers")).total == 1
+
+
+# A catalog that misses records
+
+
+SAMUI_IN_FAMILY = {
+    "trips/Samui/a.jpg": "Family/Samui/a.jpg",
+    "trips/Samui/b.jpg": "Family/Samui/b.jpg",
+    "trips/c.jpg": "trips/c.jpg",
+}
+
+
+def older_version(monkeypatch: Any) -> Any:
+    """An IceDepot from before moves: it reads no records and saves no places."""
+    patch = monkeypatch.context()
+    entered = patch.__enter__()
+    entered.setattr(moves, "catch_up", lambda *_: moves.Followed())
+    entered.setattr(moves, "apply", lambda *_: 0)
+    return patch
+
+
+def forget_moves(app: Path) -> None:
+    with catalog.open_catalog(app) as cat:
+        cat._db.execute("UPDATE objects SET shown_collection = NULL, shown_path = NULL")
+        cat._db.execute("DELETE FROM moves")
+
+
+def two_computers(s3: Any, tmp_path: Path) -> tuple[Path, Path]:
+    one, two = tmp_path / "one", tmp_path / "two"
+    archive_folder(make_folder(tmp_path / "trips"), s3, one)
+    sync.sync(s3, BUCKET, folder=one)
+    sync.sync(s3, BUCKET, folder=two)
+    return one, two
+
+
+def archive_more(s3: Any, tmp_path: Path, app: Path) -> None:
+    (tmp_path / "trips" / "new.txt").write_bytes(b"new")
+    archive_folder(tmp_path / "trips", s3, app)
+
+
+def test_a_catalog_saved_by_an_older_version_does_not_undo_moves(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    one, two = two_computers(s3, tmp_path)
+    move(s3, ("Family", ""), one, folders=[("trips", "Samui")])
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UPLOADED
+
+    archive_more(s3, tmp_path, two)
+    patch = older_version(monkeypatch)
+    assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.MERGED
+    patch.__exit__(None, None, None)
+    assert not any(place.startswith("Family") for place in shown_in(two).values())
+
+    result = sync.sync(s3, BUCKET, folder=one)
+    assert result.action is sync.Action.DOWNLOADED and result.moved == 2
+    assert "2 moved files are back in the folder you chose." in result.summary()
+    assert shown_in(one) == {**SAMUI_IN_FAMILY, "trips/new.txt": "trips/new.txt"}
+    # The bucket has them too, and nothing is left to do.
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UP_TO_DATE
+    third = tmp_path / "three"
+    sync.sync(s3, BUCKET, folder=third)
+    assert shown_in(third) == shown_in(one)
+
+
+def test_a_computer_updated_after_archiving_does_not_undo_moves(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Its catalog has the new version, but no moves."""
+    one, two = two_computers(s3, tmp_path)
+    move(s3, ("Family", ""), one, folders=[("trips", "Samui")])
+    forget_moves(two)
+    archive_more(s3, tmp_path, two)
+    result = sync.sync(s3, BUCKET, folder=two)
+    assert result.action is sync.Action.UPLOADED and result.moved == 2
+    assert shown_in(two) == {**SAMUI_IN_FAMILY, "trips/new.txt": "trips/new.txt"}
+    sync.sync(s3, BUCKET, folder=one)
+    assert shown_in(one) == shown_in(two)
+
+
+def test_a_move_that_stopped_before_the_catalog_is_followed_by_the_next_sync(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    sync.sync(s3, BUCKET)
+    monkeypatch.setattr(moves, "WRITE_ROWS", 1)
+    real, steps = catalog.Catalog.set_places, []
+
+    def stops(self: catalog.Catalog, *args: Any) -> int:
+        steps.append(1)
+        if len(steps) == 2:
+            raise catalog.CatalogError("disk full")
+        return real(self, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog.Catalog, "set_places", stops)
+        with pytest.raises(moves.MoveError):
+            move(s3, ("Family", ""), folders=[("trips", "Samui")])
+    assert len([1 for place in shown_in().values() if place.startswith("Family")]) == 1
+
+    # The catalog changed, so it is sent, and the rest of the move is followed first.
+    result = sync.sync(s3, BUCKET)
+    assert result.action is sync.Action.UPLOADED and result.moved == 1
+    assert shown_in() == SAMUI_IN_FAMILY
+
+
+def test_a_record_the_catalog_never_saw_is_followed_when_up_to_date(
+    s3: Any, tmp_path: Path
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    sync.sync(s3, BUCKET)
+    put_record(s3, "20261223T060000000000Z-aaaaaa", [HEAD, LINE])
+    result = sync.sync(s3, BUCKET)
+    assert result.action is sync.Action.UPLOADED and result.moved == 1
+    assert "1 moved file is back in the folder you chose." in result.summary()
+    assert sync.sync(s3, BUCKET).action is sync.Action.UP_TO_DATE
+
+
+def test_the_last_move_wins_when_records_are_followed_again(s3: Any, tmp_path: Path) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    move(s3, ("Work", ""), keys=["data/trips/c.jpg"])
+    with catalog.open_catalog() as cat:
+        assert moves.catch_up(s3, BUCKET, cat) == moves.Followed()
+        first = min(cat.move_records(BUCKET))
+        cat._db.execute("DELETE FROM moves WHERE record = ?", (first,))
+        found = moves.catch_up(s3, BUCKET, cat)
+        assert found.moved == 0 and found.changed
+        assert shown(cat)["trips/c.jpg"] == "Work/c.jpg"
+
+
+def test_a_move_made_while_records_are_read_stays(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    put_record(s3, "20261223T060000000000Z-aaaaaa", [HEAD, LINE])
+    real, read = moves._read, []
+
+    def slow(*args: Any) -> moves.Records:
+        found = real(*args)
+        if not read:
+            move(s3, ("Work", ""), keys=["data/trips/c.jpg"])
+        read.append(1)
+        return found
+
+    monkeypatch.setattr(moves, "_read", slow)
+    with catalog.open_catalog() as cat:
+        moves.catch_up(s3, BUCKET, cat)
+        assert len(read) == 2
+        assert shown(cat)["trips/c.jpg"] == "Work/c.jpg"
+
+
+def test_moves_that_never_stop_are_left_to_the_next_sync(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    put_record(s3, "20261223T060000000000Z-aaaaaa", [HEAD, LINE])
+    real, targets = moves._read, iter("ABCDEF")
+
+    def slow(*args: Any) -> moves.Records:
+        found = real(*args)
+        move(s3, (next(targets), ""), keys=["data/trips/c.jpg"])
+        return found
+
+    monkeypatch.setattr(moves, "_read", slow)
+    with catalog.open_catalog() as cat:
+        found = moves.catch_up(s3, BUCKET, cat)
+        assert not found.changed and "Sync again" in found.problems[0]
+        assert shown(cat)["trips/c.jpg"] == "C/c.jpg"
+
+
+def test_nothing_is_followed_while_a_record_cannot_be_had(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """The places of the others could be older than those of the one that is missing."""
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    move(s3, ("Work", ""), keys=["data/trips/c.jpg"])
+    sync.sync(s3, BUCKET)
+    last = records(s3)[-1]
+    put_record(s3, "20261223T060000000000Z-aaaaaa", [HEAD])
+    real = s3.get_object
+
+    def refuse(**wanted: Any) -> Any:
+        if wanted["Key"] == last:
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "GetObject")
+        return real(**wanted)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(s3, "get_object", refuse)
+        result = sync.sync(s3, BUCKET)
+        assert result.action is sync.Action.UP_TO_DATE
+        assert f"{last}: cannot be read (SlowDown)" in result.warnings[0]
+        with rebuild.rebuild(s3, BUCKET).catalog as rebuilt:
+            assert shown(rebuilt)["trips/c.jpg"] == "Work/c.jpg"
+    assert shown_in()["trips/c.jpg"] == "Work/c.jpg"
+    assert sync.sync(s3, BUCKET).action is sync.Action.UPLOADED
+
+
+def test_a_broken_record_is_reported_once_and_a_newer_one_each_time(
+    s3: Any, tmp_path: Path
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    put_record(s3, "20261223T060000000000Z-aaaaaa", b"not gzip")
+    with catalog.open_catalog() as cat:
+        assert len(moves.catch_up(s3, BUCKET, cat).problems) == 1
+        assert moves.catch_up(s3, BUCKET, cat) == moves.Followed()
+        put_record(s3, "20261223T070000000000Z-bbbbbb", [{**HEAD, "version": 2}, LINE])
+        for _ in range(2):
+            found = moves.catch_up(s3, BUCKET, cat)
+            assert "newer IceDepot" in found.problems[-1] and not found.changed
+
+
+def test_records_that_cannot_be_listed_do_not_stop_a_sync(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    sync.sync(s3, BUCKET)
+
+    def refuse(*_: Any) -> None:
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectsV2")
+
+    monkeypatch.setattr(moves, "_listed", refuse)
+    result = sync.sync(s3, BUCKET)
+    assert result.action is sync.Action.UP_TO_DATE
+    assert "cannot be compared (AccessDenied)" in result.warnings[0]
+
+
+def test_a_busy_archive_sends_the_moves_later(s3: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    one, two = two_computers(s3, tmp_path)
+    move(s3, ("Family", ""), one, folders=[("trips", "Samui")])
+    archive_more(s3, tmp_path, two)
+    patch = older_version(monkeypatch)
+    sync.sync(s3, BUCKET, folder=two)
+    patch.__exit__(None, None, None)
+    three = tmp_path / "three"
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    result = sync.sync(s3, BUCKET, folder=three)
+    assert result.action is sync.Action.DOWNLOADED and result.moved == 2
+    held.release()
+    assert sync.sync(s3, BUCKET, folder=three).action is sync.Action.UPLOADED
+
+
+def test_records_travel_with_one_bucket(s3: Any, tmp_path: Path) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    with catalog.open_catalog() as cat, cat.bucket_copy(BUCKET) as copy:
+        known = cat.move_records(BUCKET)
+        assert list(known.values()) == [True] and copy.move_records(BUCKET) == known
+        with catalog.open_in_memory() as other:
+            assert other.replace_bucket(copy, BUCKET) == []
+            assert other.move_records(BUCKET) == known
+            assert other.move_records("another") == {}

@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import catalog, config, marker, rebuild, snapshot
+from icedepot.core import catalog, config, marker, moves, rebuild, snapshot
 
 STATE_FILE = "catalog-sync.json"
 STATE_KIND = "catalog sync record"
@@ -86,11 +86,18 @@ class SyncResult:
     kept: Path | None = None  # copy of the old local catalog, when MERGED
     objects: int = 0  # objects in the local catalog afterwards
     added: int = 0  # objects added by a merge (from manifests and recovered)
+    moved: int = 0  # files shown elsewhere after following move records that were missing
     missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         """One plain line on what the sync did."""
+        if self.moved:
+            files = "1 moved file is" if self.moved == 1 else f"{self.moved} moved files are"
+            return f"{self._summary()} {files} back in the folder you chose."
+        return self._summary()
+
+    def _summary(self) -> str:
         if self.action is Action.UP_TO_DATE:
             return "Catalog up to date with the bucket."
         if self.action is Action.NOTHING:
@@ -315,9 +322,13 @@ def sync(
             return SyncResult(Action.NOTHING, bucket)
         return _under_lock(s3, bucket, None, record, folder, device, clock)
     if not differs and _same(record, info):
+        followed = _follow_moves(s3, bucket, folder)
+        if followed.changed:
+            return _under_lock(s3, bucket, info, record, folder, device, clock, followed)
         return SyncResult(
             Action.UP_TO_DATE,
             bucket,
+            warnings=_move_warnings(followed),
             snapshot=info.snapshot,
             generation=info.generation,
             device=info.device,
@@ -325,8 +336,33 @@ def sync(
             objects=_objects(folder, bucket),
         )
     if not local_changed:
-        return _download(s3, bucket, info, digest, folder, clock)
+        result = _download(s3, bucket, info, digest, folder, clock)
+        followed = _follow_moves(s3, bucket, folder)
+        if not followed.changed:
+            result.warnings += _move_warnings(followed)
+            return result
+        # The catalog of the bucket misses moves: send this one, so no computer loses them.
+        record = load_records(folder).get(bucket)
+        sent = _under_lock(s3, bucket, info, record, folder, device, clock, followed)
+        result.moved = sent.moved
+        result.warnings += sent.warnings
+        if sent.action is not Action.BUSY:  # else the next sync sends it
+            result.snapshot, result.generation = sent.snapshot, sent.generation
+        return result
     return _under_lock(s3, bucket, info, record, folder, device, clock)
+
+
+def _follow_moves(s3: Any, bucket: str, folder: Path | None) -> moves.Followed:
+    """Show the files where the bucket's move records say, when the catalog misses one."""
+    try:
+        with catalog.open_catalog(folder) as local:
+            return moves.catch_up(s3, bucket, local)
+    except catalog.CatalogError as error:
+        raise SyncError(str(error)) from None
+
+
+def _move_warnings(followed: moves.Followed) -> list[str]:
+    return [f"Moved files, not all followed: {line}" for line in followed.problems]
 
 
 def _objects(folder: Path | None, bucket: str) -> int:
@@ -402,12 +438,17 @@ def _under_lock(
     folder: Path | None,
     device: str | None,
     clock: Clock,
+    followed: moves.Followed | None = None,
 ) -> SyncResult:
-    """Upload or merge: both write to the bucket, so both take the archive lock."""
+    """Upload or merge: both write to the bucket, so both take the archive lock.
+
+    ``followed`` is what following the move records just did, when that was the reason.
+    """
     try:
         held = marker.acquire(s3, bucket, device=device, clock=clock)
     except marker.LockBusy as error:
-        return SyncResult(Action.BUSY, bucket, lock=error.lock)
+        moved = followed.moved if followed else 0
+        return SyncResult(Action.BUSY, bucket, lock=error.lock, moved=moved)
     except marker.MarkerError as error:
         raise SyncError(str(error)) from None
     saved: snapshot.Saved | None = None
@@ -419,7 +460,13 @@ def _under_lock(
             if info is not None and not _same(record, info):
                 result = _merge(s3, bucket, folder, clock)
             else:
-                result = SyncResult(Action.UPLOADED, bucket)
+                followed = followed or _follow_moves(s3, bucket, folder)
+                result = SyncResult(
+                    Action.UPLOADED,
+                    bucket,
+                    moved=followed.moved,
+                    warnings=_move_warnings(followed),
+                )
             saved = _save(s3, bucket, folder, held.marker.generation)
     finally:
         try:

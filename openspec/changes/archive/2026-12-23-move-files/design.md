@@ -12,6 +12,14 @@ The catalog alone would lose moves: when two computers both changed, the merge s
 
 A rebuild and a merge read the records in the order S3 received them, not by the clocks of the computers, and the last one wins for each file. A file archived again under the same key after its move is shown where it was archived. A record that cannot be read is reported and skipped, like a manifest.
 
+## A catalog that misses records
+
+A snapshot in the bucket does not always hold every move. An older IceDepot archives with its own catalog and saves it without places, a move can stop between its record and the catalog, and a computer updated after archiving sends a version 6 catalog that never saw a move. A version number would only catch the first.
+
+So the catalog keeps the name of each record it followed, and the names travel with the snapshot. A sync lists `_moves/` when it is up to date, after a download and before an upload. When a name is missing, it reads all the records and follows them again in their order, since the missing one can be older than others. If the catalog changed, it is sent to the bucket, so the next computer gets it right at once.
+
+Two rules keep this safe. Nothing is followed while S3 refuses one of the records, because an older place could then win over a newer one. And each step checks that the catalog knows the same records as before the listing, so a move made meanwhile is never undone.
+
 One record holds the files, not "folder A became folder B". It is longer, but its meaning does not depend on what the folder held at that moment on that computer.
 
 ## No archive lock

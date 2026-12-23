@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Catalog version 6
-Catalog version 6 SHALL record for each object the place where it is shown, a collection and a path, apart from the ones it was archived from, and none for an object that was never moved. The search index SHALL hold both. Upgrading a version 5 catalog SHALL keep every record, with no object moved. Archiving a file again under a key SHALL show it where it is archived.
+Catalog version 6 SHALL record for each object the place where it is shown, a collection and a path, apart from the ones it was archived from, and none for an object that was never moved. It SHALL record the names of the move records followed, per bucket. The search index SHALL hold both places. Upgrading a version 5 catalog SHALL keep every record, with no object moved. Archiving a file again under a key SHALL show it where it is archived.
 
 #### Scenario: Upgrade from version 5
 - **WHEN** a version 5 catalog with the verified object `data/photos/samui/IMG_1.jpg` is opened for writing

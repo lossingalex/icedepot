@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import re
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -244,8 +244,16 @@ MIGRATIONS: tuple[str, ...] = (
     # empty for a file that was never moved: it is shown at the path it was archived from.
     # ``place_collection`` and ``place_path`` are worked out from the others and never stored.
     # No file has a place yet, so the search index stays as it is; its triggers are made again
-    # to follow the place.
+    # to follow the place. ``moves`` holds the names of the bucket's move records that this
+    # catalog has followed (``applied`` is 0 while one is being written), so a sync sees when
+    # one is missing: an older IceDepot saves a catalog without any.
     f"""
+    CREATE TABLE moves (
+        bucket TEXT NOT NULL,
+        record TEXT NOT NULL,
+        applied INTEGER NOT NULL,
+        PRIMARY KEY (bucket, record)
+    );
     ALTER TABLE objects ADD COLUMN shown_collection TEXT;
     ALTER TABLE objects ADD COLUMN shown_path TEXT;
     ALTER TABLE objects ADD COLUMN place_collection TEXT
@@ -302,6 +310,7 @@ _BUCKET_TABLES: tuple[tuple[str, str], ...] = (
         "WHERE t.object_id IN (SELECT id FROM objects WHERE bucket = ?) "
         "ORDER BY t.object_id, t.variant",
     ),
+    ("moves", "SELECT {columns} FROM moves t WHERE t.bucket = ? ORDER BY t.record"),
 )
 # Removes the records of one bucket, children first; a batch stays while a kept record uses it.
 _DROP_BUCKET: tuple[str, ...] = (
@@ -309,6 +318,7 @@ _DROP_BUCKET: tuple[str, ...] = (
     "DELETE FROM media WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
     "DELETE FROM aliases WHERE object_id IN (SELECT id FROM objects WHERE bucket = ?)",
     "DELETE FROM objects WHERE bucket = ?",
+    "DELETE FROM moves WHERE bucket = ?",
     "DELETE FROM batches WHERE bucket = ? "
     "AND id NOT IN (SELECT batch_id FROM objects WHERE batch_id IS NOT NULL) "
     "AND id NOT IN (SELECT batch_id FROM aliases WHERE batch_id IS NOT NULL)",
@@ -761,6 +771,12 @@ class Catalog:
         )
         return int(rows[0][0])
 
+    def move_records(self, bucket: str) -> dict[str, bool]:
+        """The move records of ``bucket`` this catalog knows, and whether each was followed to
+        its end."""
+        rows = self._rows("SELECT record, applied FROM moves WHERE bucket = ?", (bucket,))
+        return {str(row[0]): bool(row[1]) for row in rows}
+
     def holds_bucket(self, bucket: str) -> bool:
         """Whether any object or batch of ``bucket`` is recorded."""
         return bool(
@@ -1006,6 +1022,8 @@ class Catalog:
 
         columns, rows = incoming["batches"]
         db.executemany(_insert_sql("batches", columns, "INSERT OR IGNORE"), rows)
+        columns, rows = incoming["moves"]
+        db.executemany(_insert_sql("moves", columns), rows)
         columns, rows = incoming["objects"]
         at = columns.index("id")
         taken = {int(row[0]) for row in db.execute("SELECT id FROM objects")}
@@ -1297,9 +1315,18 @@ class Catalog:
             (object_id, collection, rel_path),
         )
 
-    def set_places(self, bucket: str, found: Iterable[tuple[str, str, str]]) -> int:
+    def set_places(
+        self,
+        bucket: str,
+        found: Iterable[tuple[str, str, str]],
+        records: Mapping[str, bool] | None = None,
+        check: Callable[[], None] | None = None,
+    ) -> int:
         """Show files at a place, each as (key, collection, path), in one step. Returns how
         many are in the catalog.
+
+        ``records`` are the move records that say so, as ``move_records`` gives them. ``check``
+        runs once nothing else can write to this catalog; what it raises changes nothing.
 
         Only the place changes: the path the file was archived from and its key stay. A place
         that is that path is not recorded: the file is back where it was."""
@@ -1313,6 +1340,13 @@ class Catalog:
         try:
             db.execute("BEGIN IMMEDIATE")
             try:
+                if check is not None:
+                    check()
+                db.executemany(
+                    "INSERT INTO moves (bucket, record, applied) VALUES (?, ?, ?) "
+                    "ON CONFLICT (bucket, record) DO UPDATE SET applied = excluded.applied",
+                    [(bucket, name, int(done)) for name, done in (records or {}).items()],
+                )
                 changed = db.executemany(
                     "UPDATE objects SET "
                     "shown_collection = CASE WHEN collection = :collection AND rel_path = :path "

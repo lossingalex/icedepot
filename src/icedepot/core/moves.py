@@ -9,6 +9,8 @@ to delete" look at. No local file is touched either.
 Each move writes one small record under ``_moves/`` before the catalog changes, never replaced,
 naming the files and their new place. A rebuilt catalog, or a merge with another computer,
 reads the records in the order S3 received them, so the sorting is never only on one computer.
+The catalog keeps the names of the records it followed. A sync that finds another one in the
+bucket follows them all again: the catalog an older IceDepot saves holds no moves at all.
 No archive lock is needed for that, so files can be moved while an upload runs.
 """
 
@@ -23,7 +25,7 @@ import secrets
 import time
 import unicodedata
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -38,6 +40,7 @@ from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.deletions import reason
 
 PREFIX = "_moves/"
+DATA_PREFIX = "data/"
 KIND = "icedepot-move"
 VERSION = 1
 CONTENT_TYPE = "application/x-ndjson"
@@ -76,7 +79,7 @@ class Why(enum.Enum):
     NOT_RECORDED = "The record of the move could not be written in the bucket. Nothing was moved."
     NOT_IN_CATALOG = (
         "The move is recorded in the bucket, but the catalog on this computer could not be "
-        "changed. `icedepot rebuild-catalog` shows the files in their new place."
+        "changed. The next sync shows the files in their new place."
     )
 
 
@@ -130,7 +133,9 @@ class Records:
     """What the bucket's move records say: the last place of each file, and when S3 got it."""
 
     places: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+    names: list[str] = field(default_factory=list)  # records read, or found not to be usable
     problems: list[str] = field(default_factory=list)  # records that cannot be read
+    incomplete: bool = False  # S3 did not give one of them: it may do so later
 
 
 def _name(path: str) -> str:
@@ -448,15 +453,20 @@ def run(
             raise MoveError(Why.CHANGED)
         record = _write_record(s3, moves, clock().astimezone(UTC), device or marker.device_name())
         found = [(one.key, *one.target) for one in moves.files]
-        for start in range(0, len(found), WRITE_ROWS):
-            _set_places(cat, moves.bucket, found[start : start + WRITE_ROWS])
+        starts = range(0, len(found), WRITE_ROWS)
+        for start in starts:
+            # Until the last step a sync sees that this move did not reach its end.
+            step = {record: start == starts[-1]}
+            _set_places(cat, moves.bucket, found[start : start + WRITE_ROWS], step)
     return record
 
 
-def _set_places(cat: Catalog, bucket: str, found: list[tuple[str, str, str]]) -> None:
+def _set_places(
+    cat: Catalog, bucket: str, found: list[tuple[str, str, str]], records: dict[str, bool]
+) -> None:
     for attempt in range(1, WRITE_TRIES + 1):
         try:
-            cat.set_places(bucket, found)
+            cat.set_places(bucket, found, records)
             return
         except catalog.CatalogError as error:
             if attempt == WRITE_TRIES or not isinstance(error, catalog.CatalogBusy):
@@ -486,7 +496,7 @@ def _places(body: bytes) -> dict[str, Place]:
                 if entry.get("kind") != KIND:
                     raise ValueError("not a move record")
                 if entry.get("version") != VERSION:
-                    raise ValueError("made by a newer IceDepot")
+                    raise _NewerVersion("made by a newer IceDepot")
                 continue
             key, collection, path = (entry.get(n) for n in ("key", "collection", "rel_path"))
             if not isinstance(key, str) or not places.is_place(collection, path):
@@ -495,40 +505,156 @@ def _places(body: bytes) -> dict[str, Place]:
     return found
 
 
+class _NewerVersion(ValueError):
+    """A record that only a newer IceDepot can read."""
+
+
+def _listed(s3: Any, bucket: str, prefix: str) -> list[tuple[str, str]]:
+    """When S3 received each object under ``prefix``, and its key, in that order.
+
+    Raises ClientError or BotoCoreError.
+    """
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
+    return sorted(
+        (item["LastModified"].astimezone(UTC).isoformat(timespec="seconds"), str(item["Key"]))
+        for page in pages
+        for item in page.get("Contents", [])
+    )
+
+
 def read(s3: Any, bucket: str) -> Records:
     """The last place of every moved file, from the bucket's records, and their problems."""
-    records = Records()
     try:
-        pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=PREFIX)
-        listed = [
-            (item["LastModified"].astimezone(UTC).isoformat(timespec="seconds"), str(item["Key"]))
-            for page in pages
-            for item in page.get("Contents", [])
-        ]
+        listed = _listed(s3, bucket, PREFIX)
     except (ClientError, BotoCoreError) as error:
-        records.problems.append(f"{PREFIX}: cannot be listed ({reason(error)})")
-        return records
+        return _not_listed(PREFIX, error)
+    return _read(s3, bucket, listed)
 
-    def one(key: str) -> dict[str, Place] | str:
-        if not _RECORD.match(key):
-            return "not a move record"
+
+def _not_listed(prefix: str, error: Exception) -> Records:
+    return Records(problems=[f"{prefix}: cannot be listed ({reason(error)})"], incomplete=True)
+
+
+def _read(s3: Any, bucket: str, listed: list[tuple[str, str]]) -> Records:
+    records = Records()
+
+    def one(key: str) -> dict[str, Place] | Exception:
         try:
             return _places(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
-        except (ClientError, BotoCoreError) as error:
-            return f"cannot be read ({reason(error)})"
-        except (OSError, EOFError, zlib.error, ValueError, RecursionError) as error:
-            return f"not a valid move record ({error})"
+        except (
+            ClientError,
+            BotoCoreError,
+            OSError,
+            EOFError,
+            zlib.error,
+            ValueError,
+            RecursionError,
+        ) as error:
+            return error
 
     # The time S3 received a record orders the moves of all computers, whatever their clocks
     # say. Within one second the names decide: they start with the computer's own time.
-    listed.sort()
+    named = [(received, key) for received, key in listed if _RECORD.match(key)]
+    records.problems += [f"{key}: not a move record" for _, key in listed if not _RECORD.match(key)]
     with ThreadPoolExecutor(READERS) as pool:
         for (received, key), found in zip(
-            listed, pool.map(one, [key for _, key in listed]), strict=True
+            named, pool.map(one, [key for _, key in named]), strict=True
         ):
-            if isinstance(found, str):
-                records.problems.append(f"{key}: {found}")
+            if isinstance(found, (ClientError, BotoCoreError)):
+                records.problems.append(f"{key}: cannot be read ({reason(found)})")
+                records.incomplete = True
                 continue
+            if isinstance(found, Exception):
+                records.problems.append(f"{key}: not a valid move record ({found})")
+                if not isinstance(found, _NewerVersion):
+                    records.names.append(key)
+                continue
+            records.names.append(key)
             for moved, place in found.items():
                 records.places[moved] = (*place, received)
     return records
+
+
+# Following the records
+
+
+@dataclass
+class Followed:
+    """What following the bucket's records did to a catalog."""
+
+    moved: int = 0  # files shown in another place than before
+    changed: bool = False  # the catalog changed, if only by the names of the records
+    problems: list[str] = field(default_factory=list)
+
+
+class _Changed(Exception):
+    """The catalog followed another move meanwhile."""
+
+
+def apply(
+    cat: Catalog,
+    bucket: str,
+    records: Records,
+    received: Mapping[str, str],
+    known: Mapping[str, bool] | None = None,
+) -> int:
+    """Show each file at its place in the last record that names it. How many files moved.
+
+    ``received`` says when S3 received each object under ``data/``: a file archived again after
+    its last move is shown where it was archived. Nothing is done with ``records`` that are not
+    complete: an older place could then win over the newer one of a record that is missing.
+    ``known`` are the records the catalog knew before the bucket was listed: _Changed is raised
+    when it knows others now, so a move made meanwhile is never undone.
+    """
+    if records.incomplete:
+        return 0
+    shown = {
+        str(row[0]): (str(row[1]), str(row[2]))
+        for row in cat.query(
+            "SELECT key, place_collection, place_path FROM objects WHERE bucket = ?", (bucket,)
+        )
+    }
+    found = [
+        (key, collection, path)
+        for key, (collection, path, moved_at) in records.places.items()
+        if shown.get(key, (collection, path)) != (collection, path)
+        and key in received
+        and received[key] <= moved_at
+    ]
+
+    def check() -> None:
+        if known is not None and cat.move_records(bucket) != known:
+            raise _Changed
+
+    starts = range(0, max(1, len(found)), WRITE_ROWS)
+    for start in starts:
+        done = dict.fromkeys(records.names, True) if start == starts[-1] else None
+        cat.set_places(bucket, found[start : start + WRITE_ROWS], done, check)
+    return len(found)
+
+
+def catch_up(s3: Any, bucket: str, cat: Catalog) -> Followed:
+    """Follow the bucket's records when this catalog misses one of them.
+
+    A catalog misses records when an older IceDepot saved it, when it comes from a copy made
+    before a move, or when a move stopped between its record and the catalog. Then all of them
+    are followed again, in their order. With none missing this is one list of ``_moves/``.
+    Raises CatalogError when the catalog cannot be changed.
+    """
+    for _ in range(WRITE_TRIES):
+        known = cat.move_records(bucket)
+        try:
+            listed = _listed(s3, bucket, PREFIX)
+            if all(known.get(key, False) for _, key in listed if _RECORD.match(key)):
+                return Followed()
+            records = _read(s3, bucket, listed)
+            received = {key: when for when, key in _listed(s3, bucket, DATA_PREFIX)}
+        except (ClientError, BotoCoreError) as error:
+            return Followed(problems=[f"{PREFIX}: cannot be compared ({reason(error)})"])
+        try:
+            moved = apply(cat, bucket, records, received, known)
+        except _Changed:
+            continue
+        new = not records.incomplete and any(not known.get(name) for name in records.names)
+        return Followed(moved, bool(moved) or new, records.problems)
+    return Followed(problems=[f"{PREFIX}: files were moved meanwhile. Sync again"])

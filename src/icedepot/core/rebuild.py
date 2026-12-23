@@ -160,15 +160,7 @@ def rebuild(
         moved = moves.read(s3, bucket)
         result.problems += moved.problems
         _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, records)
-        # A file archived again after its move is shown where it was archived.
-        cat.set_places(
-            bucket,
-            [
-                (key, collection, path)
-                for key, (collection, path, received) in moved.places.items()
-                if key in data and data[key].modified <= received
-            ],
-        )
+        moves.apply(cat, bucket, moved, {key: item.modified for key, item in data.items()})
         result.moved = cat.moved_count(bucket)
     except BaseException:
         cat.close()

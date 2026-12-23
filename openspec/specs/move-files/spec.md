@@ -53,7 +53,7 @@ When a name is taken in the new folder, whatever its case, the file moved SHALL 
 - **THEN** it shows there as `IMG_1 (2).jpg`
 
 ### Requirement: Move record
-Before a move changes the catalog, IceDepot SHALL write one record `_moves/<UTC time>-<6 hex>.jsonl.gz` in `STANDARD`, with `If-None-Match: *`, naming the key and the new place of each file. When it cannot be written, nothing SHALL be moved. When the catalog cannot be changed after it, the user SHALL be told that the move is recorded and that a rebuild shows it. A move SHALL NOT need the archive lock.
+Before a move changes the catalog, IceDepot SHALL write one record `_moves/<UTC time>-<6 hex>.jsonl.gz` in `STANDARD`, with `If-None-Match: *`, naming the key and the new place of each file. When it cannot be written, nothing SHALL be moved. When the catalog cannot be changed after it, the user SHALL be told that the move is recorded and that the next sync shows it. A move SHALL NOT need the archive lock.
 
 #### Scenario: Record refused
 - **WHEN** S3 refuses the record
@@ -73,6 +73,21 @@ A catalog rebuild and a merge of two computers SHALL show each file at its place
 #### Scenario: Both computers changed
 - **WHEN** one computer moved a folder while the other archived files, and both sync
 - **THEN** both show the new files, and the folder where it was moved
+
+### Requirement: Missing records are followed again
+The catalog SHALL keep the names of the move records it followed. When a sync finds a record in the bucket that the local catalog did not follow to its end, also after a download, it SHALL follow all of them again in their order, send the catalog to the bucket, and say how many files went back to the folder chosen. While S3 refuses one of the records, it SHALL change nothing and warn. A move made meanwhile SHALL be kept.
+
+#### Scenario: Catalog saved by an older version
+- **WHEN** a folder was moved, and a computer with an IceDepot from before moves archives a file and saves its catalog
+- **THEN** the next sync of the first computer shows the new file and the folder where it was moved, and so does the bucket's newest catalog
+
+#### Scenario: Move that stopped
+- **WHEN** IceDepot stops after the record was written and before the catalog was changed
+- **THEN** the next sync shows the files where they were moved
+
+#### Scenario: Record refused
+- **WHEN** a record is missing in the catalog and S3 refuses one
+- **THEN** every file stays where it was shown, the sync warns, and the next sync tries again
 
 ### Requirement: Move page
 "Move to…" for ticked files and in the viewer, and "Move this folder" on a folder's page, SHALL open a page that names what will move and shows all folders to choose one, with a field for a new folder in it. Showing the page SHALL change nothing. It SHALL work with the keyboard and without JavaScript. After a refused move, the page SHALL keep what was chosen and say why. An error's own text SHALL NOT be shown.
