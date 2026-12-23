@@ -17,7 +17,7 @@ from typing import Any
 import boto3
 import pytest
 
-from icedepot.core import archive_job, auth, awake, catalog, marker, reviews, storage
+from icedepot.core import archive_job, auth, awake, catalog, config, marker, reviews, storage
 from icedepot.web import runner as web_runner
 from tests import fakes
 from tests.s3_checksums import BUCKET
@@ -355,7 +355,7 @@ def test_uploads_run_one_after_the_other(
     assert data_keys(session) == ["data/one/one.jpg", "data/two/two.jpg"]
     assert order == ["two", "one"]
     assert saved() == ["three"]  # what is archived is not a review any more
-    assert "1 file safe to delete here" in page.text("/archive")
+    assert "Open it to see what is safe to delete here" in page.text("/archive")
 
 
 def test_take_a_folder_back_before_its_turn(folders: list[Path], session: boto3.Session) -> None:
@@ -442,6 +442,26 @@ def test_a_change_since_the_review_asks_again(folders: list[Path], session: boto
     assert data_keys(session) == ["data/one/new.jpg", "data/one/one.jpg", "data/two/two.jpg"]
 
 
+def test_a_review_with_the_prices_of_another_region_asks_again(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    config.save(config.Settings(region="eu-west-3"))
+    signed_in = [fakes.overview()()]
+    page = Page(lambda: signed_in[0])
+    add(page, folders[0])
+    before = about(page, "one")["shown"]
+    page.post("/archive/upload", **about(page, "one"))
+    assert phases(page)["one"] is Phase.FAILED  # not signed in
+    signed_in[0] = ready(session)()  # the archive is in us-east-1
+    page.post("/archive/upload", **about(page, "one"))
+    text = page.text("/archive/run?id=1")
+    assert "showed the prices of eu-west-3, but your archive is in us-east-1." in text
+    assert "Nothing was uploaded." in text and data_keys(session) == []
+    assert about(page, "one")["shown"] != before
+    page.post("/archive/upload", **about(page, "one"))
+    assert data_keys(session) == ["data/one/one.jpg"]
+
+
 def test_a_failed_upload_holds_the_next_ones(folders: list[Path], session: boto3.Session) -> None:
     signed_in = [False]
 
@@ -516,7 +536,7 @@ def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
     assert "1 file to upload" in page.text("/archive") or all_fail
     page.post("/archive/upload", **about(page, "one"))
     assert "data/one/other.jpg" in data_keys(session)
-    assert "2 files safe to delete here" in page.text("/archive")
+    assert "Open it to see what is safe to delete here" in page.text("/archive")
     assert "one" not in saved()
 
 

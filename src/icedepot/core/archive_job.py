@@ -257,9 +257,11 @@ def _no_space(error: scanner.NotEnoughSpace, so: str) -> str:
     )
 
 
-def fingerprint(archive_plan: plan.ArchivePlan) -> str:
-    """A short text for exactly this plan: its files, their content and where each one goes."""
-    digest = hashlib.sha256(repr((archive_plan.bucket, archive_plan.collection)).encode())
+def fingerprint(archive_plan: plan.ArchivePlan, region: str) -> str:
+    """A short text for exactly this plan: its files, their content, where each one goes, and the
+    region whose prices are shown."""
+    where = (archive_plan.bucket, archive_plan.collection, region)
+    digest = hashlib.sha256(repr(where).encode())
     for entry in archive_plan.entries:
         row = (entry.rel_path, entry.action.value, entry.key, entry.file.size, entry.file.sha256)
         digest.update(repr(row).encode("utf-8", "surrogatepass"))
@@ -282,6 +284,8 @@ def _same_folder(old: State, new: State) -> str:
         return f"{files} changed, added or removed since the review."
     if old.plan.bucket is not None and old.plan.bucket != new.plan.bucket:
         return "The review was made for another bucket."
+    if old.region != new.region:
+        return f"The review showed the prices of {old.region}, but your archive is in {new.region}."
     upload = plan.Action.UPLOAD
     agreed = {entry.rel_path for entry in old.plan.with_action(upload)}
     more = [entry for entry in new.plan.with_action(upload) if entry.rel_path not in agreed]
@@ -587,7 +591,7 @@ class ArchiveJob:
         self._set(
             hashes=hashes,
             plan=archive_plan,
-            shown=fingerprint(archive_plan),
+            shown=fingerprint(archive_plan, region),
             region=region,
             bucket=bucket,
             ready=ready,
@@ -812,6 +816,17 @@ class ArchiveJob:
             )
             return
         self._set(report=result)
+
+    def report_now(self) -> report.Report | None:
+        """The safe-to-delete report made again, from the folder and the catalog as they are now:
+        files may have changed, or left the archive, since the upload. Reads no file. None when
+        no upload made a report. Raises ScanError or CatalogError."""
+        state = self.view()
+        if state.report is None:
+            return None
+        listing = scanner.scan(state.folder, extra_ignore=self._ignore, names=self.names)
+        with catalog.open_read_only() as archive_catalog:
+            return report.build(listing, state.collection, archive_catalog, state.report.bucket)
 
     def _snapshot(self, s3: Any, bucket: str, held: marker.Held) -> snapshot.Saved | None:
         """Save the snapshot under the lock, merging first when another computer saved one."""

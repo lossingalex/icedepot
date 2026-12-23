@@ -405,7 +405,10 @@ def test_note_text(folder: Path, cat: catalog.Catalog) -> None:
     write(folder / "new.jpg")
     result = build(folder, cat)
     moment = datetime(2026, 12, 17, 11, 5, tzinfo=UTC)
+    result.checked = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
     text = report.note_text(result, "0.1.0", now=moment)
+    looked = result.checked.astimezone()
+    assert f"last looked at, on {looked:%Y-%m-%d %H:%M}" in text  # not the time it is written
     assert text.startswith("IceDepot: where did my files go\n")
     assert f"Folder on this computer: {folder}" in text
     assert "Collection: photos" in text

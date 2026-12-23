@@ -182,7 +182,6 @@
 
     {% else %}
       {% set r = s.result %}
-      {% set rep = s.report %}
       {% if s.phase == Phase.STOPPED %}
         <p class="banner">Stopped before the end. Files already verified are kept and not uploaded again.</p>
         <div class="actions">{{ go_on("Go on with this folder") }}</div>
@@ -195,8 +194,12 @@
       <section class="success{% if not (rep and rep.safe) %} plain{% endif %}" aria-labelledby="done-title">
         {{ icon("shield-check") }}
         <div>
-          <h2 id="done-title">{% if rep and rep.whole_folder %}The whole folder is safe to delete{% elif rep and rep.safe %}{{ rep.safe|length|plural("file") }} safe to delete{% elif r.archived %}{{ r.archived|length|plural("file") }} archived and verified{% elif result_lists.not_archived %}Nothing new was archived{% else %}Done{% endif %}</h2>
-          {% if rep and rep.safe %}<p>Archived, verified and unchanged: {{ rep.safe|length|plural("file") }}, {{ rep.safe_bytes|size }}. Deleting them from this computer frees that space.</p>{% endif %}
+          <h2 id="done-title">{% if rep and rep.whole_folder %}The whole folder is safe to delete{% elif rep and rep.safe %}{{ rep.safe|length|plural("file") }} safe to delete{% elif r.archived %}{{ r.archived|length|plural("file") }} {{ "was" if r.archived|length == 1 else "were" }} archived and verified{% elif result_lists.not_archived %}Nothing new was archived{% else %}Done{% endif %}</h2>
+          {% if rep and rep.safe %}<p>Archived, verified and unchanged: {{ rep.safe|length|plural("file") }}, {{ rep.safe_bytes|size }}. Deleting them from this computer frees that space.</p>
+          <p class="hint">Checked {{ rep.checked|moment }}. Files may have changed since: open this page again just before you delete.</p>
+          {% elif not_checked %}<p>{{ not_checked }}</p>
+          {% elif rep and rep.not_safe %}<p>Nothing in this folder is safe to delete now. The list below says why.</p>
+          {% elif rep %}<p>No archived file is left in this folder.</p>{% endif %}
         </div>
       </section>
       {% if rep and rep.safe %}
