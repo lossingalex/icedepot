@@ -18,10 +18,10 @@ import threading
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
-from html import unescape
+from html import escape, unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode
 
 import boto3
 import pytest
@@ -163,7 +163,7 @@ def test_archive_form() -> None:
     assert 'action="/archive/plan"' in html
     assert f'name="csrf" value="{page.csrf}"' in html
     assert "never deletes, moves or trashes your local files" in html
-    assert 'href="/archive/browse"' in html
+    assert 'formaction="/archive/browse"' in html
     assert "Choose in Finder" not in html
     assert "<script" not in html.lower()
 
@@ -230,15 +230,126 @@ def test_collections_under_review_are_suggested(folder: Path, tmp_path: Path) ->
 
 def test_only_names_the_plan_takes_are_suggested() -> None:
     odd = ["", "..", "a/b", "a\\b", " a", "a\u200b", "a\nb", "x" * 256, "\udcff", "Caf\u00e9"]
-    names = web_archive.known_collections(catalog.open_read_only, [*odd, "Cafe\u0301", "alps"])
+    names = web_archive.suggested_names([*odd, "Cafe\u0301", "alps"])
     assert names == ["alps", "Caf\u00e9"]
 
 
-def test_the_form_opens_without_a_readable_catalog() -> None:
-    def broken() -> catalog.Catalog:
+def test_the_form_opens_without_a_readable_catalog(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = Page(fakes.overview())
+    page.post("/archive/plan", folder=str(folder), collection="Trips")
+
+    def busy() -> catalog.Catalog:
         raise catalog.CatalogError("locked")
 
-    assert web_archive.known_collections(broken, ["Trips"]) == ["Trips"]
+    assert web_archive.archived_before(busy) == ([], [])
+    monkeypatch.setattr(web_archive, "archived_before", lambda _: ([], []))
+    assert suggested(page) == ["Trips"]
+
+
+# What a browser sends for the name and the choices of the form, and the address that keeps them.
+CHOICES = {
+    "collection": "Été & co",
+    "preview_size": "1024",
+    "clips": "1",
+    "clip_length": "10",
+}
+KEPT = "collection=%C3%89t%C3%A9+%26+co&previews=0&preview_size=1024&clip_length=10"
+
+
+def holds_the_choices(html: str) -> bool:
+    boxes = re.findall(r'name="(\w+)" value="(\w+)" checked', html)
+    return 'value="Été &amp; co"' in html and boxes == [
+        ("preview_size", "1024"),
+        ("clips", "1"),
+        ("clip_length", "10"),
+    ]
+
+
+def test_what_is_in_the_form_is_kept_with_a_dialog(folder: Path) -> None:
+    page = Page(
+        fakes.overview(),
+        system="darwin",
+        pick_folder=lambda: str(folder),
+        pick_files=lambda: [str(folder / "a.jpg")],
+    )
+    where = f"/archive?folder={quote(str(folder), safe='')}"
+    assert page.post("/archive/pick", **CHOICES).headers["location"] == f"{where}&{KEPT}"
+    chosen = page.post("/archive/pick-files", **CHOICES).headers["location"]
+    assert chosen == f"{where}&file=a.jpg&{KEPT}"
+    html = page.get(chosen).text
+    assert holds_the_choices(html)
+    # Also when the whole folder is taken after all.
+    whole = re.search(r'href="([^"]*)">Archive the whole folder instead', html)
+    assert whole is not None
+    assert holds_the_choices(page.get(unescape(whole[1])).text)
+
+
+def test_what_is_in_the_form_is_kept_with_a_drop(folder: Path) -> None:
+    page = Page(fakes.overview(), system="darwin", last_drag=lambda: [str(folder)])
+    seen = {"name": "2019", "inside": ["a.jpg", "trip", "c.txt"]}
+    dropped = page.post("/archive/drop", items=json.dumps([seen]), **CHOICES)
+    assert dropped.headers["location"].endswith(f"2019&{KEPT}")
+    refused = page.post("/archive/drop", items="[]", **CHOICES)
+    assert refused.status_code == 400
+    assert holds_the_choices(refused.text)
+
+
+def test_what_is_in_the_form_is_kept_in_the_folder_browser(folder: Path) -> None:
+    page = Page(fakes.overview())
+    assert page.post("/archive/browse").headers["location"] == "/archive/browse"
+    assert page.client.post("/archive/browse", data={}).status_code == 403
+    first = page.post("/archive/browse", **CHOICES).headers["location"]
+    assert first == f"/archive/browse?{KEPT}"
+    html = page.get(f"/archive/browse?path={quote(str(folder))}&{KEPT}").text
+    expected = dict(parse_qsl(KEPT))
+    links = [unescape(link) for link in re.findall(r'href="(/archive[?/][^"]*)"', html)]
+    assert len(links) == 4  # back, this folder, up, and the folder inside
+    for link in links:
+        kept = {name: found for name, [found] in parse_qs(link.partition("?")[2]).items()}
+        assert {**kept, **expected} == kept
+        if link.startswith("/archive?"):
+            assert holds_the_choices(page.get(link).text)
+    # The form of the ticked files.
+    assert '<input type="hidden" name="collection" value="Été &amp; co">' in html
+    assert '<input type="hidden" name="previews" value="0">' in html
+
+
+def test_odd_choices_in_the_address_are_left_out() -> None:
+    html = Page(fakes.overview()).get("/archive?preview_size=9&clip_length=x&clips=0").text
+    assert 'name="preview_size" value="512" checked' in html
+    long = Page(fakes.overview()).get(f"/archive?collection={'x' * 9000}").text
+    assert f'value="{"x" * 256}"' in long
+
+
+def test_enter_in_the_form_does_not_open_a_dialog() -> None:
+    """Enter presses the first button of the form, wherever that is in the page."""
+    for system in ("darwin", "linux"):
+        html = Page(fakes.overview(), system=system).get("/archive").text
+        first = next(b for b in re.findall(r"<button[^>]*>", html) if 'form="archive-form"' in b)
+        assert "formaction" not in first
+        assert 'aria-hidden="true"' in first
+
+
+@pytest.mark.parametrize("name", ["a/b", "..", "x" * 256, "a\u200bb"])
+def test_a_name_that_cannot_be_used_is_refused_in_the_form(folder: Path, name: str) -> None:
+    page = Page(fakes.overview())
+    response = page.post("/archive/plan", folder=str(folder), collection=name)
+    assert response.status_code == 400
+    assert "This collection name cannot be used." in response.text
+    assert page.runner.reviews() == []
+
+
+def test_a_folder_archived_before_goes_to_the_same_collection(
+    folder: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder), collection="Family")
+    page.post("/archive/upload")
+    link = f"/archive?{urlencode({'folder': str(folder), 'collection': 'Family'})}"
+    assert f'href="{escape(link)}"' in page.get("/archive").text
+    assert 'name="collection" type="text" value="Family"' in page.get(link).text
 
 
 def test_home_page_links_to_the_archive_page() -> None:
@@ -329,8 +440,9 @@ def test_finder_dialog_on_macos() -> None:
 
 def test_finder_dialog_cancelled() -> None:
     page = Page(fakes.overview(), system="darwin", pick_folder=lambda: None)
-    response = page.post("/archive/pick")
-    assert response.headers["location"] == "/archive"
+    response = page.post("/archive/pick", collection="Trips")
+    # No new page: the browser stays on the form, with everything typed in it.
+    assert (response.status_code, response.content) == (204, b"")
 
 
 def test_no_folder_dialog_on_linux() -> None:
@@ -629,7 +741,7 @@ def test_file_dialog(folder: Path) -> None:
 
 def test_file_dialog_cancelled_or_refused(folder: Path, tmp_path: Path) -> None:
     page = Page(fakes.overview(), system="win32")
-    assert page.post("/archive/pick-files").headers["location"] == "/archive"
+    assert page.post("/archive/pick-files").status_code == 204
     assert page.client.post("/archive/pick-files", data={}).status_code == 403
     assert Page(fakes.overview()).post("/archive/pick-files").status_code == 404
     write(tmp_path / "other.jpg", b"x")
@@ -1027,7 +1139,7 @@ def test_folders_archived_before_are_offered_again(folder: Path, session: boto3.
     page.post("/archive/upload")
     html = page.get("/archive").text
     assert "Archived before" in html
-    assert f'href="/archive?{urlencode({"folder": str(folder)})}"' in html
+    assert f'href="/archive?{urlencode({"folder": str(folder)})}&amp;collection=2019"' in html
     # Only while no folder is chosen.
     assert "Archived before" not in page.get(f"/archive?folder={quote(str(folder))}").text
 
@@ -1058,7 +1170,8 @@ def test_recent_folders_are_local_and_still_there(
             cat.start_batch(f"run-{number}", source, "c", BUCKET)
             cat.finish_batch(f"run-{number}", files=1, size=1, report="{}")
     monkeypatch.setattr(web_archive.os.path, "isdir", isdir)
-    found = web_archive.recent_folders(catalog.open_read_only)
+    _, batches = web_archive.archived_before(catalog.open_read_only)
+    found = web_archive.recent_folders(batches)
     assert [recent.path for recent in found] == [str(here)]
     assert set(looked) == {str(tmp_path / "gone"), str(here)}
 
@@ -1141,13 +1254,6 @@ def test_a_folder_behind_a_link_to_the_root(
     assert web_archive.on_this_computer(f"{root}{tmp_path}")
     monkeypatch.setattr(web_archive.os.path, "isdir", lambda path: pytest.fail(path))
     assert not web_archive.on_this_computer(f"{root}/net/server/share")
-
-
-def test_recent_folders_without_a_readable_catalog() -> None:
-    def broken() -> catalog.Catalog:
-        raise catalog.CatalogError("locked")
-
-    assert web_archive.recent_folders(broken) == []
 
 
 def entry(size: int, action: plan.Action) -> plan.PlanEntry:

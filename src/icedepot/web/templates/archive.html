@@ -16,15 +16,15 @@
       <p>A folder with everything in it, or just some files.</p>
       {% if can_drop %}<p data-drop-hint hidden>Drag it here from the Finder, or use a button.</p>{% endif %}
       <div class="actions">
+        {# These buttons send the form below, so that what is already in it is kept. Enter in one
+           of its fields presses the form's first button: this one. #}
+        <button type="submit" form="archive-form" class="sr-only" tabindex="-1" aria-hidden="true">Review</button>
         {% if pick_label %}
-        <form method="post" action="/archive/pick">
-          {{ hidden() }}
-          <button type="submit" class="button">{{ icon("folder") }} {{ pick_label }}</button>
-          <button type="submit" class="button secondary" formaction="/archive/pick-files">{{ icon("file") }} {{ pick_files_label }}</button>
-        </form>
-        <a class="button quiet" href="/archive/browse">Browse here</a>
+        <button type="submit" form="archive-form" formaction="/archive/pick" formnovalidate class="button">{{ icon("folder") }} {{ pick_label }}</button>
+        <button type="submit" form="archive-form" formaction="/archive/pick-files" formnovalidate class="button secondary">{{ icon("file") }} {{ pick_files_label }}</button>
+        <button type="submit" form="archive-form" formaction="/archive/browse" formnovalidate class="button quiet">Browse here</button>
         {% else %}
-        <a class="button" href="/archive/browse">{{ icon("folder") }} Browse folders and files</a>
+        <button type="submit" form="archive-form" formaction="/archive/browse" formnovalidate class="button">{{ icon("folder") }} Browse folders and files</button>
         {% endif %}
       </div>
     </section>
@@ -33,20 +33,20 @@
     <form method="post" action="/archive/drop" data-drop hidden>{{ hidden() }}<input type="hidden" name="items"></form>
     <div class="drop-over" data-drop-over hidden><p>{{ icon("folder-open") }} Drop a folder or files to choose them</p></div>
     {% endif %}
-    <form method="post" action="/archive/plan" class="stack">
+    <form method="post" action="/archive/plan" class="stack" id="archive-form">
       {{ hidden() }}
       <label for="folder">{% if files %}Folder of the files{% elif folder %}Folder or file to archive{% else %}Or type the path of a folder or file{% endif %}</label>
       <input id="folder" name="folder" type="text" class="mono" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" spellcheck="false" required>
       {% if files %}
       <p>{{ files|length|plural("chosen file") }}, not the rest of the folder:</p>
       <ul class="paths plain">{% for name in files %}<li><input type="hidden" name="offered" value="{{ name }}"><label class="option"><input type="checkbox" name="file" value="{{ name }}"{% if name in ticked %} checked{% endif %}> {{ name }}</label></li>{% endfor %}</ul>
-      <p><a href="/archive?folder={{ folder|urlencode }}">Archive the whole folder instead</a></p>
+      <p><a href="/archive?folder={{ folder|urlencode }}{{ more }}">Archive the whole folder instead</a></p>
       {% endif %}
       <details class="more" open>
         <summary>{{ icon("sliders-horizontal") }} Name and previews</summary>
         <div class="well">
           <label for="collection">Collection name <span class="hint">(empty: the folder's name)</span></label>
-          <input id="collection" name="collection" type="text" value="{{ collection }}"{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
+          <input id="collection" name="collection" type="text" value="{{ collection }}" autocomplete="off"{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
           {% if collections %}
           <datalist id="collections">{% for name in collections %}<option value="{{ name }}"></option>{% endfor %}</datalist>
           <p class="hint" id="collection-hint">Pick a collection you already have, or type a new name.</p>
@@ -76,7 +76,7 @@
     <p class="hint">Archive a folder again to add its new files. Files already archived are not uploaded again.</p>
     <ul class="recent">
       {% for r in recent %}
-      <li><a href="/archive?{{ {'folder': r.path}|urlencode }}">{{ icon("folder") }} <span><strong>{{ r.collection }}</strong> <span class="mono">{{ r.path }}</span></span> <span class="hint">{{ r.when|day }}</span></a></li>
+      <li><a href="/archive?{{ {'folder': r.path, 'collection': r.collection}|urlencode }}">{{ icon("folder") }} <span><strong>{{ r.collection }}</strong> <span class="mono">{{ r.path }}</span></span> <span class="hint">{{ r.when|day }}</span></a></li>
       {% endfor %}
     </ul>
     {% endif %}
