@@ -151,11 +151,18 @@ def mark_used(path: Path, now: float | None = None) -> bool:
     return True
 
 
-def trim(root: Path, limit: int, *, now: float | None = None) -> Trimmed:
+def _never() -> bool:
+    return False
+
+
+def trim(
+    root: Path, limit: int, *, now: float | None = None, stop: Callable[[], bool] = _never
+) -> Trimmed:
     """Remove the copies used longest ago when all of them take more than ``limit`` bytes.
 
     Goes down to 90% of the limit. Copies used in the last minutes stay, and one that cannot
-    be removed (open in another program on Windows) is skipped, so more may be left.
+    be removed (open in another program on Windows) is skipped, so more may be left. Ends early
+    when ``stop`` says so.
     """
     moment = time.time() if now is None else now
     copies = list(saved_copies(root))
@@ -164,7 +171,7 @@ def trim(root: Path, limit: int, *, now: float | None = None) -> Trimmed:
         return Trimmed(0, 0, left)
     removed = freed = 0
     for copy in sorted(copies, key=lambda copy: copy.used):
-        if left - freed <= limit * KEEP_PERCENT // 100:
+        if left - freed <= limit * KEEP_PERCENT // 100 or stop():
             break
         if abs(moment - copy.used) < IN_USE_SECONDS:
             continue
@@ -223,6 +230,7 @@ class Keeper:
         self._known: int | None = None  # bytes at the last check
         self._since = 0  # bytes downloaded after it
         self._checking = False
+        self._limits = 0  # how many times a limit was chosen
 
     @property
     def root(self) -> Path:
@@ -231,6 +239,7 @@ class Keeper:
     def saved(self, size: int) -> None:
         """A copy of ``size`` bytes was just downloaded. Never raises, never waits for a check
         (unless ``start`` does the work at once)."""
+        turn = self._limits  # before the limit is read: one chosen after it ends this check
         try:
             limit = limit_bytes()
         except config.ConfigError as error:
@@ -243,7 +252,7 @@ class Keeper:
             self._checking = True
         root = self.root  # read now: the work may run later, in another thread
         try:
-            self._start(lambda: self._check(root, limit))
+            self._start(lambda: self._check(root, limit, turn))
         except RuntimeError as error:  # no new thread can start, as when the server stops
             log.warning("The saved previews were not checked: %s", error)
             with self._guard:
@@ -251,17 +260,20 @@ class Keeper:
 
     def make_room(self, limit: int) -> Trimmed:
         """Bring the cache within ``limit`` now, and wait for it."""
-        return self._trim(self.root, limit)
+        return self._trim(self.root, limit, self._limits)
 
     def make_room_soon(self, limit: int, seconds: float) -> bool:
         """Bring the cache within ``limit`` in the background, and wait ``seconds`` for it at
         most: removing many copies takes long, and the program can end meanwhile. True when
-        it is done."""
+        it is done. Work still going on for an earlier limit ends: it may have been too small."""
         root = self.root
+        with self._guard:
+            self._limits += 1
+            turn = self._limits
 
         def work() -> None:
             try:
-                self._trim(root, limit)
+                self._trim(root, limit, turn)
             except Exception:
                 log.exception("The saved previews could not be kept within their limit")
 
@@ -278,20 +290,20 @@ class Keeper:
             return True
         return self._known + self._since > limit and self._since * 100 >= limit
 
-    def _check(self, root: Path, limit: int) -> None:
+    def _check(self, root: Path, limit: int, turn: int) -> None:
         try:
-            self._trim(root, limit)
+            self._trim(root, limit, turn)
         except Exception:
             log.exception("The saved previews could not be kept within their limit")
         finally:
             with self._guard:
                 self._checking = False
 
-    def _trim(self, root: Path, limit: int) -> Trimmed:
+    def _trim(self, root: Path, limit: int, turn: int) -> Trimmed:
         with self._work:
             with self._guard:
                 self._since = 0
-            done = trim(root, limit)
+            done = trim(root, limit, stop=lambda: self._limits != turn)
             with self._guard:
                 self._known = done.left
         if done.removed:

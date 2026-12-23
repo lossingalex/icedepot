@@ -349,12 +349,50 @@ def test_making_room_soon_does_not_hold_the_caller(
     assert not old.exists()
     go = threading.Event()
 
-    def slow(root: Path, limit: int) -> preview_cache.Trimmed:
+    def slow(root: Path, limit: int, stop: Callable[[], bool]) -> preview_cache.Trimmed:
         go.wait(30)
         raise ValueError("broken")
 
     monkeypatch.setattr(preview_cache, "trim", slow)
     assert not keeper.make_room_soon(10, 0.01)
+    left = [one for one in threading.enumerate() if one.name == "icedepot-preview-room"]
+    assert left and all(one.daemon for one in left)  # the program can end meanwhile
     go.set()
     assert keeper.make_room_soon(10, 30)  # waits for the first one, then fails too
     assert caplog.text.count("could not be kept within their limit") == 2
+
+
+def test_a_new_limit_ends_the_work_for_the_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A limit saved by mistake and corrected at once: no more copies go for it."""
+    paths = [save(tmp_path, n, 100, (20 - n) * DAY) for n in range(1, 11)]
+    keeper = preview_cache.Keeper(tmp_path)
+    removing, go, remove = threading.Event(), threading.Event(), preview_cache._remove
+
+    def slow(copy: preview_cache.SavedCopy) -> bool | None:
+        removing.set()
+        go.wait(30)
+        return remove(copy)
+
+    monkeypatch.setattr(preview_cache, "_remove", slow)
+    assert not keeper.make_room_soon(100, 0.01)
+    assert removing.wait(30)
+    assert not keeper.make_room_soon(10_000, 0.01)
+    go.set()
+    assert keeper.make_room_soon(10_000, 30)
+    assert [path.exists() for path in paths] == [False] + [True] * 9
+
+
+def test_a_check_begun_before_a_new_limit_removes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preview_cache, "GB", 10**6)
+    config.save(config.Settings(preview_limit_gb=1))
+    waiting: list[Callable[[], None]] = []
+    keeper = preview_cache.Keeper(tmp_path, start=waiting.append)
+    copy = save(tmp_path, 1, 2 * 10**6, DAY)
+    keeper.saved(100)
+    assert keeper.make_room_soon(10**9, 30)
+    waiting[0]()
+    assert copy.exists()

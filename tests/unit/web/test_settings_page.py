@@ -78,7 +78,7 @@ def test_a_new_limit_is_kept_with_the_other_settings(page: TestClient) -> None:
 def test_a_smaller_limit_makes_room_at_once(page: TestClient) -> None:
     oldest, middle, newest = saved_previews(2 * 10**6, 10**6, 10**6)
     _, text = send(page, "2")
-    assert "1.0 MB of 2 GB used" in text
+    assert "1.0 MB of 2 GB used" in text and "still removing" not in text
     assert not oldest.exists() and not middle.exists() and newest.exists()
 
 
