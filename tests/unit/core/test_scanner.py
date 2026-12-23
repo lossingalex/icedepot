@@ -530,7 +530,7 @@ def test_a_folder_uses_its_share_of_the_downloads(
         time.sleep(0.01)
         with guard:
             now -= 1
-            if read == 10:
+            if read >= 10:  # two may start before one ends
                 share = scanner.CLOUD_READS
         return real(target)
 
