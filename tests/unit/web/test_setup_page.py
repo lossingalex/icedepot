@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The setup page and the template download: specs/aws-setup-stack."""
 
+import html
 import re
 
 import pytest
@@ -28,7 +29,36 @@ def test_setup_page_lists_the_steps(authed: TestClient) -> None:
     assert 'href="/setup/icedepot-setup.yaml"' in text
     assert re.findall(r"<script[^>]*>[^<]", text) == []
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
-        assert url.startswith(("/", "#")) or url.startswith("https://console.aws.amazon.com"), url
+        assert url.startswith(("/", "#")) or url in (
+            setup_guide.AWS_PLANS,
+            setup_guide.AWS_SIGN_UP,
+        ), url
+
+
+@pytest.mark.parametrize("state", list(SignIn))
+def test_the_free_plan_warning_comes_before_the_steps(state: SignIn) -> None:
+    client, _ = browser(state)
+    text = html.unescape(client.get("/setup").text)
+    assert text.index(setup_guide.FREE_PLAN_TITLE) < text.index('<ol class="phases">')
+    assert setup_guide.FREE_PLAN in text
+    assert setup_guide.NEW_ACCOUNT in text
+    for link in (setup_guide.AWS_PLANS, setup_guide.AWS_SIGN_UP):
+        assert f'href="{link}"' in text
+
+
+def test_free_plan_warning_says_when_who_and_what_to_do() -> None:
+    for words in (
+        "after 6 months, or sooner when its credits are used up",
+        "deletes everything in it 90 days later",
+        "with your account email (the root user), not as your IceDepot user",
+        "first page shows the days left",
+        "upgrade the account to the paid plan before you archive anything",
+        "created before 15 July 2025",
+        "cannot see which plan",
+    ):
+        assert words in setup_guide.FREE_PLAN
+    assert '"Sign up for AWS (advanced)", and choose the paid plan' in setup_guide.NEW_ACCOUNT
+    assert "does not work in an account made with AWS's newer" in setup_guide.NEW_ACCOUNT
 
 
 def test_mfa_step_says_what_needs_it() -> None:
@@ -158,6 +188,8 @@ def test_the_person_marks_what_icedepot_cannot_see() -> None:
     html = client.get("/setup").text
     assert states(html)[1] == ("done", "Marked as done")
     assert "Your archive is set up" in html
+    # The account is there: only what can still happen to it is said.
+    assert "Do not archive in an account" in html and "No AWS account yet?" not in html
     client.post("/setup/mark", data={"csrf": csrf, "phase": "email", "done": "0"})
     assert states(client.get("/setup").text)[1] == ("on", "To do")
 

@@ -1,6 +1,6 @@
 # IceDepot user guide
 
-IceDepot copies your photos, videos and files into your own storage space at Amazon, checks every copy, and lets you look through them at any time. It uses the cheapest storage Amazon has, called **Glacier Deep Archive**: about $1 to $2 a month for 1,000 GB, depending on the region you choose.
+IceDepot copies your photos, videos and files into your own storage space at Amazon, checks every copy, and lets you look through them at any time. It uses the cheapest storage Amazon has, called **Glacier Deep Archive**: about $1 to $2 a month for 1,000 GB in most regions.
 
 The price is that cheap because the files are "frozen". You can always see small previews of them, but to get a full file back you ask for it first and wait up to two days. So IceDepot is for things you want to keep for years and rarely need: old photos, finished projects, scanned papers.
 

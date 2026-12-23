@@ -21,7 +21,11 @@ from icedepot.core.photos_import import (
     PhotosError,
 )
 
-INSTALL = 'uvx --from "icedepot[apple-photos]" icedepot photos ...'
+# IceDepot is not on PyPI yet, so this installs from GitHub, as docs/guide/apple-photos.md says.
+INSTALL = (
+    'uv tool install --reinstall "icedepot[apple-photos] @ '
+    'https://github.com/lossingalex/icedepot/archive/refs/heads/main.zip"'
+)
 
 
 class NotMacOS(PhotosError):
@@ -43,8 +47,9 @@ def open_library() -> OsxPhotosLibrary:
         import osxphotos
     except ImportError as error:
         raise MissingExtra(
-            "The Apple Photos import needs the apple-photos extra (osxphotos). "
-            f"Run it with: {INSTALL}, or in a clone: uv sync --extra apple-photos."
+            "The Apple Photos import needs the apple-photos extra (osxphotos). Add it with the "
+            f"line below, then run your command again.\n\n  {INSTALL}\n\n"
+            "In a clone: uv sync --extra apple-photos"
         ) from error
     try:
         database = osxphotos.PhotosDB()

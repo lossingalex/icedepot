@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from importlib import metadata as package_metadata
 from typing import Any
 
@@ -103,8 +103,8 @@ class LockBusy(MarkerError):
             text = "another computer changed the archive lock at the same time; try again"
         else:
             text = (
-                f"the archive is in use by {lock.device} (since {lock.since}, "
-                f"until {lock.expires} unless it is renewed)"
+                f"the archive is in use by {lock.device} (since {local_time(lock.since)}, "
+                f"until {local_time(lock.expires)} unless it is renewed)"
             )
         super().__init__(text)
         self.lock = lock
@@ -112,6 +112,15 @@ class LockBusy(MarkerError):
 
 def format_time(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(_TIME)
+
+
+def local_time(text: str, zone: tzinfo | None = None) -> str:
+    """An ISO time in UTC as ``2026-12-23 21:35`` in this computer's time zone, for the terminal
+    and for messages that are kept, where "today" would not stay true."""
+    try:
+        return f"{datetime.fromisoformat(text).astimezone(zone):%Y-%m-%d %H:%M}"
+    except (OverflowError, ValueError):
+        return "an unknown time"
 
 
 def parse_time(value: object) -> datetime:
