@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -124,7 +125,7 @@ def test_nothing_to_move(s3: Any) -> None:
         (("trips/nothing", "--to", "Family"), "No archived file is in that folder."),
         (("trips/Samui", "--to", "trips/Samui/beach"), "cannot be moved into itself"),
         (("trips/notes.txt", "--to", "/"), "a file cannot be outside every folder"),
-        (("trips/Samui", "--to", "a\\b"), "cannot be the name of a folder"),
+        (("trips/Samui", "--to", "a\u200bb"), "cannot be the name of a folder"),
     ],
 )
 def test_refused(s3: Any, args: tuple[str, ...], words: str) -> None:
@@ -132,6 +133,17 @@ def test_refused(s3: Any, args: tuple[str, ...], words: str) -> None:
     assert result.exit_code == 1
     assert words in result.output
     assert records(s3) == [] and shown() == [f"trips/{path}" for path in FILES]
+
+
+def test_backslashes(s3: Any) -> None:
+    """On Windows they separate folders; elsewhere a new folder cannot have one in its name."""
+    result = move("trips\\Samui" if os.name == "nt" else "trips/Samui", "--to", "a\\b", "--yes")
+    if os.name == "nt":
+        assert result.exit_code == 0, result.output
+        assert shown()[0] == "a/b/Samui/IMG_1.jpg"
+    else:
+        assert result.exit_code == 1
+        assert "cannot be the name of a folder" in result.output
 
 
 @pytest.mark.parametrize("args", [(), ("--to", "Family", "--back")])
