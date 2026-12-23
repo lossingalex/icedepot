@@ -72,7 +72,7 @@
       {% endif %}
     </div>
     <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</span></p>
-    <p class="hint">Pre-alpha: not ready for real data yet. Version {{ shell.version }}.</p>
+    <p class="hint">Pre-alpha: not ready for real data yet. Version {{ shell.version }}, without warranty. <a href="/about">About IceDepot</a></p>
     {% if archive.recent %}{% include "_viewer.html" %}{% endif %}
     {% with following = sync.running %}{% include "_follow.html" %}{% endwith %}
     {% with poll = "/overview/aws?" ~ {"bucket": shown_bucket}|urlencode ~ "&" %}{% include "_aws_poll.html" %}{% endwith %}

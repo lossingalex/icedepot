@@ -191,7 +191,7 @@ IceDepot is built with AI coding agents, using [OpenSpec](https://github.com/Fis
 
 ## Disclaimer
 
-IceDepot is provided "as is", without warranty. Use it at your own risk and keep your own backups. See the [Apache License 2.0](LICENSE), sections 7 and 8.
+IceDepot is provided "as is", without warranty. Use it at your own risk and keep your own backups. See the [Apache License 2.0](LICENSE), sections 7 and 8. The **About IceDepot** page of the app says the same in plain words, with the version and where to give feedback.
 
 IceDepot is an independent project, not affiliated with or endorsed by Amazon Web Services.
 
