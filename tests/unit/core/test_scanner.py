@@ -508,6 +508,38 @@ def test_never_more_reads_at_once_than_the_limit(
     assert most["disk"] == 1
 
 
+def test_a_folder_uses_its_share_of_the_downloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fewer while others are read beside it, and all of them again after that."""
+    result = _many(tmp_path, 30, local=2)
+    real = scanner.sha256_of
+    guard = threading.Lock()
+    share, now, read = 2, 0, 0
+    most = {2: 0, scanner.CLOUD_READS: 0}
+    monkeypatch.setattr(scanner, "SHARE_SECONDS", 0.001)
+
+    def count(target: Path, stopped: object) -> str:
+        nonlocal share, now, read
+        if not target.name.startswith("cloud"):
+            return real(target)
+        with guard:
+            now += 1
+            read += 1
+            most[share] = max(most[share], now)
+        time.sleep(0.01)
+        with guard:
+            now -= 1
+            if read == 10:
+                share = scanner.CLOUD_READS
+        return real(target)
+
+    monkeypatch.setattr(scanner, "sha256_of", count)
+    hashes = scanner.hash_files(result, disk_usage=_plenty, cloud_reads=lambda: share)
+    assert len(hashes.hashed) == 32
+    assert most[2] <= 2 < most[scanner.CLOUD_READS] <= scanner.CLOUD_READS
+
+
 def test_results_are_in_scan_order_whichever_is_read_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

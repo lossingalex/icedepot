@@ -2,10 +2,10 @@
 """The archive work of this server: the folders under review, and what they upload
 (specs/archive-reviews, specs/archive-page).
 
-Two workers at most, each in its own thread:
+Each worker has its own thread:
 
-* **Reading.** Folders are read one after the other, in the order they were added. Reading only
-  reads: local files, and the catalog.
+* **Reading.** Up to ``READERS`` folders are read side by side, in the order they were added.
+  Reading only reads: local files, and the catalog.
 * **Writing.** Uploads, one after the other, and other work on the catalog (a sync, an audit):
   only one of them at any time, so the bucket's lock and the catalog are never shared.
 
@@ -16,14 +16,13 @@ restart. What the person agreed to upload is not: after a restart they are asked
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from icedepot.core import archive_job, auth, awake, media, pacing, status
+from icedepot.core import archive_job, auth, awake, media, pacing, scanner, status
 from icedepot.core import reviews as saved
 
 OverviewProvider = Callable[[], status.Overview]
@@ -32,6 +31,9 @@ JobFactory = Callable[[Path, str | None], archive_job.ArchiveJob]
 OpenStore = Callable[[], saved.Store]
 
 log = logging.getLogger(__name__)
+
+READERS = 4  # folders read at the same time
+ROOM_WAIT_S = 60.0  # how long a folder waits for the ones before it to take their free space
 
 Phase = archive_job.Phase
 UNEXPECTED = (
@@ -61,13 +63,6 @@ def not_saved(review: Review, state: archive_job.State) -> str:
     if review.saved_id is None:
         return NOT_SAVED
     return NOT_SAVED_WHOLE if state.unsaved else ""
-
-
-def _same_disk(one: Path, other: Path) -> bool:
-    try:
-        return os.stat(one).st_dev == os.stat(other).st_dev
-    except OSError:
-        return True
 
 
 def start_thread(work: Callable[[], None]) -> None:
@@ -107,14 +102,18 @@ class ArchiveRunner:
         self._open_store = open_store
         self._guard = threading.RLock()
         self._idle = threading.Condition(self._guard)
+        # One thread at a time writes the saved reviews: SQLite's own waiting is no queue, and
+        # one of several could lose for seconds. It is taken last, also under the guard.
+        self._saving = threading.Lock()
         self._reviews: dict[int, Review] = {}  # in the order they were added
         self._number = 0
         self._to_read: list[int] = []
         self._to_upload: list[int] = []
-        self._reading: int | None = None
+        self._reading: set[int] = set()
         self._uploading: int | None = None
-        self._reader = False  # a reading thread is at work
+        self._readers = 0  # reading threads at work
         self._writer = False  # an upload, a sync or an audit is at work
+        self._syncing = False  # the sync that comes with a review
         self._closed = False
         self._stopping: set[int] = set()  # stopped by the person, not with the server
         self._limit: float | None = None
@@ -146,9 +145,11 @@ class ArchiveRunner:
     def current(self) -> Review | None:
         """The folder being uploaded, or read, or else the last one added."""
         with self._guard:
-            for number in (self._uploading, self._reading):
-                if number is not None and number in self._reviews:
-                    return self._reviews[number]
+            if self._uploading in self._reviews:
+                return self._reviews[self._uploading]
+            for number, review in self._reviews.items():
+                if number in self._reading:
+                    return review
             return next(reversed(self._reviews.values()), None)
 
     @property
@@ -160,7 +161,7 @@ class ArchiveRunner:
     def busy(self) -> bool:
         """Whether anything is being read, uploaded, synced or audited."""
         with self._guard:
-            return self._reader or self._writer
+            return self._readers > 0 or self._writer
 
     @property
     def writing(self) -> bool:
@@ -169,13 +170,17 @@ class ArchiveRunner:
 
     def working_on(self, number: int) -> bool:
         with self._guard:
-            return number in (self._reading, self._uploading)
+            return number in self._at_work()
+
+    def _at_work(self) -> set[int]:
+        """The folders being read or uploaded."""
+        return self._reading if self._uploading is None else {*self._reading, self._uploading}
 
     # The saved reviews. A problem with them never stops the work.
 
     def _save(self, work: Callable[[saved.Store], None]) -> bool:
         try:
-            with self._open_store() as store:
+            with self._saving, self._open_store() as store:
                 work(store)
         except saved.ReviewError as error:
             log.warning("Reviews: %s", error)
@@ -185,16 +190,20 @@ class ArchiveRunner:
     def load(self) -> None:
         """Bring back the reviews saved by an earlier run of IceDepot, and go on with them."""
 
+        found: dict[int, saved.Request] = {}
+        stopped: set[int] = set()
+
         def bring_back(store: saved.Store) -> None:
             lost = store.drop_damaged()
             if lost:
                 self.problem = f"{NOT_BROUGHT_BACK} {', '.join(lost)}"
-            stopped = store.stopped()
-            for saved_id, request in store.reviews().items():
-                self._new(request, saved_id, saved_id in stopped)
+            stopped.update(store.stopped())
+            found.update(store.reviews())
 
         if not self._save(bring_back):
             self.problem = NOT_READ
+        for saved_id, request in found.items():
+            self._new(request, saved_id, saved_id in stopped)
         self._read_next()
 
     # Adding and removing.
@@ -207,20 +216,54 @@ class ArchiveRunner:
             job.set_speed_limit(self._limit)
         if saved_id is not None:
             job.keep = lambda items: self._save(lambda store: store.keep(saved_id, items))
-        job.others_download = lambda folder: self._others_download(job, folder)
+        job.others_download = lambda disk: self._others_download(job, disk)
+        job.cloud_reads = lambda: self._share(job)
+        job.room_turn = lambda: self._wait_for_room(job)
         job.wait()
         return job
 
-    def _others_download(self, job: archive_job.ArchiveJob, folder: Path) -> int:
-        """What the other folder at work still downloads to the disk of ``folder``."""
+    def _others(self, job: archive_job.ArchiveJob) -> list[Review]:
+        """The other folders at work."""
         with self._guard:
-            at_work = {self._reading, self._uploading} - {None}
-            others = [one for one in self._reviews.values() if one.id in at_work]
+            at_work = self._at_work()
+            return [
+                one for one in self._reviews.values() if one.id in at_work and one.job is not job
+            ]
+
+    def _others_download(self, job: archive_job.ArchiveJob, disk: int | None) -> int:
+        """What the other folders at work still download to ``disk``. A disk that is not known
+        counts as the same one."""
         return sum(
             one.job.to_download()
-            for one in others
-            if one.job is not job and _same_disk(one.request.folder, folder)
+            for one in self._others(job)
+            if disk is None or one.job.disk in (None, disk)
         )
+
+    def _wait_for_room(self, job: archive_job.ArchiveJob) -> None:
+        """Wait until the folders before this one in the list that are read now have taken their
+        free space: the first of the list gets it, not the one that is listed fastest. Not for
+        ever, since one may be on a drive that does not answer."""
+
+        def waits() -> bool:
+            for number, review in self._reviews.items():
+                if review.job is job:
+                    return False
+                if number in self._reading and not review.job.room_asked:
+                    return True
+            return False
+
+        until = time.monotonic() + ROOM_WAIT_S
+        with self._idle:
+            if self._uploading is not None and self._reviews[self._uploading].job is job:
+                return  # the person agreed to it already
+            while waits() and time.monotonic() < until and not job.view().stop_requested:
+                self._idle.wait(0.1)
+
+    def _share(self, job: archive_job.ArchiveJob) -> int:
+        """How many files of ``job`` may be downloaded at once now: the folders at work share the
+        number one folder may have, so a cloud service is never asked for more."""
+        downloading = 1 + sum(one.job.to_download() > 0 for one in self._others(job))
+        return max(1, scanner.CLOUD_READS // downloading)
 
     def _new(self, request: saved.Request, saved_id: int | None, stopped: bool = False) -> Review:
         with self._guard:
@@ -248,8 +291,8 @@ class ArchiveRunner:
             if same is not None and same.job.view().phase is not Phase.DONE:
                 self.again(same.id)  # looks at the folder again, unless it is being worked on
                 return same.id
-            if same is not None:
-                self.remove(same.id)
+            if same is not None and not self.remove(same.id):
+                return same.id  # its upload ends at this moment: it stays the one in the list
             numbers: list[int] = []
             self._save(lambda store: numbers.append(store.add(request)))
             review = self._new(request, numbers[0] if numbers else None)
@@ -315,10 +358,13 @@ class ArchiveRunner:
 
     def _read_next(self) -> None:
         with self._guard:
-            if self._reader or self._closed or not self._to_read:
+            if self._closed:
                 return
-            self._reader = True
-        self._start(self._read_all)
+            idle = self._readers - len(self._reading)  # about to take a folder
+            more = max(0, min(len(self._to_read) - idle, READERS - self._readers))
+            self._readers += more
+        for _ in range(more):
+            self._start(self._read_all)
 
     def _read_all(self) -> None:
         # One block for all folders: a computer left alone could sleep between two of them.
@@ -328,16 +374,17 @@ class ArchiveRunner:
     def _read_each(self) -> None:
         while True:
             with self._guard:
-                self._reading = None
                 if not self._to_read or self._closed:
-                    self._reader = False
+                    self._readers -= 1
                     self._idle.notify_all()
                     return
                 number = self._to_read.pop(0)
-                self._reading = number
+                self._reading.add(number)
                 review = self._reviews[number]
             self._guarded(review.job, lambda review=review: self._read(review))  # type: ignore[misc]
             self._note_stop(review)
+            with self._guard:
+                self._reading.discard(number)
 
     def _read(self, review: Review) -> None:
         saved_id = review.saved_id
@@ -347,7 +394,7 @@ class ArchiveRunner:
                 review.job.known = {**store.known(saved_id), **review.job.known}
 
             self._save(bring_back)
-        review.job.prepare(self._overview, alone=self._alone)
+        review.job.prepare(self._overview, alone=lambda work: self._sync(review.job, work))
 
     @staticmethod
     def _guarded(job: archive_job.ArchiveJob, work: Callable[[], None]) -> None:
@@ -373,13 +420,21 @@ class ArchiveRunner:
             self._idle.notify_all()
         self._upload_next()
 
-    def _alone(self, work: Callable[[], None]) -> bool:
-        """Run ``work`` here and now unless other work is writing. Whether it ran."""
-        if not self._claim():
-            return False
+    def _sync(self, job: archive_job.ArchiveJob, work: Callable[[], None]) -> bool:
+        """Run the catalog sync of a review here and now, unless other work is writing. Whether
+        it ran. The sync of another review is waited for: a plan made beside it would compare
+        with an old catalog."""
+        with self._idle:
+            while self._syncing and not job.view().stop_requested:
+                self._idle.wait(0.5)
+            if not self._claim():
+                return False
+            self._syncing = True
         try:
             work()
         finally:
+            with self._guard:
+                self._syncing = False
             self._free()
         return True
 
@@ -499,11 +554,11 @@ class ArchiveRunner:
                 self._to_upload.remove(number)
                 self._reviews[number] = replace(self._reviews[number], agreed=False)
                 self._settle_pause()
-            if number in (self._reading, self._uploading) and number is not None:
+            if number is not None and self.working_on(number):
                 self._stopping.add(number)
             active = [
                 self._reviews[one].job
-                for one in (self._reading, self._uploading)
+                for one in self._at_work()
                 if one in self._reviews and number in (None, one)
             ]
         for job in active:
@@ -552,7 +607,7 @@ class ArchiveRunner:
         """Wait until no work is under way, at most ``timeout`` seconds. True when none is."""
         until = None if timeout is None else time.monotonic() + timeout
         with self._idle:
-            while self._reader or self._writer:
+            while self._readers or self._writer:
                 left = None if until is None else until - time.monotonic()
                 if left is not None and left <= 0:
                     return False
