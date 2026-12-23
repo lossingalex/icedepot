@@ -25,7 +25,7 @@ The library, the folder view, the page of a file and the viewer SHALL read only 
 - **THEN** its top folder shows the folder `Koh Samui` with 2 files and the file `notes.txt`, and `Koh Samui` shows the folder `beach` with 1 file and the file `IMG_1.jpg`
 
 #### Scenario: Unknown folder
-- **WHEN** the browser asks for a folder with no archived file below it
+- **WHEN** the browser asks for a folder that holds no archived file and that the user did not make
 - **THEN** the server answers 404
 
 #### Scenario: Moved file

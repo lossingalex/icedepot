@@ -81,9 +81,10 @@ class Why(enum.Enum):
     )
     A_FILE = "A file in that folder already has the name of the folder."
     TOO_LONG = "The path would be too long there. Choose a folder that is not so deep."
-    GONE = "No archived file is in that folder."
+    GONE = "There is no such folder in the archive."
     NO_NAME = "Write a name for the new folder."
     THERE = "There is already a folder with that name."
+    NO_FOLDER_CHOSEN = "Choose the empty folder to remove."
     NOT_EMPTY = "There are files in that folder. Only an empty folder can be removed here."
     CHANGED = (
         "The archive changed since these files were chosen. Nothing was moved. Choose them again."
@@ -392,7 +393,7 @@ def plan_new(cat: Catalog, bucket: str, inside: Place, name: str) -> MovePlan:
 def plan_remove(cat: Catalog, bucket: str, folder: Place) -> MovePlan:
     """What removing an empty folder does, with the empty folders in it. Raises MoveError."""
     if folder == TOP:
-        raise MoveError(Why.NOTHING)
+        raise MoveError(Why.NO_FOLDER_CHOSEN)
     if _in_folder(cat, bucket, folder):
         raise MoveError(Why.NOT_EMPTY, places.join(*folder))
     return MovePlan(bucket, (), gone=tuple(_made_in(cat, bucket, folder)))

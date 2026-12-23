@@ -510,7 +510,7 @@ def folder(
     )[0]
     if not folders and not total and (collection, path) not in cat.folders(bucket):
         place = f"{collection}/{path}" if path else collection
-        raise NotFound(f"No archived file is in {place}.")
+        raise NotFound(f"There is no folder {place} in the archive.")
     ids, shown = _sorted_files(cat, files_where, params, int(total), sort, offset, limit)
     parts = path.split("/") if path else []
     parents = [(collection, "")] + [

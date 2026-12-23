@@ -50,6 +50,12 @@ def _print_plan(plan: moves.MovePlan) -> None:
         )
     if len(plan.files) > LISTED:
         typer.echo(f"  and {len(plan.files) - LISTED} more")
+    if plan.files and plan.gone:
+        typer.echo(f"{plural(len(plan.gone), 'folder')} made by hand will move too:")
+        for place in plan.gone[:LISTED]:
+            typer.echo(f"  {printable(places.join(*place))}")
+        if len(plan.gone) > LISTED:
+            typer.echo(f"  and {len(plan.gone) - LISTED} more")
     if plan.renamed:
         typer.echo(f"A name was taken there, so {plural(len(plan.renamed), 'file')} got a number.")
     typer.echo(

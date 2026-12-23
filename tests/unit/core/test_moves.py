@@ -205,7 +205,7 @@ def test_what_is_there_already_stays(cat: catalog.Catalog) -> None:
         (moves.TOP, {"keys": ["data/trips/a.txt"]}, "outside every"),
         (("phone", ""), {}, "Choose the files"),
         (("phone", ""), {"folders": [moves.TOP]}, "Choose the files"),
-        (("phone", ""), {"folders": [("trips", "Nowhere")]}, "No archived file"),
+        (("phone", ""), {"folders": [("trips", "Nowhere")]}, "no such folder"),
         (("phone", ""), {"keys": ["data/trips/gone.txt"]}, "changed"),
         (("phone", "notes.txt"), {"keys": ["data/trips/a.txt"]}, "already has the name"),
         (("phone", "x" * 1016), {"keys": ["data/trips/a.txt"]}, "too long"),
@@ -1137,7 +1137,7 @@ def test_only_an_empty_folder_is_removed(cat: catalog.Catalog) -> None:
     for folder, why in (
         (("trips", "Samui"), moves.Why.NOT_EMPTY),
         (("trips", "2026"), moves.Why.GONE),
-        (moves.TOP, moves.Why.NOTHING),
+        (moves.TOP, moves.Why.NO_FOLDER_CHOSEN),
     ):
         with pytest.raises(moves.MoveError) as refused:
             moves.plan_remove(cat, BUCKET, folder)
