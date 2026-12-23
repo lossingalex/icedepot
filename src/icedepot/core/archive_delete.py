@@ -30,6 +30,7 @@ of listing it as missing. No local file is read, changed or deleted.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -48,12 +49,19 @@ from icedepot.core import (
     live_photos,
     marker,
     media,
+    moves,
     places,
     snapshot,
     storage,
     sync,
 )
-from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, ArchivedObject, Catalog
+from icedepot.core.catalog import (
+    STATUS_MISSING,
+    STATUS_UPLOADING,
+    STATUS_VERIFIED,
+    ArchivedObject,
+    Catalog,
+)
 from icedepot.core.plan import is_key_of
 
 CONFIRM_WORD = "delete"
@@ -80,6 +88,25 @@ class DeleteError(Exception):
 
 class NotFound(DeleteError):
     """A key is not a file of the bucket that can be deleted."""
+
+
+class Untouched(DeleteError):
+    """A file was not deleted, and nothing of it was: the bucket was not asked to."""
+
+
+class Changed(DeleteError):
+    """The archive is not the one the person saw. Nothing was deleted."""
+
+
+class NotCertain(DeleteError):
+    """The bucket did not say what the other computers recorded. Nothing was deleted."""
+
+
+class NewerRecords(NotCertain):
+    """The bucket holds records that only a newer IceDepot can read. Nothing was deleted."""
+
+
+CHANGED = "The archive changed since the plan was made. Nothing was deleted. Look at it again."
 
 
 class Stopped(DeleteError):
@@ -120,6 +147,12 @@ class Planned:
     def other_places(self) -> tuple[str, ...]:
         """The other paths recorded for it, without the one where it is shown."""
         return tuple(path for path in self.aliases if path != self.place)
+
+    @property
+    def elsewhere(self) -> tuple[str, ...]:
+        """Its other places that are in other folders than the one where it is shown."""
+        folder = self.place.rpartition("/")[0]
+        return tuple(path for path in self.other_places if path.rpartition("/")[0] != folder)
 
 
 @dataclass(frozen=True)
@@ -168,12 +201,13 @@ class DeletePlan:
 
 @dataclass
 class DeleteResult:
-    record_key: str
+    records: list[str] = field(default_factory=list)  # the keys of the deletion records
     deleted: list[str] = field(default_factory=list)  # originals removed from the bucket
     thumbs_removed: int = 0
     failed: str | None = None  # the key and why the run stopped there
     not_done: list[str] = field(default_factory=list)
     leftovers: list[str] = field(default_factory=list)  # thumbnails not removed: "key: why"
+    moved: list[str] = field(default_factory=list)  # moved elsewhere meanwhile: they stay
     changed: bool = False  # the catalog was written: a snapshot is due
     partly: list[str] = field(default_factory=list)  # may be partly deleted, recorded missing
     stopped: bool = False  # the person asked to stop, or the lock was lost
@@ -307,8 +341,12 @@ def plan_objects(
 
 
 def fingerprint(deletion: DeletePlan) -> str:
-    """Tells whether a plan holds exactly the files another one did: their keys and content."""
-    files = [[item.key, item.sha256, item.size] for item in deletion.items]
+    """Tells whether a plan holds exactly the files another one did: their keys, their content,
+    every place recorded for them and whether the bucket holds them."""
+    files = [
+        [item.key, item.sha256, item.size, item.place, item.aliases, item.in_bucket]
+        for item in deletion.items
+    ]
     return hashlib.sha256(json.dumps([deletion.bucket, files]).encode()).hexdigest()
 
 
@@ -348,16 +386,14 @@ def _minimum_days() -> int:
 # Writing the deletion record
 
 
-def _write_record(s3: Any, deletion: DeletePlan, moment: datetime, device: str) -> str:
+def _write_record(s3: Any, bucket: str, group: list[Planned], moment: datetime, device: str) -> str:
     objects: list[dict[str, object]] = [
-        {"key": item.key, "sha256": item.sha256, "size": item.size} for item in deletion.items
+        {"key": item.key, "sha256": item.sha256, "size": item.size} for item in group
     ]
     try:
-        return deletions.write(s3, deletion.bucket, moment, device, objects=objects)
+        return deletions.write(s3, bucket, moment, device, objects=objects)
     except (ClientError, BotoCoreError) as error:
-        raise DeleteError(
-            f"The deletion record could not be written ({_reason(error)}); nothing was deleted."
-        ) from None
+        raise DeleteError(f"the deletion record could not be written ({_reason(error)})") from None
 
 
 # Deleting
@@ -393,9 +429,13 @@ def _delete_versions(
 
 
 def remove_every_version(admin_s3: Any, bucket: str, key: str) -> int:
-    """Remove every version of ``key``, then check that none is left. Raises DeleteError."""
+    """Remove every version of ``key``, then check that none is left. Raises DeleteError, and
+    Untouched when nothing was removed for sure."""
     try:
         versions = _versions(admin_s3, bucket, key, [key])
+    except (ClientError, BotoCoreError) as error:
+        raise Untouched(f"its versions could not be listed ({_reason(error)})") from None
+    try:
         errors = _delete_versions(admin_s3, bucket, versions)
         if errors:
             raise DeleteError(f"S3 refused to delete it ({errors[0].get('Code', 'refused')})")
@@ -431,8 +471,9 @@ def check(
     *,
     progress: Progress | None = None,
     stopped: Callable[[], bool] | None = None,
-) -> None:
+) -> list[Planned]:
     """Check every planned file against the bucket. Raises DeleteError at the first problem.
+    Returns the files that the bucket holds, though the catalog recorded them missing.
 
     Each key must be under ``data/`` and each thumbnail or preview key in the file's own
     ``_thumbs/<sha[0:2]>/<sha>/`` folder; the object at the key, when there is one, must have
@@ -448,6 +489,7 @@ def check(
                     f"{thumb} is not a thumbnail or preview of {item.key} ({folder})."
                 )
     total = len(deletion.items)
+    there = []
     with ThreadPoolExecutor(WORKERS) as pool:
         for start in range(0, total, CHECKED_TOGETHER):
             if stopped is not None and stopped():
@@ -455,25 +497,26 @@ def check(
             if progress is not None:
                 progress(False, start, total)
             group = deletion.items[start : start + CHECKED_TOGETHER]
-            for problem in pool.map(lambda item: _mismatch(item, deletion.bucket, s3), group):
-                if problem:
-                    raise DeleteError(problem)
+            held = pool.map(lambda item: _is_held(item, deletion.bucket, s3), group)
+            there += [item for item, is_held in zip(group, held, strict=True) if is_held]
+    return [item for item in there if not item.in_bucket]
 
 
-def _mismatch(item: Planned, bucket: str, s3: Any) -> str:
-    """Why the object at the key of ``item`` is not that file, or ""."""
+def _is_held(item: Planned, bucket: str, s3: Any) -> bool:
+    """Whether the bucket holds the file. False when only versions are left at the key, if any,
+    and records. Raises DeleteError when another file is there, or S3 does not say."""
     try:
         stored = storage.head(s3, bucket, item.key)
     except storage.StorageError as error:
-        return f"{item.key} could not be checked in the bucket ({error})."
+        raise DeleteError(f"{item.key} could not be checked in the bucket ({error}).") from None
     if stored is None:
-        return ""  # nothing current at the key: only versions left, if any, and records
+        return False
     if stored.sha256 != item.sha256 or stored.size != item.size:
-        return (
+        raise DeleteError(
             f"{item.key} in the bucket does not match the catalog (other content or size). "
             "Sync the catalog, or rebuild it with `icedepot rebuild-catalog`, and try again."
         )
-    return ""
+    return True
 
 
 def as_recorded_now(deletion: DeletePlan, cat: Catalog) -> DeletePlan:
@@ -481,14 +524,20 @@ def as_recorded_now(deletion: DeletePlan, cat: Catalog) -> DeletePlan:
 
     A sync between the plan and the delete (while the person confirms) can replace the
     bucket's records, and their ids, with another computer's. So each file is looked up again
-    by key and must still have the planned SHA-256 and size. Thumbnails that another file of
-    the bucket now shares are kept.
+    by key and must still have the planned SHA-256 and size, and the planned places. Thumbnails
+    that another file of the bucket now shares are kept.
     """
     found = []
     for item in deletion.items:
         obj = cat.object_by_key(item.key, deletion.bucket)
-        if obj is None or obj.sha256 != item.sha256 or obj.size != item.size:
-            raise DeleteError(
+        if (
+            obj is None
+            or (obj.sha256, obj.size) != (item.sha256, item.size)
+            or places.join(*obj.place) != item.place
+            or tuple(cat.alias_paths(obj.id)) != item.aliases
+            or (obj.status != STATUS_MISSING) is not item.in_bucket
+        ):
+            raise Changed(
                 f"{item.key}: the catalog changed since the plan (a sync or another run). "
                 "Make the plan again."
             )
@@ -515,28 +564,37 @@ def delete(
 ) -> DeleteResult:
     """Delete the planned files. Raises NotConfirmed, without any call, unless ``confirmed``.
 
-    ``s3`` (the everyday role) checks every file (``check``) and writes the deletion record
-    first. Then, for each group of files: their records are marked missing, ``admin_s3``
-    (IceDepotAdmin) removes every version of each original, the catalog records of those that
-    are gone go, and then their thumbnails and previews. So whatever stops the run (an error or
-    Ctrl+C), an original that may be gone is never recorded as verified. A thumbnail that
-    cannot be removed is listed in ``leftovers`` and the run goes on. The run stops after the
-    first group with an original that cannot be removed, or at the first catalog write that
-    fails, and says which files were not done. ``stopped`` is asked before each group.
+    ``s3`` (the everyday role) checks every file first (``check``). Then, for each group of
+    files: their records are marked missing, those that were moved to another place meanwhile
+    are left out, a deletion record names the others, ``admin_s3`` (IceDepotAdmin) removes
+    every version of each original, the catalog records of those that are gone go, and then
+    their thumbnails and previews. So whatever stops the run (an error or Ctrl+C), an original
+    that may be gone is never recorded as verified. A thumbnail that cannot be removed is
+    listed in ``leftovers`` and the run goes on. The run stops after the first group with an
+    original that cannot be removed, or at the first catalog write that fails, and says which
+    files were not done. ``stopped`` is asked before each group.
     Each file is first looked up again in the catalog (``as_recorded_now``). Raises
     DeleteError, with nothing written or deleted, when the catalog changed since the plan or a
-    check fails, and with nothing deleted when the record cannot be written.
+    check fails, and with nothing deleted when the first record cannot be written.
     """
     if not confirmed:
         raise NotConfirmed("The delete was not confirmed, so nothing was deleted.")
     try:
         deletion = as_recorded_now(deletion, cat)
-        check(deletion, s3, progress=progress, stopped=stopped)
+        there = check(deletion, s3, progress=progress, stopped=stopped)
     except DeleteError as error:
         raise type(error)(f"{error} Nothing was deleted.") from None
-    key = _write_record(s3, deletion, clock(), device or marker.device_name())
-    result = DeleteResult(key)
+    if there:  # a delete that was cut off left them so: the plan calls them gone
+        with contextlib.suppress(catalog.CatalogError):
+            for item in there:
+                cat.set_status(item.object_id, STATUS_VERIFIED)
+        raise Changed(CHANGED)
+    by = device or marker.device_name()
+    result = DeleteResult()
     left = list(deletion.items)
+
+    def record(group: list[Planned]) -> None:
+        result.records.append(_write_record(s3, deletion.bucket, group, clock(), by))
 
     def tell(done: int) -> None:
         if progress is not None:
@@ -550,7 +608,9 @@ def delete(
                 result.stopped = True
                 break
             group, left = left[:together], left[together:]
-            if not _delete_group(group, deletion.bucket, s3, admin_s3, cat, result, pool, tell):
+            if not _delete_group(
+                group, deletion.bucket, s3, admin_s3, cat, result, pool, record, tell
+            ):
                 break
             together = GROUP
     result.not_done += [item.key for item in left]
@@ -565,9 +625,11 @@ def _delete_group(
     cat: Catalog,
     result: DeleteResult,
     pool: ThreadPoolExecutor,
+    record: Callable[[list[Planned]], None],
     tell: Callable[[int], None],
 ) -> bool:
-    """Delete some planned files. Returns False when the run must stop (``result.failed``)."""
+    """Delete some planned files. Returns False when the run must stop (``result.failed``).
+    Raises DeleteError when the first record of the run cannot be written."""
     before = {}
     for item in group:
         obj = cat.object_by_key(item.key, bucket)
@@ -582,20 +644,48 @@ def _delete_group(
         result.not_done += [item.key for item in group[1:]]
         return False
 
-    def remove(item: Planned) -> str:
+    # A move needs no lock. One made on this computer is refused from now on, as the files are
+    # recorded missing; one of another computer shows in the bucket.
+    try:
+        moved = _moved_away(group, bucket, s3, cat)
+    except DeleteError as error:
+        _put_back(group, before, cat)
+        result.failed = f"{group[0].key}: {error}; not deleted"
+        result.not_done += [item.key for item in group[1:]]
+        return False
+    if moved:
+        _put_back([item for item in group if item.key in moved], before, cat)
+        result.moved += moved
+        group = [item for item in group if item.key not in moved]
+    if not group:
+        return True
+    try:
+        record(group)
+    except DeleteError as error:
+        _put_back(group, before, cat)
+        if not result.records:
+            raise DeleteError(f"Nothing was deleted: {error}.") from None
+        result.failed = f"{group[0].key}: {error}; not deleted"
+        result.not_done += [item.key for item in group[1:]]
+        return False
+
+    def remove(item: Planned) -> DeleteError | None:
         try:
             remove_every_version(admin_s3, bucket, item.key)
         except DeleteError as error:
-            return str(error)
-        return ""
+            return error
+        return None
 
     gone = []
     for item, problem in zip(group, pool.map(remove, group), strict=True):
-        if not problem:
+        if problem is None:
             gone.append(item)
             tell(len(result.deleted) + len(gone))
             continue
-        if _restored(item, bucket, s3, cat, before[item.key]):
+        if isinstance(problem, Untouched):
+            _put_back([item], before, cat)
+            text = f"{item.key}: {problem}; it was not deleted"
+        elif _restored(item, bucket, s3, cat, before[item.key]):
             text = f"{item.key}: {problem}; it is still archived"
         else:
             result.partly.append(item.key)
@@ -627,6 +717,29 @@ def _delete_group(
         result.leftovers += leftovers
         result.thumbs_removed += len(item.thumbs) - len(leftovers)
     return result.failed is None
+
+
+def _moved_away(group: list[Planned], bucket: str, s3: Any, cat: Catalog) -> list[str]:
+    """The keys of the files that are not shown any more where the person saw them. Raises
+    DeleteError when that cannot be told."""
+    try:
+        followed = moves.catch_up(s3, bucket, cat)
+    except catalog.CatalogError as error:
+        raise DeleteError(f"the catalog could not be updated ({error})") from None
+    if followed.incomplete:
+        raise DeleteError(f"moves could not be read ({'; '.join(followed.problems)})")
+    found = [(item, cat.object_by_key(item.key, bucket)) for item in group]
+    return [
+        item.key for item, obj in found if obj is not None and places.join(*obj.place) != item.place
+    ]
+
+
+def _put_back(group: list[Planned], before: dict[str, str], cat: Catalog) -> None:
+    """Give files that were not touched their status back."""
+    for item in group:
+        if before[item.key] != STATUS_MISSING:
+            with contextlib.suppress(catalog.CatalogError):
+                cat.set_status(item.object_id, before[item.key])
 
 
 def _restored(item: Planned, bucket: str, s3: Any, cat: Catalog, before: str) -> bool:
@@ -670,8 +783,9 @@ def run(
 ) -> Outcome:
     """Take the archive lock, delete, save a catalog snapshot and give the lock back.
 
-    Raises NotConfirmed or MarkerError (the lock cannot be taken) before anything is deleted,
-    and DeleteError when the deletion record cannot be written. Snapshot and lock problems
+    Raises NotConfirmed, MarkerError (the lock cannot be taken), Changed or NotCertain (see
+    ``settle``) before anything is deleted, and DeleteError when a check fails or the deletion
+    record cannot be written. Snapshot and lock problems
     after the delete are returned as warnings.
     """
     if not confirmed:
@@ -679,6 +793,8 @@ def run(
     held = marker.acquire(s3, deletion.bucket)
     try:
         with held.keep_alive():
+            with open_catalog() as cat:
+                settle(s3, deletion.bucket, held, cat)
             outcome = _delete_and_save(deletion, held, s3, admin_s3, open_catalog)
     except BaseException:
         release_lock(held, None, deletion.bucket)
@@ -687,6 +803,18 @@ def run(
     if warning:
         outcome.warnings.append(warning)
     return outcome
+
+
+def settle(s3: Any, bucket: str, held: marker.Held, cat: Catalog) -> None:
+    """Under the archive lock, make sure ``cat`` knows every place that a computer recorded: one
+    that is not known would not keep a file. Raises Changed or NotCertain."""
+    try:
+        if not sync.settle(s3, bucket, held, cat):
+            raise Changed(CHANGED)
+    except sync.NewerRecords as error:
+        raise NewerRecords(f"Nothing was deleted: {error}.") from None
+    except sync.SyncError as error:
+        raise NotCertain(f"The bucket could not be read: {error}. Nothing was deleted.") from None
 
 
 def _delete_and_save(

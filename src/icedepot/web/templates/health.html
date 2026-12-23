@@ -27,7 +27,7 @@
     <section class="card" id="audit" aria-labelledby="audit-title">
       <h2 id="audit-title">Audit</h2>
       <p>Checks that the files in your bucket, your local catalog and the bucket's manifests agree, and lists anything missing, extra or different. It only reads: nothing is changed or restored.</p>
-      {% if busy %}<p class="banner" role="status">Another run (an archive or a catalog sync) is under way. Try again when it ends.</p>{% endif %}
+      {% if busy %}<p class="banner" role="status">Another run (an archive, a catalog sync or a delete) is under way. Try again when it ends.</p>{% endif %}
       {% if audit.running %}
       <p class="notice" role="status">Auditing the archive… This page follows it.</p>
       {% else %}

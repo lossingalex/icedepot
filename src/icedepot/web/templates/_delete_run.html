@@ -27,11 +27,12 @@
   <p class="actions">{% if run.again %}<a class="button" href="{{ run.again }}">Look at it again</a>{% endif %} <a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back to the folders</a></p>
 {% else %}
   {% set done = run.outcome %}
-  {% set left = run.total - done.deleted %}
+  {% set left = run.total - done.deleted - done.moved %}
   <h1>{% if done.complete %}Deleted: {{ run.name }}{% elif done.stopped %}Stopped: {{ run.name }}{% else %}Not all deleted: {{ run.name }}{% endif %}</h1>
   <div class="notice" role="status">
-    {% if done.deleted or not done.stayed %}<p>{{ done.deleted|plural("file") }} left the archive{% if done.result and done.result.thumbs_removed %}, with {{ "its" if done.deleted == 1 else "their" }} thumbnails and previews{% endif %}.</p>{% endif %}
+    {% if done.deleted or not (done.stayed or done.moved) %}<p>{{ done.deleted|plural("file") }} left the archive{% if done.result and done.result.thumbs_removed %}, with {{ "its" if done.deleted == 1 else "their" }} thumbnails and previews{% endif %}.</p>{% endif %}
     {% if done.stayed %}<p>{{ done.stayed|plural("file") }} {{ "stays" if done.stayed == 1 else "stay" }} in the archive, in {{ "another folder" if done.stayed == 1 else "other folders" }}.</p>{% endif %}
+    {% if done.moved %}<p>{{ done.moved|plural("file") }} {{ "was" if done.moved == 1 else "were" }} moved to another folder while the delete ran, and {{ "stays" if done.moved == 1 else "stay" }} in the archive.</p>{% endif %}
     {% if not done.complete %}<p>{% if left %}{{ left|plural("file") }} {{ "was" if left == 1 else "were" }} not deleted. {% endif %}Delete the rest again to go on.</p>{% endif %}
   </div>
   {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}

@@ -12,7 +12,7 @@ from typing import Any
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from moto import mock_aws
 
 from icedepot.core import (
@@ -433,6 +433,198 @@ def test_a_file_moved_out_on_another_computer_is_not_deleted(
     assert "phone/z.txt" in stored(s3)
 
 
+class Failing:
+    """An everyday client whose reads under a prefix fail."""
+
+    def __init__(self, s3: Any, prefix: str) -> None:
+        self.s3, self.prefix = s3, prefix
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.s3, name)
+
+    def get_object(self, **kwargs: Any) -> Any:
+        if str(kwargs["Key"]).startswith(self.prefix):
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "GetObject")
+        return self.s3.get_object(**kwargs)
+
+
+@pytest.fixture
+def two(archived: catalog.Catalog, s3: Any, tmp_path: Path) -> Path:
+    """A second computer, synced with this one."""
+    folder = tmp_path / "two"
+    sync.sync(s3, BUCKET)
+    sync.sync(s3, BUCKET, folder=folder, device="two")
+    return folder
+
+
+def move_out(s3: Any, folder: Path, key: str = "data/phone/z.txt") -> None:
+    """Move a file to ``family`` on the computer whose catalog is in ``folder``."""
+    with catalog.open_catalog(folder) as other:
+        moved = moves.plan(other, BUCKET, ("family", ""), keys=[key])
+    moves.run(moved, s3=s3, open_catalog=lambda: catalog.open_catalog(folder))
+
+
+def test_a_move_that_cannot_be_read_deletes_nothing(
+    archived: catalog.Catalog, s3: Any, two: Path
+) -> None:
+    move_out(s3, two)
+    with pytest.raises(archive_delete.NotCertain, match="SlowDown"):
+        run(Failing(s3, "_moves/"), of(archived, "phone"))
+    assert "phone/z.txt" in stored(s3)
+
+
+def test_a_move_by_a_newer_version_deletes_nothing(
+    archived: catalog.Catalog, s3: Any, two: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "VERSION", 2)
+        move_out(s3, two)
+    with pytest.raises(archive_delete.NewerRecords, match="update this one"):
+        run(s3, of(archived, "phone"))
+    assert "phone/z.txt" in stored(s3)
+
+
+def test_a_run_that_did_not_save_its_catalog_counts(
+    archived: catalog.Catalog, s3: Any, two: Path, tmp_path: Path
+) -> None:
+    """The other computer went down after its archive run wrote its manifest."""
+    with catalog.open_catalog(two) as other:
+        send(write(tmp_path / "work", {"z.txt": "z"}), s3, other, "work")
+    wanted = of(archived, "phone")
+    with pytest.raises(archive_delete.NotCertain):
+        run(Failing(s3, "_manifests/"), wanted)
+    with pytest.raises(place_delete.Changed):
+        run(s3, wanted)
+    again = of(archived, "phone")
+    assert "phone/z.txt" in [line.path for line in place_delete.staying_lines(again)]
+    run(s3, again)
+    assert shown(archived)["phone/z.txt"] == "work/z.txt"
+
+
+def test_a_manifest_that_can_never_be_read_does_not_stop_a_delete(
+    archived: catalog.Catalog, s3: Any
+) -> None:
+    key = "_manifests/20260101T000000Z-abcdef.jsonl.gz"
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"no manifest")
+    assert run(s3, of(archived, "phone")).complete
+
+
+@pytest.mark.parametrize("change", ["place", "run", "saved"])
+def test_one_file_with_a_new_place_is_not_deleted(
+    archived: catalog.Catalog, s3: Any, two: Path, tmp_path: Path, change: str
+) -> None:
+    """The delete of a file by its key goes by what the person saw too."""
+    deletion = archive_delete.plan(archived, BUCKET, ["data/phone/z.txt"])
+    if change == "place":
+        move_out(s3, two)
+    else:
+        with catalog.open_catalog(two) as other:
+            send(write(tmp_path / "work", {"z.txt": "z"}), s3, other, "work")
+        if change == "saved":
+            sync.sync(s3, BUCKET, folder=two, device="two")
+    with pytest.raises(archive_delete.Changed):
+        archive_delete.run(deletion, s3=s3, admin_s3=s3, confirmed=True)
+    assert "phone/z.txt" in stored(s3)
+
+
+def test_a_file_moved_out_while_the_delete_runs_stays(
+    many: catalog.Catalog, s3: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_delete, "GROUP", 4)
+    folder = tmp_path / "two"
+    sync.sync(s3, BUCKET)
+    sync.sync(s3, BUCKET, folder=folder, device="two")
+
+    def progress(deletes: bool, done: int, _total: int) -> None:
+        if deletes and done == 1:
+            for name in ("09", "10", "11"):
+                move_out(s3, folder, f"data/many/{name}.txt")
+
+    outcome = run(s3, of(many, "many"), progress=progress)
+    assert outcome.complete and (outcome.deleted, outcome.moved) == (9, 3)
+    assert shown(many)["many/10.txt"] == "family/10.txt"
+    assert deletions.read(s3, BUCKET).keys.keys() == {f"data/many/{n:02d}.txt" for n in range(9)}
+
+
+def test_moves_not_readable_while_the_delete_runs_stop_it(
+    many: catalog.Catalog, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(archive_delete, "GROUP", 4)
+    real, calls = moves.catch_up, []
+
+    def fails_later(*args: Any) -> moves.Followed:
+        calls.append(1)
+        return real(*args) if len(calls) < 3 else moves.Followed(problems=["x"], incomplete=True)
+
+    monkeypatch.setattr(moves, "catch_up", fails_later)
+    outcome = run(s3, of(many, "many"))
+    assert outcome.deleted == 1 and not outcome.complete
+    assert len(shown(many)) == 11
+
+
+# Archived again after a delete
+
+
+def test_a_place_archived_again_keeps_the_file(
+    archived: catalog.Catalog, s3: Any, tmp_path: Path
+) -> None:
+    run(s3, of(archived, "family"))
+    assert shown(archived)["family/a.txt"] == "phone/copy a.txt"
+    send(tmp_path / "family", s3, archived, "family")
+    run(s3, of(archived, "phone"))
+    assert shown(archived)["family/a.txt"] == "family/a.txt"
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
+        assert shown(again) == shown(archived)
+
+
+def test_archived_again_after_a_plain_move_stays_where_it_was_moved(
+    archived: catalog.Catalog, s3: Any, tmp_path: Path
+) -> None:
+    move(s3, archived, "sorted", keys=["data/phone/z.txt"])
+    before = paths(archived)
+    send(tmp_path / "phone", s3, archived, "phone")
+    assert paths(archived) == before
+
+
+def test_the_name_of_another_file_gets_a_number(s3: Any, cat: catalog.Catalog) -> None:
+    root = Path(str(catalog.catalog_path())).parent / "source"
+    send(write(root / "1" / "family", {"x.txt": "first"}), s3, cat, "family")
+    send(write(root / "1" / "phone", {"x.txt": "first"}), s3, cat, "phone")
+    send(write(root / "2" / "phone", {"x.txt": "edited"}), s3, cat, "phone")
+    wanted = of(cat, "family")
+    assert [one.stays_at for one in place_delete.staying_lines(wanted)] == ["phone/x (2).txt"]
+    run(s3, wanted)
+    assert shown(cat) == {"family/x.txt": "phone/x (2).txt", "phone/x.txt": "phone/x.txt"}
+
+
+def test_two_copies_in_one_folder_go_together(
+    cat: catalog.Catalog, s3: Any, tmp_path: Path
+) -> None:
+    send(write(tmp_path / "phone", {"a.txt": "a", "a copy.txt": "a"}), s3, cat, "phone")
+    (key,) = (f"data/{key}" for key in shown(cat))
+    wanted = of(cat, keys=(key,))
+    assert not wanted.staying
+    assert "also recorded as phone/" in str(place_delete.leaving_lines(wanted)[0].notes)
+    run(s3, wanted)
+    assert stored(s3) == []
+
+
+def test_the_lost_answer_to_a_record(archived: catalog.Catalog, s3: Any) -> None:
+    """S3 has the record, and refuses it when botocore sends it again."""
+
+    class Twice:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def put_object(self, **kwargs: Any) -> Any:
+            answer = s3.put_object(**kwargs)
+            if str(kwargs["Key"]).startswith("_deletions/"):
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            return answer
+
+    assert run(Twice(), of(archived, "phone")).complete
+
+
 def test_the_lock_held_elsewhere(archived: catalog.Catalog, s3: Any) -> None:
     held = marker.acquire(s3, BUCKET, device="laptop")
     with pytest.raises(marker.LockBusy):
@@ -522,15 +714,82 @@ def test_files_that_stay_keep_their_place_when_the_run_stops(
     assert shown(archived)["family/a.txt"] == "family/a.txt"
 
 
-def test_a_file_left_missing_goes_the_next_time(many: catalog.Catalog, s3: Any) -> None:
-    one = many.object_by_key("data/many/05.txt", BUCKET)
+def set_missing(cat: catalog.Catalog, key: str) -> None:
+    one = cat.object_by_key(key, BUCKET)
     assert one is not None
-    many.set_status(one.id, STATUS_MISSING)
+    cat.set_status(one.id, STATUS_MISSING)
+
+
+def test_a_file_left_missing_goes_the_next_time(many: catalog.Catalog, s3: Any) -> None:
+    set_missing(many, "data/many/05.txt")
+    s3.delete_object(Bucket=BUCKET, Key="data/many/05.txt")
     wanted = of(many, "many")
     assert "only its records go" in str(place_delete.leaving_lines(wanted)[5].notes)
     run(s3, wanted)
     assert stored(s3) == []
     assert many.all_objects() == []
+
+
+def test_a_file_called_missing_that_is_there_is_shown_first(many: catalog.Catalog, s3: Any) -> None:
+    set_missing(many, "data/many/05.txt")
+    with pytest.raises(place_delete.Changed):
+        run(s3, of(many, "many"))
+    assert len(stored(s3)) == 12 and stored(s3, "_deletions/") == []
+    assert len(shown(many)) == 12
+    assert run(s3, of(many, "many")).deleted == 12
+
+
+class Offline:
+    """An admin client that loses the network at one of its calls."""
+
+    def __init__(self, s3: Any, call: str, key: str) -> None:
+        self.s3, self.call, self.key = s3, call, key
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.s3, name)
+
+    def get_paginator(self, name: str) -> Any:
+        real = self.s3.get_paginator(name)
+        if self.call != "list":
+            return real
+        outer = self
+
+        class Pages:
+            def paginate(self, **kwargs: Any) -> Any:
+                if kwargs["Prefix"] == outer.key:
+                    raise EndpointConnectionError(endpoint_url="https://s3")
+                return real.paginate(**kwargs)
+
+        return Pages()
+
+    def delete_objects(self, **kwargs: Any) -> Any:
+        if self.call == "delete" and kwargs["Delete"]["Objects"][0]["Key"] == self.key:
+            raise EndpointConnectionError(endpoint_url="https://s3")
+        return self.s3.delete_objects(**kwargs)
+
+
+@pytest.mark.parametrize("call", ["list", "delete"])
+def test_the_network_lost_in_a_group(many: catalog.Catalog, s3: Any, call: str) -> None:
+    key = "data/many/05.txt"
+    outcome = run(s3, of(many, "many"), admin_s3=Offline(s3, call, key))
+    assert outcome.result is not None and outcome.result.failed and outcome.deleted == 11
+    assert shown(many) == {"many/05.txt": "many/05.txt"}
+
+
+def test_a_sync_shows_files_again_that_a_delete_left_missing(
+    many: catalog.Catalog, s3: Any
+) -> None:
+    sync.sync(s3, BUCKET)
+    for name in ("05", "06"):
+        set_missing(many, f"data/many/{name}.txt")
+    s3.delete_object(Bucket=BUCKET, Key="data/many/06.txt")
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    assert sync.sync(s3, BUCKET).action is sync.Action.BUSY  # a delete can be at work
+    assert "many/05.txt" not in shown(many)
+    held.release()
+    sync.sync(s3, BUCKET)
+    assert "many/05.txt" in shown(many) and "many/06.txt" not in shown(many)
+    assert sync.sync(s3, BUCKET).action is sync.Action.UP_TO_DATE
 
 
 @pytest.mark.parametrize("prefix", ["_moves/", "_deletions/"])
@@ -571,4 +830,4 @@ def test_requests_at_the_same_time(many: catalog.Catalog, s3: Any) -> None:
 
     assert run(s3, of(many, "many"), admin_s3=Watching()).deleted == 12
     assert len(names) > 1
-    assert deletions.read(s3, BUCKET).keys == {f"data/many/{n:02d}.txt" for n in range(12)}
+    assert set(deletions.read(s3, BUCKET).keys) == {f"data/many/{n:02d}.txt" for n in range(12)}

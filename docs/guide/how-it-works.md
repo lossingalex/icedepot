@@ -16,7 +16,7 @@ IceDepot is a Python program that runs on your computer. It serves its pages on 
 | `_catalog/` | The newest 10 copies of the catalog | Standard |
 | `_moves/` | One record per move in Folders, and for files that stay when a folder is deleted | Standard |
 | `_restores/` | The files of each restore request, for the email | Standard |
-| `_deletions/` | One record per delete, so a rebuild leaves the files out | Standard |
+| `_deletions/` | One record per group of deleted files, so a rebuild leaves the files out | Standard |
 | `icedepot.json` | Marks the bucket: layout version, newest catalog, lock | Standard |
 | `README.txt` | How to get the files back without IceDepot | Standard |
 

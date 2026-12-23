@@ -145,6 +145,7 @@ class Records:
     names: list[str] = field(default_factory=list)  # records read, or found not to be usable
     problems: list[str] = field(default_factory=list)  # records that cannot be read
     incomplete: bool = False  # S3 did not give one of them: it may do so later
+    newer: bool = False  # one of them needs a newer IceDepot
 
 
 def _name(path: str) -> str:
@@ -348,9 +349,11 @@ def _above(place: Place) -> Iterator[str]:
         folder = folder.rpartition("/")[0]
 
 
-def _numbered(cat: Catalog, bucket: str, wanted: list[tuple[_File, Place]]) -> Iterator[Moved]:
+def _numbered(
+    cat: Catalog, bucket: str, wanted: list[tuple[_File, Place]], gone: Iterable[str] = ()
+) -> Iterator[Moved]:
     """The moves, with a number on the names that are taken. Raises MoveError."""
-    moving = {one.key for one, _ in wanted}
+    moving = {one.key for one, _ in wanted} | set(gone)
     files: set[str] = set()
     folders: set[str] = set()
     for collection in {target[0] for _, target in wanted}:
@@ -386,6 +389,19 @@ def _numbered(cat: Catalog, bucket: str, wanted: list[tuple[_File, Place]]) -> I
             if not places.is_place(*target):
                 raise MoveError(Why.TOO_LONG, _name(one.shown[1]))
             yield Moved(one.key, one.size, one.shown, target)
+
+
+def free_places(
+    cat: Catalog, bucket: str, wanted: Iterable[tuple[str, Place]], gone: Iterable[str] = ()
+) -> dict[str, Place]:
+    """A free name for each key at the place where it is to be shown: numbered, as in ``plan``,
+    when another file has it. The files of ``gone`` leave, so their names are free. A place in
+    a folder that has the name of a file stays as it is."""
+    files = [(_File(key, 0, place, place), place) for key, place in wanted]
+    try:
+        return {one.key: one.target for one in _numbered(cat, bucket, files, gone)}
+    except MoveError:
+        return {one.key: place for one, place in files}
 
 
 def _with_number(place: Place, number: int) -> Place:
@@ -590,7 +606,9 @@ def _read(s3: Any, bucket: str, listed: list[tuple[str, str]]) -> Records:
                 continue
             if isinstance(found, Exception):
                 records.problems.append(f"{key}: not a valid move record ({found})")
-                if not isinstance(found, _NewerVersion):
+                if isinstance(found, _NewerVersion):
+                    records.newer = True
+                else:
                     records.names.append(key)
                 continue
             records.names.append(key)
@@ -609,6 +627,8 @@ class Followed:
     moved: int = 0  # files shown in another place than before
     changed: bool = False  # the catalog changed, if only by the names of the records
     problems: list[str] = field(default_factory=list)
+    incomplete: bool = False  # not every record was followed
+    newer: bool = False  # because one of them needs a newer IceDepot
 
 
 class _Changed(Exception):
@@ -674,11 +694,18 @@ def catch_up(s3: Any, bucket: str, cat: Catalog) -> Followed:
             records = _read(s3, bucket, listed)
             received = {key: when for when, key in _listed(s3, bucket, DATA_PREFIX)}
         except (ClientError, BotoCoreError) as error:
-            return Followed(problems=[f"{PREFIX}: cannot be compared ({reason(error)})"])
+            problem = f"{PREFIX}: cannot be compared ({reason(error)})"
+            return Followed(problems=[problem], incomplete=True)
         try:
             moved = apply(cat, bucket, records, received, known)
         except _Changed:
             continue
         new = not records.incomplete and any(not known.get(name) for name in records.names)
-        return Followed(moved, bool(moved) or new, records.problems)
-    return Followed(problems=[f"{PREFIX}: files were moved meanwhile. Sync again"])
+        return Followed(
+            moved,
+            bool(moved) or new,
+            records.problems,
+            records.incomplete or records.newer,
+            records.newer,
+        )
+    return Followed(problems=[f"{PREFIX}: files were moved meanwhile. Sync again"], incomplete=True)

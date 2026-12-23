@@ -305,8 +305,8 @@ def test_delete_removes_every_version_thumbnails_and_records(
     hits = search.search(cat, BUCKET, search.make_query(words="a.jpg"))
     assert all(hit["key"] != a.key for hit in hits.as_dict()["items"])
     # The record came first and names the file.
-    assert result.record_key.startswith("_deletions/20261218T090000Z-")
-    body = json.loads(s3.get_object(Bucket=BUCKET, Key=result.record_key)["Body"].read())
+    assert result.records[0].startswith("_deletions/20261218T090000Z-")
+    body = json.loads(s3.get_object(Bucket=BUCKET, Key=result.records[0])["Body"].read())
     assert body["kind"] == deletions.KIND
     assert body["device"] == "desk"
     assert body["objects"] == [{"key": a.key, "sha256": a.sha256, "size": a.size}]
@@ -384,7 +384,7 @@ def test_record_not_written_means_nothing_deleted(
             raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
 
     deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.jpg"])
-    with pytest.raises(archive_delete.DeleteError, match=r"AccessDenied.*nothing was deleted"):
+    with pytest.raises(archive_delete.DeleteError, match=r"Nothing was deleted.*AccessDenied"):
         archive_delete.delete(deletion, s3=Refusing(), admin_s3=admin(s3), cat=cat, confirmed=True)
     assert keys(s3) == before
     assert cat.object_by_key("data/photos/a.jpg", BUCKET) is not None

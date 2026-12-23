@@ -76,13 +76,7 @@ def _list(s3: Any, bucket: str, prefix: str) -> Iterator[Listed]:
     try:
         for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
             for item in page.get("Contents", []):
-                modified = item.get("LastModified")
-                when = (
-                    modified.astimezone(UTC).isoformat(timespec="seconds")
-                    if isinstance(modified, datetime)
-                    else ""
-                )
-                yield Listed(str(item["Key"]), int(item.get("Size", 0)), when)
+                yield Listed(str(item["Key"]), int(item.get("Size", 0)), deletions.received(item))
     except (ClientError, BotoCoreError) as error:
         raise RebuildError(f"The bucket could not be listed under {prefix}: {error}") from None
 
@@ -128,6 +122,25 @@ def _base(
             except snapshot.SnapshotError as error:
                 result_problems.append(f"{snap.key}: {error}")
     return catalog.open_in_memory(), None
+
+
+def unknown_runs(s3: Any, bucket: str, cat: Catalog) -> list[str]:
+    """The manifests of archive runs that ``cat`` does not know. One that can never be read
+    records nothing, so it is left out. Raises RebuildError when S3 does not answer."""
+    known = cat.batch_ids()
+    found = []
+    for listed in _list(s3, bucket, storage.MANIFEST_PREFIX):
+        match = _MANIFEST.match(listed.key)
+        if match is None or match.group(1) in known:
+            continue
+        try:
+            storage.read_manifest(s3.get_object(Bucket=bucket, Key=listed.key)["Body"].read())
+        except (ClientError, BotoCoreError) as error:
+            raise RebuildError(f"{listed.key} could not be read: {error}") from None
+        except (OSError, EOFError, ValueError):
+            continue
+        found.append(listed.key)
+    return found
 
 
 def rebuild(
@@ -178,6 +191,12 @@ class _Builder:
         # Paths the user removed: when, by (key, collection, path).
         self.removed: dict[tuple[str, str, str], datetime] = {}
         self.left_out: set[tuple[str, str, str]] = set()
+        # Keys that several runs uploaded: a file deleted from the archive, and archived again
+        # later. The lines after the first one, with their runs.
+        self.again: dict[str, list[tuple[dict[str, Any], str]]] = {}
+        self.received: dict[str, str] = {}  # when S3 got the manifest of each run
+        # What older manifests say of a key is about a file that is not there any more.
+        self.since: dict[str, str] = {}
 
     def run(
         self,
@@ -189,7 +208,12 @@ class _Builder:
         records = records or deletions.Records()
         aliases: list[dict[str, Any]] = []
         for manifest in manifests:
+            if (match := _MANIFEST.match(manifest.key)) is not None:
+                self.received[match.group(1)] = manifest.modified
+        for manifest in manifests:
             aliases += self._manifest(manifest)
+        self._start_again(data, records)
+        self._settle_contents(data)
         for removed in records.paths:
             self._drop_path(removed)
         for line in aliases:
@@ -256,7 +280,64 @@ class _Builder:
 
     def _object(self, line: dict[str, Any], batch_id: str) -> None:
         if self.cat.object_by_key(line["key"], self.bucket) is not None:
+            self.again.setdefault(line["key"], []).append((line, batch_id))
             return
+        self._add(line, batch_id)
+
+    def _start_again(self, data: dict[str, Listed], records: deletions.Records) -> None:
+        """For each key that was deleted, and archived again since: keep the newest record, and
+        only the paths recorded since the delete."""
+        for key, times in records.keys.items():
+            found = self.cat.object_by_key(key, self.bucket)
+            if key not in data or found is None:
+                continue
+            first = self.received.get(found.batch_id or "", "")
+            lines = self.again.get(key, [])
+            newest = max([first, *(self.received[batch_id] for _, batch_id in lines)])
+            deleted = max((when for when in times if when <= newest), default="")
+            if not deleted:
+                continue  # named only by a delete that did not get to it
+            self.since[key] = deleted
+            if not first or first >= deleted:
+                continue
+            kept = [
+                (collection, path, batch_id, mtime_ns)
+                for collection, path, batch_id, mtime_ns in self.cat.aliases_of(found.id)
+                if self.received.get(batch_id or "", deleted) >= deleted
+            ]
+            self.cat.remove_object(found.id)
+            line, batch_id = max(lines, key=lambda one: self.received[one[1]])
+            added = self._add(line, batch_id)
+            for alias in kept:
+                self.cat.add_alias(added, *alias)
+
+    def _settle_contents(self, data: dict[str, Listed]) -> None:
+        """For each key that was archived again with other content, keep the record of what the
+        bucket holds now. The other one would call files archived that are not."""
+        for key, lines in self.again.items():
+            found = self.cat.object_by_key(key, self.bucket)
+            if key not in data or found is None:
+                continue
+            if all(line["sha256"] == found.sha256 for line, _ in lines):
+                continue
+            try:
+                stored = storage.head(self.s3, self.bucket, key)
+            except storage.StorageError as error:
+                raise RebuildError(f"{key} could not be checked: {error}.") from None
+            sha256 = stored.sha256 if stored is not None else None
+            same = [one for one in lines if one[0]["sha256"] == sha256]
+            if found.sha256 != sha256:
+                self.cat.remove_object(found.id)  # with its other paths: they had that content
+                if same:
+                    self._add(*same[-1])
+                else:
+                    self._recover(data[key])
+            now = self.cat.object_by_key(key, self.bucket)
+            batch_id = same[-1][1] if same else now.batch_id if now is not None else None
+            since = self.received.get(batch_id or "", "")
+            self.since[key] = max(since, self.since.get(key, ""))
+
+    def _add(self, line: dict[str, Any], batch_id: str) -> int:
         added = self.cat.add_object(
             bucket=self.bucket,
             key=line["key"],
@@ -293,8 +374,11 @@ class _Builder:
                 )
                 continue
             self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
+        return added.id
 
     def _alias(self, line: dict[str, Any]) -> None:
+        if self.received.get(line["batch_id"], "") < self.since.get(line["key"], ""):
+            return  # it was a path of the file that was there before
         target = self.cat.object_by_key(line["key"], self.bucket)
         if target is None:
             self.result.problems.append(

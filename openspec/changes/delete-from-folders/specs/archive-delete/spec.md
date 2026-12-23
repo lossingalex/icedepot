@@ -18,7 +18,7 @@ IceDepot SHALL delete a whole folder, or chosen files, from the archive, after o
 - **THEN** no file of `trips/Samui 2020` is deleted
 
 ### Requirement: The archived copy goes with its last place
-A delete of a folder or of chosen files SHALL remove only the places that are in the folder, or where the chosen files are shown. A file that has another recorded place SHALL stay in the archive with its thumbnails and previews, and SHALL be shown at one of its other places. A file with no other place SHALL leave the archive. The path a file was archived from SHALL NOT count as a place once the file is shown elsewhere.
+A delete of a folder or of chosen files SHALL remove only the places that are in the folder, or where the chosen files are shown. A file that has another recorded place SHALL stay in the archive with its thumbnails and previews, and SHALL be shown at one of its other places. A file with no other place SHALL leave the archive.
 
 #### Scenario: Found in two folders
 - **WHEN** `phone/a.jpg` was also found at `family/a.jpg`, and the person deletes the folder `phone`
@@ -35,6 +35,21 @@ A delete of a folder or of chosen files SHALL remove only the places that are in
 #### Scenario: Only the other path is in the folder
 - **WHEN** a file is shown at `family/a.jpg` and also recorded at `phone/a.jpg`, and the person deletes `phone`
 - **THEN** the file stays at `family/a.jpg`, and `phone/a.jpg` is no longer recorded
+
+### Requirement: What counts as a place
+The path a file was archived from SHALL NOT count as a place once the file is shown elsewhere, until a later archive run finds the file there again. The other paths of a chosen file that are in the same folder SHALL go with it. When another file has the name at the place where a file is to be shown, it SHALL get a number, as in a move.
+
+#### Scenario: Two copies in one folder
+- **WHEN** a file is recorded at `phone/a.jpg` and `phone/a copy.jpg` only, and the person ticks it and deletes it
+- **THEN** the file leaves the archive
+
+#### Scenario: Folder archived again
+- **WHEN** the folder `family` was deleted while its file stayed at `phone/a.jpg`, `family` is archived again, and the person deletes `phone`
+- **THEN** the file stays in the archive, shown at `family/a.jpg`
+
+#### Scenario: Name taken
+- **WHEN** a file is to be shown at `phone/x.txt`, and another file is shown there
+- **THEN** it is shown as `phone/x (2).txt`
 
 ### Requirement: Places taken away stay away
 Before the catalog changes, the places taken away SHALL be recorded in the bucket: a move record for a file shown at another place now, and a deletion record that names the paths taken out. A sync, a merge with another computer and a rebuild SHALL keep the result of a delete.
@@ -70,7 +85,7 @@ When at least one file leaves the archive, the delete SHALL need the word `delet
 - **THEN** the folder is gone from the Folders page, and no object is deleted
 
 ### Requirement: Only what was shown
-A delete by place SHALL sync the catalog first, and SHALL delete nothing when the sync fails. It SHALL make the plan again after the sync and again under the archive lock, and SHALL change nothing unless it is the plan the person saw and the bucket's catalog is the one this computer last matched.
+A delete by place SHALL sync the catalog first, and SHALL delete nothing when the sync fails. It SHALL make the plan again after the sync and again under the archive lock, and SHALL change nothing unless it is the plan the person saw and the bucket's catalog is the one this computer last matched. The delete of a file by its key SHALL follow the same rules, and SHALL delete nothing when the file has other places than those shown.
 
 #### Scenario: Other place recorded on another computer
 - **WHEN** another computer deleted the last other place of a file, or recorded a new one, after the plan was shown
@@ -79,6 +94,21 @@ A delete by place SHALL sync the catalog first, and SHALL delete nothing when th
 #### Scenario: Sync fails
 - **WHEN** the catalog cannot be synced
 - **THEN** nothing is deleted and IceDepot says so
+
+### Requirement: What other computers did counts
+Under the lock it SHALL take in the archive runs whose manifest the catalog does not know, and follow the moves; when the bucket does not give them, or a newer IceDepot wrote them, it SHALL delete nothing. Before each group of files it SHALL follow the moves again, and leave out a file that is not shown any more where the person saw it.
+
+#### Scenario: Archive run that did not save its catalog
+- **WHEN** another computer found a file of the folder at `work/a.jpg`, wrote its manifest and went down
+- **THEN** nothing is deleted, and the next plan says that the file stays at `work/a.jpg`
+
+#### Scenario: Moves cannot be read
+- **WHEN** S3 does not give a move record, or a newer IceDepot wrote it
+- **THEN** nothing is deleted and IceDepot says so
+
+#### Scenario: Moved out while the delete runs
+- **WHEN** a file is moved to another folder after the delete started and before its group
+- **THEN** the file stays in the archive, and the result says how many files were moved meanwhile
 
 ### Requirement: Many files
 IceDepot SHALL delete the files in groups, the first one of a single file, with several requests at the same time. It SHALL show how many files are done, and SHALL stop after the group under way when the person asks, or when the archive lock is no longer its own. What was deleted until then SHALL be recorded, and deleting the folder again SHALL go on with the rest.
@@ -91,6 +121,13 @@ IceDepot SHALL delete the files in groups, the first one of a single file, with 
 - **WHEN** a file of the folder was left recorded as missing because S3 did not answer, and the person deletes the folder again
 - **THEN** every version of that file is removed too
 
+### Requirement: Files left missing by a delete come back
+A sync SHALL ask the bucket for the files that the catalog records as missing, unless there are more than 200, and SHALL record those it still holds with the catalog's SHA-256 and size as archived again. A delete SHALL NOT remove a file that the bucket holds and the plan called missing: it SHALL show the plan again.
+
+#### Scenario: Network lost during a delete
+- **WHEN** the network goes away while a group of files is deleted, and the catalog is synced later
+- **THEN** the files that are still in the bucket show in their folder again
+
 ### Requirement: The delete runs while the pages stay open
 On the pages, a delete by place SHALL run in the background, never at the same time as an upload, a sync or an audit, and a page SHALL show its progress, a Stop button and then its result. The pages SHALL show fixed texts only, with error details in the server's log.
 
@@ -102,7 +139,25 @@ On the pages, a delete by place SHALL run in the background, never at the same t
 - **WHEN** the delete of a folder ends
 - **THEN** the page says how many files left the archive and how many stay in other folders, and leads back to the folder above
 
+### Requirement: A key used again after a delete
+When a file was deleted and another was archived at its key later, a catalog rebuild or merge SHALL hold the records of the later one only: its content, and the other paths recorded since the delete.
+
+#### Scenario: Edited and archived again
+- **WHEN** `data/trip/a.txt` was deleted and archived again with other content, and a computer that knew the old one syncs
+- **THEN** its catalog has the content that the bucket holds, and a local file with the old content is not called safe to delete
+
 ## MODIFIED Requirements
+
+### Requirement: Deletion record first
+Before deleting a group of files, IceDepot SHALL write `_deletions/<UTC timestamp>-<6 hex>.json` with `If-None-Match: *`, naming the key, size and SHA-256 of each file of the group, the time and the computer. When the record cannot be written, no file of the group SHALL be deleted. A record that S3 holds although its answer was lost SHALL count as written.
+
+#### Scenario: Record refused
+- **WHEN** S3 refuses the deletion record
+- **THEN** IceDepot says so and deletes nothing
+
+#### Scenario: Stopped after the first group
+- **WHEN** the person stops the delete of a folder after its first group
+- **THEN** no deletion record names the files that stay
 
 ### Requirement: Everything about the file goes
 For each file that leaves the archive, IceDepot SHALL mark it missing in the catalog, remove every version and delete marker of its exact key under `data/`, then its catalog records (object, other paths, photo details, thumbnails, search entry), then the versions of its thumbnails and previews that no other file of the bucket with the same SHA-256 still uses. Other keys, and local files, SHALL NOT be touched.

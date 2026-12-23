@@ -15,15 +15,17 @@
     {% if thumb %}<img src="{{ thumb }}" alt="" width="96" height="96">{% else %}<img class="type" src="/static/icons/{{ type_icon }}.svg" alt="" width="64" height="64">{% endif %}
     <p><strong>{{ name }}</strong> <span class="hint">{{ item.size|size }}</span><br><code>{{ item.key }}</code></p>
   </div>
-  {% if item.other_places %}
+  {% if item.elsewhere %}
   <{{ sub }}>Delete from this folder only</{{ sub }}>
-  <p>This file is stored once and shows in {{ (item.other_places|length + 1)|plural("place") }}. Take it out of <code>{{ item.place.rpartition("/")[0] }}</code> only, and it stays in the archive, at <code>{{ item.other_places[0] }}</code>{% if item.other_places|length > 1 %} and {{ (item.other_places|length - 1)|plural("other place") }}{% endif %}.</p>
+  <p>This file is stored once and shows in {{ (item.other_places|length + 1)|plural("place") }}. Take it out of <code>{{ item.place.rpartition("/")[0] }}</code> only, and it stays in the archive, at <code>{{ item.elsewhere[0] }}</code>{% if item.elsewhere|length > 1 %} and {{ (item.elsewhere|length - 1)|plural("other place") }}{% endif %}.</p>
   <form method="post" action="/delete/files">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="back" value="/file?id={{ file_id }}">
     <input type="hidden" name="file" value="{{ file }}">
     <button type="submit" class="button secondary">Delete from this folder only</button>
   </form>
+  {% endif %}
+  {% if item.other_places %}
   <details class="more">
     <summary>Remove only one path</summary>
     <p>You can take another place out of the records: the archived file stays, and so do your local files.</p>

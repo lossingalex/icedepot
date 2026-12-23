@@ -671,6 +671,15 @@ class Catalog:
         )
         return bool(rows)
 
+    def aliases_of(self, object_id: int) -> list[tuple[str, str, str | None, int | None]]:
+        """The other paths of an object: collection, path, archive run and modification time."""
+        rows = self._rows(
+            "SELECT collection, rel_path, batch_id, mtime_ns FROM aliases WHERE object_id = ? "
+            "ORDER BY id",
+            (object_id,),
+        )
+        return [(str(row[0]), str(row[1]), row[2], row[3]) for row in rows]
+
     def alias_batches(self, object_id: int, collection: str, rel_path: str) -> list[str | None]:
         """The archive runs that recorded this other path of the object (None: not recorded)."""
         rows = self._rows(

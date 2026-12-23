@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Deletion records under ``_deletions/`` (specs/archive-delete).
 
-Deleting from the archive writes one small JSON file per run, before anything is removed,
-naming the deleted files. Manifests under ``_manifests/`` are never replaced, so they still
+Deleting from the archive writes one small JSON file per group of files, before they are
+removed, naming them. Manifests under ``_manifests/`` are never replaced, so they still
 list those files: a catalog rebuild or merge reads the records and leaves a file out instead
-of listing it as missing, when the bucket no longer holds it.
+of listing it as missing, when the bucket no longer holds it. When the file was archived again
+since, what older manifests say of it is left out too.
 
 Removing one other path of an archived file (``core.remove_path``) writes the same kind of
 file, with no deleted object and the path under ``paths``. The path is then left out of a
@@ -26,6 +27,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 PREFIX = "_deletions/"
 KIND = "icedepot-deletion"
 VERSION = 1
+
+_KEY_TAKEN = frozenset({"PreconditionFailed", "412"})
 
 
 def reason(error: Exception) -> str:
@@ -59,14 +62,36 @@ def write(
     if listed:
         document["paths"] = listed
     key = f"{PREFIX}{moment.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}.json"
-    s3.put_object(
-        Bucket=bucket,
-        Key=key,
-        Body=json.dumps(document, indent=1, ensure_ascii=True).encode("ascii"),
-        ContentType="application/json",
-        IfNoneMatch="*",
-    )
+    try:
+        s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=json.dumps(document, indent=1, ensure_ascii=True).encode("ascii"),
+            ContentType="application/json",
+            IfNoneMatch="*",
+        )
+    except (ClientError, BotoCoreError) as error:
+        # S3 can have the record all the same: its answer was lost, and then sending the
+        # record again is refused, as the key is taken. Nobody else writes to this key.
+        if reason(error) not in _KEY_TAKEN and not _is_there(s3, bucket, key):
+            raise
     return key
+
+
+def _is_there(s3: Any, bucket: str, key: str) -> bool:
+    try:
+        s3.head_object(Bucket=bucket, Key=key)
+    except (ClientError, BotoCoreError):
+        return False
+    return True
+
+
+def received(item: dict[str, Any]) -> str:
+    """When S3 received an object of a listing: text that sorts by time, or "" (not said)."""
+    modified = item.get("LastModified")
+    if not isinstance(modified, datetime):
+        return ""
+    return modified.astimezone(UTC).isoformat(timespec="seconds")
 
 
 @dataclass(frozen=True)
@@ -83,7 +108,8 @@ class RemovedPath:
 class Records:
     """What the bucket's deletion records say."""
 
-    keys: set[str] = field(default_factory=set)
+    # The deleted keys, each with the times S3 received a record that names it.
+    keys: dict[str, list[str]] = field(default_factory=dict)
     paths: list[RemovedPath] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # records that cannot be read
 
@@ -116,11 +142,15 @@ def read(s3: Any, bucket: str) -> Records:
     records = Records()
     try:
         pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=PREFIX)
-        listed = [str(item["Key"]) for page in pages for item in page.get("Contents", [])]
+        listed = [
+            (str(item["Key"]), received(item))
+            for page in pages
+            for item in page.get("Contents", [])
+        ]
     except (ClientError, BotoCoreError) as error:
         records.problems.append(f"{PREFIX}: cannot be listed ({reason(error)})")
         return records
-    for key in listed:
+    for key, when in listed:
         try:
             body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
             found = json.loads(body)
@@ -138,11 +168,9 @@ def read(s3: Any, bucket: str) -> Records:
         ):
             records.problems.append(f"{key}: not a valid deletion record")
             continue
-        records.keys.update(
-            str(entry["key"])
-            for entry in objects
-            if isinstance(entry, dict) and isinstance(entry.get("key"), str)
-        )
+        for entry in objects:
+            if isinstance(entry, dict) and isinstance(entry.get("key"), str):
+                records.keys.setdefault(str(entry["key"]), []).append(when)
         records.paths.extend(_paths(found))
     return records
 
@@ -150,4 +178,4 @@ def read(s3: Any, bucket: str) -> Records:
 def deleted_keys(s3: Any, bucket: str) -> tuple[set[str], list[str]]:
     """The keys named in the bucket's deletion records, and the records that cannot be read."""
     records = read(s3, bucket)
-    return records.keys, records.problems
+    return set(records.keys), records.problems

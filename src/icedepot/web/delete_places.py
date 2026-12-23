@@ -42,11 +42,12 @@ from icedepot.web.archive import REFUSED, form_lists
 from icedepot.web.delete import (
     BUSY,
     LEFTOVERS,
+    NEWER,
     NO_ADMIN,
     NO_CATALOG,
     NOT_CONFIRMED,
     NOT_SIGNED_IN,
-    WARNINGS,
+    NOT_SYNCED,
     AdminClient,
 )
 from icedepot.web.file import wants_part
@@ -72,10 +73,6 @@ BUSY_HERE = (
     "Nothing was deleted: IceDepot is busy with an upload, a catalog sync, an audit or another "
     "delete. Try again when it is done."
 )
-NOT_SYNCED = (
-    "Nothing was deleted: the catalog could not be synced with the bucket, so IceDepot does not "
-    f"know what your other computers changed. {_DETAILS}"
-)
 NOT_STARTED = (
     "Nothing was deleted: a check of the files failed, or the record of the delete could not be "
     f"written. {_DETAILS}"
@@ -90,13 +87,16 @@ REFUSED_FILE = (
     f"still in the folder. Delete it again to go on. {_DETAILS}"
 )
 PARTLY = (
-    "One file may be partly deleted. The catalog records it as missing, so it is not listed as "
-    "safe to delete. Deleting the folder again removes the rest of it."
+    "For some files IceDepot does not know whether they were deleted. The catalog records them "
+    "as missing, so they are not listed as safe to delete. The next catalog sync looks again, and "
+    "shows those that are still there."
 )
 NOT_MOVED = (
     "The files that stay in the archive could not be taken out of the folder, so it still shows "
     f"them. Delete it again to go on. {_DETAILS}"
 )
+
+AFTERWARDS = f"The catalog snapshot or the bucket's lock had a problem after the delete. {_DETAILS}"
 
 log = logging.getLogger(__name__)
 
@@ -205,8 +205,11 @@ class Deleter:
         except marker.MarkerError as error:
             log.warning("Delete: lock not taken: %s", error)
             return None, BUSY
-        except place_delete.Changed:
+        except archive_delete.Changed:
             return None, CHANGED
+        except archive_delete.NotCertain as error:
+            log.warning("Delete: %s", error)
+            return None, NEWER if isinstance(error, archive_delete.NewerRecords) else NOT_SYNCED
         except archive_delete.Stopped:
             return None, STOPPED
         except (archive_delete.DeleteError, cost.PriceError) as error:
@@ -254,7 +257,7 @@ def warnings_of(outcome: place_delete.Outcome) -> list[str]:
     if result is not None and result.leftovers:
         found.append(LEFTOVERS)
     if outcome.warnings:
-        found.append(WARNINGS)
+        found.append(AFTERWARDS)
     return found
 
 

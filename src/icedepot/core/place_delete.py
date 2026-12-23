@@ -21,21 +21,23 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from icedepot.core import archive_delete, catalog, deletions, marker, moves, places, snapshot, sync
-from icedepot.core.archive_delete import DeleteError, NotConfirmed, NotFound
+from icedepot.core.archive_delete import (
+    CHANGED,
+    Changed,
+    DeleteError,
+    NotConfirmed,
+    NotFound,
+)
 from icedepot.core.catalog import STATUS_UPLOADING, STATUS_VERIFIED, ArchivedObject, Catalog
 from icedepot.core.moves import Place
 from icedepot.core.plan import is_key_of
-
-
-class Changed(DeleteError):
-    """The archive is not the one the person saw. Nothing was deleted."""
 
 
 @dataclass(frozen=True)
@@ -170,8 +172,11 @@ def plan(
         shown = obj.place
         gone = inside(shown) or obj.id in ticked
         paths = others.get(obj.id, [])
+        # A ticked file goes from its folder: a second copy next to it is not another place.
         taken = tuple(
-            path for path in paths if inside(path) or (obj.id in ticked and path == shown)
+            path
+            for path in paths
+            if inside(path) or (obj.id in ticked and _folder(path) == _folder(shown))
         )
         left = [path for path in paths if path not in taken]
         if obj.status == STATUS_UPLOADING:
@@ -193,6 +198,9 @@ def plan(
             if uploading
             else "No archived file is there."
         )
+    moving = [(one.key, one.then) for one in staying if one.moves]
+    free = moves.free_places(cat, bucket, moving, [obj.key for obj in leaving])
+    staying = [replace(one, then=free.get(one.key, one.then)) for one in staying]
     kept_videos = archive_delete.videos_kept(cat, ticked)
     return PlacePlan(
         bucket,
@@ -228,6 +236,7 @@ def leaving_lines(wanted: PlacePlan) -> list[Line]:
     for item in wanted.leaving.items:
         path = item.place
         notes = [f"the video of the Live Photo {item.live_of}"] if item.live_of else []
+        notes += [f"also recorded as {other}" for other in item.other_places]
         if item.video_kept:
             notes.append(f"its short video, {item.video_kept}, stays in the archive")
         if not item.in_bucket:
@@ -263,6 +272,11 @@ class Outcome:
         return len(self.result.deleted) if self.result else 0
 
     @property
+    def moved(self) -> int:
+        """Files that were moved elsewhere while the delete ran: they stay in the archive."""
+        return len(self.result.moved) if self.result else 0
+
+    @property
     def stopped(self) -> bool:
         return self.result is not None and self.result.stopped
 
@@ -289,7 +303,8 @@ def run(
     ``admin_s3`` may be None only when no file leaves the archive. The files that leave go
     first, then the places of those that stay: a run that stops half way leaves the rest in the
     folder, and deleting the folder again goes on. Raises, with nothing changed, NotConfirmed,
-    MarkerError (the lock cannot be taken), Changed (the archive is not the one of the plan) and
+    MarkerError (the lock cannot be taken), Changed (the archive is not the one of the plan),
+    NotCertain (the bucket does not say what other computers recorded) and
     DeleteError (a check failed, or the record could not be written).
     """
     if not confirmed:
@@ -327,20 +342,13 @@ def run(
     return outcome
 
 
-CHANGED = "The archive changed since the plan was made. Nothing was deleted. Look at it again."
-
-
 def _check_same(wanted: PlacePlan, s3: Any, held: marker.Held, cat: Catalog) -> None:
     """Raise Changed unless the plan is still the same on the bucket's newest catalog."""
+    archive_delete.settle(s3, wanted.bucket, held, cat)
     try:
-        if sync.behind(s3, wanted.bucket, held):
-            raise Changed(CHANGED)
-        moves.catch_up(s3, wanted.bucket, cat)  # a move needs no lock: one can be new
         again = plan(cat, wanted.bucket, folders=wanted.folders, keys=wanted.keys)
     except NotFound:
         raise Changed(CHANGED) from None
-    except sync.SyncError as error:
-        raise DeleteError(f"The bucket could not be read: {error}. Nothing was deleted.") from None
     if again.fingerprint != wanted.fingerprint:
         raise Changed(CHANGED)
 

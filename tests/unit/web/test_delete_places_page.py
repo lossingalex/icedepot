@@ -414,6 +414,8 @@ def raising(error: Exception) -> Callable[..., Any]:
     [
         (sync, sync.SyncError("arn:aws"), delete_places.NOT_SYNCED),
         (place_delete, place_delete.Changed("arn:aws"), delete_places.CHANGED),
+        (place_delete, archive_delete.NotCertain("arn:aws"), delete_places.NOT_SYNCED),
+        (place_delete, archive_delete.NewerRecords("arn:aws"), delete_places.NEWER),
         (place_delete, archive_delete.DeleteError("arn:aws"), delete_places.NOT_STARTED),
         (place_delete, catalog.CatalogError("arn:aws"), NO_CATALOG),
         (place_delete, RuntimeError("arn:aws"), delete_places.UNEXPECTED),
@@ -476,6 +478,14 @@ def test_leftovers_and_places_that_stay_are_reported(
     monkeypatch.setattr(place_delete, "run", odd)
     text = html.unescape(Page(s3).delete())
     assert LEFTOVERS in text and delete_places.NOT_MOVED in text and "arn:aws" not in text
+
+
+def test_files_moved_meanwhile_are_reported(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(archive_delete, "_moved_away", lambda group, *_: [group[0].key])
+    text = said(Page(s3).delete())
+    assert "Deleted: Samui" in text and "not deleted" not in text
+    assert "moved to another folder while the delete ran" in text
+    assert A in originals(s3)
 
 
 # Progress

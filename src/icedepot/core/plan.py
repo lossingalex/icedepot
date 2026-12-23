@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from icedepot.core.catalog import STATUS_VERIFIED, Catalog
+from icedepot.core.catalog import STATUS_VERIFIED, ArchivedObject, Catalog
 from icedepot.core.scanner import HashedFile, HashResult
 
 DATA_PREFIX = "data/"
@@ -177,6 +177,15 @@ def build_plan(
     return plan
 
 
+def _taken_out(found: ArchivedObject, path: tuple[str, str], catalog: Catalog) -> bool:
+    """Whether ``path``, which the file was archived from, may have been deleted while the file
+    stayed at another place (``core.place_delete``). After a plain move it was not: the file then
+    has no other recorded path, and stays where the person put it."""
+    if found.place == path or catalog.has_alias(found.id, *path):
+        return False
+    return bool(catalog.alias_paths(found.id))
+
+
 def _plan_one(
     item: HashedFile, key: str, plan: ArchivePlan, catalog: Catalog, taken: set[str]
 ) -> PlanEntry:
@@ -186,7 +195,10 @@ def _plan_one(
     at_path = catalog.objects_at_path(plan.collection, item.file.rel_path, bucket)
     for found in at_path:
         if found.sha256 == item.sha256 and found.status == STATUS_VERIFIED:
-            return PlanEntry(item, Action.ALREADY_ARCHIVED, found.key, object_id=found.id)
+            action = Action.ALREADY_ARCHIVED
+            if _taken_out(found, (plan.collection, item.file.rel_path), catalog):
+                action = Action.DUPLICATE_OF_ARCHIVE  # so its path is recorded again
+            return PlanEntry(item, action, found.key, object_id=found.id)
     if item.size:
         archived = catalog.verified_by_sha256(item.sha256, bucket)
         if archived is not None:

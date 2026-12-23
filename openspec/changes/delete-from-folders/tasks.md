@@ -8,3 +8,5 @@
 - [x] 1.6 Looked at in a browser: light, dark, phone, without JavaScript
 - [x] 1.7 Guide, SPEC and CHANGELOG
 - [x] 1.8 `uv run poe check` and `openspec validate --all --strict` pass
+- [x] 1.9 Review: places hidden by another computer, files moved while the delete runs, a network lost in a group, a key used again after a delete, with tests
+- [ ] 1.10 Bring in PR 101 and PR 105: a folder made by hand goes with its files

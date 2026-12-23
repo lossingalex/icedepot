@@ -58,7 +58,7 @@ A large folder takes a while. The page shows how far it is, and you can press **
 You need MFA, and a sign-in with your code in the last 12 hours. If yours is older, sign in again first.
 
 > [!NOTE]
-> **Is a file in several folders?** IceDepot stores the same file only once, and shows it in the other folders where it was found too. Deleting one folder takes the file out of that folder only. The archived copy goes when you delete it from its last folder. The page tells you which files go for good and which ones stay, and where.
+> **Was the same file found in several folders?** IceDepot stores it only once and shows it in one of them, but remembers the others. Deleting that folder does not delete the file: it then shows in the next folder. The archived copy goes when you delete it from its last folder. The page tells you which files go for good and which ones stay, and where.
 
 If a folder you deleted is still on your computer and you archive it again, its files are archived again.
 
@@ -101,8 +101,8 @@ Your files are kept. Afterwards, sign in again in IceDepot.
 - **Rebuild:** `icedepot rebuild-catalog` makes the catalog again from the bucket alone. It only reads the bucket.
 - **The lock** is kept in `icedepot.json`, lasts 15 minutes and is renewed every 5 minutes while a run goes on. In a terminal: `icedepot unlock`.
 - **The audit** is `icedepot audit` in a terminal. It exits with 1 when it finds a problem.
-- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes a record under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. In a terminal, `icedepot delete` takes several files, and `icedepot delete --place trips/Samui` a folder.
-- **Deleting a folder** first syncs the catalog, so a place recorded by another computer counts. If the files are not the ones the page showed, nothing is deleted. Files go in groups of 100, with several requests at the same time; 1,000 files take about $0.02 of requests, as S3 does not charge for delete requests.
+- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes records under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. The next sync looks again, and shows the files that are still there. In a terminal, `icedepot delete` takes several files, and `icedepot delete --place trips/Samui` a folder.
+- **Deleting a folder** first syncs the catalog, so a place recorded by another computer counts. If the files are not the ones the page showed, or the bucket does not say, nothing is deleted. A file that somebody moves to another folder while the delete runs stays. Files go in groups of 100, with several requests at the same time; 1,000 files take about $0.02 of requests, as S3 does not charge for delete requests.
 - **A file that stays** is shown at its other place with a record under `_moves/`, and the places taken out are listed in a record under `_deletions/`. So the result survives a rebuild. The path it was archived from stays recorded, and the local file there still counts as archived.
 - **Several places:** `icedepot remove-path KEY PATH` does the same as **Remove this path** on the delete page of a file.
 

@@ -64,13 +64,26 @@ def _confirmed() -> bool:
     return str(answer).strip() == archive_delete.CONFIRM_WORD
 
 
+def _records(result: archive_delete.DeleteResult) -> str:
+    if not result.records:
+        return ""
+    more = f" and {len(result.records) - 1} more" if len(result.records) > 1 else ""
+    return f" Deletion record: {result.records[0]}{more}."
+
+
+def _print_progress(deletes: bool, done: int, total: int) -> None:
+    """A line for every 100 files, so a large folder does not look stuck."""
+    if done and (done % 100 == 0 or done == total) and total > 1:
+        typer.echo(f"{'Deleted' if deletes else 'Checked'} {done:,} of {total:,} files")
+
+
 def _print_outcome(outcome: archive_delete.Outcome) -> int:
     result = outcome.result
     for key in result.deleted:
         typer.echo(f"Deleted: {printable(key)}")
     typer.echo(
         f"Deleted {len(result.deleted)} file{'' if len(result.deleted) == 1 else 's'} and "
-        f"{archive_delete.things(result.thumbs_removed)}. Deletion record: {result.record_key}."
+        f"{archive_delete.things(result.thumbs_removed)}.{_records(result)}"
     )
     if outcome.merged is not None:
         for line in sync.merge_lines(outcome.merged):
@@ -85,12 +98,16 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
         )
     for warning in outcome.warnings:
         typer.echo(f"Warning: {warning}", err=True)
+    for key in result.moved:
+        typer.echo(
+            f"Not deleted: {printable(key)}. It was moved to another folder meanwhile.", err=True
+        )
     if result.failed:
         typer.echo(f"Error: stopped at {printable(result.failed)}.", err=True)
         for key in result.not_done:
             typer.echo(f"Not deleted: {printable(key)}", err=True)
         return 1
-    return 0
+    return 1 if result.moved else 0
 
 
 def _sync_before_plan(s3: Any, bucket: str) -> None:
@@ -199,8 +216,11 @@ def _print_place_outcome(wanted: place_delete.PlacePlan, outcome: place_delete.O
     if result is not None:
         typer.echo(
             f"Deleted {plural(len(result.deleted), 'file')} and "
-            f"{archive_delete.things(result.thumbs_removed)}. Deletion record: "
-            f"{result.record_key}."
+            f"{archive_delete.things(result.thumbs_removed)}.{_records(result)}"
+        )
+    if outcome.moved:
+        typer.echo(
+            f"Moved to another folder meanwhile, still archived: {plural(outcome.moved, 'file')}."
         )
     if wanted.staying:
         typer.echo(f"Taken out of the folder, still archived: {plural(outcome.stayed, 'file')}.")
@@ -274,7 +294,9 @@ def run_delete_places(
         typer.echo("Nothing was deleted.")
         return 1
     try:
-        outcome = place_delete.run(wanted, s3=s3, admin_s3=admin_s3, confirmed=True)
+        outcome = place_delete.run(
+            wanted, s3=s3, admin_s3=admin_s3, confirmed=True, progress=_print_progress
+        )
     except marker.MarkerError as error:
         typer.echo(f"{_marker_error(error)} Nothing was deleted.", err=True)
         return 1
