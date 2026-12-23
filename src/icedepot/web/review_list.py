@@ -167,18 +167,21 @@ def fingerprint(shown: object) -> str:
 
 
 def told_apart(rows: list[Row]) -> dict[int, str]:
-    """What tells folders with the same name apart, by their number: the nearest part of the path
-    the others do not have there, or how many files were chosen."""
+    """What tells folders with the same name apart, by their number: the shortest end of the path
+    that no other one has, or how many files were chosen."""
     found = {}
     parts = {one.id: Path(one.folder).parts[::-1] for one in rows}
     for one in rows:
+        here = parts[one.id]
         twins = [parts[other.id] for other in rows if other.name == one.name and other is not one]
         if not twins:
             continue
-        for level, part in enumerate(parts[one.id]):
-            if all(level >= len(twin) or twin[level] != part for twin in twins):
-                found[one.id] = f"in {part}" if level else part
-                break
+        ends = range(1, len(here) + 1)
+        end = next((n for n in ends if all(twin[:n] != here[:n] for twin in twins)), 0)
+        if end > 1:
+            found[one.id] = f"in {Path(*reversed(here[1:end]))}"
+        elif end:
+            found[one.id] = here[0]
         else:
             found[one.id] = f"{files_text(one.chosen)} chosen" if one.chosen else "the whole folder"
     return found

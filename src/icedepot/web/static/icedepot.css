@@ -552,6 +552,7 @@ form.search { margin: 0 0 8px; }
 .tabs a strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabs progress { height: 5px; margin-top: 2px; background: var(--ice-well); }
 .tabs progress::-webkit-progress-bar { background: var(--ice-well); }
+.tabs a:has(.tab-place) { min-height: 108px; }
 .tab-place { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-state { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tab-state.failed { color: var(--red-ink); }

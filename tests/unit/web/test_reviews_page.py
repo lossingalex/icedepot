@@ -1179,12 +1179,34 @@ def test_folders_of_the_same_name_are_told_apart() -> None:
         one(6, "Trips", "/u/Samui", 1200),
     ]
     assert review_list.told_apart(rows) == {
-        1: "in iCloud",
-        2: "in Google Drive",
+        1: f"in {Path('iCloud/Photos')}",
+        2: f"in {Path('Google Drive/Photos')}",
         4: "Alps",
         5: "the whole folder",
         6: "1,200 files chosen",
     }
+
+
+@pytest.mark.parametrize(
+    ("folders", "places"),
+    [
+        (
+            ["iCloud/Alex", "iCloud/Family", "Google/Alex", "Google/Family"],
+            ["iCloud/Alex", "iCloud/Family", "Google/Alex", "Google/Family"],
+        ),
+        (
+            ["iCloud/Alex", "iCloud/Alex/Photos", "iCloud/Family/Photos"],
+            ["Alex", "Alex/Photos", "Family/Photos"],
+        ),
+    ],
+)
+def test_many_folders_of_one_name_are_told_apart(folders: list[str], places: list[str]) -> None:
+    rows = [
+        review_list.Row(number, "2016", str(Path("/u", folder, "2016")), "", "", "")
+        for number, folder in enumerate(folders)
+    ]
+    found = review_list.told_apart(rows)
+    assert list(found.values()) == [f"in {Path(place)}" for place in places]
 
 
 def test_the_top_names_the_place_of_a_twin(tmp_path: Path, session: boto3.Session) -> None:

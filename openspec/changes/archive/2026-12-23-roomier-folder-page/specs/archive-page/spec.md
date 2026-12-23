@@ -27,11 +27,15 @@ The list at the top of a folder's page SHALL move without a click while a folder
 - **THEN** the first tab shows the upload too, and no upload button any more
 
 ### Requirement: Folders of the same name can be told apart
-When folders of the list have the same name, the top of a folder's page SHALL say for each what tells it apart: the nearest folder above it that the others do not share, or how many of its files were chosen.
+When folders of the list have the same name, the top of a folder's page SHALL say for each what tells it apart: the end of its path, as short as no other one shares it, or how many of its files were chosen.
 
 #### Scenario: Two copies of a year
 - **WHEN** the list has `2016` of iCloud Drive and `2016` of Google Drive
 - **THEN** each shows its place under its name
+
+#### Scenario: Two people in two clouds
+- **WHEN** the list has `2016` of Alex and of Family, each in iCloud Drive and in Google Drive
+- **THEN** the four places are all different, such as "in iCloud Drive/Alex"
 
 ## MODIFIED Requirements
 
