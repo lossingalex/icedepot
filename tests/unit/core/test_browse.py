@@ -260,3 +260,103 @@ def test_covers_are_the_newest_picture(cat: catalog.Catalog) -> None:
         "plain": None,
     }
     assert top.total == 5
+
+
+def names(view: browse.FolderView) -> list[str]:
+    return [f.name for f in view.folders] + [item.name for item in view.files.items]
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("name", ["Beach", "city", "A.jpg", "b.pdf", "c.xyz", "d.JPG"]),
+        ("-name", ["city", "Beach", "d.JPG", "c.xyz", "b.pdf", "A.jpg"]),
+        ("type", ["Beach", "city", "c.xyz", "b.pdf", "A.jpg", "d.JPG"]),  # File, PDF, Photo
+        ("-type", ["Beach", "city", "A.jpg", "d.JPG", "b.pdf", "c.xyz"]),
+        ("date", ["city", "Beach", "d.JPG", "b.pdf", "c.xyz", "A.jpg"]),
+        ("-date", ["Beach", "city", "A.jpg", "b.pdf", "c.xyz", "d.JPG"]),
+        ("size", ["Beach", "city", "b.pdf", "d.JPG", "A.jpg", "c.xyz"]),
+        ("-size", ["city", "Beach", "c.xyz", "A.jpg", "b.pdf", "d.JPG"]),
+    ],
+)
+def test_orders_of_a_folder(cat: catalog.Catalog, sort: str, expected: list[str]) -> None:
+    """Folders first, equal ones by name, and the same over all pages."""
+    cat.start_batch("b1", "x", COLLECTION, bucket=BUCKET)
+    add(cat, "city/1.txt", size=9, mtime="2018-01-01T12:00:00")
+    add(cat, "Beach/1.txt", size=2, mtime="2017-01-01T12:00:00")
+    add(cat, "Beach/2.jpg", size=2, captured_at="2021-01-01T12:00:00")
+    add(cat, "d.JPG", size=5, captured_at="2011-05-05T10:00:00")
+    add(cat, "c.xyz", size=8, mtime="2015-01-01T12:00:00")
+    add(cat, "b.pdf", size=5, mtime="2015-01-01T12:00:00")
+    add(cat, "A.jpg", size=7, captured_at="2016-05-05T10:00:00")
+    order = browse.parse_sort(sort)
+    view = browse.folder(cat, BUCKET, COLLECTION, sort=order)
+    assert names(view) == expected
+    pages = [
+        browse.folder(cat, BUCKET, COLLECTION, sort=order, offset=offset, limit=3)
+        for offset in (0, 3)
+    ]
+    assert [item.name for page in pages for item in page.files.items] == expected[2:]
+    assert [(f.name, f.day) for f in browse.folder(cat, BUCKET, COLLECTION).folders] == [
+        ("Beach", "2021-01-01"),
+        ("city", "2018-01-01"),
+    ]
+
+
+@pytest.mark.parametrize("sort", ["name", "-name", "type", "-type", "date", "size", "-size"])
+def test_a_live_photo_is_one_line_in_the_place_of_its_photo(
+    cat: catalog.Catalog, sort: str
+) -> None:
+    """Its video has no line: cut into pages with the others, it would leave them half empty."""
+    cat.start_batch("b1", "x", COLLECTION, bucket=BUCKET)
+    for n in range(6):
+        add(cat, f"IMG_{n}.HEIC", size=10 + n, captured_at=f"2020-01-0{n + 1}T10:00:00")
+        video = f"IMG_{n}.MOV"
+        add(cat, video, kind=media.VIDEO, duration_s=3.0, size=90 - n, mtime="2019-01-01T12:00:00")
+    add(cat, "IMG_9.MOV", kind=media.VIDEO, duration_s=3.0, size=50)  # its photo is not here
+    add(cat, "long.mov", kind=media.VIDEO, duration_s=60.0, size=1, mtime="2018-01-01T12:00:00")
+    order = browse.parse_sort(sort)
+    first, last = (
+        browse.folder(cat, BUCKET, COLLECTION, sort=order, offset=offset, limit=5)
+        for offset in (0, 5)
+    )
+    assert (len(first.files.items), len(last.files.items), first.files.total) == (5, 3, 8)
+    assert first.files.has_next and not last.files.has_next
+    assert first.total == 14  # the header counts all files
+    found = [
+        (item.name, item.motion.name if item.motion else "")
+        for item in first.files.items + last.files.items
+    ]
+    photos = [(f"IMG_{n}.HEIC", f"IMG_{n}.MOV") for n in range(6)]
+    if order.down and order.by != "type":  # equal ones stay by name
+        photos.reverse()
+    videos = {("IMG_9.MOV", ""), ("long.mov", "")}
+    assert [line for line in found if line not in videos] == photos
+    assert videos < set(found)
+
+
+def test_orders_of_the_collections(cat: catalog.Catalog) -> None:
+    add(cat, "1.txt", collection="b", size=1, mtime="2020-01-01T12:00:00")
+    add(cat, "1.txt", collection="a", size=5, mtime="2019-01-01T12:00:00")
+    add(cat, "1.txt", collection="C", size=1, mtime="2021-01-01T12:00:00")
+
+    def order(sort: str) -> str:
+        found = browse.collections(cat, BUCKET, browse.parse_sort(sort))
+        return "".join(folder.name for folder in found)
+
+    assert [order(by) for by in ("name", "-name", "type", "-type")] == ["abC", "Cba", "abC", "abC"]
+    assert [order(by) for by in ("date", "-date", "size", "-size")] == ["abC", "Cba", "bCa", "abC"]
+
+
+@pytest.mark.parametrize("text", [None, "", "-", "--size", "sizes", "-Size", "size; Path=/"])
+def test_unknown_order_is_by_name(text: str | None) -> None:
+    assert browse.parse_sort(text) == browse.BY_NAME
+
+
+def test_the_chosen_order_turns_round() -> None:
+    first = browse.BY_NAME.chosen("size")
+    assert first.text == "-size"  # the largest first
+    assert first.chosen("size").text == "size"
+    assert first.chosen("name") == browse.BY_NAME
+    assert browse.BY_NAME.chosen("name").text == "-name"
+    assert browse.parse_sort(first.text) == first

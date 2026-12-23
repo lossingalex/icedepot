@@ -553,3 +553,110 @@ def test_a_sync_during_an_upload_waits(s3: Any) -> None:
     assert runner.run_other(lambda: None)  # it holds the catalog, like an upload
     syncer.after_change(connection)
     assert runs == [] and not syncer.view().running
+
+
+# Empty folders
+
+
+def new_folder(page: Page, name: str, inside: str = "", back: str = "/browse") -> str:
+    answer = page.post("/move/new", **{"in": inside, "name": name, "back": back})
+    assert answer.status_code == 303, words(answer.text)
+    return str(answer.headers["location"])
+
+
+def test_make_an_empty_folder_and_undo(s3: Any) -> None:
+    page = Page()
+    assert 'action="/move/new"' in page.get("/browse")
+    assert '<input type="hidden" name="in" value="trips/Samui">' in page.get(SAMUI)
+    url = new_folder(page, "2026", "trips/Samui", SAMUI)
+    assert url.startswith(SAMUI) and page.synced == [BUCKET]
+    text = page.get(url)
+    assert "New folder: trips/Samui/2026 ." in words(text)
+    assert "<strong>2026</strong>" in text and '<span class="hint">Empty</span>' in text
+    empty = page.get(f"{SAMUI}%2F2026")
+    assert "This folder is empty" in empty and "Remove this folder" in empty
+    assert "<p>Empty</p>" in empty and "to the restore basket" not in empty
+    assert "Remove this folder" not in text
+    answer = page.post("/move/undo", move=parse_qs(urlsplit(url).query)["moved"][0], back=url)
+    assert answer.status_code == 303
+    after = page.get(answer.headers["location"])
+    assert "Undone: the new folder is gone." in words(after)
+    assert "<strong>2026</strong>" not in after
+
+
+def test_an_empty_folder_in_the_tree_display(s3: Any) -> None:
+    page = Page()
+    new_folder(page, "Family/2026")
+    page.client.cookies.set("icedepot_folders", "tree")
+    text = page.get("/browse")
+    assert '<strong class="name">Family</strong> <span class="hint">Empty</span>' in text
+    assert "This folder is empty" in page.get("/browse?collection=Family&path=2026")
+    assert "This folder is empty" not in page.get("/browse?collection=Family")
+    assert "Family" not in page.get("/library")
+
+
+def test_fill_move_and_remove_an_empty_folder(s3: Any) -> None:
+    page = Page()
+    new_folder(page, "Family")
+    form = words(page.get("/move?collection=Family&back=/browse"))
+    assert "Move Family" in form and form.count("0 files") == 1  # in the tree, not the title
+    url = page.move(folder="Family", to="trips", back="/browse")
+    assert "Empty folder moved to trips ." in words(page.get(url))
+    page.move(file=reference("data/phone/IMG_1.jpg"), to="trips/Family", back="/browse")
+    assert where()["phone/IMG_1.jpg"] == "trips/Family/IMG_1.jpg"
+    answer = page.post("/move/remove", folder="trips/Family", back="/browse")
+    assert answer.status_code == 409
+    assert moves.Why.NOT_EMPTY.value in words(answer.text)
+    page.move(folder="trips/Family", home="yes", back="/browse")
+    here = "/browse?collection=trips&path=Family"
+    answer = page.post("/move/remove", folder="trips/Family", back=here)
+    url = answer.headers["location"]
+    assert url.startswith("/browse?collection=trips&moved=")
+    text = page.get(url)
+    assert "The empty folder trips/Family is removed." in words(text)
+    answer = page.post("/move/undo", move=parse_qs(urlsplit(url).query)["moved"][0], back=url)
+    text = page.get(answer.headers["location"])
+    assert "Undone: the folder is back." in words(text) and "<strong>Family</strong>" in text
+
+
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [
+        ("", moves.Why.NO_NAME),
+        ("samui", moves.Why.THERE),
+        ("..", moves.Why.BAD_NAME),
+        ("notes.txt", moves.Why.A_FILE),
+    ],
+)
+def test_a_folder_that_cannot_be_made(s3: Any, name: str, why: moves.Why) -> None:
+    page = Page()
+    answer = page.post("/move/new", **{"in": "trips", "name": name, "back": "/browse"})
+    assert answer.status_code == 409 and why.value in words(answer.text)
+    assert "<h1>New folder</h1>" in answer.text
+    assert f'name="name" value="{name}"' in answer.text  # kept, to change it
+    assert 'name="in" value="trips"' in answer.text and page.synced == []
+
+
+def test_a_new_folder_needs_a_sign_in_and_this_page(s3: Any) -> None:
+    page = Page(connect=lambda: auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))
+    answer = page.post("/move/new", name="Family")
+    assert answer.status_code == 409 and 'href="/sign-in"' in answer.text
+    assert NOT_SIGNED_IN in words(answer.text)
+    for path in ("/move/new", "/move/remove"):
+        assert page.client.post(path, data={"csrf": "no", "name": "x"}).status_code == 403
+
+
+def test_a_folder_name_is_never_markup(s3: Any) -> None:
+    page = Page()
+    url = new_folder(page, "<i>x<")
+    text = page.get(url)
+    assert "<i>" not in text and "&lt;i&gt;x&lt;" in text
+    answer = page.post("/move/new", name='"><i>/..')
+    assert answer.status_code == 409 and "<i>" not in answer.text
+
+
+def test_folder_catalog_cannot_be_read(s3: Any) -> None:
+    page = Page()
+    catalog.catalog_path().write_bytes(b"not a catalog at all")
+    answer = page.post("/move/new", name="x")
+    assert answer.status_code == 409 and NO_CATALOG in words(answer.text)

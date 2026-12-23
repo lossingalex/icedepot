@@ -12,6 +12,9 @@ reads the records in the order S3 received them, so the sorting is never only on
 The catalog keeps the names of the records it followed. A sync that finds another one in the
 bucket follows them all again: the catalog an older IceDepot saves holds no moves at all.
 No archive lock is needed for that, so files can be moved while an upload runs.
+
+A folder is shown because of the files in it, or because the user made it: then it stays with no
+file in it. The same records say which folders were made and which are gone.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ PREFIX = "_moves/"
 DATA_PREFIX = "data/"
 KIND = "icedepot-move"
 VERSION = 1
+WITH_FOLDERS = 2  # a record that names folders: an IceDepot from before them must not follow it
 CONTENT_TYPE = "application/x-ndjson"
 MAX_RECORD_BYTES = 512 * 1024 * 1024  # once unzipped: about two million files
 READERS = 8  # records read at the same time
@@ -77,7 +81,11 @@ class Why(enum.Enum):
     )
     A_FILE = "A file in that folder already has the name of the folder."
     TOO_LONG = "The path would be too long there. Choose a folder that is not so deep."
-    GONE = "No archived file is in that folder."
+    GONE = "There is no such folder in the archive."
+    NO_NAME = "Write a name for the new folder."
+    THERE = "There is already a folder with that name."
+    NO_FOLDER_CHOSEN = "Choose the empty folder to remove."
+    NOT_EMPTY = "There are files in that folder. Only an empty folder can be removed here."
     CHANGED = (
         "The archive changed since these files were chosen. Nothing was moved. Choose them again."
     )
@@ -120,10 +128,16 @@ class MovePlan:
     bucket: str
     files: tuple[Moved, ...]
     already: int = 0  # files that are there already
+    made: tuple[Place, ...] = ()  # folders that are shown from now on, with files or not
+    gone: tuple[Place, ...] = ()  # folders that are only shown from now on if files are in them
 
     @property
     def size(self) -> int:
         return sum(one.size for one in self.files)
+
+    @property
+    def nothing(self) -> bool:
+        return not (self.files or self.made or self.gone)
 
     @property
     def renamed(self) -> list[Moved]:
@@ -134,6 +148,8 @@ class MovePlan:
         return MovePlan(
             self.bucket,
             tuple(replace(one, source=one.target, target=one.source) for one in self.files),
+            made=self.gone,
+            gone=self.made,
         )
 
 
@@ -142,6 +158,7 @@ class Records:
     """What the bucket's move records say: the last place of each file, and when S3 got it."""
 
     places: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+    folders: set[Place] = field(default_factory=set)  # those the user made, and still there
     names: list[str] = field(default_factory=list)  # records read, or found not to be usable
     problems: list[str] = field(default_factory=list)  # records that cannot be read
     incomplete: bool = False  # S3 did not give one of them: it may do so later
@@ -171,18 +188,29 @@ def parse(text: str) -> Place:
     return collection, path
 
 
+def _is_in(place: Place, folder: Place) -> bool:
+    """Whether ``place`` is ``folder`` or below it."""
+    return f"{places.join(*place)}/".startswith(f"{places.join(*folder)}/")
+
+
 # Choosing the target
 
 
 def _names_in(cat: Catalog, bucket: str, folder: Place) -> list[str]:
     """The names of the folders directly in ``folder``."""
     collection, path = folder
+    depth = 0 if folder == TOP else places.join(*folder).count("/") + 1
+    made = {
+        places.join(*one).split("/")[depth]
+        for one in cat.folders(bucket)
+        if one != folder and (folder == TOP or _is_in(one, folder))
+    }
     if not collection:
         rows = cat.query(
             "SELECT DISTINCT place_collection FROM objects WHERE bucket = ? AND status = ?",
             (bucket, STATUS_VERIFIED),
         )
-        return sorted(str(row[0]) for row in rows)
+        return sorted(made | {str(row[0]) for row in rows})
     prefix = f"{path}/" if path else ""
     rows = cat.query(
         "SELECT DISTINCT substr(rest, 1, instr(rest, '/') - 1) FROM ("
@@ -190,7 +218,7 @@ def _names_in(cat: Catalog, bucket: str, folder: Place) -> list[str]:
         "AND place_collection = ? AND substr(place_path, 1, ?) = ?) WHERE instr(rest, '/') > 0",
         (len(prefix) + 1, bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
     )
-    return sorted(str(row[0]) for row in rows)
+    return sorted(made | {str(row[0]) for row in rows})
 
 
 def _known_name(names: list[str], name: str) -> str | None:
@@ -253,9 +281,14 @@ def _in_folder(cat: Catalog, bucket: str, folder: Place) -> list[_File]:
         "AND o.place_collection = ? AND substr(o.place_path, 1, ?) = ? ORDER BY o.place_path, o.id",
         (bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
     )
-    if not rows:
+    if not rows and not _made_in(cat, bucket, folder):
         raise MoveError(Why.GONE, places.join(*folder))
     return _files(rows)
+
+
+def _made_in(cat: Catalog, bucket: str, folder: Place) -> list[Place]:
+    """The folders the user made at ``folder`` and below it."""
+    return [one for one in cat.folders(bucket) if _is_in(one, folder)]
 
 
 def _chosen(cat: Catalog, bucket: str, keys: Iterable[str]) -> list[_File]:
@@ -298,6 +331,7 @@ def plan(
     files next to it with the same name before the extension.
     """
     wanted: dict[str, tuple[_File, Place]] = {}
+    made: dict[Place, Place] = {}  # folders the user made, and where each goes
     for source in folders:
         if source == TOP:
             raise MoveError(Why.NOTHING)
@@ -312,17 +346,58 @@ def plan(
         for one in found:
             rest = one.shown[1][len(source[1]) + 1 :] if source[1] else one.shown[1]
             wanted.setdefault(one.key, (one, _under(root, rest)))
+        for place in _made_in(cat, bucket, source):
+            below = places.join(*place)[len(places.join(*source)) :]
+            made.setdefault(place, parse(places.join(*root) + below))
     chosen = _chosen(cat, bucket, keys)
     if chosen and target == TOP:
         raise MoveError(Why.NO_FOLDER)
     for one in chosen:
         wanted.setdefault(one.key, (one, _under(target, _name(one.shown[1]))))
-    if not wanted:
+    if not wanted and not made:
         raise MoveError(Why.NOTHING)
     moving = [pair for pair in wanted.values() if pair[0].shown != pair[1]]
+    gone = {place for place, new in made.items() if place != new}
+    kept = set(cat.folders(bucket)) - gone
+    new = {made[place] for place in gone} - kept
     return MovePlan(
-        bucket, tuple(_numbered(cat, bucket, moving)), already=len(wanted) - len(moving)
+        bucket,
+        tuple(_numbered(cat, bucket, moving, new, kept)),
+        already=len(wanted) - len(moving),
+        made=tuple(sorted(new)),
+        gone=tuple(sorted(gone)),
     )
+
+
+def plan_new(cat: Catalog, bucket: str, inside: Place, name: str) -> MovePlan:
+    """What making the folder ``name`` in ``inside`` does. ``name`` can be a path: each folder of
+    it that is not there yet is made. Raises MoveError."""
+    if not any(part.strip() for part in name.split("/")):
+        raise MoveError(Why.NO_NAME)
+    target = folder(cat, bucket, inside, name)
+    new = []
+    place = target
+    while place != TOP:
+        above = parse(places.join(*place).rpartition("/")[0])
+        if (place[0] if place[1] == "" else _name(place[1])) in _names_in(cat, bucket, above):
+            break
+        new.append(place)
+        place = above
+    if not new:
+        raise MoveError(Why.THERE, places.join(*target))
+    # No file moves, but none may have the name of the folder.
+    for _ in _numbered(cat, bucket, [], set(new), set()):
+        pass
+    return MovePlan(bucket, (), made=tuple(sorted(new)))
+
+
+def plan_remove(cat: Catalog, bucket: str, folder: Place) -> MovePlan:
+    """What removing an empty folder does, with the empty folders in it. Raises MoveError."""
+    if folder == TOP:
+        raise MoveError(Why.NO_FOLDER_CHOSEN)
+    if _in_folder(cat, bucket, folder):
+        raise MoveError(Why.NOT_EMPTY, places.join(*folder))
+    return MovePlan(bucket, (), gone=tuple(_made_in(cat, bucket, folder)))
 
 
 def plan_back(
@@ -350,13 +425,23 @@ def _above(place: Place) -> Iterator[str]:
 
 
 def _numbered(
-    cat: Catalog, bucket: str, wanted: list[tuple[_File, Place]], gone: Iterable[str] = ()
+    cat: Catalog,
+    bucket: str,
+    wanted: list[tuple[_File, Place]],
+    made: set[Place],
+    kept: set[Place],
+    leaving: Iterable[str] = (),
 ) -> Iterator[Moved]:
-    """The moves, with a number on the names that are taken. Raises MoveError."""
-    moving = {one.key for one, _ in wanted} | set(gone)
+    """The moves, with a number on the names that are taken. ``made`` are the folders that are
+    made with them, ``kept`` those the user made before that stay,
+    ``leaving`` the files whose names get free. Raises MoveError."""
+    for place in made:
+        if not places.is_folder(*place):
+            raise MoveError(Why.TOO_LONG, places.join(*place))
+    moving = {one.key for one, _ in wanted} | set(leaving)
     files: set[str] = set()
-    folders: set[str] = set()
-    for collection in {target[0] for _, target in wanted}:
+    folders = {_same(above) for one in kept for above in (places.join(*one), *_above(one))}
+    for collection in {target[0] for _, target in wanted} | {place[0] for place in made}:
         for key, path in cat.query(
             "SELECT key, place_path FROM objects "
             "WHERE bucket = ? AND status = ? AND place_collection = ?",
@@ -365,7 +450,9 @@ def _numbered(
             if key not in moving:
                 files.add(_same(places.join(collection, path)))
                 folders.update(_same(above) for above in _above((collection, path)))
-    for above in dict.fromkeys(above for _, target in wanted for above in _above(target)):
+    needed = [above for _, target in wanted for above in _above(target)]
+    needed += [above for one in made for above in (places.join(*one), *_above(one))]
+    for above in dict.fromkeys(needed):
         if _same(above) in files:
             raise MoveError(Why.A_FILE, above)
         folders.add(_same(above))
@@ -399,7 +486,8 @@ def free_places(
     a folder that has the name of a file stays as it is."""
     files = [(_File(key, 0, place, place), place) for key, place in wanted]
     try:
-        return {one.key: one.target for one in _numbered(cat, bucket, files, gone)}
+        kept = set(cat.folders(bucket))
+        return {one.key: one.target for one in _numbered(cat, bucket, files, set(), kept, gone)}
     except MoveError:
         return {one.key: place for one, place in files}
 
@@ -416,10 +504,11 @@ def _with_number(place: Place, number: int) -> Place:
 
 def record_body(moves: MovePlan, moment: datetime, device: str) -> bytes:
     """One JSON line that says what this is, then one line per file, compressed with gzip."""
+    folders = [(place, "made") for place in moves.made] + [(place, "gone") for place in moves.gone]
     lines: list[dict[str, object]] = [
         {
             "kind": KIND,
-            "version": VERSION,
+            "version": WITH_FOLDERS if folders else VERSION,
             "moved_at": moment.isoformat(timespec="seconds"),
             "device": device,
         }
@@ -427,6 +516,9 @@ def record_body(moves: MovePlan, moment: datetime, device: str) -> bytes:
     lines += [
         {"key": one.key, "collection": one.target[0], "rel_path": one.target[1]}
         for one in moves.files
+    ]
+    lines += [
+        {"folder": what, "collection": place[0], "rel_path": place[1]} for place, what in folders
     ]
     return storage.gzip_bytes("".join(f"{json.dumps(line)}\n" for line in lines).encode("ascii"))
 
@@ -478,7 +570,7 @@ def run(
     when the record cannot be written. The catalog snapshot in the bucket is left to the next
     sync, which sees that this catalog changed.
     """
-    if not moves.files:
+    if moves.nothing:
         raise MoveError(Why.THERE_ALREADY)
     with _ONE_AT_A_TIME, open_catalog() as cat:
         shown = {
@@ -491,22 +583,57 @@ def run(
         }
         if any(shown.get(one.key) != one.source for one in moves.files):
             raise MoveError(Why.CHANGED)
+        folders = set(cat.folders(moves.bucket))
+        if not folders.issuperset(moves.gone) or not folders.isdisjoint(moves.made):
+            raise MoveError(Why.CHANGED)
         record = _write_record(s3, moves, clock().astimezone(UTC), device or marker.device_name())
         found = [(one.key, *one.target) for one in moves.files]
-        starts = range(0, len(found), WRITE_ROWS)
+        starts = range(0, max(1, len(found)), WRITE_ROWS)
         for start in starts:
             # Until the last step a sync sees that this move did not reach its end.
-            step = {record: start == starts[-1]}
-            _set_places(cat, moves.bucket, found[start : start + WRITE_ROWS], step)
+            last = start == starts[-1]
+            rows = found[start : start + WRITE_ROWS]
+            # Only the folders of this plan change: another one can be made, or come with a
+            # sync, while the record is written.
+            made, gone = (moves.made, moves.gone) if last else ((), ())
+            _set_places(cat, moves.bucket, rows, {record: last}, made, gone)
     return record
 
 
+def forget_folder(
+    folder: Place,
+    bucket: str,
+    *,
+    s3: Any,
+    open_catalog: Callable[[], Catalog] = catalog.open_catalog,
+    device: str | None = None,
+    clock: Clock = lambda: datetime.now(UTC),
+) -> str | None:
+    """After the files of ``folder`` were deleted from the archive: forget that the user made
+    this folder or folders in it, so that they do not stay on the page with nothing in them.
+
+    Returns the key of the record, or None when the user made none of them. Needs no admin
+    role. Raises MoveError and CatalogError.
+    """
+    with open_catalog() as cat:
+        gone = _made_in(cat, bucket, folder) if folder != TOP else []
+    if not gone:
+        return None
+    forgotten = MovePlan(bucket, (), gone=tuple(gone))
+    return run(forgotten, s3=s3, open_catalog=open_catalog, device=device, clock=clock)
+
+
 def _set_places(
-    cat: Catalog, bucket: str, found: list[tuple[str, str, str]], records: dict[str, bool]
+    cat: Catalog,
+    bucket: str,
+    found: list[tuple[str, str, str]],
+    records: dict[str, bool],
+    made: tuple[Place, ...],
+    gone: tuple[Place, ...],
 ) -> None:
     for attempt in range(1, WRITE_TRIES + 1):
         try:
-            cat.set_places(bucket, found, records)
+            cat.set_places(bucket, found, records, None, None, made, gone)
             return
         except catalog.CatalogError as error:
             if attempt == WRITE_TRIES or not isinstance(error, catalog.CatalogBusy):
@@ -517,9 +644,18 @@ def _set_places(
 # Reading the records
 
 
-def _places(body: bytes) -> dict[str, Place]:
-    """The files of one record. Raises ValueError when it is not one."""
-    found: dict[str, Place] = {}
+@dataclass
+class _Record:
+    """What one record says."""
+
+    files: dict[str, Place] = field(default_factory=dict)
+    folders: dict[Place, bool] = field(default_factory=dict)  # made, or gone
+
+
+def _record(body: bytes) -> _Record:
+    """The files and folders of one record. Raises ValueError when it is not one."""
+    found = _Record()
+    folders = False
     read = 0
     with gzip.GzipFile(fileobj=BytesIO(body)) as lines:
         for number in itertools.count():
@@ -535,13 +671,20 @@ def _places(body: bytes) -> dict[str, Place]:
             if number == 0:
                 if entry.get("kind") != KIND:
                     raise ValueError("not a move record")
-                if entry.get("version") != VERSION:
+                if entry.get("version") not in (VERSION, WITH_FOLDERS):
                     raise _NewerVersion("made by a newer IceDepot")
+                folders = entry["version"] == WITH_FOLDERS
+                continue
+            if folders and "folder" in entry:
+                what, *folder = (entry.get(n) for n in ("folder", "collection", "rel_path"))
+                if what not in ("made", "gone") or not places.is_folder(*folder):
+                    raise ValueError("a folder with no usable place")
+                found.folders[str(folder[0]), str(folder[1])] = what == "made"
                 continue
             key, collection, path = (entry.get(n) for n in ("key", "collection", "rel_path"))
             if not isinstance(key, str) or not places.is_place(collection, path):
                 raise ValueError("a file with no usable place")
-            found[key] = (str(collection), str(path))
+            found.files[key] = (str(collection), str(path))
     return found
 
 
@@ -578,9 +721,9 @@ def _not_listed(prefix: str, error: Exception) -> Records:
 def _read(s3: Any, bucket: str, listed: list[tuple[str, str]]) -> Records:
     records = Records()
 
-    def one(key: str) -> dict[str, Place] | Exception:
+    def one(key: str) -> _Record | Exception:
         try:
-            return _places(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+            return _record(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
         except (
             ClientError,
             BotoCoreError,
@@ -612,8 +755,10 @@ def _read(s3: Any, bucket: str, listed: list[tuple[str, str]]) -> Records:
                     records.names.append(key)
                 continue
             records.names.append(key)
-            for moved, place in found.items():
+            for moved, place in found.files.items():
                 records.places[moved] = (*place, received)
+            for folder, made in found.folders.items():
+                (records.folders.add if made else records.folders.discard)(folder)
     return records
 
 
@@ -642,7 +787,8 @@ def apply(
     received: Mapping[str, str],
     known: Mapping[str, bool] | None = None,
 ) -> int:
-    """Show each file at its place in the last record that names it. How many files moved.
+    """Show each file at its place in the last record that names it, and the folders the user
+    made. How many files moved.
 
     ``received`` says when S3 received each object under ``data/``: a file archived again after
     its last move is shown where it was archived. Nothing is done with ``records`` that are not
@@ -672,8 +818,10 @@ def apply(
 
     starts = range(0, max(1, len(found)), WRITE_ROWS)
     for start in starts:
-        done = dict.fromkeys(records.names, True) if start == starts[-1] else None
-        cat.set_places(bucket, found[start : start + WRITE_ROWS], done, check)
+        at_end = start == starts[-1]
+        done = dict.fromkeys(records.names, True) if at_end else None
+        rows = found[start : start + WRITE_ROWS]
+        cat.set_places(bucket, rows, done, check, records.folders if at_end else None)
     return len(found)
 
 

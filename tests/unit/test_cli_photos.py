@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -87,6 +88,11 @@ def test_extra_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     result = run("albums")
     assert result.exit_code == 1
     assert "apple-photos extra" in result.output
+    # One line to copy, the one of the guide, which works while IceDepot is not on PyPI.
+    guide = Path(__file__).parents[2] / "docs" / "guide" / "apple-photos.md"
+    [install] = re.findall(r"^uv tool install .*$", guide.read_text(encoding="utf-8"), re.M)
+    assert f"\n  {install}\n" in result.output
+    assert "uvx" not in result.output
 
 
 def test_library_that_cannot_open(monkeypatch: pytest.MonkeyPatch) -> None:

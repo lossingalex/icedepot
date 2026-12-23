@@ -33,7 +33,7 @@ from icedepot.core import (
     remove_path,
     sync,
 )
-from icedepot.web import shown
+from icedepot.web import human, shown
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.file import wants_part
 from icedepot.web.security import CSRF_FIELD, csrf_token
@@ -161,7 +161,7 @@ def add_delete_routes(
             picture = (item_shown.thumb or item_shown.still) if item_shown else None
         item = deletion.items[0]
         return {
-            "stale": sync.staleness_line(found.bucket),
+            "stale": sync.staleness_line(found.bucket, when=human.when),
             "file": shown.reference(found),
             "file_id": found.id,
             "seen": archive_delete.fingerprint(deletion),

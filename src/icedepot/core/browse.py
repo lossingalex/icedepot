@@ -3,7 +3,8 @@
 
 Everything here only reads the catalog: the verified objects of one bucket, by the collection
 and path they are shown at (alias paths are found by search; ``core.moves`` changes where a file
-is shown), and the variants recorded for them.
+is shown), and the variants recorded for them. The folders the user made are listed too, also with
+no file in them.
 Subfolders are grouped in SQL so a large folder is listed without loading every path.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from icedepot.core import file_icons, live_photos, media, places
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog, MediaRecord
@@ -75,6 +77,11 @@ class Item:
         return file_icons.icon_for(self.name)
 
     @property
+    def type(self) -> str:
+        """The type of the file in one word."""
+        return file_icons.label_for(self.name)
+
+    @property
     def clip(self) -> str | None:
         """The longest stored clip, when there is one."""
         return next((clip for clip in media.CLIPS if clip in self.variants), None)
@@ -89,6 +96,42 @@ class Folder:
     files: int
     size: int
     cover: str | None = None  # SHA-256 of its newest file with a grid thumbnail
+    newest: str = ""  # the date of its newest file
+
+    @property
+    def day(self) -> str:
+        return self.newest[:10]
+
+
+# What the list of a folder can be sorted by, and whether the first choice is downwards: the
+# newest and the largest first.
+SORT_BY = {"name": False, "type": False, "date": True, "size": True}
+
+
+@dataclass(frozen=True)
+class Sort:
+    """An order of the list of a folder. Folders come before files in every order, and equal
+    ones are sorted by name."""
+
+    by: str = "name"
+    down: bool = False
+
+    @property
+    def text(self) -> str:
+        return f"-{self.by}" if self.down else self.by
+
+    def chosen(self, by: str) -> Sort:
+        """The order after ``by`` is chosen: the other way round when it was chosen already."""
+        return Sort(by, not self.down if by == self.by else SORT_BY[by])
+
+
+BY_NAME = Sort()
+
+
+def parse_sort(text: str | None) -> Sort:
+    """The order written as ``size`` or, downwards, ``-size``. By name for anything else."""
+    by = (text or "").removeprefix("-")
+    return Sort(by, text != by) if by in SORT_BY else BY_NAME
 
 
 @dataclass(frozen=True)
@@ -117,11 +160,12 @@ class FolderView:
     files: Page
     parents: list[tuple[str, str]] = field(default_factory=list)
     files_size: int = 0  # of the files directly in the folder, on every page
+    files_total: int = 0  # the same files; ``files.total`` leaves out the videos of Live Photos
 
     @property
     def total(self) -> int:
         """Files in the folder and in every folder below it."""
-        return self.files.total + sum(folder.files for folder in self.folders)
+        return self.files_total + sum(folder.files for folder in self.folders)
 
     @property
     def size(self) -> int:
@@ -189,19 +233,80 @@ _COVER_JOIN = (
 )
 
 
+_FOLDER_SQL = f"count(*), coalesce(sum(o.size), 0), {_COVER_SQL}, max({WHEN_SQL})"
+
+
+def _sorted(folders: list[Folder], sort: Sort) -> list[Folder]:
+    """``folders``, which are in the order of their names, in the order ``sort``."""
+    if sort.by == "name":
+        return folders[::-1] if sort.down else folders
+    if sort.by == "type":
+        return folders
+    return sorted(
+        folders, key=lambda f: f.size if sort.by == "size" else f.newest, reverse=sort.down
+    )
+
+
 def _cover(text: str | None) -> str | None:
     return text.rsplit(" ", 1)[-1] if text else None
 
 
-def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
-    """The collections of ``bucket``, sorted by name ignoring case. None with no bucket."""
+_LOWER = str.maketrans({chr(code): chr(code + 32) for code in range(ord("A"), ord("Z") + 1)})
+
+
+def _name_order(name: str) -> tuple[bytes, bytes]:
+    """The order of names in SQL's NOCASE, then of their letters."""
+    parts = (name.translate(_LOWER), name)
+    return parts[0].encode("utf-8", "surrogatepass"), parts[1].encode("utf-8", "surrogatepass")
+
+
+def _made(cat: Catalog, bucket: str | None, collection: str, prefix: str) -> dict[str, bool]:
+    """The folders directly under ``prefix`` that are there because the user made them, or a
+    folder in them, and whether that is so."""
+    found: dict[str, bool] = {}
+    for one, path in cat.folders(bucket):
+        if one == collection and path.startswith(prefix) and len(path) > len(prefix):
+            name, _, below = path[len(prefix) :].partition("/")
+            found[name] = found.get(name, False) or bool(below)
+    return found
+
+
+def _made_collections(cat: Catalog, bucket: str | None) -> dict[str, bool]:
+    """The same for the collections."""
+    found: dict[str, bool] = {}
+    for collection, path in cat.folders(bucket):
+        found[collection] = found.get(collection, False) or bool(path)
+    return found
+
+
+def _with_made(folders: list[Folder], made: dict[str, bool], prefix: str | None) -> list[Folder]:
+    """``folders`` with those of ``made`` that hold no file, by name. ``prefix`` is None for
+    collections."""
+    known = {folder.name for folder in folders}
+    empty = [
+        Folder(name, "" if prefix is None else f"{prefix}{name}", 0, 0)
+        for name in made
+        if name not in known
+    ]
+    return sorted(folders + empty, key=lambda f: _name_order(f.name)) if empty else folders
+
+
+def _a_folder(row: tuple[Any, ...], path: str) -> Folder:
+    """The folder of a row: its name, then _FOLDER_SQL."""
+    return Folder(row[0], path, int(row[1]), int(row[2]), _cover(row[3]), row[4] or "")
+
+
+def collections(cat: Catalog, bucket: str | None, sort: Sort = BY_NAME) -> list[Folder]:
+    """The collections of ``bucket``, by name ignoring case or in the order ``sort``. None with
+    no bucket."""
     rows = cat.query(
-        f"SELECT o.place_collection, count(*), coalesce(sum(o.size), 0), {_COVER_SQL} "  # noqa: S608
+        f"SELECT o.place_collection, {_FOLDER_SQL} "  # noqa: S608
         f"FROM objects o {_COVER_JOIN} WHERE {_VERIFIED} "
         "GROUP BY o.place_collection ORDER BY o.place_collection COLLATE NOCASE",
         (bucket,),
     )
-    return [Folder(row[0], "", int(row[1]), int(row[2]), _cover(row[3])) for row in rows]
+    found = _with_made([_a_folder(row, "") for row in rows], _made_collections(cat, bucket), None)
+    return _sorted(found, sort)
 
 
 def collection_names(cat: Catalog, bucket: str | None) -> list[str]:
@@ -320,6 +425,51 @@ def details(cat: Catalog, bucket: str | None, object_id: int) -> Details:
     )
 
 
+_BY_NAME_SQL = "o.place_path COLLATE NOCASE, o.id"
+
+
+def _sorted_files(
+    cat: Catalog,
+    where: str,
+    params: list[object],
+    total: int,
+    sort: Sort,
+    offset: int,
+    limit: int,
+) -> tuple[list[int], int]:
+    """The ids of one page of the ``total`` files of a folder, and how many the videos of Live
+    Photos leave to show on all pages. Those videos are on the line of their photo: they are
+    taken out before the page is cut, or it could hold few lines or none."""
+    way = "DESC" if sort.down else "ASC"
+    order = {
+        "name": f"o.place_path COLLATE NOCASE {way}, o.id {way}",
+        "size": f"o.size {way}, {_BY_NAME_SQL}",
+        "date": f"{WHEN_SQL} {way}, {_BY_NAME_SQL}",
+        "type": _BY_NAME_SQL,  # the catalog does not hold it
+    }[sort.by]
+    files = f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where}"
+    videos = [
+        int(row[0])
+        for row in cat.query(
+            f"SELECT o.id {files} AND m.kind = ? AND m.duration_s <= ?",
+            [*params, media.VIDEO, live_photos.MAX_MOTION_SECONDS],
+        )
+    ]
+    paired = live_photos.partners(cat, videos)
+    if sort.by != "type" and not paired:
+        rows = cat.query(
+            f"SELECT o.id {files} ORDER BY {order} LIMIT ? OFFSET ?", [*params, limit, offset]
+        )
+        return [int(row[0]) for row in rows], total
+    rows = cat.query(f"SELECT o.id, o.place_path {files} ORDER BY {order}", params)
+    if sort.by == "type":
+        rows.sort(key=lambda row: file_icons.label_for(row[1]), reverse=sort.down)
+    here = {int(row[0]) for row in rows}
+    # The video of a photo that is shown in another folder has a line of its own.
+    ids = [int(row[0]) for row in rows if paired.get(int(row[0])) not in here]
+    return ids[offset : offset + limit], len(ids)
+
+
 def folder(
     cat: Catalog,
     bucket: str | None,
@@ -328,10 +478,13 @@ def folder(
     *,
     offset: int = 0,
     limit: int = PAGE_SIZE,
+    sort: Sort = BY_NAME,
 ) -> FolderView:
-    """The subfolders of a folder and a page of the files directly in it.
+    """The subfolders of a folder and a page of the files directly in it, both by name ignoring
+    case or in the order ``sort``.
 
-    Raises NotFound when no verified file of ``bucket`` is in that collection and folder.
+    Raises NotFound when no verified file of ``bucket`` is in that collection and folder, and
+    the user did not make it.
     """
     _check_page(offset, limit)
     path = clean_path(path)
@@ -342,31 +495,25 @@ def folder(
     where = f"{_VERIFIED} AND o.place_collection = ? AND substr(o.place_path, 1, ?) = ?"
     params: list[object] = [bucket, collection, len(prefix), prefix]
     folders = [
-        Folder(row[0], f"{prefix}{row[0]}", int(row[1]), int(row[2]), _cover(row[3]))
+        _a_folder(row, f"{prefix}{row[0]}")
         for row in cat.query(
-            f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, count(*), "  # noqa: S608
-            f"coalesce(sum(o.size), 0), {_COVER_SQL} FROM objects o {_COVER_JOIN} "
+            f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, "  # noqa: S608
+            f"{_FOLDER_SQL} FROM objects o {_COVER_JOIN} "
             f"WHERE {where} AND instr({rest}, '/') > 0 "
             "GROUP BY name ORDER BY name COLLATE NOCASE, name",
             params,
         )
     ]
+    folders = _with_made(folders, _made(cat, bucket, collection, prefix), prefix)
     files_where = f"{where} AND instr({rest}, '/') = 0"
     total, size = cat.query(
         f"SELECT count(*), coalesce(sum(o.size), 0) FROM objects o WHERE {files_where}",  # noqa: S608
         params,
     )[0]
-    if not folders and not total:
+    if not folders and not total and (collection, path) not in cat.folders(bucket):
         place = f"{collection}/{path}" if path else collection
-        raise NotFound(f"No archived file is in {place}.")
-    ids = [
-        int(row[0])
-        for row in cat.query(
-            f"SELECT o.id FROM objects o WHERE {files_where} "  # noqa: S608
-            "ORDER BY o.place_path COLLATE NOCASE, o.id LIMIT ? OFFSET ?",
-            [*params, limit, offset],
-        )
-    ]
+        raise NotFound(f"There is no folder {place} in the archive.")
+    ids, shown = _sorted_files(cat, files_where, params, int(total), sort, offset, limit)
     parts = path.split("/") if path else []
     parents = [(collection, "")] + [
         (part, "/".join(parts[: index + 1])) for index, part in enumerate(parts)
@@ -374,10 +521,11 @@ def folder(
     return FolderView(
         collection=collection,
         path=path,
-        folders=folders,
-        files=Page(items(cat, ids), int(total), offset, limit),
+        folders=_sorted(folders, sort),
+        files=Page(items(cat, ids), shown, offset, limit),
         parents=parents,
         files_size=int(size),
+        files_total=int(total),
     )
 
 
@@ -396,9 +544,25 @@ def branches(cat: Catalog, bucket: str | None, collection: str, path: str = "") 
         "GROUP BY name ORDER BY name COLLATE NOCASE, name",
         (bucket, collection, len(prefix), prefix),
     )
-    return [
-        Branch(row[0], collection, f"{prefix}{row[0]}", int(row[1]), bool(row[2])) for row in rows
-    ]
+    made = _made(cat, bucket, collection, prefix)
+    return _branches(
+        [
+            Branch(row[0], collection, f"{prefix}{row[0]}", int(row[1]), bool(row[2]))
+            for row in rows
+        ],
+        [Branch(name, collection, f"{prefix}{name}", 0, below) for name, below in made.items()],
+    )
+
+
+def _branches(found: list[Branch], made: list[Branch]) -> list[Branch]:
+    """The branches ``found`` by their files with those the user ``made``, by name."""
+    if not made:
+        return found
+    merged = {branch.name: branch for branch in found}
+    for branch in made:
+        known = merged.get(branch.name, branch)
+        merged[branch.name] = replace(known, has_folders=known.has_folders or branch.has_folders)
+    return sorted(merged.values(), key=lambda branch: _name_order(branch.name))
 
 
 def tree(
@@ -421,7 +585,12 @@ def tree(
             branch, folders=tuple(grown(one) for one in below), current=branch.path == path
         )
 
-    return tuple(grown(Branch(row[0], row[0], "", int(row[1]), bool(row[2]))) for row in rows)
+    made = _made_collections(cat, bucket)
+    top = _branches(
+        [Branch(row[0], row[0], "", int(row[1]), bool(row[2])) for row in rows],
+        [Branch(name, name, "", 0, below) for name, below in made.items()],
+    )
+    return tuple(grown(branch) for branch in top)
 
 
 def timeline(cat: Catalog, bucket: str | None) -> list[Month]:

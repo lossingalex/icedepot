@@ -331,6 +331,8 @@ def run(
                     )
                 if wanted.staying and outcome.complete:
                     _take_out(wanted, s3, cat, open_catalog, outcome, device, clock)
+                if outcome.complete:
+                    _forget_folders(wanted, s3, open_catalog, outcome, device, clock)
             if outcome.stayed or (outcome.result is not None and outcome.result.changed):
                 _save(s3, wanted.bucket, held, outcome)
     except BaseException:
@@ -389,6 +391,26 @@ def _take_out(
         outcome.not_moved = str(error)
         return
     outcome.stayed = len(wanted.staying)
+
+
+def _forget_folders(
+    wanted: PlacePlan,
+    s3: Any,
+    open_catalog: Callable[[], Catalog],
+    outcome: Outcome,
+    device: str | None,
+    clock: archive_delete.Clock,
+) -> None:
+    """A folder that the user made does not stay as an empty one after its delete."""
+    for folder in wanted.folders:
+        try:
+            moves.forget_folder(
+                folder, wanted.bucket, s3=s3, open_catalog=open_catalog, device=device, clock=clock
+            )
+        except (moves.MoveError, catalog.CatalogError) as error:
+            outcome.warnings.append(
+                f"The folder {places.join(*folder)} still shows, without files: {error}"
+            )
 
 
 def _save(s3: Any, bucket: str, held: marker.Held, outcome: Outcome) -> None:

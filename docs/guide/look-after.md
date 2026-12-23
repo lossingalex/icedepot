@@ -44,7 +44,7 @@ This removes archived copies **for good**. It cannot be undone, and files on you
 
 First choose what to delete:
 
-- **A folder:** open it in Folders and press **Delete this folder**. Everything in it goes, with its subfolders.
+- **A folder:** open it in Folders and press **Delete this folder**. Everything in it goes, with its subfolders. A folder that is empty has **Remove this folder** instead.
 - **Several files:** tick them in Folders or in the Library and press **Delete…**
 - **One file:** open it and press **Delete from the archive**.
 

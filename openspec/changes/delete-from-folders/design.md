@@ -50,6 +50,8 @@ The delete of one file by its key, on the pages and with `icedepot delete KEY`, 
 
 Files that leave go first, then the places of the others. Each half is complete on its own, so a run that stops leaves nothing half recorded: the folder still shows what is left, and deleting it again goes on.
 
+Last, when everything went well, the folder and the folders in it are forgotten when the person had made them by hand (`moves.forget_folder`), so that no empty folder stays behind.
+
 ## Many files
 
 One file takes about ten requests, so 27,000 files one after the other would take hours, longer than the hour the admin sign-in lasts. Files are deleted in groups of 100, with 10 requests at the same time. The first group is one file: when S3 refuses it, nothing else is tried. For each group:

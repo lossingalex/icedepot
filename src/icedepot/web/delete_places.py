@@ -96,7 +96,10 @@ NOT_MOVED = (
     f"them. Delete it again to go on. {_DETAILS}"
 )
 
-AFTERWARDS = f"The catalog snapshot or the bucket's lock had a problem after the delete. {_DETAILS}"
+AFTERWARDS = (
+    "The delete is done, but the empty folder, the catalog snapshot or the bucket's lock had a "
+    f"problem afterwards. {_DETAILS}"
+)
 
 log = logging.getLogger(__name__)
 

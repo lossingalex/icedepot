@@ -202,3 +202,10 @@ def test_every_icon_has_its_svg_and_no_more() -> None:
 )
 def test_icon_by_type(name: str, icon: str) -> None:
     assert file_icons.icon_for(name) == icon
+
+
+def test_types_in_words() -> None:
+    names = ("a.JPG", "a.mov", "a.pdf", "a.docx", "a.zip", "a.mp3", "a.xyz", "Makefile")
+    assert [file_icons.label_for(name) for name in names] == [
+        *("Photo", "Video", "PDF", "Document", "Compressed", "Audio", "File", "File")
+    ]

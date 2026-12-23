@@ -1,4 +1,4 @@
-{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none, `lines` when the files were already listed; with `csrf`, tick boxes and the selection bar, which adds files to the restore basket, moves them (specs/move-files) or deletes them (specs/archive-delete). #}
+{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none, `lines` when the files were already listed, `cards` for larger tiles with their name and date under a title that closes them (then `closed`: the titles closed); with `csrf`, tick boxes and the selection bar, which adds files to the restore basket, moves them (specs/move-files) or deletes them (specs/archive-delete). #}
 {% if groups %}
   {% set seen = namespace(year="") %}
   {% for group in groups %}
@@ -14,6 +14,13 @@
     </ul>
   </section>
   {% endfor %}
+{% elif cards %}
+  <details class="section" data-section="files"{% if "files" not in (closed or []) %} open{% endif %}>
+    {% with title = cards, count = files.total %}{% include "_section.html" %}{% endwith %}
+    <ul class="grid framed">
+      {% for item in files.items %}{% include "_tile.html" %}{% endfor %}
+    </ul>
+  </details>
 {% elif not lines %}
   <ul class="grid">
     {% for item in files.items %}{% include "_tile.html" %}{% endfor %}

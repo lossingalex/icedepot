@@ -13,6 +13,10 @@ IceDepot SHALL delete a whole folder, or chosen files, from the archive, after o
 - **WHEN** `trips/Samui/a.jpg` was moved to `family`, and the person deletes `trips/Samui`
 - **THEN** `a.jpg` stays in the archive, shown in `family`
 
+#### Scenario: Folder the person made
+- **WHEN** the person made the folder `trip` and an empty folder in it, moved files into it, and deletes it
+- **THEN** neither folder shows any more
+
 #### Scenario: Name that starts the same
 - **WHEN** the person deletes `trips/Samui` and a folder `trips/Samui 2020` exists
 - **THEN** no file of `trips/Samui 2020` is deleted

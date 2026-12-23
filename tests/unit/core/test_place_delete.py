@@ -477,7 +477,7 @@ def test_a_move_by_a_newer_version_deletes_nothing(
     archived: catalog.Catalog, s3: Any, two: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with monkeypatch.context() as patch:
-        patch.setattr(moves, "VERSION", 2)
+        patch.setattr(moves, "VERSION", 3)
         move_out(s3, two)
     with pytest.raises(archive_delete.NewerRecords, match="update this one"):
         run(s3, of(archived, "phone"))
@@ -607,6 +607,28 @@ def test_two_copies_in_one_folder_go_together(
     assert "also recorded as phone/" in str(place_delete.leaving_lines(wanted)[0].notes)
     run(s3, wanted)
     assert stored(s3) == []
+
+
+def test_a_folder_the_user_made_goes_too(
+    archived: catalog.Catalog, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for inside, name in ((moves.TOP, "trip"), (("trip", ""), "empty"), (moves.TOP, "other")):
+        moves.run(moves.plan_new(archived, BUCKET, inside, name), s3=s3)
+    move(s3, archived, "trip", keys=["data/phone/z.txt"])
+
+    def refuse(*_: Any, **__: Any) -> None:
+        raise moves.MoveError(moves.Why.NOT_RECORDED, "SlowDown")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(moves, "forget_folder", refuse)
+        outcome = run(s3, of(archived, "trip"))
+    assert outcome.deleted == 1 and "still shows" in str(outcome.warnings)
+    assert archived.folders(BUCKET) == [("other", ""), ("trip", ""), ("trip", "empty")]
+    move(s3, archived, "trip", keys=["data/family/f.txt"])
+    assert run(s3, of(archived, "trip")).warnings == []
+    assert archived.folders(BUCKET) == [("other", "")]
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
+        assert again.folders(BUCKET) == [("other", "")]
 
 
 def test_the_lost_answer_to_a_record(archived: catalog.Catalog, s3: Any) -> None:

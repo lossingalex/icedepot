@@ -61,6 +61,8 @@ These read the catalog on this computer and need no sign-in, except `preview`, w
 icedepot move trips/Samui phone/IMG_1.jpg --to Family/2019
 icedepot move Family/2019/Samui --to /        # to the top, as a collection
 icedepot move Family/2019/Samui --back        # where it was archived from
+icedepot new-folder Family/2026               # an empty folder, to sort files into
+icedepot remove-folder Family/2026            # only while no file is in it
 ```
 
 Name files and folders as `icedepot folders` shows them.

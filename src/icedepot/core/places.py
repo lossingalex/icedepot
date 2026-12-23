@@ -16,6 +16,11 @@ def join(collection: str, rel_path: str) -> str:
     return f"{collection}/{rel_path}" if rel_path else collection
 
 
+def is_folder(collection: object, path: object) -> bool:
+    """Whether a folder can be shown there; an empty path is the collection itself."""
+    return is_place(collection, collection if path == "" else path)
+
+
 def is_place(collection: object, rel_path: object) -> bool:
     """Whether a file can be shown there: named folders only, with no way out of them."""
     if not isinstance(collection, str) or not isinstance(rel_path, str) or "/" in collection:

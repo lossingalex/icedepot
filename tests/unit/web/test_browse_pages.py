@@ -85,7 +85,7 @@ def test_nested_folder_and_parents(authed: TestClient, shas: dict[str, str]) -> 
 def test_unknown_folder(authed: TestClient, shas: dict[str, str]) -> None:
     response = authed.get("/browse?collection=photos-2019&path=nowhere")
     assert response.status_code == 404
-    assert "No archived file is in photos-2019/nowhere." in response.text
+    assert "There is no folder photos-2019/nowhere in the archive." in response.text
 
 
 def test_pages(authed: TestClient) -> None:
@@ -121,7 +121,9 @@ def test_folder_without_a_picture_has_an_icon(authed: TestClient) -> None:
     with catalog.open_catalog() as cat:
         add(cat, "letters/a.txt")
     text = authed.get("/browse").text
-    assert '<span class="cover"><svg' in text
+    art = re.search(r'<span class="folder-art">.*?</span>', text, re.S)
+    assert art is not None and "<svg" in art[0]
+    assert "<img" not in art[0] and 'class="sheet"' not in art[0]
 
 
 def test_viewer_script_is_served(authed: TestClient) -> None:
@@ -291,12 +293,99 @@ def test_a_name_with_a_backslash(authed: TestClient, shas: dict[str, str]) -> No
     assert "<h1>AC\\DC</h1>" in text and "path=AC%5CDC%2Flive" in text
 
 
+def columns(text: str) -> list[tuple[str, str, str]]:
+    """The titles of the list: which order each shows, its link and its text."""
+    head = re.search(r"<thead>.*?</thead>", text, re.S)
+    assert head is not None
+    return re.findall(
+        r'<th scope="col" class="\w+"(?: aria-sort="(\w+)")?><a href="([^"]*)">(\w+)',
+        unescape(head[0]),
+    )
+
+
 def test_columns_of_the_list(authed: TestClient, shas: dict[str, str]) -> None:
-    """No column for ticks and dates where no file is listed."""
-    assert '<th scope="col" class="when">Date</th>' in samui(authed, "tree")
-    table = re.search(r'<table class="lines">.*?</table>', authed.get("/browse").text, re.S)
-    assert table is not None
-    assert 'class="when"' not in table[0] and "<td></td>" not in table[0]
+    text = samui(authed, "tree")
+    place = "/browse?collection=photos-2019&path=Koh+Samui&sort="
+    assert columns(text) == [
+        ("ascending", f"{place}-name", "Name"),
+        ("", f"{place}type", "Type"),
+        ("", f"{place}-date", "Date"),
+        ("", f"{place}-size", "Size"),
+    ]
+    assert text.count("<td></td>") == 2  # above the tick boxes, and beside the folder
+    top = authed.get("/browse").text
+    assert [url for _, url, _ in columns(top)][1] == "/browse?sort=type"
+    assert "<td></td>" not in top  # nothing to tick
+    assert '<td class="date">Fri 5 Mar 2021</td>' in top  # of the newest file
+
+
+def test_order_is_kept(authed: TestClient, shas: dict[str, str]) -> None:
+    with catalog.open_catalog() as cat:
+        add(cat, "big.txt", size=9000)
+    top = f"/browse?collection={COLLECTION}"
+    authed.get("/browse?view=tree")
+
+    def listed(url: str = top) -> list[str]:
+        rows = authed.get(url).text.split("<tbody>")[1].split("</tbody>")[0]
+        return re.findall(r'class="name">([^<]*)<', rows)
+
+    assert listed() == ["Koh Samui", "big.txt", "clip.mp4", "notes.txt"]
+    answer = authed.get(f"{top}&page=3&sort=-size", follow_redirects=False)
+    assert answer.status_code == 303
+    cookie = answer.headers["set-cookie"]
+    assert cookie.startswith("icedepot_sort=-size; ")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert listed() == ["Koh Samui", "big.txt", "clip.mp4", "notes.txt"]
+    text = authed.get(top).text
+    assert columns(text)[3][0] == "descending"
+    assert columns(text)[3][1].endswith("&sort=size")
+    authed.get(f"{top}&sort=size")
+    assert listed() == ["Koh Samui", "notes.txt", "clip.mp4", "big.txt"]
+    assert columns(authed.get("/browse").text)[3][0] == "ascending"
+    authed.get("/browse?view=thumbnails")
+    tiles = re.findall(r'<strong title="([^"]*)"', authed.get(top).text)
+    assert tiles == ["big.txt", "clip.mp4", "notes.txt"]  # always by name
+
+
+@pytest.mark.parametrize("sort", ["", "colour", "size; Path=/", "size%0d%0aX-Evil: 1"])
+def test_unknown_order_is_by_name(authed: TestClient, shas: dict[str, str], sort: str) -> None:
+    answer = authed.get(f"/browse?sort={sort}&view=tree", follow_redirects=False)
+    assert answer.headers["location"] == "/browse"
+    assert answer.headers.get_list("set-cookie")[1].startswith("icedepot_sort=name; ")
+    assert "x-evil" not in answer.headers
+    authed.cookies.set("icedepot_sort", "nonsense")
+    assert columns(authed.get("/browse").text)[0][0] == "ascending"
+
+
+def parts(text: str) -> dict[str, tuple[bool, str, str]]:
+    """The parts of a folder's page: whether each is open, its title and its number."""
+    found = re.findall(
+        r'<details class="section" data-section="(\w+)"( open)?>\s*<summary>.*?'
+        r'<h2>([^<]*)</h2> <span class="hint">([\d,]+)</span></summary>',
+        text,
+        re.S,
+    )
+    return {name: (bool(opened), title, number) for name, opened, title, number in found}
+
+
+def test_titles_close_folders_and_files(authed: TestClient, shas: dict[str, str]) -> None:
+    text = samui(authed)
+    assert parts(text) == {"folders": (True, "Folders", "1"), "files": (True, "Files", "1")}
+    assert '<script src="/static/sections.js" defer></script>' in text
+    authed.cookies.set("icedepot_closed", "folders")
+    both = parts(samui(authed))
+    assert not both["folders"][0] and both["files"][0]
+    # Where there is nothing else to see, a part is open.
+    assert parts(authed.get("/browse").text) == {"folders": (True, "All folders", "1")}
+    authed.cookies.set("icedepot_closed", "folders.files")
+    assert parts(samui(authed, path="Koh Samui/beach")) == {"files": (True, "Files", "1")}
+    assert not any(opened for opened, _, _ in parts(samui(authed)).values())
+
+
+def test_tile_has_its_name_type_and_date(authed: TestClient, shas: dict[str, str]) -> None:
+    text = samui(authed)
+    assert '<strong title="IMG_1.jpg">IMG_1.jpg</strong>' in text
+    assert '<span class="hint">Photo, Tue 2 Jul 2019</span>' in text
 
 
 def test_branch_of_the_tree(authed: TestClient, shas: dict[str, str]) -> None:
@@ -313,11 +402,15 @@ def test_list_of_a_folder(authed: TestClient, shas: dict[str, str]) -> None:
     text = samui(authed, "tree")
     rows = re.findall(r"<tr>.*?</tr>", text.split("<tbody>")[1], re.S)
     assert len(rows) == 2
-    assert ">beach</span>" in rows[0] and "1 file<" in rows[0] and "2.0 KB" in rows[0]
+    assert ">beach</strong>" in rows[0] and "1 file<" in rows[0] and "2.0 KB" in rows[0]
+    assert '<td class="type">Folder</td>' in rows[0] and "Sat 20 Jul 2019" in rows[0]
+    beach = shas["Koh Samui/beach/IMG_2.jpg"]
+    assert f'<img src="/previews/{beach}/s256" alt=""' in rows[0]
     photo = shas["Koh Samui/IMG_1.jpg"]
     assert f'<img class="thumb" src="/previews/{photo}/s256" alt=""' in rows[1]
     assert f'data-still="/previews/{photo}/p1600"' in rows[1]
     assert 'data-name="IMG_1.jpg"' in rows[1]
+    assert '<td class="type">Photo</td>' in rows[1]
     assert "Tue 2 Jul 2019" in rows[1] and "1.0 KB" in rows[1]
     assert 'form="restore-pick"' in rows[1]
     assert text.count('<dialog class="viewer') == 1

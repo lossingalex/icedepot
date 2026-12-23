@@ -36,14 +36,14 @@ A file without a preview, such as a Word document, shows an icon of its type.
 
 ## Folders: everything by folder
 
-![The Folders page as a tree, with the folders on the left and the files of one folder on the right](images/folders.webp)
+![The Folders page as a tree, with the folders on the left and what is in one folder on the right, sorted by name](images/folders.webp)
 
 **Folders** shows your collections and the folders inside them, as they were on your computer. The switch at the top changes how they look:
 
-- **Thumbnails:** large pictures.
-- **Tree:** all your folders on the left, the files of one folder on the right, as in the Finder or Windows Explorer.
+- **Thumbnails:** folders first, each with a picture of its files in it, then the files as large pictures. Press the title **Folders** or **Files** to close that part, and again to open it.
+- **Tree:** all your folders on the left, and what is in one folder on the right, as in the Finder or Windows Explorer. Press **Name**, **Type**, **Date** or **Size** to sort the list, and press it again to turn the order round. Folders always come first.
 
-IceDepot remembers which one you prefer.
+IceDepot remembers which one you prefer, and the order of the list.
 
 ## Sort files into other folders
 
@@ -55,17 +55,20 @@ You can tidy your archive the way you like. In **Folders**, there are three ways
 
 With the last two, a page shows all your folders. Choose one, or type the name of a new one, and press **Move here**.
 
+**To make the folders first**, press **New folder**, write a name and press **Create**. The folder is made in the one you are looking at, and it can stay empty until you fill it. `Family/2026` makes a folder in a folder. To take an empty folder away, open it and press **Remove this folder**.
+
 Changed your mind? Press **Undo**. For an older move, open the Move page of the file and press **Put back where archived from**.
 
 > [!NOTE]
 > Moving only changes where IceDepot *shows* a file. Nothing happens to the frozen file, and nothing moves on your computer. It costs nothing worth counting, and when you get files back they arrive in the folders you see here.
 
-Two things that may surprise you:
+Three things that may surprise you:
 
 - If the new folder already has a file with that name, the one you move gets a number, such as `IMG_1 (2).jpg`.
 - Files you archive later appear in the folder they have on your computer, even if you moved that folder in IceDepot.
+- A folder you made stays when you move its last file away. A folder that came with your files goes with its last file.
 
-If you use IceDepot on several computers, [update it on all of them](look-after.md#update-icedepot): an older version cannot show the moves.
+If you use IceDepot on several computers, [update it on all of them](look-after.md#update-icedepot): an older version cannot show the moves and the new folders.
 
 To remove a folder or files from the archive, see [Delete from the archive](look-after.md#delete-from-the-archive).
 
@@ -85,6 +88,7 @@ Anyone who has the link can open that one file until the time is over. IceDepot 
 - Search matches the start of words in names, paths, dates, cameras and places, and ignores accents. `icedepot search` does the same in a terminal.
 - A Live Photo is a photo and a video of 5 seconds or less, in the same folder and with the same name. Both are always restored, moved and deleted together.
 - **A move** changes only the place recorded in the catalog. The object under `data/` keeps its name. Each move writes a small record under `_moves/` in the bucket, so the sorting survives a rebuilt catalog and reaches your other computers. In a terminal: `icedepot move`.
+- **An empty folder** exists only in the catalog and in a record under `_moves/`. There is no object for it in the bucket. In a terminal: `icedepot new-folder` and `icedepot remove-folder`.
 - An older version of IceDepot cannot read the current catalog. It cannot lose moves: the next sync of an updated computer reads the records again.
 - **A share link** is a presigned S3 URL, made with a session that can read only that object. It ends earlier when the restored copy ends first; the page shows the real time. If your setup stack was made before share links existed, links last 1 hour until you [update the stack](look-after.md#update-your-aws-setup).
 

@@ -1,17 +1,22 @@
-{# What is in a folder, one line each (specs/archive-browsing). Expects `folders` (browse.Folder) with their `collection` (none: the folders are collections), `files` (browse.Page or none), `states`; with `csrf`, tick boxes for the restore basket. #}
-{% set listed = files and files.items %}
-{% set ticks = listed and csrf %}
+{# What is in a folder, one line each, folders first (specs/archive-browsing). Expects `folders` (browse.Folder) with their `collection` (none: the folders are collections), `files` (browse.Page or none), `states`, `columns` and `sort` (browse.Sort) for the titles that sort; with `csrf`, tick boxes for the restore basket. #}
+{% set ticks = files and files.items and csrf %}
 <table class="lines">
   <thead>
-    <tr>{% if ticks %}<td></td>{% endif %}<th scope="col">Name</th>{% if listed %}<th scope="col" class="when">Date</th>{% endif %}<th scope="col" class="size">Size</th></tr>
+    <tr>
+      {% if ticks %}<td></td>{% endif %}
+      {% for one in columns %}
+      <th scope="col" class="{{ one.by }}"{% if one.on %} aria-sort="{{ 'descending' if sort.down else 'ascending' }}"{% endif %}><a href="{{ one.url }}">{{ one.label }}{{ icon("chevrons-up-down" if not one.on else "arrow-down" if sort.down else "arrow-up") }}</a></th>
+      {% endfor %}
+    </tr>
   </thead>
   <tbody>
     {% for folder in folders %}
     <tr>
       {% if ticks %}<td></td>{% endif %}
-      <td><a class="line" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': folder.name})|urlencode }}"><span class="thumb kind">{{ icon("folder") }}</span><span class="name">{{ folder.name }}</span> <span class="hint">{{ folder.files|plural("file") }}</span></a></td>
-      {% if listed %}<td class="when"></td>{% endif %}
-      <td class="size">{{ folder.size|size }}</td>
+      <td><a class="line" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': folder.name})|urlencode }}">{% with cover = folder.cover %}{% include "_folder_art.html" %}{% endwith %}<span class="text"><strong class="name">{{ folder.name }}</strong> <span class="hint">{{ folder.files|plural("file") if folder.files else "Empty" }}</span></span></a></td>
+      <td class="type">Folder</td>
+      <td class="date">{{ folder.day|local_day }}</td>
+      <td class="size">{% if folder.files %}{{ folder.size|size }}{% endif %}</td>
     </tr>
     {% endfor %}
     {% for item in files.items if files %}
@@ -20,14 +25,15 @@
       {% if csrf %}<td><label class="pick"><input type="checkbox" name="file" value="{{ item|file_reference }}" form="restore-pick" data-size="{{ item.size }}" aria-label="Select {{ item.name }}"></label></td>{% endif %}
       <td>
         <a class="line" href="/file?id={{ item.id }}" {% include "_view_data.html" %}>
-          {% if item.thumb %}<img class="thumb" src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="" loading="lazy" width="36" height="36">
-          {% else %}<img class="thumb kind" src="/static/icons/{{ item.icon }}.svg" alt="" width="36" height="36">{% endif %}
-          <span class="name">{{ item.name }}</span>
+          {% if item.thumb %}<img class="thumb" src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="" loading="lazy" width="48" height="48">
+          {% else %}<img class="thumb kind" src="/static/icons/{{ item.icon }}.svg" alt="" width="48" height="48">{% endif %}
+          <span class="text"><span class="name">{{ item.name }}</span>
           {% if item.motion %}<span class="hint">Live</span>{% endif %}
-          {% if state %}<span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>{% endif %}
+          {% if state %}<span class="state {{ 'ready' if state.state == 'ready' else 'restoring' }}">{{ "Ready" if state.state == "ready" else "Restoring" }}</span>{% endif %}</span>
         </a>
       </td>
-      <td class="when">{{ item.day|local_day }}</td>
+      <td class="type">{{ item.type }}</td>
+      <td class="date">{{ item.day|local_day }}</td>
       <td class="size">{{ item.size|size }}</td>
     </tr>
     {% endfor %}

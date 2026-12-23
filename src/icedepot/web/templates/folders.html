@@ -5,15 +5,30 @@
 {% block width %} wide{% endblock %}
 {% macro card(folder, collection) %}
         <li><a class="folder" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': collection})|urlencode }}">
-          {% if folder.cover %}<img src="/previews/{{ folder.cover }}/s256" alt="" loading="lazy" width="256" height="256">{% else %}<span class="cover">{{ icon("folder") }}</span>{% endif %}
-          <strong>{{ folder.name }}</strong>
-          <span class="hint">{{ folder.files|plural("file") }}, {{ folder.size|size }}</span>
+          {% with cover = folder.cover %}{% include "_folder_art.html" %}{% endwith %}
+          <span class="text"><strong>{{ folder.name }}</strong>
+          <span class="hint">{% if folder.files %}{{ folder.files|plural("file") }}, {{ folder.size|size }}{% else %}Empty{% endif %}</span></span>
         </a></li>
+{% endmacro %}
+{% macro nothing_here() %}
+      <div class="empty">
+        {{ icon("folder") }}
+        <h2>This folder is empty</h2>
+        <p>To fill it, drag files or folders onto it. Or tick files in another folder, choose <strong>Move to…</strong> and pick this one.</p>
+      </div>
 {% endmacro %}
 {% macro view_switch() %}
       <nav class="switch" aria-label="Display">
         {% for one in views %}<a href="{{ one.url }}"{% if one.on %} aria-current="true"{% endif %}>{{ icon("list-tree" if one.label == "Tree" else "layout-grid") }} {{ one.label }}</a>{% endfor %}
       </nav>
+{% endmacro %}
+{% macro new_folder() %}
+      {% if csrf %}
+      <details class="drop">
+        <summary class="button quiet">{{ icon("folder-plus") }} New folder</summary>
+        {% with inside = place, name = "" %}{% include "_new_folder.html" %}{% endwith %}
+      </details>
+      {% endif %}
 {% endmacro %}
 {% block page_head %}
     {% if view %}
@@ -21,11 +36,20 @@
       {% for name, path in view.parents[:-1] %}
         {% set _ = crumbs.append((name, "/browse?" ~ ({'collection': view.collection, 'path': path} if path else {'collection': view.collection})|urlencode)) %}
       {% endfor %}
-      {% set lede = view.total|plural("file") ~ (", " ~ view.folders|length|plural("folder") if view.folders else "") ~ ", " ~ view.size|size %}
+      {% set lede = (view.total|plural("file") if view.total else "Empty") ~ (", " ~ view.folders|length|plural("folder") if view.folders else "") ~ (", " ~ view.size|size if view.total else "") %}
       {% call page_head(crumbs, view.parents[-1][0], lede=lede, width="wide") %}
         {% include "_restore_add.html" %}
+        {{ new_folder() }}
         <a class="button quiet" href="/move?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("folder-input") }} Move this folder</a>
         {% if view.total %}<a class="button quiet danger-text" href="/delete/folder?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("trash-2") }} Delete this folder</a>{% endif %}
+        {% if csrf and not view.total %}
+        <form method="post" action="/move/remove">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <input type="hidden" name="back" value="{{ back }}">
+          <input type="hidden" name="folder" value="{{ place }}">
+          <button type="submit" class="button quiet">{{ icon("trash-2") }} Remove this folder</button>
+        </form>
+        {% endif %}
         {{ view_switch() }}
       {% endcall %}
     {% endif %}
@@ -50,7 +74,10 @@
           <h1>Folders</h1>
           <p class="lede">Your archived files, sorted your way.</p>
         </div>
-        {{ view_switch() }}
+        <div class="actions">
+          {{ new_folder() }}
+          {{ view_switch() }}
+        </div>
       </div>
       {% endif %}
       {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
@@ -58,7 +85,7 @@
       <p class="notice" role="status" data-moving hidden>Moving…</p>
       <details class="more how"{% if not view %} open{% endif %}>
         <summary>{{ icon("info") }} How moving works</summary>
-        <p>To move something, drag it onto another folder. You can also tick files and choose <strong>Move to…</strong>, or open a folder and choose <strong>Move this folder</strong>.</p>
+        <p>To move something, drag it onto another folder. You can also tick files and choose <strong>Move to…</strong>, or open a folder and choose <strong>Move this folder</strong>. <strong>New folder</strong> makes an empty one to sort things into.</p>
         {% include "_move_note.html" %}
         <p>Files you archive later show in the folders they have on your computer, also when you moved that folder here. You can move them too.</p>
       </details>
@@ -76,19 +103,23 @@
         </nav>
         <div>
           {% set files = view.files if view else none %}
-          {% include "_folder_list.html" %}
+          {% if folders or files and files.total %}{% include "_folder_list.html" %}{% else %}{{ nothing_here() }}{% endif %}
           {% if view and view.files.total %}{% set lines = true %}{% include "_grid.html" %}{% endif %}
         </div>
       </div>
       {% else %}
         {% if folders %}
-      <ul class="folder-cards">
-        {% for f in folders %}{{ card(f, collection or f.name) }}{% endfor %}
-      </ul>
+      <details class="section" data-section="folders"{% if "folders" not in (closed or []) %} open{% endif %}>
+        {% with title = "Folders" if view else "All folders", count = folders|length %}{% include "_section.html" %}{% endwith %}
+        <ul class="folder-cards">
+          {% for f in folders %}{{ card(f, collection or f.name) }}{% endfor %}
+        </ul>
+      </details>
         {% endif %}
         {% if view and view.files.total %}
-          {% if view.folders %}<h2>Files in this folder</h2>{% endif %}
-          {% set files = view.files %}{% set captions = true %}{% include "_grid.html" %}
+          {% set files = view.files %}{% set cards = "Files" %}{% include "_grid.html" %}
+        {% elif not folders %}
+          {{ nothing_here() }}
         {% endif %}
       {% endif %}
     {% endif %}
@@ -97,4 +128,5 @@
   <script src="/static/copy.js" defer></script>
   <script src="/static/selection.js" defer></script>
   <script src="/static/move.js" defer></script>{% if tree %}
-  <script src="/static/tree.js" defer></script>{% endif %}{% endblock %}
+  <script src="/static/tree.js" defer></script>{% else %}
+  <script src="/static/sections.js" defer></script>{% endif %}{% endblock %}
