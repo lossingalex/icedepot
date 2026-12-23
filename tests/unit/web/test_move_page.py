@@ -148,7 +148,7 @@ def test_page_of_one_file(s3: Any) -> None:
     text = Page().get(f"/move?id={object_id('data/trips/Samui/IMG_1.jpg')}")
     assert "<h1>Move IMG_1.jpg</h1>" in text
     assert '<input type="radio" name="to" value="trips/Samui" checked>' in text
-    assert 'name="to" value="/" required disabled>' in text  # a file needs a folder
+    assert 'name="to" value="/" required>' in text  # for a new folder at the top
 
 
 def test_page_of_ticked_files(s3: Any) -> None:
@@ -419,6 +419,32 @@ def test_refused_moves(s3: Any, fields: dict[str, str], why: moves.Why) -> None:
     assert where() == UNMOVED and records(s3) == []
 
 
+def test_files_go_to_a_new_folder_at_the_top(s3: Any) -> None:
+    page = Page()
+    page.move(file=reference("data/phone/IMG_1.jpg"), to="/", new="Best of")
+    assert where()["phone/IMG_1.jpg"] == "Best of/IMG_1.jpg"
+
+
+def test_move_this_folder_comes_back_to_it(s3: Any) -> None:
+    page = Page()
+    link = re.search(r'href="(/move[^"]*)"', page.get(SAMUI))
+    assert link is not None
+    text = page.get(html.unescape(link[1]))
+    assert f'<input type="hidden" name="back" value="{html.escape(SAMUI)}">' in text
+    assert f'<a class="button quiet" href="{html.escape(SAMUI)}">Cancel</a>' in text
+    assert f'id="page-back" href="{html.escape(SAMUI)}"' in text
+    # The page itself is gone after the move: the folder it went to is shown.
+    address = page.move(folder="trips/Samui", to="phone", back=SAMUI)
+    assert address.startswith("/browse?collection=phone")
+
+
+def test_the_delete_page_says_where_a_moved_file_is_shown(s3: Any) -> None:
+    page = Page()
+    page.move(file=reference("data/phone/IMG_1.jpg"), to="trips")
+    text = words(page.get(f"/delete?id={object_id('data/phone/IMG_1.jpg')}"))
+    assert "you moved it: IceDepot shows it as trips/IMG_1.jpg" in text
+
+
 def test_a_file_cannot_go_to_the_top(s3: Any) -> None:
     answer = Page().post("/move/run", file=reference("data/phone/IMG_1.jpg"), to="/")
     assert answer.status_code == 409
@@ -461,7 +487,7 @@ def test_folders_page_explains_moving(s3: Any) -> None:
         assert "a restore saves your files in the folders you see here" in plain
         assert '<script src="/static/move.js" defer></script>' in text
         assert "data-move hidden" in text
-    assert 'href="/move?collection=trips"' in page.get("/browse?collection=trips")
+    assert 'href="/move?collection=trips&amp;' in page.get("/browse?collection=trips")
 
 
 def test_ticked_files_can_be_moved_from_each_grid(s3: Any) -> None:

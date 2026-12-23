@@ -250,11 +250,15 @@ def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
     }
 
 
+def _folder(item: Item) -> tuple[str, str]:
+    return item.collection, item.path.rpartition("/")[0]
+
+
 def items(cat: Catalog, ids: list[int]) -> list[Item]:
     """The items of ``ids``, in that order, with Live Photos kept together.
 
-    The video of a Live Photo is left out and set as the ``motion`` of its photo, so a page
-    can hold fewer items than ``ids``.
+    The video of a Live Photo is set as the ``motion`` of its photo, and left out when both are
+    shown in one folder, so a page can hold fewer items than ``ids``.
     """
     found = _build(cat, ids)
     paired = live_photos.partners(cat, ids)
@@ -265,8 +269,12 @@ def items(cat: Catalog, ids: list[int]) -> list[Item]:
         other = paired.get(object_id)
         if other is None:
             result.append(item)
-        elif item.kind != media.VIDEO:
-            result.append(replace(item, motion=found.get(other) or others.get(other)))
+            continue
+        part = found.get(other) or others.get(other)
+        if item.kind != media.VIDEO:
+            result.append(replace(item, motion=part))
+        elif part is None or _folder(part) != _folder(item):
+            result.append(item)  # moved apart from its photo: its own folder shows it
     return result
 
 

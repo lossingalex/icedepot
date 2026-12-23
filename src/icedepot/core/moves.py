@@ -22,6 +22,7 @@ import itertools
 import json
 import re
 import secrets
+import threading
 import time
 import unicodedata
 import zlib
@@ -49,6 +50,10 @@ READERS = 8  # records read at the same time
 WRITE_TRIES = 3  # an upload can hold the catalog for a moment
 WRITE_ROWS = 10_000  # files written in one step: under a second, so an upload never waits long
 
+_KEY_TAKEN = frozenset({"PreconditionFailed", "412"})
+_NOT_THERE = frozenset({"NoSuchKey", "NotFound", "404"})
+_ONE_AT_A_TIME = threading.Lock()  # else two moves could reach the bucket in another order
+
 _RECORD = re.compile(r"^_moves/\d{8}T\d{12}Z-[0-9a-f]{6}\.jsonl\.gz$")
 _INVISIBLE = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
@@ -64,7 +69,7 @@ class Why(enum.Enum):
     NOTHING = "Choose the files or folders to move."
     THERE_ALREADY = "There is nothing to move: every file is there already."
     NOT_CHOSEN = "Choose the folder to move to."
-    NO_FOLDER = "Choose a folder: a file cannot be outside every folder."
+    NO_FOLDER = "Choose a folder, or write a new one: a file cannot be outside every folder."
     INTO_ITSELF = "A folder cannot be moved into itself. Choose a folder outside it."
     BAD_NAME = (
         "This cannot be the name of a folder. A name cannot be only dots, and cannot hold a "
@@ -77,6 +82,10 @@ class Why(enum.Enum):
         "The archive changed since these files were chosen. Nothing was moved. Choose them again."
     )
     NOT_RECORDED = "The record of the move could not be written in the bucket. Nothing was moved."
+    NOT_CERTAIN = (
+        "S3 did not say whether it has the record of the move. Nothing was moved here, but the "
+        "next sync can still show the files in their new place."
+    )
     NOT_IN_CATALOG = (
         "The move is recorded in the bucket, but the catalog on this computer could not be "
         "changed. The next sync shows the files in their new place."
@@ -420,8 +429,23 @@ def _write_record(s3: Any, moves: MovePlan, moment: datetime, device: str) -> st
             IfNoneMatch="*",
         )
     except (ClientError, BotoCoreError) as error:
-        raise MoveError(Why.NOT_RECORDED, reason(error)) from None
+        # S3 can have the record all the same: its answer was lost, and then sending the
+        # record again is refused, as the key is taken. Nobody else writes to this key.
+        if reason(error) not in _KEY_TAKEN and not _is_recorded(s3, moves.bucket, key, error):
+            raise MoveError(Why.NOT_RECORDED, reason(error)) from None
     return key
+
+
+def _is_recorded(s3: Any, bucket: str, key: str, refused: Exception) -> bool:
+    """Whether S3 has the record that it refused, or did not answer for. Raises MoveError when
+    S3 does not say."""
+    try:
+        s3.head_object(Bucket=bucket, Key=key)
+    except (ClientError, BotoCoreError) as error:
+        if reason(error) in _NOT_THERE:
+            return False
+        raise MoveError(Why.NOT_CERTAIN, f"{reason(refused)}, {reason(error)}") from None
+    return True
 
 
 def run(
@@ -440,7 +464,7 @@ def run(
     """
     if not moves.files:
         raise MoveError(Why.THERE_ALREADY)
-    with open_catalog() as cat:
+    with _ONE_AT_A_TIME, open_catalog() as cat:
         shown = {
             str(row[0]): (str(row[1]), str(row[2]))
             for row in cat.query(
@@ -608,19 +632,19 @@ def apply(
     """
     if records.incomplete:
         return 0
-    shown = {
-        str(row[0]): (str(row[1]), str(row[2]))
-        for row in cat.query(
-            "SELECT key, place_collection, place_path FROM objects WHERE bucket = ?", (bucket,)
-        )
-    }
-    found = [
-        (key, collection, path)
-        for key, (collection, path, moved_at) in records.places.items()
-        if shown.get(key, (collection, path)) != (collection, path)
-        and key in received
-        and received[key] <= moved_at
-    ]
+    rows = cat.query(
+        "SELECT key, place_collection, place_path, collection, rel_path FROM objects "
+        "WHERE bucket = ?",
+        (bucket,),
+    )
+    found = []
+    for key, collection, path, *archived in rows:
+        last = records.places.get(str(key))
+        if last is None or key not in received:
+            continue
+        place = last[:2] if received[key] <= last[2] else tuple(archived)
+        if place != (collection, path):
+            found.append((str(key), str(place[0]), str(place[1])))
 
     def check() -> None:
         if known is not None and cat.move_records(bucket) != known:

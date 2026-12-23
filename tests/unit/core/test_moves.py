@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 from moto import mock_aws
 
 from icedepot.core import (
@@ -390,6 +392,61 @@ def test_a_refused_record_moves_nothing(s3: Any, tmp_path: Path, monkeypatch: An
     assert shown_in()["trips/c.jpg"] == "trips/c.jpg"
 
 
+def lost_answer(s3: Any, monkeypatch: Any, code: str | None, stored: bool = True) -> None:
+    """S3 stores the record (or not), and the program gets an error all the same."""
+    real = s3.put_object
+
+    def put(**wanted: Any) -> None:
+        if stored:
+            real(**wanted)
+        if code is None:
+            raise ReadTimeoutError(endpoint_url="https://s3")
+        raise ClientError({"Error": {"Code": code}}, "PutObject")
+
+    monkeypatch.setattr(s3, "put_object", put)
+
+
+@pytest.mark.parametrize("code", ["PreconditionFailed", "SlowDown", None])
+def test_a_record_that_was_stored_counts(
+    s3: Any, tmp_path: Path, monkeypatch: Any, code: str | None
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    lost_answer(s3, monkeypatch, code)
+    move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    assert shown_in()["trips/c.jpg"] == "Family/c.jpg" and len(records(s3)) == 1
+
+
+def test_a_record_that_nobody_can_tell_about(s3: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+
+    def refuse(**_: Any) -> None:
+        raise EndpointConnectionError(endpoint_url="https://s3")
+
+    with monkeypatch.context() as patch:
+        lost_answer(s3, patch, None)
+        patch.setattr(s3, "head_object", refuse)
+        with pytest.raises(moves.MoveError) as error:
+            move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    assert error.value.why is moves.Why.NOT_CERTAIN
+    assert shown_in()["trips/c.jpg"] == "trips/c.jpg"
+    sync.sync(s3, BUCKET)
+    assert shown_in()["trips/c.jpg"] == "Family/c.jpg"  # as the message says
+
+
+def test_two_moves_at_the_same_moment_end_where_the_records_say(s3: Any, tmp_path: Path) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+
+    def one(target: str) -> None:
+        with contextlib.suppress(moves.MoveError):  # the other one was first
+            move(s3, (target, ""), keys=["data/trips/c.jpg"])
+
+    for turn in range(6):
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(one, [f"A{turn}", f"B{turn}"]))
+        with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as rebuilt:
+            assert shown(rebuilt) == shown_in()
+
+
 def test_a_plan_that_is_out_of_date_moves_nothing(s3: Any, tmp_path: Path) -> None:
     archive_folder(make_folder(tmp_path / "trips"), s3)
     with catalog.open_read_only() as cat:
@@ -462,6 +519,17 @@ def test_a_file_archived_again_later_is_where_it_was_archived(s3: Any, tmp_path:
         result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
     with result.catalog as rebuilt:
         assert result.moved == 0 and not changed(rebuilt)
+
+
+def test_a_place_from_before_a_file_was_archived_again_is_dropped(s3: Any, tmp_path: Path) -> None:
+    """A rebuild can start from a snapshot that still holds the place."""
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    move(s3, ("Family", ""), keys=["data/trips/c.jpg"])
+    found = moves.read(s3, BUCKET)
+    later = {"data/trips/c.jpg": "2999-01-01T00:00:00+00:00"}
+    with catalog.open_catalog() as cat:
+        assert moves.apply(cat, BUCKET, found, later) == 1
+        assert not changed(cat)
 
 
 def put_record(s3: Any, name: str, lines: list[Any] | bytes) -> str:
@@ -866,3 +934,40 @@ def test_records_travel_with_one_bucket(s3: Any, tmp_path: Path) -> None:
             assert other.replace_bucket(copy, BUCKET) == []
             assert other.move_records(BUCKET) == known
             assert other.move_records("another") == {}
+
+
+def test_a_move_right_after_a_download_is_not_taken_for_synced(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    one, two = two_computers(s3, tmp_path)
+    archive_more(s3, tmp_path, one)
+    sync.sync(s3, BUCKET, folder=one)
+    real = catalog.Catalog.replace_bucket
+
+    def then_moved(self: catalog.Catalog, *args: Any) -> Any:
+        dropped = real(self, *args)
+        move(s3, ("Family", ""), two, keys=["data/trips/c.jpg"])
+        return dropped
+
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog.Catalog, "replace_bucket", then_moved)
+        sync.sync(s3, BUCKET, folder=two)
+    assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.UPLOADED
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.DOWNLOADED
+    assert shown_in(one)["trips/c.jpg"] == "Family/c.jpg"
+
+
+def test_a_video_moved_apart_from_its_photo_is_listed(cat: catalog.Catalog) -> None:
+    """The photo was moved, then its video was archived."""
+    add(cat, "live/IMG_9.jpg", collection="trips", bucket=BUCKET, kind=media.PHOTO)
+    apply(cat, moves.plan(cat, BUCKET, ("Family", ""), keys=["data/trips/live/IMG_9.jpg"]))
+    add(cat, "live/IMG_9.mov", collection="trips", bucket=BUCKET, kind=media.VIDEO, duration_s=2.0)
+    left = browse.folder(cat, BUCKET, "trips", "live").files
+    assert [item.path for item in left.items] == ["live/IMG_9.mov"]
+    photo = browse.folder(cat, BUCKET, "Family", "").files.items[0]
+    assert photo.motion is not None and photo.motion.path == "live/IMG_9.mov"
+    # Moved again, the photo takes its video along, and they are one again.
+    apply(cat, moves.plan(cat, BUCKET, ("Work", ""), keys=["data/trips/live/IMG_9.jpg"]))
+    assert [item.name for item in browse.folder(cat, BUCKET, "Work", "").files.items] == [
+        "IMG_9.jpg"
+    ]

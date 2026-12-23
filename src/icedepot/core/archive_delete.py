@@ -47,6 +47,7 @@ from icedepot.core import (
     live_photos,
     marker,
     media,
+    places,
     snapshot,
     storage,
     sync,
@@ -99,6 +100,7 @@ class Planned:
     thumbs_kept: bool = False  # another file of the bucket has the same content
     refused: tuple[str, ...] = ()  # recorded keys that are not its standard ones: kept
     live_of: str = ""  # the path of its photo, for the video of a Live Photo planned with it
+    shown_at: str = ""  # where IceDepot shows it, when it was moved there
     video_kept: str = ""  # the key of its Live Photo video, when that one is not deleted
 
 
@@ -260,6 +262,7 @@ def plan(
                 thumbs_kept=kept and bool(standard),
                 refused=refused,
                 live_of=live_of.get(obj.id, ""),
+                shown_at="" if obj.shown_path is None else places.join(*obj.place),
                 video_kept=kept_videos.get(obj.id, ""),
             )
         )
@@ -640,6 +643,8 @@ def summary_lines(deletion: DeletePlan) -> list[str]:
             lines.append(
                 f"  check that this is the file you mean: the bucket holds it as {item.key}"
             )
+        if item.shown_at:
+            lines.append(f"  you moved it: IceDepot shows it as {item.shown_at}")
         if item.live_of:
             lines.append(f"  the video of the Live Photo {item.live_of}, deleted with it")
         if item.video_kept:

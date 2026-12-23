@@ -408,14 +408,16 @@ def _download(
                     if not _unchanged(local, digest, bucket):
                         raise SyncError(CHANGED_MEANWHILE)
 
-                dropped = local.replace_bucket(downloaded, bucket, check)
-                new_digest = catalog_digest(local, bucket)
+                digests: list[str] = []  # of what was downloaded, without a move made since
+                dropped = local.replace_bucket(
+                    downloaded, bucket, check, lambda: digests.append(catalog_digest(local, bucket))
+                )
                 objects = local.object_count(bucket)
         except catalog.CatalogError as error:
             raise SyncError(str(error)) from None
     save_record(
         bucket,
-        Record(info.generation, info.snapshot, new_digest, marker.format_time(clock())),
+        Record(info.generation, info.snapshot, digests[0], marker.format_time(clock())),
         folder,
     )
     return SyncResult(

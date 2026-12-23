@@ -963,7 +963,11 @@ class Catalog:
             return copy.image()
 
     def replace_bucket(
-        self, other: Catalog, bucket: str, check: Callable[[], None] | None = None
+        self,
+        other: Catalog,
+        bucket: str,
+        check: Callable[[], None] | None = None,
+        done: Callable[[], None] | None = None,
     ) -> list[str]:
         """Replace this catalog's records of ``bucket`` with ``other``'s, in one transaction.
 
@@ -978,7 +982,8 @@ class Catalog:
         is shown where it was archived.
 
         ``check`` runs once nothing else can write to this catalog, before anything is
-        replaced; what it raises stops the replacement.
+        replaced; what it raises stops the replacement. ``done`` runs after it, still before
+        anything else can write.
         """
         if self.read_only:
             raise CatalogError("The catalog was opened read-only; nothing was written.")
@@ -999,6 +1004,8 @@ class Catalog:
                         "The catalog records of the bucket could not be replaced (records "
                         "pointing to missing records); the catalog is unchanged."
                     )
+                if done is not None:
+                    done()
                 db.execute("COMMIT")
             except BaseException:
                 if db.in_transaction:

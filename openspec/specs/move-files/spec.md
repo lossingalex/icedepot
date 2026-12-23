@@ -34,6 +34,10 @@ Files and folders SHALL be movable into any folder of the same bucket, also outs
 - **WHEN** the user moves a file into the new folder `2019/Summer` of `Family`
 - **THEN** the file shows in `Family/2019/Summer`
 
+#### Scenario: New folder at the top
+- **WHEN** the user ticks two files, chooses "All folders" and writes `Best of`
+- **THEN** both files show in the new folder `Best of`, beside the other collections
+
 #### Scenario: Case of a folder
 - **WHEN** the folder `Family` exists and the user moves a file into `family`
 - **THEN** the file shows in `Family`
@@ -53,11 +57,15 @@ When a name is taken in the new folder, whatever its case, the file moved SHALL 
 - **THEN** it shows there as `IMG_1 (2).jpg`
 
 ### Requirement: Move record
-Before a move changes the catalog, IceDepot SHALL write one record `_moves/<UTC time>-<6 hex>.jsonl.gz` in `STANDARD`, with `If-None-Match: *`, naming the key and the new place of each file. When it cannot be written, nothing SHALL be moved. When the catalog cannot be changed after it, the user SHALL be told that the move is recorded and that the next sync shows it. A move SHALL NOT need the archive lock.
+Before a move changes the catalog, IceDepot SHALL write one record `_moves/<UTC time>-<6 hex>.jsonl.gz` in `STANDARD`, with `If-None-Match: *`, naming the key and the new place of each file. When S3 does not have it, nothing SHALL be moved. When S3 has it although its answer was lost, the move SHALL go on. When the catalog cannot be changed after it, the user SHALL be told that the move is recorded and that the next sync shows it. A move SHALL NOT need the archive lock.
 
 #### Scenario: Record refused
 - **WHEN** S3 refuses the record
 - **THEN** every file stays where it was shown, and the message says so
+
+#### Scenario: Nobody can tell
+- **WHEN** the connection is lost while the record is sent, and S3 cannot be asked whether it has it
+- **THEN** nothing is moved, and the message says that the next sync can still show the files in their new place
 
 #### Scenario: Moved during an upload
 - **WHEN** the user moves a folder while an upload runs
@@ -89,12 +97,30 @@ The catalog SHALL keep the names of the move records it followed. When a sync fi
 - **WHEN** a record is missing in the catalog and S3 refuses one
 - **THEN** every file stays where it was shown, the sync warns, and the next sync tries again
 
+### Requirement: Delete says where a moved file is shown
+The plan of a delete from the archive SHALL name, for each moved file, the place where IceDepot shows it, next to the path it was archived from.
+
+#### Scenario: Another file at the old path
+- **WHEN** `Y/a.jpg` was moved to `Z`, `X/a.jpg` was moved to `Y`, and the user deletes `data/Y/a.jpg`
+- **THEN** the plan says that IceDepot shows this file as `Z/a.jpg`
+
+### Requirement: Live Photo parts in two folders
+When the photo of a Live Photo is shown in one folder and its video in another, as when the video was archived after the photo was moved, each folder SHALL list the part it holds. Moving either part SHALL bring both together.
+
+#### Scenario: Video archived later
+- **WHEN** `live/IMG_9.jpg` was moved to `Family`, then `live/IMG_9.mov` is archived
+- **THEN** `live` lists the video, and `Family` lists the photo, which still plays it
+
 ### Requirement: Move page
 "Move to…" for ticked files and in the viewer, and "Move this folder" on a folder's page, SHALL open a page that names what will move and shows all folders to choose one, with a field for a new folder in it. Showing the page SHALL change nothing. It SHALL work with the keyboard and without JavaScript. After a refused move, the page SHALL keep what was chosen and say why. An error's own text SHALL NOT be shown.
 
 #### Scenario: Ticked files
 - **WHEN** the user ticks 3 files, presses "Move to…" and chooses `Family`
 - **THEN** the page they were ticked on is shown again, with "3 files moved to Family"
+
+#### Scenario: Cancelled
+- **WHEN** the user opens "Move this folder" and presses "Cancel"
+- **THEN** the same folder is shown again
 
 #### Scenario: Signed out
 - **WHEN** the user sends the form while signed out

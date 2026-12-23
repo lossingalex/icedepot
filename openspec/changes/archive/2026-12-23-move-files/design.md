@@ -31,6 +31,8 @@ The lock keeps two runs from writing the same files. A move only adds a record w
 
 After a move the page asks for a sync, so the other computers get it soon. During an upload that waits: the upload saves the catalog when it ends.
 
+When the answer to the record is lost, the page must not say that nothing was moved: the next sync would move the files. The record's name is random, so S3 saying "taken" means that it has it, and after another error IceDepot asks S3 whether the record is there. Moves run one after the other inside the program, so the records reach the bucket in the order the catalog changed.
+
 ## Names
 
 Names that differ only by case or by the way an accent is written are one name on most computers. A move uses the folder that is there already, and a file whose name is taken gets a number: `IMG_1 (2).jpg`. The files of a Live Photo, or a photo and its edits, share the name before the dot, so they are numbered together. Taken names are looked up once per folder, so moving 20,000 files stays under two seconds.

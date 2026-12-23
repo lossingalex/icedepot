@@ -6,7 +6,7 @@
 {% block page_head %}
   {% set title = "Move" if not what else ("Move " ~ (names[0] if names|length == 1 and not more else total|plural("file"))) %}
   {% set lede = "" if not what else (total|plural("file") if folders and names|length == 1 else "") %}
-  {{ page_head([("Folders", back)], title, here="Move", back="Back", icon_name="folder-input", lede=lede, width="roomy") }}
+  {{ page_head([("Folders", "/browse")], title, here="Move", back="Back", back_to=back, icon_name="folder-input", lede=lede, width="roomy") }}
 {% endblock %}
 {% block content %}
   {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
@@ -19,13 +19,13 @@
     {% for one in folders %}<input type="hidden" name="folder" value="{{ one }}">{% endfor %}
     <fieldset class="tree">
       <legend>Move to</legend>
-      <ul><li><label><input type="radio" name="to" value="/" required{% if files %} disabled{% elif not to %} checked{% endif %}>{{ icon("archive") }}<span class="name">All folders</span></label></li></ul>
+      <ul><li><label><input type="radio" name="to" value="/" required{% if not to %} checked{% endif %}>{{ icon("archive") }}<span class="name">All folders</span></label></li></ul>
       {% with branches = tree, pick = true, moving = folders, error = "" %}{% include "_folder_tree.html" %}{% endwith %}
     </fieldset>
     <div class="move-side">
       <label for="new">New folder in it, if you want one</label>
       <input type="text" id="new" name="new" value="{{ new }}" placeholder="Family" autocomplete="off" aria-describedby="new-hint">
-      <p class="hint" id="new-hint">For a folder inside another one, write Family/2019.</p>
+      <p class="hint" id="new-hint">For a folder inside another one, write Family/2019. For a new folder at the top, choose All folders.</p>
       <p class="actions">
         <button type="submit" class="button">{{ icon("folder-input") }} Move here</button>
         <a class="button quiet" href="{{ back }}">Cancel</a>

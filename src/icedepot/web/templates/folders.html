@@ -24,7 +24,7 @@
       {% set lede = view.total|plural("file") ~ (", " ~ view.folders|length|plural("folder") if view.folders else "") ~ ", " ~ view.size|size %}
       {% call page_head(crumbs, view.parents[-1][0], lede=lede, width="wide") %}
         {% include "_restore_add.html" %}
-        <a class="button quiet" href="/move?{{ ({'collection': view.collection, 'path': view.path} if view.path else {'collection': view.collection})|urlencode }}">{{ icon("folder-input") }} Move this folder</a>
+        <a class="button quiet" href="/move?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("folder-input") }} Move this folder</a>
         {{ view_switch() }}
       {% endcall %}
     {% endif %}

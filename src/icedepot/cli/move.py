@@ -4,6 +4,7 @@ The files in Deep Archive and on this computer are not touched."""
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
 import typer
@@ -61,6 +62,9 @@ def run_move(
 ) -> int:
     """Move into ``to`` after the person confirms, or back where the files were archived from
     with None. Then sync the catalog. Returns the exit code."""
+    if os.name == "nt":  # as in `icedepot folders`: a path may be typed with backslashes
+        texts = [text.replace("\\", "/") for text in texts]
+        to = None if to is None else to.replace("\\", "/")
     ready = _signed_in(overview)
     if ready is None:
         return 1
