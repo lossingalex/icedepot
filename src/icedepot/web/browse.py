@@ -27,7 +27,12 @@ THUMBNAILS = "thumbnails"
 TREE = "tree"
 VIEW_LABELS = {THUMBNAILS: "Thumbnails", TREE: "Tree"}
 VIEW_COOKIE = "icedepot_folders"
-VIEW_COOKIE_S = 365 * 24 * 3600
+# The order of the list in the tree display, as browse.Sort writes it.
+SORT_COOKIE = "icedepot_sort"
+CHOICE_COOKIE_S = 365 * 24 * 3600
+COLUMNS = {"name": "Name", "type": "Type", "date": "Date", "size": "Size"}
+# The titles closed on a page with folders and files, such as "folders". Set by sections.js.
+CLOSED_COOKIE = "icedepot_closed"
 
 log = logging.getLogger(__name__)
 
@@ -100,26 +105,47 @@ def known_view(text: str | None) -> str:
     return next((view for view in VIEW_LABELS if view == text), THUMBNAILS)
 
 
-def keep_view(request: Request, view: str) -> Response:
-    """The same page without ``view`` in its address, now shown in that display."""
-    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "view"])
-    answer = RedirectResponse(f"/browse?{query}" if query else "/browse", 303)
-    answer.headers.append(
-        "set-cookie",
-        f"{VIEW_COOKIE}={known_view(view)}; Max-Age={VIEW_COOKIE_S}; HttpOnly; SameSite=Strict; "
-        "Path=/browse",
-    )
+def keep_choices(request: Request, view: str | None, sort: str | None) -> Response:
+    """The same page without ``view`` and ``sort`` in its address, now shown that way."""
+    kept = [(k, v) for k, v in request.query_params.multi_items() if k not in ("view", "sort")]
+    answer = RedirectResponse(f"/browse?{urlencode(kept)}" if kept else "/browse", 303)
+    chosen = []
+    if view is not None:
+        chosen.append((VIEW_COOKIE, known_view(view)))
+    if sort is not None:
+        chosen.append((SORT_COOKIE, browse.parse_sort(sort).text))
+    for name, value in chosen:
+        answer.headers.append(
+            "set-cookie",
+            f"{name}={value}; Max-Age={CHOICE_COOKIE_S}; HttpOnly; SameSite=Strict; Path=/browse",
+        )
     return answer
+
+
+def _place(request: Request) -> list[tuple[str, str]]:
+    return [(k, v) for k, v in request.query_params.items() if k in ("collection", "path")]
+
+
+def sort_links(request: Request, sort: browse.Sort) -> list[dict[str, Any]]:
+    """The titles of the columns of the list: each sorts by it, from the first page."""
+    return [
+        {
+            "by": by,
+            "label": label,
+            "url": f"/browse?{urlencode([*_place(request), ('sort', sort.chosen(by).text)])}",
+            "on": by == sort.by,
+        }
+        for by, label in COLUMNS.items()
+    ]
 
 
 def view_links(request: Request) -> list[dict[str, Any]]:
     """The switch between the displays: this folder in each of them, from its first page."""
     shown = known_view(request.cookies.get(VIEW_COOKIE))
-    place = [(k, v) for k, v in request.query_params.items() if k in ("collection", "path")]
     return [
         {
             "label": label,
-            "url": f"/browse?{urlencode([*place, ('view', view)])}",
+            "url": f"/browse?{urlencode([*_place(request), ('view', view)])}",
             "on": view == shown,
         }
         for view, label in VIEW_LABELS.items()
@@ -143,21 +169,26 @@ def add_browse_routes(
         path: str = "",
         page: str = "1",
         view: str | None = None,
+        sort: str | None = None,
     ) -> Response:
-        if view is not None:
-            return keep_view(request, view)
+        if view is not None or sort is not None:
+            return keep_choices(request, view, sort)
         offset = (page_number(page) - 1) * browse.PAGE_SIZE
         as_tree = known_view(request.cookies.get(VIEW_COOKIE)) == TREE
+        order = browse.BY_NAME
         context: dict[str, Any] = {"view": None, "tree": None, "views": view_links(request)}
+        if as_tree:
+            order = browse.parse_sort(request.cookies.get(SORT_COOKIE))
+            context |= {"sort": order, "columns": sort_links(request, order)}
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
                 if collection:
-                    found = browse.folder(cat, bucket, collection, path, offset=offset)
+                    found = browse.folder(cat, bucket, collection, path, offset=offset, sort=order)
                     context["view"] = found
                     context["states"] = restore_states(bucket)
                 else:
-                    context["collections"] = browse.collections(cat, bucket)
+                    context["collections"] = browse.collections(cat, bucket, order)
                 if as_tree:
                     context["tree"] = browse.tree(cat, bucket, collection, path)
         except browse.NotFound as error:
@@ -168,6 +199,8 @@ def add_browse_routes(
         if collection:
             place = {"collection": collection, "path": found.path}
             context["links"] = _page_links(found.files, place, "/browse")
+            if found.folders and found.files.total:
+                context["closed"] = request.cookies.get(CLOSED_COOKIE, "").split(".")
             context["scope"] = [("scope", "folder"), *place.items()]
             context["all_label"] = f"Add the whole folder ({found.total:,}) to the restore basket"
         return render(request, "folders.html", context)
