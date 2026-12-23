@@ -33,6 +33,7 @@ OpenStore = Callable[[], saved.Store]
 log = logging.getLogger(__name__)
 
 READERS = 4  # folders read at the same time
+ROOM_WAIT_S = 60.0  # how long a folder waits for the ones before it to take their free space
 
 Phase = archive_job.Phase
 UNEXPECTED = (
@@ -217,6 +218,7 @@ class ArchiveRunner:
             job.keep = lambda items: self._save(lambda store: store.keep(saved_id, items))
         job.others_download = lambda disk: self._others_download(job, disk)
         job.cloud_reads = lambda: self._share(job)
+        job.room_turn = lambda: self._wait_for_room(job)
         job.wait()
         return job
 
@@ -236,6 +238,26 @@ class ArchiveRunner:
             for one in self._others(job)
             if disk is None or one.job.disk in (None, disk)
         )
+
+    def _wait_for_room(self, job: archive_job.ArchiveJob) -> None:
+        """Wait until the folders before this one in the list that are read now have taken their
+        free space: the first of the list gets it, not the one that is listed fastest. Not for
+        ever, since one may be on a drive that does not answer."""
+
+        def waits() -> bool:
+            for number, review in self._reviews.items():
+                if review.job is job:
+                    return False
+                if number in self._reading and not review.job.room_asked:
+                    return True
+            return False
+
+        until = time.monotonic() + ROOM_WAIT_S
+        with self._idle:
+            if self._uploading is not None and self._reviews[self._uploading].job is job:
+                return  # the person agreed to it already
+            while waits() and time.monotonic() < until and not job.view().stop_requested:
+                self._idle.wait(0.1)
 
     def _share(self, job: archive_job.ArchiveJob) -> int:
         """How many files of ``job`` may be downloaded at once now: the folders at work share the

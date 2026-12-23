@@ -256,16 +256,17 @@ def test_two_folders_that_start_at_once_never_take_the_same_room(tmp_path: Path)
         item = scanner.ScannedFile("a.jpg", root / "a.jpg", 5 * 10**9, 5, cloud_only=True)
         return scanner.ScanResult(root, [item])
 
-    asked, answer = threading.Event(), threading.Event()
-
-    def slow_disk(_: Path) -> int:
-        asked.set()
-        assert answer.wait(20)
+    def room(_: Path) -> int:
         return 8 * 10**9  # enough for one of them
 
-    jobs = [archive_job.ArchiveJob(tmp_path / name, disk_usage=slow_disk) for name in "ab"]
-    jobs[0].others_download = lambda _: jobs[1].to_download()
-    jobs[1].others_download = lambda _: jobs[0].to_download()
+    def asked_slowly(other: archive_job.ArchiveJob) -> int:
+        needed = other.to_download()
+        time.sleep(0.1)  # time for the other thread to ask too, were it let in
+        return needed
+
+    jobs = [archive_job.ArchiveJob(tmp_path / name, disk_usage=room) for name in "ab"]
+    jobs[0].others_download = lambda _: asked_slowly(jobs[1])
+    jobs[1].others_download = lambda _: asked_slowly(jobs[0])
     refused: list[archive_job.ArchiveJob] = []
 
     def start(job: archive_job.ArchiveJob) -> None:
@@ -277,13 +278,41 @@ def test_two_folders_that_start_at_once_never_take_the_same_room(tmp_path: Path)
     threads = [threading.Thread(target=start, args=(job,)) for job in jobs]
     for thread in threads:
         thread.start()
-    assert asked.wait(20)
-    answer.set()
     for thread in threads:
         thread.join(20)
     [second] = refused  # one, and not both
     assert sorted(job.to_download() for job in jobs) == [0, 5 * 10**9]
     assert second.to_download() == 0
+    [first] = [job for job in jobs if job is not second]
+    assert first.disk == os.stat(tmp_path).st_dev  # what the other folders compare with
+
+
+def test_a_review_downloads_no_more_files_at_once_than_its_share(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(12):
+        (folder / f"cloud{number}.jpg").write_bytes(b"%d" % number)
+    guard, now, most = threading.Lock(), 0, 0
+    real = scanner.sha256_of
+
+    def count(path: Path, stopped: threading.Event | None = None) -> str:
+        nonlocal now, most
+        with guard:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.01)
+        with guard:
+            now -= 1
+        return real(path, stopped)
+
+    monkeypatch.setattr(scanner, "sha256_of", count)
+    monkeypatch.setattr(scanner, "is_cloud_only", lambda _: True)
+    monkeypatch.setattr(scanner, "SHARE_SECONDS", 0.001)
+    job = archive_job.ArchiveJob(folder)
+    job.cloud_reads = lambda: 2
+    job.prepare(fakes.overview())
+    assert job.view().phase is archive_job.Phase.PLANNED
+    assert most == 2
 
 
 def test_a_new_date_alone_is_not_a_change(folder: Path, read: list[str]) -> None:

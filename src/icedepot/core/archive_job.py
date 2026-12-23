@@ -267,7 +267,7 @@ def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
             "Not enough free space to read the cloud-only files. They need "
             f"{format_size(error.needed)} free (including 1 GB to spare), and the disk has "
             f"{format_size(error.free + others)} free, of which other folders at work still "
-            f"need {format_size(others)}. {so} Try again when they are done."
+            f"need {format_size(others)}. {so} Free up space, then try again."
         )
     return (
         "Not enough free space to read the cloud-only files. They need "
@@ -369,6 +369,9 @@ class ArchiveJob:
         self.others_download: Callable[[int | None], int] = lambda _: 0
         self.disk: int | None = None  # the number of the disk they go to, None when not known
         self._others = 0  # what they needed at the last check
+        # Waits until the folders that come first have taken theirs, and whether this one has.
+        self.room_turn: Callable[[], None] = lambda: None
+        self.room_asked = False
         # How many of its files may be downloaded at once now.
         self.cloud_reads: Callable[[], int] = lambda: scanner.CLOUD_READS
         self._part_size = part_size
@@ -386,9 +389,15 @@ class ArchiveJob:
     def _take_room(self, listing: scanner.ScanResult) -> None:
         """Say that the cloud-only files of ``listing`` will be downloaded, when the disk has room
         for them beside what the other jobs download. Raises NotEnoughSpace."""
-        found = {item.rel_path: item.size for item in listing.cloud_only}
-        if not found:
-            return
+        try:
+            found = {item.rel_path: item.size for item in listing.cloud_only}
+            if found:
+                self.room_turn()
+                self._take(listing, found)
+        finally:
+            self.room_asked = True
+
+    def _take(self, listing: scanner.ScanResult, found: dict[str, int]) -> None:
         disk = _disk_of(listing.root)
         free = (self._disk_usage or scanner.free_bytes)(listing.root)
         with _room:

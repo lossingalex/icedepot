@@ -36,15 +36,15 @@ IceDepot SHALL upload the folders agreed to one after the other, in the order of
 - **THEN** the review waits for the catalog, up to about two minutes, instead of failing
 
 ### Requirement: Folders at work share the free space
-Several folders may be read while another is uploaded. The free space check of one SHALL leave out what the others still have to download to the same disk. When folders start at the same moment, one SHALL be checked after the other. When the others are why there is no room, the page SHALL say so, and to try again when they are done.
+Several folders may be read while another is uploaded. The free space check of one SHALL leave out what the others still have to download to the same disk. When several are read, the first of the list SHALL get the room, unless it has not asked for it within a minute. When the others are why there is no room, the page SHALL say so, and to free up space.
 
 #### Scenario: Room for one
 - **WHEN** an upload still has to download 2 GB, the disk has 2.5 GB free, and a folder with online-only files is reviewed
 - **THEN** no file of that folder is read, and the page says that other folders at work still need 2 GB
 
 #### Scenario: Two at the same moment
-- **WHEN** two folders start together and the disk has room for the online-only files of one
-- **THEN** one is read, and the other says why it is not
+- **WHEN** two folders start together, as after a restart, and the disk has room for the online-only files of one
+- **THEN** the first of the list is read, also when it takes longer to list its files, and the other says why it is not
 
 ## ADDED Requirements
 
