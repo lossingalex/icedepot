@@ -33,7 +33,7 @@
       {% if shell.health %}
       <div class="foot">
         {% with where = "side" %}{% include "_shell_health.html" %}{% endwith %}
-        <p class="version">IceDepot {{ shell.version }}</p>
+        <p class="version"><a href="/about"{% if request.url.path == "/about" %} aria-current="page"{% endif %}>About IceDepot {{ shell.version }}</a></p>
       </div>
       {% endif %}
     </header>

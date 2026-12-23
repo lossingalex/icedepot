@@ -33,6 +33,7 @@ from icedepot.web import (
     shell,
     shown,
 )
+from icedepot.web.about import add_about_routes
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.health import add_health_routes
@@ -255,6 +256,8 @@ def create_app(
         admin=admin_client,
         open_catalog=source.open_catalog,
     )
+
+    add_about_routes(app, templates)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

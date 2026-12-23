@@ -52,7 +52,7 @@ If you set up IceDepot before the 90-day sign-in: update your `icedepot` stack i
 
 ### The overview
 
-The first page shows how many files are archived, their size, what storing them costs a month, and the files of each year. Below are the things that wait for you (restored files to download, folders to clean up after their upload, an upload that ended early), the last runs, and one line each on the bucket, the catalog and the audit. These numbers come from this computer's own records, so they are there without a sign-in too. `uv run icedepot status` prints the total.
+The first page shows how many files are archived, their size, what storing them costs a month, and the files of each year. Below are the things that wait for you (restored files to download, folders to clean up after their upload, an upload that ended early), the last runs, and one line each on the bucket, the catalog and the audit. These numbers come from this computer's own records, so they are there without a sign-in too. `uv run icedepot status` prints the total. The last line, and the bottom of the menu, lead to **About IceDepot**: the disclaimer in plain words, the version, the license and where to give feedback.
 
 ### Archive from the page
 
