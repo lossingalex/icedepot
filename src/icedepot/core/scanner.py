@@ -21,7 +21,8 @@ import threading
 import time
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -275,19 +276,12 @@ def _name_on_disk(folder_names: Sequence[str], name: str) -> str | None:
     return _nfc(found[0]) if len(found) == 1 else None
 
 
-def is_folder(path: Path) -> bool:
-    """Raises ScanError when the system refuses to say: no permission, a name too long, or a
-    network share that went away."""
+@contextmanager
+def refusals_said(path: Path) -> Iterator[None]:
+    """Turn a refusal of the system into a ScanError with the reason: no permission, a name too
+    long, or a network share that went away."""
     try:
-        return path.is_dir()
-    except OSError as error:
-        raise ScanError(f"{path} cannot be read: {_reason(error)}.") from None
-
-
-def is_file(path: Path) -> bool:
-    """Raises ScanError when the system refuses to say."""
-    try:
-        return path.is_file()
+        yield
     except OSError as error:
         raise ScanError(f"{path} cannot be read: {_reason(error)}.") from None
 
@@ -300,14 +294,16 @@ def choose(paths: Sequence[Path]) -> Target:
     """
     if not paths:
         raise ScanError("Choose a folder or files to archive.")
-    if len(paths) == 1 and not is_file(paths[0]):
-        return Target(paths[0])  # scan() says when it is not a folder
+    with refusals_said(paths[0]):
+        if len(paths) == 1 and not paths[0].is_file():
+            return Target(paths[0])  # scan() says when it is not a folder
     files = [Path(os.path.abspath(path)) for path in paths]
     for given, path in zip(paths, files, strict=True):
-        if is_folder(path):
-            raise ScanError(f"{given} is a folder. Give one folder, or files of one folder.")
-        if not is_file(path):
-            raise ScanError(f"{given} is not a file, or does not exist.")
+        with refusals_said(path):
+            if path.is_dir():
+                raise ScanError(f"{given} is a folder. Give one folder, or files of one folder.")
+            if not path.is_file():
+                raise ScanError(f"{given} is not a file, or does not exist.")
     folders = {path.parent for path in files}
     if len(folders) > 1:
         raise ScanError("The files are in different folders. Archive them one folder at a time.")
@@ -334,12 +330,10 @@ def scan(
     With ``names``, only those files directly inside the folder are listed, by the same rules.
     """
     root = Path(folder)
-    if not is_folder(root):
-        raise ScanError(f"{root} is not a folder, or does not exist.")
-    try:
+    with refusals_said(root):
+        if not root.is_dir():
+            raise ScanError(f"{root} is not a folder, or does not exist.")
         parts = root.resolve().parts
-    except OSError as error:
-        raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
     if any(_is_bundle(part) for part in parts):
         raise ScanError(
             f"{root} is inside a library bundle, which IceDepot never scans. "
