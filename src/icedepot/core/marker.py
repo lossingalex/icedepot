@@ -121,6 +121,9 @@ def parse_time(value: object) -> datetime:
         raise ValueError(f"{value!r} is not a UTC time such as 2026-12-17T14:00:00Z") from None
 
 
+_LOCK_ID = re.compile(r"[A-Za-z0-9]{1,64}", re.ASCII)
+
+
 def plain_name(text: str) -> str:
     """A computer's name kept to at most 63 plain characters, or ``unknown computer``."""
     return _DEVICE_CHARS.sub("", text).strip()[:63].strip() or UNKNOWN_DEVICE
@@ -236,7 +239,10 @@ def _lock(block: object) -> Lock | None:
         raise ValueError("lock is not an object")
     # Whoever can write to the bucket chose this name, and it is printed in terminals.
     device = plain_name(_text(block, "device"))
-    lock = Lock(_text(block, "id"), device, _text(block, "since"), _text(block, "expires"))
+    number = _text(block, "id")
+    if not _LOCK_ID.fullmatch(number):
+        raise ValueError("lock id is not one IceDepot makes")
+    lock = Lock(number, device, _text(block, "since"), _text(block, "expires"))
     parse_time(lock.since)
     parse_time(lock.expires)
     return lock

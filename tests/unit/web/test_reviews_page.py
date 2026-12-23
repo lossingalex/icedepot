@@ -834,3 +834,38 @@ def test_the_speed_limit_counts_for_every_folder(folders: list[Path]) -> None:
     page.post("/archive/speed", speed_limit="5")
     add(page, folders[1])
     assert [r.job.view().speed_limit for r in page.runner.reviews()] == [5, 5]
+
+
+def test_an_upload_tells_the_menu_that_the_sign_in_ended(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    """The real server makes its runner before the app: the app hears of its answers too."""
+    now = [ready(session)()]
+    page = Page(lambda: now[0])
+    add(page, folders[0])
+    assert "Not signed in" not in page.text("/archive")
+    now[0] = fakes.overview(auth.SignIn.NOT_SIGNED_IN)()
+    page.post("/archive/upload", **about(page, "one"))
+    assert phases(page)["one"] is not Phase.DONE
+    assert "Not signed in" in page.text("/archive")
+
+
+def test_downloads_of_two_folders_share_the_free_space(
+    folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder is read while another is uploaded, and both download to the same disk."""
+    gb = 10**9
+    monkeypatch.setattr(archive_job.scanner, "free_bytes", lambda path: 5 * gb // 2)
+    monkeypatch.setattr(archive_job.scanner, "is_cloud_only", lambda st: True)
+    page = Page(ready(session), start=Held())
+    add(page, *folders[:2])
+    one, two = page.runner.reviews()
+    page.runner._uploading, page.runner._reading = one.id, two.id
+    one.job._downloads = {"one.jpg": 2 * gb}
+    two.job.prepare(ready(session))
+    state = two.job.view()
+    assert state.phase is Phase.FAILED
+    assert "1.0 GB free (including 1 GB to spare), and the disk has 2.5 GB free" in state.error
+    assert "another folder at work still needs 2.0 GB" in state.error
+    assert two.job.to_download() == 0  # it gave up
+    assert one.job.others_download(folders[0]) == 0

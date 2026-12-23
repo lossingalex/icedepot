@@ -757,7 +757,7 @@ def add_archive_routes(
         path = Path(os.path.abspath(os.path.expanduser(folder)))
         try:
             target = scanner.choose([path / name for name in files] or [path])
-            if target.names is None and (files or not path.is_dir()):
+            if target.names is None and (files or not scanner.is_folder(path)):
                 missing = path / files[0] if files else path
                 raise scanner.ScanError(f"{missing} is not a folder or a file on this computer.")
         except scanner.ScanError as error:

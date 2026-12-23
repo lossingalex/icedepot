@@ -205,7 +205,7 @@ def test_no_space_check_without_cloud_only_files(tmp_path: Path) -> None:
 
 
 def test_real_disk_usage_is_used_by_default(tmp_path: Path) -> None:
-    assert scanner._free_bytes(tmp_path) > 0
+    assert scanner.free_bytes(tmp_path) > 0
 
 
 def test_sha256(tmp_path: Path) -> None:
@@ -791,3 +791,29 @@ def test_scan_of_chosen_files_only(tmp_path: Path) -> None:
     assert [item.rel_path for item in result.skipped] == ["d.gdoc"]
     assert [item.rel_path for item in result.unreadable] == ["gone.jpg", "trip"]
     assert not scanner.scan(tmp_path).chosen_only
+
+
+def test_a_file_with_an_impossible_date_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its time does not fit in the catalog. The others are read."""
+    write(tmp_path / "a.jpg", b"a")
+    write(tmp_path / "late.jpg", b"late")
+    # Not every disk can hold such a date, so the limit is moved instead.
+    os.utime(tmp_path / "a.jpg", (1_000_000_000, 1_000_000_000))
+    monkeypatch.setattr(scanner, "DATE_LIMIT_NS", 1_500_000_000 * 10**9)
+    found = scanner.scan(tmp_path)
+    assert [item.rel_path for item in found.files] == ["a.jpg"]
+    assert [(item.rel_path, item.reason) for item in found.unreadable] == [
+        ("late.jpg", "its modified time is not a real date")
+    ]
+    [done] = scanner.hash_files(found).hashed
+    assert done.ctime_ns == 0  # changed just now, after the limit
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a link")
+def test_a_link_to_itself_is_not_a_folder(tmp_path: Path) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(scanner.ScanError, match="is not a folder, or does not exist"):
+        scanner.scan(loop)

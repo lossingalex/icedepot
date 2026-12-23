@@ -4,6 +4,7 @@
 import json
 import os
 import shutil
+import signal
 import socket
 import sys
 import threading
@@ -118,6 +119,9 @@ def make_runner(overview: OverviewProvider = status.overview) -> ArchiveRunner:
     return ArchiveRunner(overview)
 
 
+SHUTDOWN_S = 10  # how long the server waits for pages still loading when it stops
+
+
 def make_server(
     settings: ServerSettings,
     overview: OverviewProvider = status.overview,
@@ -129,6 +133,8 @@ def make_server(
         access_log=False,
         server_header=False,
         date_header=False,
+        # A page still loading, or a paused video, must not hold up the end of an upload.
+        timeout_graceful_shutdown=SHUTDOWN_S,
     )
     return uvicorn.Server(config)
 
@@ -150,18 +156,41 @@ def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
     server.run(sockets=[sock])
 
 
+class Terminated(KeyboardInterrupt):
+    """The system asked IceDepot to stop (SIGTERM): at logout, at shutdown, or launchd."""
+
+
+@contextmanager
+def stops_like_ctrl_c() -> Iterator[None]:
+    """Let SIGTERM end the server as Ctrl+C does, instead of ending the process on the spot with
+    the archive lock still in the bucket."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # only the main thread may set a signal's handler
+        return
+
+    def stop(*_: object) -> None:
+        raise Terminated
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 RUN_WAIT_STEP_S = 0.5
 READ_WAIT_S = 10.0
 
 
-def end_page_run(runner: ArchiveRunner) -> None:
+def end_page_run(runner: ArchiveRunner, limit: float | None = None) -> None:
     """After the server stops, let a page run end cleanly before IceDepot exits.
 
     The run stops after the current file, writes the manifest of what is verified, finishes
     its batch and releases the bucket lock. Ctrl+C again quits at once: the next archive run
-    then finishes the records, and the lock clears by itself.
+    then finishes the records, and the lock clears by itself. After ``limit`` seconds the file
+    under way is cut short and only the lock is given back: the system does not wait longer.
     """
-    writing = runner.writing
+    writing, uploads = runner.writing, runner.at_upload
     runner.stop()
     if not runner.busy:
         return
@@ -172,22 +201,40 @@ def end_page_run(runner: ArchiveRunner) -> None:
         with suppress(KeyboardInterrupt):
             runner.wait(READ_WAIT_S)
         return
-    typer.echo(
-        "An archive run is still going. It stops after the current file, then writes its "
-        "records and releases the bucket lock. Press Ctrl+C again to quit at once."
-    )
+    if uploads:
+        typer.echo(
+            "An archive run is still going. It stops after the current file, then writes its "
+            "records and releases the bucket lock. Press Ctrl+C again to quit at once."
+        )
+    else:
+        typer.echo(
+            "A catalog sync or an audit is still going, and IceDepot waits for its end. "
+            "Press Ctrl+C again to quit at once."
+        )
+    until = None if limit is None else time.monotonic() + limit
     minutes = int(marker.LOCK_DURATION.total_seconds() // 60)
     try:
         while not runner.wait(RUN_WAIT_STEP_S):
-            pass
+            if until is not None and time.monotonic() >= until:
+                raise Terminated
+    except Terminated:
+        runner.give_lock_back()
+        typer.echo("The system does not wait longer: IceDepot stopped in the middle of its work.")
+        if uploads:
+            typer.echo("Archive the same folder again to carry on.")
+        return
     except KeyboardInterrupt:
+        if not uploads:
+            typer.echo("Quit before the catalog sync or the audit ended. Start it again later.")
+            return
         typer.echo(
             "Quit before the archive run ended. The next archive run finishes its records, "
             f"and the bucket lock clears by itself within {minutes} minutes "
             "(or run `icedepot unlock`)."
         )
         return
-    typer.echo("The archive run stopped. Archive the same folder again to carry on.")
+    if uploads:
+        typer.echo("The archive run stopped. Archive the same folder again to carry on.")
 
 
 def _version_callback(value: bool) -> None:
@@ -259,31 +306,42 @@ def serve(
         typer.echo("Choose another port with --port, or leave it out to use a free one.", err=True)
         raise typer.Exit(code=1) from None
 
+    with stops_like_ctrl_c():
+        _serve(sock, no_browser=no_browser, background=background)
+    typer.echo("IceDepot stopped.")
+
+
+def _serve(sock: socket.socket, *, no_browser: bool, background: bool) -> None:
+    """Run the server on ``sock`` until it is stopped, then end its work."""
     settings = ServerSettings(port=sock.getsockname()[1])
     runner = make_runner()
     server = make_server(settings, runner=runner)
-    runner.load()
-    if background:
-        saved = _save_link(settings.launch_url)
-        typer.echo(f"IceDepot {version('icedepot')} is running in the background.")
-        if saved:
-            typer.echo("Open it with `icedepot service open`.")
-    else:
-        typer.echo(f"IceDepot {version('icedepot')} is running. Open this link in your browser:")
-        typer.echo(f"  {settings.launch_url}")
-        typer.echo("The link works only for this run. Press Ctrl+C to stop.")
-        if not no_browser:
-            open_browser_when_started(server, settings.launch_url)
+    limit: float | None = None
     try:
+        runner.load()
+        if background:
+            saved = _save_link(settings.launch_url)
+            typer.echo(f"IceDepot {version('icedepot')} is running in the background.")
+            if saved:
+                typer.echo("Open it with `icedepot service open`.")
+        else:
+            typer.echo(
+                f"IceDepot {version('icedepot')} is running. Open this link in your browser:"
+            )
+            typer.echo(f"  {settings.launch_url}")
+            typer.echo("The link works only for this run. Press Ctrl+C to stop.")
+            if not no_browser:
+                open_browser_when_started(server, settings.launch_url)
         run_server(server, sock)
+    except Terminated:
+        limit = service.STOP_SECONDS
     except KeyboardInterrupt:
         pass  # Ctrl+C is how the server is stopped; Uvicorn raises it again once stopped
     finally:
         sock.close()
         if background:
             _save_link("")
-    end_page_run(runner)
-    typer.echo("IceDepot stopped.")
+    end_page_run(runner, limit)
 
 
 def _save_link(url: str) -> bool:

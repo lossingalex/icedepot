@@ -87,7 +87,7 @@ def test_not_enough_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_not_enough_space_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cloud_only_scan(tmp_path, monkeypatch)
-    monkeypatch.setattr(scanner, "_free_bytes", lambda _: 5 * 10**8)
+    monkeypatch.setattr(scanner, "free_bytes", lambda _: 5 * 10**8)
     result = runner.invoke(cli.app, ["scan", str(tmp_path), "--hash"])
     assert result.exit_code == 1
     assert "need 1.0 GB free" in result.output

@@ -264,6 +264,10 @@ def test_keep_alive_records_renew_errors(s3: Any) -> None:
             ).encode(),
             "is not a UTC time",
         ),
+        *(
+            (json.dumps(document(lock={**lock_of("d", START), "id": odd})).encode(), "lock id")
+            for odd in ("\ud800", "one\ntwo", "a b", "x" * 65)
+        ),
     ],
 )
 def test_unreadable_marker(s3: Any, body: bytes, reason: str) -> None:

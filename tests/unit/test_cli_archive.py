@@ -129,7 +129,7 @@ def test_missing_folder(tmp_path: Path) -> None:
 def test_not_enough_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path / "movie.mov", b"x" * 2500)
     monkeypatch.setattr(scanner, "is_cloud_only", lambda st: True)
-    monkeypatch.setattr(scanner, "_free_bytes", lambda _: 5 * 10**8)
+    monkeypatch.setattr(scanner, "free_bytes", lambda _: 5 * 10**8)
     monkeypatch.setattr(scanner, "sha256_of", lambda *_: pytest.fail("a file was read"))
     result = runner.invoke(cli.app, ["archive", str(tmp_path), "--dry-run"])
     assert result.exit_code == 1

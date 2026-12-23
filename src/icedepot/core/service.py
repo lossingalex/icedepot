@@ -16,6 +16,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,11 @@ LINK_FILE = "server-link.txt"
 LOG_FILE = "server.log"
 # launchd starts agents with a short PATH; add the usual places of user-installed tools.
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+# When the system stops the service, IceDepot ends the file it uploads, for this long at most,
+# then gives the archive lock back. launchd waits longer than that before it ends the process.
+STOP_SECONDS = 60.0
+EXIT_TIME_OUT = 90
+STOP_POLL_SECONDS = 0.5
 NOT_SUPPORTED = (
     "The background service is for macOS and Windows. On this system, keep "
     "`icedepot serve` running in a terminal while uploads run."
@@ -60,7 +66,7 @@ def _run(command: Sequence[str]) -> int:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=30,
+            timeout=EXIT_TIME_OUT + 10,
             check=False,
         ).returncode
     except (OSError, subprocess.TimeoutExpired):
@@ -113,6 +119,7 @@ def agent(python: str, data: Path, data_override: str | None = None) -> bytes:
             "ProgramArguments": [python, "-m", "icedepot", "serve", "--background"],
             "RunAtLoad": True,
             "KeepAlive": {"SuccessfulExit": False},
+            "ExitTimeOut": EXIT_TIME_OUT,
             "EnvironmentVariables": environment,
             "StandardOutPath": log,
             "StandardErrorPath": log,
@@ -130,13 +137,24 @@ class Status:
     running: bool
 
 
+def _stop_mac(run: Run) -> None:
+    """Unload the service, if it is loaded, and wait until it has ended its upload."""
+    name = f"{_domain()}/{LABEL}"
+    if run(["launchctl", "print", name]) != 0:
+        return
+    run(["launchctl", "bootout", name])
+    until = time.monotonic() + EXIT_TIME_OUT
+    while run(["launchctl", "print", name]) == 0 and time.monotonic() < until:
+        time.sleep(STOP_POLL_SECONDS)
+
+
 def _install_mac(home: Path | None, data: Path, python: str, run: Run) -> Path:
     """Write IceDepot's LaunchAgent and load it. Returns its path. Raises ServiceError."""
     path = agent_path(home)
     try:
         log_path(data).parent.mkdir(parents=True, exist_ok=True)
         path.parent.mkdir(parents=True, exist_ok=True)
-        run(["launchctl", "bootout", f"{_domain()}/{LABEL}"])  # an earlier one, if any
+        _stop_mac(run)  # an earlier one, if any
         path.write_bytes(agent(python, data, os.environ.get(config.DATA_DIR_VARIABLE)))
     except OSError as error:
         raise ServiceError(f"Cannot write {path}: {error.strerror or error}.") from None
@@ -151,7 +169,7 @@ def _install_mac(home: Path | None, data: Path, python: str, run: Run) -> Path:
 def _uninstall_mac(home: Path | None, run: Run) -> bool:
     """Unload the service and remove IceDepot's own LaunchAgent file. False if none."""
     path = agent_path(home)
-    run(["launchctl", "bootout", f"{_domain()}/{LABEL}"])
+    _stop_mac(run)
     if not path.is_file():
         return False
     try:

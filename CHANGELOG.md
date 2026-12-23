@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When the system stops IceDepot (at logout, at shutdown, or `icedepot service uninstall` and `install` again), it now ends the file it uploads, writes its records and gives the archive lock back, as after Ctrl+C. After a minute it cuts a long file short and still gives the lock back. Before, the lock stayed in the bucket for up to 15 minutes. Run `icedepot service install` once more to give a service installed earlier the time for this.
+- The menu, the lock sign and the sign-in page now follow what an upload or a review learns from AWS: they no longer say "signed in" after an upload found that the sign-in ended.
+- A file with an impossible date (after the year 2262) no longer stops the review of its whole folder: it is listed as one that cannot be archived, and the others go on.
+- A review and an upload that run at the same time no longer count the same free disk space twice for their online-only files.
+- A path typed on the archive page that the system refuses to look at (no permission, or a name that is too long) now gets the reason in the form instead of an error page.
+- An archive lock with an odd id in the bucket is now treated as a damaged file: the unlock page says so, and `icedepot unlock` can replace it. Before, the page could fail or never remove it.
 - The archive page no longer says "safe to delete" about files that changed, or whose archived copy was deleted, after the upload: the page of a folder and its note look at the folder and the catalog again each time they are opened, and say when. The list and the overview lead to that page instead of naming a number.
 - A folder reviewed before the first sign-in, at the prices of one region, is shown again with the right price when your archive turns out to be in another region. Before, the upload started without asking.
 - The page of a restore no longer keeps offering a download that just ended: when a download ended at the very moment the page was made, the page showed the old state until it was loaded again.

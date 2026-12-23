@@ -266,3 +266,14 @@ def test_renew_does_not_take_the_answer_of_an_earlier_look() -> None:
     works[0]()
     renewing.join(10)
     assert seen[0].signed_in and started.is_set()
+
+
+def test_the_end_of_a_look_is_not_the_end_of_the_next_one() -> None:
+    aws = Aws(READY)
+    one = new_look(aws)
+    one.open()
+    first = one._ended
+    aws.answer(2)
+    one.open(again=True)
+    first.set()
+    assert first.is_set() and not one._ended.is_set()
