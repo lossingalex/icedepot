@@ -7,7 +7,7 @@ import dataclasses
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -615,3 +615,63 @@ def test_other_content_at_a_key_without_a_deletion_record(tmp_path: Path, s3: An
     )
     with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
         assert [obj.sha256 for obj in again.all_objects()] == [hashlib.sha256(b"third").hexdigest()]
+
+
+@pytest.fixture
+def later(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """S3 with a clock of its own. Calling it lets 5 seconds pass."""
+    clock = [MOMENT]
+    monkeypatch.setattr("moto.s3.models.utcnow", lambda: clock[0].replace(tzinfo=None))
+    return lambda: clock.append(clock.pop() + timedelta(seconds=5))
+
+
+class NoManifest:
+    """The computer goes down before it writes the manifest of its run."""
+
+    def __init__(self, s3: Any) -> None:
+        self.s3 = s3
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.s3, name)
+
+    def put_object(self, **kwargs: Any) -> Any:
+        if kwargs["Key"].startswith(storage.MANIFEST_PREFIX):
+            raise KeyboardInterrupt
+        return self.s3.put_object(**kwargs)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_archived_again_by_a_run_without_a_manifest(
+    tmp_path: Path, s3: Any, later: Callable[[], None], known: bool
+) -> None:
+    """Only the object itself says that it is another file. ``known`` is whether the bucket has
+    the manifest of the first run."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        archive_folder(write(tmp_path / "1" / "a.txt", b"old").parent, s3, cat)
+        later()
+        archive_folder(write(tmp_path / "2" / "copy.txt", b"old").parent, s3, cat, "phone")
+        before = cat.bucket_copy(BUCKET)
+        if not known:
+            for item in s3.list_objects_v2(Bucket=BUCKET, Prefix="_manifests/")["Contents"]:
+                s3.delete_object(Bucket=BUCKET, Key=item["Key"])
+        later()
+        deletion = archive_delete.plan(cat, BUCKET, ["data/photos/a.txt"])
+        archive_delete.delete(deletion, s3=s3, admin_s3=s3, cat=cat, confirmed=True)
+        later()
+        with pytest.raises(KeyboardInterrupt):
+            archive_folder(write(tmp_path / "3" / "a.txt", b"new").parent, NoManifest(s3), cat)
+
+    class NoDetails:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def head_object(self, **_: Any) -> Any:
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "HeadObject")
+
+    copy = before.bucket_copy(BUCKET)
+    with pytest.raises(rebuild.RebuildError, match="could not be checked"):
+        rebuild.rebuild(NoDetails(), BUCKET, base=copy)
+    with rebuild.rebuild(s3, BUCKET, base=before).catalog as merged:
+        (found,) = merged.all_objects()
+        assert found.sha256 == hashlib.sha256(b"new").hexdigest()
+        assert merged.alias_paths(found.id) == []

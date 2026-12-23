@@ -52,6 +52,10 @@ Files that leave go first, then the places of the others. Each half is complete 
 
 Last, when everything went well, the folder and the folders in it are forgotten when the person had made them by hand (`moves.forget_folder`), so that no empty folder stays behind.
 
+The same times decide whether a place taken out was found again by a later archive run. The clocks of two computers can be minutes apart, and the time in a run's id against the time in a record would then forget a place that is there. The computers' own times count only within one second of S3's.
+
+The audit reads the deletion records in the same way. Otherwise each file of a folder that was deleted and archived again would be a problem that nobody can clear.
+
 ## Many files
 
 One file takes about ten requests, so 27,000 files one after the other would take hours, longer than the hour the admin sign-in lasts. Files are deleted in groups of 100, with 10 requests at the same time. The first group is one file: when S3 refuses it, nothing else is tried. For each group:
@@ -70,7 +74,7 @@ When the network goes away in a group, up to 100 files may be left recorded as m
 
 ## Archived again after a delete
 
-A key that was deleted can be used again. The manifests of both files stay in the bucket, so a rebuild or a merge must not mix them: the records must be those of the file that is there now, or the catalog would call a local file safe to delete whose content is gone. A deletion record says when the first one went. When a later manifest uploaded the key again, what older manifests say of it is left out, other paths included. Times are the ones S3 gave the manifests and records, whatever the clocks of the computers say. Without a deletion record, a key with two contents is asked for in S3, and the content it holds counts.
+A key that was deleted can be used again. The manifests of both files stay in the bucket, so a rebuild or a merge must not mix them: the records must be those of the file that is there now, or the catalog would call a local file safe to delete whose content is gone. A deletion record says when the first one went. When a later manifest uploaded the key again, what older manifests say of it is left out, other paths included. Times are the ones S3 gave the manifests and records, whatever the clocks of the computers say. The object itself counts too: a run can end after its upload and before its manifest, and then only the object is newer than the delete. Its own details are then what is recorded, and a merge stops when S3 does not give them. Without a deletion record, a key with two contents is asked for in S3, and the content it holds counts.
 
 The thumbnails of a file are removed with one request instead of three for each. S3's answer names each one it refused; it is not asked again afterwards. For the originals it still is.
 

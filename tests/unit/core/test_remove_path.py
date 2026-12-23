@@ -126,11 +126,15 @@ def test_rebuild_leaves_the_path_out(folder: Path, s3: Any) -> None:
     assert result.catalog.alias_paths(found.id) == ["photos/old/a.jpg"]
 
 
-def test_archiving_the_path_again_brings_it_back(folder: Path, s3: Any) -> None:
+def test_archiving_the_path_again_brings_it_back(
+    folder: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock of the computer that archives is an hour behind: the times of S3 decide."""
     archive_folder(folder, s3)
     remove(s3)
     later = datetime.now(UTC) + timedelta(minutes=1)
-    archive_folder(folder, s3, batch_id=archive.new_batch_id(later))
+    monkeypatch.setattr("moto.s3.models.utcnow", lambda: later.replace(tzinfo=None))
+    archive_folder(folder, s3, batch_id=archive.new_batch_id(later - timedelta(hours=1)))
     assert sorted(paths()) == ["photos/copy/a.jpg", "photos/old/a.jpg"]
     result = rebuild.rebuild(s3, BUCKET, use_snapshots=False)
     assert result.paths_removed == 0

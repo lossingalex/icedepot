@@ -89,18 +89,12 @@ def _batch_time(batch_id: str, fallback: str) -> str:
     return moment.isoformat(timespec="seconds")
 
 
-def _batch_moment(batch_id: str | None) -> datetime | None:
+def batch_moment(batch_id: str | None) -> datetime | None:
     """When the run started, from its id. None when the id does not say."""
     match = _BATCH_TIME.match(batch_id or "")
     if match is None:
         return None
     return datetime.strptime(match.group(1) + "+0000", "%Y%m%dT%H%M%SZ%z")
-
-
-def _before(batch_id: str | None, removed_at: datetime) -> bool:
-    """Whether the run recorded a path before it was removed (yes when its time is unknown)."""
-    moment = _batch_moment(batch_id)
-    return moment is None or moment <= removed_at
 
 
 def _base(
@@ -188,12 +182,14 @@ class _Builder:
         self.cat = cat
         self.result = result
         self.batches = cat.batch_ids()
-        # Paths the user removed: when, by (key, collection, path).
-        self.removed: dict[tuple[str, str, str], datetime] = {}
+        # Paths the user removed, by (key, collection, path).
+        self.removed: dict[tuple[str, str, str], deletions.RemovedPath] = {}
         self.left_out: set[tuple[str, str, str]] = set()
         # Keys that several runs uploaded: a file deleted from the archive, and archived again
         # later. The lines after the first one, with their runs.
         self.again: dict[str, list[tuple[dict[str, Any], str]]] = {}
+        # Keys whose record may be the one of a deleted file: only the object can tell.
+        self.unsure: set[str] = set()
         self.received: dict[str, str] = {}  # when S3 got the manifest of each run
         # What older manifests say of a key is about a file that is not there any more.
         self.since: dict[str, str] = {}
@@ -214,7 +210,8 @@ class _Builder:
             aliases += self._manifest(manifest)
         self._start_again(data, records)
         self._settle_contents(data)
-        for removed in records.paths:
+        self.removed = records.removed()
+        for removed in self.removed.values():
             self._drop_path(removed)
         for line in aliases:
             self._alias(line)
@@ -287,17 +284,19 @@ class _Builder:
     def _start_again(self, data: dict[str, Listed], records: deletions.Records) -> None:
         """For each key that was deleted, and archived again since: keep the newest record, and
         only the paths recorded since the delete."""
-        for key, times in records.keys.items():
+        for key in records.keys:
             found = self.cat.object_by_key(key, self.bucket)
             if key not in data or found is None:
                 continue
             first = self.received.get(found.batch_id or "", "")
             lines = self.again.get(key, [])
-            newest = max([first, *(self.received[batch_id] for _, batch_id in lines)])
-            deleted = max((when for when in times if when <= newest), default="")
+            times = [self.received[batch_id] for _, batch_id in lines]
+            deleted = records.since(key, max([first, data[key].modified, *times]))
             if not deleted:
-                continue  # named only by a delete that did not get to it
+                continue
             self.since[key] = deleted
+            if not first:
+                self.unsure.add(key)
             if not first or first >= deleted:
                 continue
             kept = [
@@ -306,19 +305,26 @@ class _Builder:
                 if self.received.get(batch_id or "", deleted) >= deleted
             ]
             self.cat.remove_object(found.id)
-            line, batch_id = max(lines, key=lambda one: self.received[one[1]])
-            added = self._add(line, batch_id)
-            for alias in kept:
-                self.cat.add_alias(added, *alias)
+            newer = [one for one in lines if self.received[one[1]] >= deleted]
+            if newer:
+                self._add(*max(newer, key=lambda one: self.received[one[1]]))
+            else:  # its run ended before it wrote its manifest
+                self._recover(data[key], needed=True)
+            again = self.cat.object_by_key(key, self.bucket)
+            if again is not None:
+                for alias in kept:
+                    self.cat.add_alias(again.id, *alias)
 
     def _settle_contents(self, data: dict[str, Listed]) -> None:
         """For each key that was archived again with other content, keep the record of what the
         bucket holds now. The other one would call files archived that are not."""
-        for key, lines in self.again.items():
+        for key in dict.fromkeys([*self.again, *sorted(self.unsure)]):
+            lines = self.again.get(key, [])
             found = self.cat.object_by_key(key, self.bucket)
             if key not in data or found is None:
                 continue
-            if all(line["sha256"] == found.sha256 for line, _ in lines):
+            same_content = all(line["sha256"] == found.sha256 for line, _ in lines)
+            if same_content and key not in self.unsure:
                 continue
             try:
                 stored = storage.head(self.s3, self.bucket, key)
@@ -331,13 +337,13 @@ class _Builder:
                 if same:
                     self._add(*same[-1])
                 else:
-                    self._recover(data[key])
+                    self._recover(data[key], needed=True)
             now = self.cat.object_by_key(key, self.bucket)
             batch_id = same[-1][1] if same else now.batch_id if now is not None else None
             since = self.received.get(batch_id or "", "")
             self.since[key] = max(since, self.since.get(key, ""))
 
-    def _add(self, line: dict[str, Any], batch_id: str) -> int:
+    def _add(self, line: dict[str, Any], batch_id: str) -> None:
         added = self.cat.add_object(
             bucket=self.bucket,
             key=line["key"],
@@ -374,7 +380,6 @@ class _Builder:
                 )
                 continue
             self.cat.add_thumb(added.id, thumb["variant"], thumb["key"], thumb["bytes"])
-        return added.id
 
     def _alias(self, line: dict[str, Any]) -> None:
         if self.received.get(line["batch_id"], "") < self.since.get(line["key"], ""):
@@ -389,7 +394,7 @@ class _Builder:
         if self.cat.has_alias(target.id, line["collection"], line["rel_path"]):
             return
         path = (line["key"], line["collection"], line["rel_path"])
-        if path in self.removed and _before(line["batch_id"], self.removed[path]):
+        if path in self.removed and self._is_removed(line["batch_id"], self.removed[path]):
             self.left_out.add(path)
             return
         self.left_out.discard(path)
@@ -402,26 +407,30 @@ class _Builder:
         )
         self.result.aliases += 1
 
+    def _is_removed(self, batch_id: str | None, removed: deletions.RemovedPath) -> bool:
+        return removed.includes(self.received.get(batch_id or "", ""), batch_moment(batch_id))
+
     def _drop_path(self, removed: deletions.RemovedPath) -> None:
         """Take a path the user removed out of the base catalog, unless a later archive run
-        recorded it again, and remember it for the manifests."""
-        path = (removed.key, removed.collection, removed.rel_path)
-        earlier = self.removed.get(path)
-        self.removed[path] = max(earlier, removed.removed_at) if earlier else removed.removed_at
+        recorded it again."""
         target = self.cat.object_by_key(removed.key, self.bucket)
         if target is None:
             return
         batches = self.cat.alias_batches(target.id, removed.collection, removed.rel_path)
-        if batches and all(_before(batch, removed.removed_at) for batch in batches):
+        if batches and all(self._is_removed(batch, removed) for batch in batches):
             self.cat.remove_alias(target.id, removed.collection, removed.rel_path)
-            self.left_out.add(path)
+            self.left_out.add(removed.path)
 
     # Objects in no manifest
 
-    def _recover(self, item: Listed) -> None:
+    def _recover(self, item: Listed, needed: bool = False) -> None:
+        """Record an object by its own details. When S3 does not give them, that is a problem of
+        the result, or a RebuildError when they are ``needed``: an earlier record is wrong."""
         try:
             stored = storage.head(self.s3, self.bucket, item.key)
         except storage.StorageError as error:
+            if needed:
+                raise RebuildError(f"{item.key} could not be checked: {error}.") from None
             self.result.problems.append(f"{item.key}: cannot be checked ({error})")
             return
         parts = item.key[len(DATA_PREFIX) :].split("/", 1)

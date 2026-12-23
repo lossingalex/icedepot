@@ -144,11 +144,19 @@ On the pages, a delete by place SHALL run in the background, never at the same t
 - **THEN** the page says how many files left the archive and how many stay in other folders, and leads back to the folder above
 
 ### Requirement: A key used again after a delete
-When a file was deleted and another was archived at its key later, a catalog rebuild or merge SHALL hold the records of the later one only: its content, and the other paths recorded since the delete.
+When a file was deleted and another was archived at its key later, a catalog rebuild or merge SHALL hold the records of the later one only: its content, and the other paths recorded since the delete. What came first SHALL be told by the times S3 received the objects, the manifests and the deletion records, whatever the clocks of the computers say.
 
 #### Scenario: Edited and archived again
 - **WHEN** `data/trip/a.txt` was deleted and archived again with other content, and a computer that knew the old one syncs
 - **THEN** its catalog has the content that the bucket holds, and a local file with the old content is not called safe to delete
+
+#### Scenario: Archived again by a run that did not finish
+- **WHEN** the run that archived `data/trip/a.txt` again ended before it wrote its manifest, and another computer merges
+- **THEN** its catalog has the content of the object in the bucket
+
+#### Scenario: Clocks that differ
+- **WHEN** a computer whose clock is 10 minutes ahead deletes the folder `phone`, and another archives `phone` again a minute later
+- **THEN** every computer records the files at their place in `phone`
 
 ## MODIFIED Requirements
 

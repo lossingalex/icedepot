@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -27,6 +28,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 PREFIX = "_deletions/"
 KIND = "icedepot-deletion"
 VERSION = 1
+
+READERS = 8  # records read at the same time
 
 _KEY_TAKEN = frozenset({"PreconditionFailed", "412"})
 
@@ -96,12 +99,29 @@ def received(item: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class RemovedPath:
-    """Another path of the file at ``key``, removed at ``removed_at``."""
+    """Another path of the file at ``key``, removed at ``removed_at`` by the clock of the computer
+    that did it. S3 received the record at ``received``."""
 
     key: str
     collection: str
     rel_path: str
     removed_at: datetime
+    received: str = ""
+
+    @property
+    def path(self) -> tuple[str, str, str]:
+        return self.key, self.collection, self.rel_path
+
+    def includes(self, recorded: str, started: datetime | None) -> bool:
+        """Whether an archive run recorded the path before it was removed, so that it is gone.
+
+        ``recorded`` is when S3 received the manifest of the run, and ``started`` the run's own
+        time. The clocks of two computers can differ, so S3's times decide. The others count
+        only within one second, or when a time of S3 is not known.
+        """
+        if recorded and self.received and recorded != self.received:
+            return recorded < self.received
+        return started is None or started <= self.removed_at
 
 
 @dataclass
@@ -112,6 +132,19 @@ class Records:
     keys: dict[str, list[str]] = field(default_factory=dict)
     paths: list[RemovedPath] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # records that cannot be read
+
+    def since(self, key: str, newest: str) -> str:
+        """When the file that was at ``key`` before the one of ``newest`` was deleted. What was
+        recorded earlier is about that file. "" when none was deleted before ``newest``: a
+        record can also name a file that the delete did not get to."""
+        return max((when for when in self.keys.get(key, []) if when <= newest), default="")
+
+    def removed(self) -> dict[tuple[str, str, str], RemovedPath]:
+        """The last removal of each path."""
+        found: dict[tuple[str, str, str], RemovedPath] = {}
+        for one in sorted(self.paths, key=lambda one: (one.received, one.removed_at)):
+            found[one.path] = one
+        return found
 
 
 def _moment(text: object) -> datetime | None:
@@ -124,7 +157,7 @@ def _moment(text: object) -> datetime | None:
         return None
 
 
-def _paths(found: dict[str, Any]) -> Iterable[RemovedPath]:
+def _paths(found: dict[str, Any], when: str) -> Iterable[RemovedPath]:
     removed_at = _moment(found.get("deleted_at"))
     listed = found.get("paths")
     if removed_at is None or not isinstance(listed, list):
@@ -134,7 +167,7 @@ def _paths(found: dict[str, Any]) -> Iterable[RemovedPath]:
             continue
         key, collection, rel_path = (entry.get(n) for n in ("key", "collection", "rel_path"))
         if isinstance(key, str) and isinstance(collection, str) and isinstance(rel_path, str):
-            yield RemovedPath(key, collection, rel_path, removed_at)
+            yield RemovedPath(key, collection, rel_path, removed_at, when)
 
 
 def read(s3: Any, bucket: str) -> Records:
@@ -150,14 +183,20 @@ def read(s3: Any, bucket: str) -> Records:
     except (ClientError, BotoCoreError) as error:
         records.problems.append(f"{PREFIX}: cannot be listed ({reason(error)})")
         return records
-    for key, when in listed:
+
+    def one(key: str) -> Any:
         try:
-            body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-            found = json.loads(body)
-        except (ClientError, BotoCoreError) as error:
-            records.problems.append(f"{key}: cannot be read ({reason(error)})")
+            return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        except (ClientError, BotoCoreError, ValueError) as error:
+            return error
+
+    with ThreadPoolExecutor(READERS) as pool:
+        read_now = list(pool.map(one, [key for key, _ in listed]))
+    for (key, when), found in zip(listed, read_now, strict=True):
+        if isinstance(found, (ClientError, BotoCoreError)):
+            records.problems.append(f"{key}: cannot be read ({reason(found)})")
             continue
-        except ValueError:
+        if isinstance(found, ValueError):
             records.problems.append(f"{key}: not a valid deletion record")
             continue
         objects = found.get("objects") if isinstance(found, dict) else None
@@ -171,7 +210,7 @@ def read(s3: Any, bucket: str) -> Records:
         for entry in objects:
             if isinstance(entry, dict) and isinstance(entry.get("key"), str):
                 records.keys.setdefault(str(entry["key"]), []).append(when)
-        records.paths.extend(_paths(found))
+        records.paths.extend(_paths(found, when))
     return records
 
 
