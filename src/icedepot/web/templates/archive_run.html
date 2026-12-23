@@ -6,7 +6,7 @@
 {% macro listing(title, lines) -%}
   {% if lines %}
   <details>
-    <summary>{{ title }} ({{ lines|length }})</summary>
+    <summary>{{ title }} ({{ lines|length|number }})</summary>
     <ul class="paths">{% for line in lines %}<li>{{ line }}</li>{% endfor %}</ul>
   </details>
   {% endif %}
@@ -64,7 +64,7 @@
     {% if refresh %}
       <section class="card run" aria-label="Progress">
       {% include "_run_live.html" %}
-      <div class="actions">
+      {% set buttons %}
       {% if s.stop_requested %}
         <p class="status">Stopping{% if s.phase == Phase.UPLOADING %} after the current file{% endif %}.</p>
       {% else %}
@@ -88,7 +88,8 @@
         {% endif %}
         {% if s.phase not in (Phase.UPLOADING, Phase.FINISHING) and not s.checking_again %}{{ take_off() }}{% endif %}
       {% endif %}
-      </div>
+      {% endset %}
+      {% if buttons|trim %}<div class="actions">{{ buttons }}</div>{% endif %}
       </section>
       {% if s.phase == Phase.HASHING and not s.checking_again %}
       <p class="reassure">{{ icon("info") }} <span>IceDepot reads every file to check its content (SHA-256). Nothing is uploaded at this step: you see the cost first, then decide. You can close this tab, the reading goes on while IceDepot runs.</span></p>
@@ -246,8 +247,8 @@
           <li><strong>Archived and verified:</strong> {{ r.archived|length|plural("file") }}, {{ r.archived_bytes|size }}.</li>
           <li><strong>Recorded as other paths of archived files:</strong> {{ result_counts.aliases|plural("file") }}.</li>
           <li><strong>Already archived:</strong> {{ plan_counts.already|plural("file") }}.</li>
-          <li><strong>Thumbnails made:</strong> {{ r.thumbnails_made }}.</li>
-          <li><strong>Previews made:</strong> {{ r.previews_made }}.</li>
+          <li><strong>Thumbnails made:</strong> {{ r.thumbnails_made|number }}.</li>
+          <li><strong>Previews made:</strong> {{ r.previews_made|number }}.</li>
           {% if r.manifest_key %}<li>Manifest written: <code>{{ r.manifest_key }}</code>.</li>{% endif %}
           {% if s.saved %}<li>Catalog snapshot {% if s.saved.unchanged %}up to date{% else %}saved{% endif %}: <code>{{ s.saved.key }}</code>.</li>{% endif %}
         </ul>

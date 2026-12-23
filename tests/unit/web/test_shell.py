@@ -158,11 +158,11 @@ def test_run_pill() -> None:
     assert shell.run_pill(None) is None
     assert pill(phase.PLANNED) is None
     assert pill(phase.SCANNING) == shell.RunPill("Reading the folder", "2019", id=3)
-    assert pill(phase.HASHING, hashed=2, to_hash=9) == shell.RunPill(
-        "Reading files", "2 of 9 files", 2, 9, 3
-    )
+    assert pill(
+        phase.HASHING, hashed=2, to_hash=9, hashed_bytes=5, to_hash_bytes=10
+    ) == shell.RunPill("Reading files", "2 of 9 files", 50, 3)
     assert pill(phase.UPLOADING, done=3, to_do=8) == shell.RunPill(
-        "Uploading", "3 of 8 files", 3, 8, 3
+        "Uploading", "3 of 8 files", 37, 3
     )
     paused = pill(phase.UPLOADING, done=3, to_do=8, paused=True)
     assert paused is not None and paused.title == "Upload paused"
@@ -178,7 +178,7 @@ def test_the_run_is_on_every_page() -> None:
     text = browser(fakes.overview(), runner).get("/browse").text
     assert '<a id="run-pill" class="run-pill" href="/archive/run?id=3">' in text
     assert "Uploading 3 of 8 files" in words(text)
-    assert '<progress max="8" value="3"' in text
+    assert '<progress max="100" value="37"' in text
 
 
 def fill_basket(count: int) -> list[str]:

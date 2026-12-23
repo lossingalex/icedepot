@@ -17,3 +17,10 @@ Counts of files on the pages of a run, on the review and in the frame SHALL have
 #### Scenario: Large folder
 - **WHEN** 12407 of 26840 files are read
 - **THEN** the page and the frame show "12,407 of 26,840 files"
+
+### Requirement: One percent for a folder
+How far a folder is SHALL be worked out by size, and be the same on its page, in the list and in the frame.
+
+#### Scenario: Many small files first
+- **WHEN** 46% of the files of a folder and 64% of their size are read
+- **THEN** its page, the list and the frame all show 64% done

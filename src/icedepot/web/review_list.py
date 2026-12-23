@@ -7,6 +7,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from icedepot.core import archive_job, cost, plan
 from icedepot.web.runner import Review, not_saved
@@ -28,8 +29,6 @@ class Row:
     shown: str = ""
     upload: str = ""
     again: str = ""
-    done: int = 0
-    total: int = 0
     percent: int | None = None  # how far it is, by size; None when nothing is counted
     removable: bool = True
     chosen: int = 0  # how many files were chosen, 0 for the whole folder
@@ -121,14 +120,13 @@ def row(review: Review, uploading: bool = False) -> Row:
         return made("restoring", "Reading", "Listing the files")
     if phase is Phase.HASHING:
         text = f"{state.hashed:,} of {files_text(state.to_hash)}"
-        return made("restoring", "Reading", text, done=state.hashed, total=state.to_hash)
+        return made("restoring", "Reading", text)
     if phase in (Phase.UPLOADING, Phase.FINISHING):
         word = "Paused" if state.paused else "Uploading"
         text = f"{state.done:,} of {files_text(state.to_do)}"
         if phase is Phase.FINISHING:
             word, text = "Finishing", "Making the report"
-        counts = {"done": state.done, "total": state.to_do}
-        return made("restoring", word, text, **counts)
+        return made("restoring", word, text)
     if review.agreed and uploading:
         return made("restoring", "Checking", "Asking AWS who is signed in")
     if review.agreed:
@@ -168,17 +166,37 @@ def fingerprint(shown: object) -> str:
     return hashlib.sha256(repr(shown).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
+def told_apart(rows: list[Row]) -> dict[int, str]:
+    """What tells folders with the same name apart, by their number: the nearest part of the path
+    the others do not have there, or how many files were chosen."""
+    found = {}
+    parts = {one.id: Path(one.folder).parts[::-1] for one in rows}
+    for one in rows:
+        twins = [parts[other.id] for other in rows if other.name == one.name and other is not one]
+        if not twins:
+            continue
+        for level, part in enumerate(parts[one.id]):
+            if all(level >= len(twin) or twin[level] != part for twin in twins):
+                found[one.id] = f"in {part}" if level else part
+                break
+        else:
+            found[one.id] = f"{files_text(one.chosen)} chosen" if one.chosen else "the whole folder"
+    return found
+
+
 TABS = 4  # folders shown at the top of a folder's page
 
 
 @dataclass(frozen=True)
 class Bar:
     """The top of a folder's page: the list the folder is in. ``rows`` are the folder and its
-    neighbors in the list. ``summary`` follows the number of folders: how many are in each state."""
+    neighbors in the list, ``apart`` what tells those of the same name apart. ``summary``
+    follows the number of folders: how many are in each state."""
 
     total: int
     summary: str
     rows: list[Row]
+    apart: dict[int, str]
     moving: bool
     mark: str
 
@@ -194,5 +212,6 @@ def bar(reviews: list[Review], here: int, uploading: Callable[[int], bool]) -> B
     at = next((place for place, one in enumerate(rows) if one.id == here), 0)
     first = max(0, min(at - 1, len(rows) - TABS))
     near = rows[first : first + TABS]
+    apart = told_apart(rows)
     seen = [(one.id, one.name, one.state, one.percent) for one in near]
-    return Bar(len(rows), summary, near, moving(rows), fingerprint((summary, seen)))
+    return Bar(len(rows), summary, near, apart, moving(rows), fingerprint((summary, seen, apart)))

@@ -337,28 +337,6 @@ The report SHALL be made again, from the folder and the catalog as they are, eac
 - **WHEN** the user deleted the folder and opens the page again
 - **THEN** the page says that the folder is not on this computer any more, and leads to its files in the library
 
-### Requirement: The list at the top of a folder's page
-When the list holds more than one folder, the page of a folder SHALL show at its top how many folders the list has and how many are in each state, and up to four folders, this one and those next to it in the list, each with its name, its state in a word and, while it is read or uploaded, how far it is in percent. Each SHALL link to its page, and the current one SHALL be marked for screen readers too.
-
-#### Scenario: Two folders read at once
-- **WHEN** `2016` and `2017` are read and the user opens the page of `2016`
-- **THEN** the top says "2 folders, all reading", shows both with their percent, and `2017` opens with one click
-
-#### Scenario: Long list
-- **WHEN** the list has eight folders and the user opens the sixth
-- **THEN** the top counts all eight by state and shows four of them, the sixth among them
-
-#### Scenario: Only one folder
-- **WHEN** the list has one folder
-- **THEN** the top shows no list, only the way back and the button to add a folder
-
-### Requirement: The list at the top moves
-The list at the top of a folder's page SHALL move without a click while a folder of the list is under way, also when the folder of the page is not, and SHALL keep the keyboard focus.
-
-#### Scenario: Reviewed folder while another one is read
-- **WHEN** the user looks at the cost of a folder while another one is read
-- **THEN** the state of the other one moves, and a speed limit being typed stays
-
 ### Requirement: Collection name in sight
 The part of the archive form with the collection name and the preview choices SHALL be open when the page opens.
 
@@ -427,3 +405,36 @@ A typed or picked name that is the folder's own name SHALL count as no name, so 
 #### Scenario: Archived before, still in the list
 - **WHEN** the folder `2019` was archived with no name typed and is still in the list, and the user takes it from "Archived before"
 - **THEN** the list shows `2019` once
+
+### Requirement: The list at the top of a folder's page
+When the list holds more than one folder, the page of a folder SHALL show at its top how many folders the list has and how many are in each state, and up to four folders, this one and those next to it in the list, each with its name, its state in a word and, while it is read or uploaded, how far it is in percent. Each SHALL link to its page, and the current one SHALL be marked for screen readers too.
+
+#### Scenario: Two folders read at once
+- **WHEN** `2016` and `2017` are read and the user opens the page of `2016`
+- **THEN** the top says "2 folders, all reading", shows both with their percent, and `2017` opens with one click
+
+#### Scenario: Long list
+- **WHEN** the list has eight folders and the user opens the sixth
+- **THEN** the top counts all eight by state and shows four of them, the sixth among them
+
+#### Scenario: Only one folder
+- **WHEN** the list has one folder
+- **THEN** the top shows no list, only the way back and the button to add a folder
+
+### Requirement: The list at the top moves
+The list at the top of a folder's page SHALL move without a click while a folder of the list is under way, also when the folder of the page is not, and SHALL keep the keyboard focus. When the folder of the page itself got to another step or has another review, the whole page SHALL load again, so its parts never contradict each other. Without JavaScript, a page that does not reload itself SHALL have a link to refresh it.
+
+#### Scenario: Reviewed folder while another one is read
+- **WHEN** the user looks at the cost of a folder while another one is read
+- **THEN** the state of the other one moves, and a speed limit being typed stays
+
+#### Scenario: Agreed to in another tab
+- **WHEN** a reviewed folder is open in one tab and its upload button is pressed in another
+- **THEN** the first tab shows the upload too, and no upload button any more
+
+### Requirement: Folders of the same name can be told apart
+When folders of the list have the same name, the top of a folder's page SHALL say for each what tells it apart: the nearest folder above it that the others do not share, or how many of its files were chosen.
+
+#### Scenario: Two copies of a year
+- **WHEN** the list has `2016` of iCloud Drive and `2016` of Google Drive
+- **THEN** each shows its place under its name

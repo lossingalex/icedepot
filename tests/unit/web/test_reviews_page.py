@@ -1060,9 +1060,19 @@ def show(page: Page, name: str, state: archive_job.State) -> None:
     review.job.view = lambda: state  # type: ignore[method-assign]
 
 
+def asking_for_the_top(page: Page, number: int) -> str:
+    """The address the page of folder ``number`` asks for its top."""
+    found = re.search(
+        r'hx-get="(/archive/run/list[^"]+)"', page.get(f"/archive/run?id={number}").text
+    )
+    assert found is not None
+    return found[1].replace("&amp;", "&")
+
+
 def top(page: Page, number: int) -> str:
     """The words of the list at the top of the page of folder ``number``."""
-    return page.text(f"/archive/run/list?id={number}").split("Reading files")[0].strip()
+    url = re.sub("mark=[^&]*", "mark=", asking_for_the_top(page, number))
+    return page.text(url).split("Reading files")[0].strip()
 
 
 def test_the_list_is_at_the_top_of_a_folders_page(
@@ -1116,11 +1126,10 @@ def test_the_top_moves_while_another_folder_is_read(
     assert "What it costs" in html
     assert "htmx.min.js" in html
     assert 'http-equiv="refresh"' not in html  # it would wipe what is typed
-    found = re.search(r'hx-get="(/archive/run/list[^"]+)"', html)
-    assert found is not None
-    asking = found[1].replace("&amp;", "&")
+    asking = asking_for_the_top(page, 1)
     same = page.get(asking)
-    assert same.text == "" and same.headers["hx-reswap"] == "none"
+    assert same.headers["hx-reswap"] == "none"
+    assert 'id="list-bar"' not in same.text and 'id="run-pill"' in same.text
     show(page, "two", reading(folders[1], 1, 30))
     part = page.get(asking).text
     assert "<html" not in part and 'id="list-bar"' in part and "30%" in part
@@ -1130,6 +1139,69 @@ def test_the_top_moves_while_another_folder_is_read(
     assert "hx-get" not in page.get(asking).text
     page.runner.remove(1)
     assert page.get(asking).headers["hx-refresh"] == "true"
+
+
+def test_the_page_never_contradicts_its_top(folders: list[Path], session: boto3.Session) -> None:
+    """The folder is agreed to in another tab, or reviewed again, while another one is read."""
+    held = Held()
+    page = Page(ready(session), start=held)
+    add(page, folders[0])
+    held.run()
+    add(page, folders[1])
+    asking = asking_for_the_top(page, 1)
+    assert "hx-refresh" not in page.get(asking).headers
+    page.post("/archive/upload", **about(page, "one"))
+    assert page.get(asking).headers["hx-refresh"] == "true"
+    assert "hx-refresh" not in page.get(asking_for_the_top(page, 1)).headers
+
+
+def test_the_top_without_javascript(folders: list[Path], session: boto3.Session) -> None:
+    held = Held()
+    page = Page(ready(session), start=held)
+    add(page, folders[0])
+    held.run()
+    assert "Refresh this page" not in page.text("/archive/run?id=1")
+    add(page, folders[1])
+    assert "Refresh this page" in page.text("/archive/run?id=1")
+    assert "Refresh this page" not in page.text("/archive/run?id=2")  # reloads itself
+
+
+def test_folders_of_the_same_name_are_told_apart() -> None:
+    def one(number: int, name: str, folder: str, chosen: int = 0) -> review_list.Row:
+        return review_list.Row(number, name, str(Path(folder)), "", "", "", chosen=chosen)
+
+    rows = [
+        one(1, "2016", "/u/iCloud/Photos/2016"),
+        one(2, "2016", "/u/Google Drive/Photos/2016"),
+        one(3, "2017", "/u/iCloud/Photos/2017"),
+        one(4, "Trips", "/u/Alps"),
+        one(5, "Trips", "/u/Samui"),
+        one(6, "Trips", "/u/Samui", 1200),
+    ]
+    assert review_list.told_apart(rows) == {
+        1: "in iCloud",
+        2: "in Google Drive",
+        4: "Alps",
+        5: "the whole folder",
+        6: "1,200 files chosen",
+    }
+
+
+def test_the_top_names_the_place_of_a_twin(tmp_path: Path, session: boto3.Session) -> None:
+    page = Page(ready(session), start=Held())
+    for place in ("iCloud", "Google Drive"):
+        write(tmp_path / place / "2016" / "a.jpg", b"x")
+        add(page, tmp_path / place / "2016")
+    text = page.text("/archive/run?id=1")
+    assert "2016 in iCloud Waiting 2016 in Google Drive Waiting" in text
+
+
+def test_long_lists_have_separators(folders: list[Path], session: boto3.Session) -> None:
+    page = Page(ready(session))
+    for number in range(1001):
+        write(folders[0] / f".{number}.tmp", b"")
+    add(page, folders[0])
+    assert re.search(r"\(1,00\d\)", page.text("/archive/run?id=1"))
 
 
 def test_progress_is_by_size() -> None:

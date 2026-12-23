@@ -896,6 +896,10 @@ def add_archive_routes(
             return "checking" if state.checking_again else state.phase.value
         return "next" if review.agreed else state.phase.value
 
+    def page_mark(review: Review, state: archive_job.State) -> str:
+        """What the whole run page is about: when it changes, its body is out of date."""
+        return f"{live_mark(review, state)}.{state.shown}"
+
     def is_live(review: Review, state: archive_job.State) -> bool:
         return state.running or review.agreed or state.phase is archive_job.Phase.WAITING
 
@@ -927,6 +931,7 @@ def add_archive_routes(
                 "not_checked": not_checked,
                 **run_context(review, state),
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
+                "page_mark": page_mark(review, state),
                 "bar": bar(runner.reviews(), review.id, runner.uploading),
                 "not_saved": not_saved(review, state),
                 "speed_refused": speed == "invalid",
@@ -954,16 +959,21 @@ def add_archive_routes(
         return render(request, "_run_live.html", {**run_context(review, state), "live": True})
 
     @app.get("/archive/run/list", response_class=HTMLResponse)
-    def bar_part(request: Request, id: str = "", mark: str = "") -> Response:
-        """The list at the top of a folder's page, for a page that shows ``mark``. Nothing when
-        nothing changed."""
+    def bar_part(request: Request, id: str = "", mark: str = "", at: str = "") -> Response:
+        """The list at the top of a folder's page, for a page that shows ``mark``: only the run in
+        the frame when the list did not change. The whole page is asked for again when its own
+        folder is not ``at`` the same any more, so the page never contradicts its top."""
         review = asked(id)
-        if review is None:
+        here = page_mark(review, review.job.view()) if review is not None else ""
+        if review is None or here != at:
             return Response(headers={"HX-Refresh": "true"})
         found = bar(runner.reviews(), review.id, runner.uploading)
         if found.mark == mark:
-            return HTMLResponse("", headers={"HX-Reswap": "none"})
-        return render(request, "_list_bar.html", {"bar": found, "review": review, "live": True})
+            pill = render(request, "_run_pill.html", {"oob": True})
+            pill.headers["HX-Reswap"] = "none"
+            return pill
+        parts = {"bar": found, "review": review, "page_mark": here, "live": True}
+        return render(request, "_list_bar.html", parts)
 
     @app.post("/archive/show-folder")
     async def show_the_folder(request: Request) -> Response:

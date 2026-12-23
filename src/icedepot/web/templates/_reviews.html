@@ -16,7 +16,7 @@
         <div class="what">
           <p><span class="state {{ r.kind }}">{{ r.state }}</span> <a id="open-{{ r.id }}" href="/archive/run?id={{ r.id }}"><strong>{{ r.name }}</strong></a></p>
           <p>{{ r.text }}</p>
-          {% if r.total %}<progress max="{{ r.total }}" value="{{ r.done }}" aria-label="{{ r.state }} {{ r.name }}"></progress>{% endif %}
+          {% if r.percent is not none %}<progress max="100" value="{{ r.percent }}" aria-label="{{ r.state }} {{ r.name }}"></progress>{% endif %}
           <p class="mono hint">{{ r.folder }}{% if r.chosen %} ({{ r.chosen|plural("chosen file") }}){% endif %}</p>
           {% if r.not_saved %}<p class="hint">{{ r.not_saved }}</p>{% endif %}
         </div>

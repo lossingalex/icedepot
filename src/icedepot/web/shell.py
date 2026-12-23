@@ -22,6 +22,7 @@ from starlette.requests import Request
 from icedepot.core import archive_job, auth, catalog, health, restore, status, sync
 from icedepot.web import human
 from icedepot.web.lock import LockWatch
+from icedepot.web.review_list import progress
 from icedepot.web.runner import Review
 
 log = logging.getLogger(__name__)
@@ -134,8 +135,7 @@ class RunPill:
 
     title: str
     detail: str
-    done: int = 0
-    total: int = 0
+    percent: int | None = None
     id: int = 0
 
 
@@ -148,15 +148,14 @@ def run_pill(review: Review | None) -> RunPill | None:
         return RunPill(
             "Upload paused" if state.paused else "Uploading",
             f"{state.done:,} of {state.to_do:,} files",
-            state.done,
-            state.to_do,
+            progress(state),
             review.id,
         )
     if state.checking_again:
         return RunPill("Checking for changes", state.folder.name, id=review.id)
     if state.phase is phase.HASHING:
         detail = f"{state.hashed:,} of {state.to_hash:,} files"
-        return RunPill("Reading files", detail, state.hashed, state.to_hash, review.id)
+        return RunPill("Reading files", detail, progress(state), review.id)
     title = "Finishing" if state.phase is phase.FINISHING else "Reading the folder"
     return RunPill(title, state.folder.name, id=review.id)
 

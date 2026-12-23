@@ -2,7 +2,7 @@
 {% if shell.run %}
 <a id="run-pill" class="run-pill" href="/archive/run?id={{ shell.run.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
   <span><strong>{{ shell.run.title }}</strong> {{ shell.run.detail }}</span>
-  {% if shell.run.total %}<progress max="{{ shell.run.total }}" value="{{ shell.run.done }}" aria-label="{{ shell.run.title }}"></progress>{% endif %}
+  {% if shell.run.percent is not none %}<progress max="100" value="{{ shell.run.percent }}" aria-label="{{ shell.run.title }}"></progress>{% endif %}
 </a>
 {% else %}
 <span id="run-pill" hidden{% if oob %} hx-swap-oob="true"{% endif %}></span>

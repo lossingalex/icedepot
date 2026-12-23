@@ -16,11 +16,22 @@ When the list holds more than one folder, the page of a folder SHALL show at its
 - **THEN** the top shows no list, only the way back and the button to add a folder
 
 ### Requirement: The list at the top moves
-The list at the top of a folder's page SHALL move without a click while a folder of the list is under way, also when the folder of the page is not, and SHALL keep the keyboard focus.
+The list at the top of a folder's page SHALL move without a click while a folder of the list is under way, also when the folder of the page is not, and SHALL keep the keyboard focus. When the folder of the page itself got to another step or has another review, the whole page SHALL load again, so its parts never contradict each other. Without JavaScript, a page that does not reload itself SHALL have a link to refresh it.
 
 #### Scenario: Reviewed folder while another one is read
 - **WHEN** the user looks at the cost of a folder while another one is read
 - **THEN** the state of the other one moves, and a speed limit being typed stays
+
+#### Scenario: Agreed to in another tab
+- **WHEN** a reviewed folder is open in one tab and its upload button is pressed in another
+- **THEN** the first tab shows the upload too, and no upload button any more
+
+### Requirement: Folders of the same name can be told apart
+When folders of the list have the same name, the top of a folder's page SHALL say for each what tells it apart: the nearest folder above it that the others do not share, or how many of its files were chosen.
+
+#### Scenario: Two copies of a year
+- **WHEN** the list has `2016` of iCloud Drive and `2016` of Google Drive
+- **THEN** each shows its place under its name
 
 ## MODIFIED Requirements
 
