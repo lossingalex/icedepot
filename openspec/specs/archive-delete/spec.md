@@ -142,7 +142,7 @@ Inside the lock and before anything is written, IceDepot SHALL look each planned
 - **THEN** nothing is written or deleted, and IceDepot says the catalog changed since the plan
 
 ### Requirement: The plan uses a synced catalog
-Before making the plan, `icedepot delete` SHALL sync the catalog with the bucket, as `icedepot archive` does. When the sync fails or is left for later, it SHALL say so and when the catalog last matched the bucket, and go on. The delete page SHALL say when the catalog last matched the bucket and that Sync now on the home page brings in changes made on other computers.
+Before making the plan, `icedepot delete` SHALL sync the catalog with the bucket, as `icedepot archive` does. When the sync fails or is left for later, it SHALL say so and when the catalog last matched the bucket, and go on. The delete page SHALL say when the catalog last matched the bucket, in local time and in words, and that Sync now on the health page brings in changes made on other computers.
 
 #### Scenario: Path recorded on another computer
 - **WHEN** another computer recorded a second path for the content of `data/photos/a.jpg` and saved its catalog, and the person runs `icedepot delete data/photos/a.jpg`
@@ -151,6 +151,10 @@ Before making the plan, `icedepot delete` SHALL sync the catalog with the bucket
 #### Scenario: Sync fails
 - **WHEN** the sync before the plan fails
 - **THEN** IceDepot says the catalog was not synced and when it last matched the bucket, then shows the plan
+
+#### Scenario: Last sync on the delete page
+- **WHEN** the catalog last matched the bucket at 14:35 UTC today, the computer's zone is seven hours ahead, and the person opens the delete page
+- **THEN** the page says "today, 21:35"
 
 ### Requirement: A Live Photo goes with its video
 When a file to delete is the photo of a Live Photo, the plan SHALL also hold its short video, as a file of its own that names the photo, with its size, charge, thumbnails and previews, but only when the keys of the two are the same before the extension. The video SHALL be deleted after the photo. When another archived photo that is not being deleted is paired with the same video, the video SHALL stay. Deleting only the video SHALL NOT delete the photo.

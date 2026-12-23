@@ -63,7 +63,7 @@ You need an AWS account of your own. If you have none, create one with the sign-
 > [!WARNING]
 > **Do not archive in an account on the free plan.** AWS closes a free plan account after 6 months, or sooner when its credits are used up, and deletes what is in it 90 days later. With the paid plan you pay only for what you use.
 >
-> To check your account, sign in to AWS: its first page shows the days left of a free plan. If you see them, [upgrade the account](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) before you archive anything. Accounts created before 15 July 2025 have no free plan.
+> To check your account, sign in to AWS with your account email, not as the everyday IceDepot user, who cannot see it: the first page shows the days left of a free plan. If you see them, [upgrade the account](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) before you archive anything. Accounts created before 15 July 2025 have no free plan.
 
 Then start IceDepot and press **Set up your archive** on the first page. It shows every step, one after the other, and marks the ones it finds done. There are four parts:
 

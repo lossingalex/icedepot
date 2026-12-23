@@ -50,6 +50,7 @@ def test_free_plan_warning_says_when_who_and_what_to_do() -> None:
     for words in (
         "after 6 months, or sooner when its credits are used up",
         "deletes everything in it 90 days later",
+        "with your account email (the root user), not as your IceDepot user",
         "first page shows the days left",
         "upgrade the account to the paid plan before you archive anything",
         "created before 15 July 2025",
@@ -187,6 +188,8 @@ def test_the_person_marks_what_icedepot_cannot_see() -> None:
     html = client.get("/setup").text
     assert states(html)[1] == ("done", "Marked as done")
     assert "Your archive is set up" in html
+    # The account is there: only what can still happen to it is said.
+    assert "Do not archive in an account" in html and "No AWS account yet?" not in html
     client.post("/setup/mark", data={"csrf": csrf, "phase": "email", "done": "0"})
     assert states(client.get("/setup").text)[1] == ("on", "To do")
 

@@ -4,6 +4,7 @@
 No AWS call: setup makes none, and status gets a fake overview.
 """
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -242,6 +243,7 @@ def test_status_names_who_holds_the_lock(
     assert (
         f"The archive is locked by laptop since {marker.local_time(since)}, until" in output
     ) is shown
+    assert not re.search(r"\dT\d\d:\d\d:\d\dZ", output)  # local, not UTC
 
 
 def test_saving_the_region_keeps_the_setup_marks(tmp_path: Path) -> None:

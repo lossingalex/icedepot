@@ -14,7 +14,7 @@
     {% endif %}
     <div class="banner">
       <p><strong>{{ keys.FREE_PLAN_TITLE }}.</strong> {{ keys.FREE_PLAN }} <a href="{{ keys.AWS_PLANS }}" target="_blank" rel="noopener noreferrer">AWS's page about its plans</a></p>
-      <p><strong>{{ keys.NEW_ACCOUNT_TITLE }}</strong> {{ keys.NEW_ACCOUNT }} <a href="{{ keys.AWS_SIGN_UP }}" target="_blank" rel="noopener noreferrer">AWS's steps for this sign-up</a></p>
+      {% if not finished %}<p><strong>{{ keys.NEW_ACCOUNT_TITLE }}</strong> {{ keys.NEW_ACCOUNT }} <a href="{{ keys.AWS_SIGN_UP }}" target="_blank" rel="noopener noreferrer">AWS's steps for this sign-up</a></p>{% endif %}
     </div>
     <ol class="phases">
       {% for phase in phases %}

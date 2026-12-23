@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
@@ -123,6 +124,7 @@ def test_lock_held_by_another_computer_is_busy(s3: Any) -> None:
     assert busy.value.lock is not None and busy.value.lock.device == "laptop"
     assert "in use by laptop" in str(busy.value)
     assert f"until {marker.local_time('2026-12-17T14:10:00Z')} unless" in str(busy.value)
+    assert not re.search(r"\dT\d\d:\d\d:\d\dZ", str(busy.value))  # local, not UTC
     with pytest.raises(marker.LockBusy):
         marker.check(s3, BUCKET, now=START)
     assert stored(s3)["lock"]["device"] == "laptop"

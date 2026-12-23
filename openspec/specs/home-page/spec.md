@@ -96,3 +96,10 @@ The overview and the health page SHALL share one look at AWS at a time. An answe
 #### Scenario: Signed in since
 - **WHEN** the page said "not signed in" and the user signs in and loads it again
 - **THEN** AWS is asked again
+
+### Requirement: Price on the first page
+When nothing is archived and the setup is not done, the first page SHALL say what storage costs a month per terabyte, as a range that holds in every region with bundled prices.
+
+#### Scenario: First start
+- **WHEN** the user opens IceDepot for the first time, before the setup
+- **THEN** the page says that storage costs about $1 to $2 a month per terabyte in most regions
