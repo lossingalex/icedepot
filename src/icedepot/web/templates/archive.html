@@ -10,7 +10,7 @@
     {% include "_reviews.html" %}
     {% if moving %}<noscript><p><a href="/archive">Refresh the list</a></p></noscript>{% endif %}
     {% if not folder %}
-    <section class="choose" aria-labelledby="choose-title">
+    <section id="add" class="choose" aria-labelledby="choose-title">
       {{ icon("folder-open") }}
       <h2 id="choose-title">{% if rows %}Add another folder{% else %}Choose what to archive{% endif %}</h2>
       <p>A folder with everything in it, or just some files.</p>

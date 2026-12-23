@@ -29,8 +29,9 @@ from fastapi.templating import Jinja2Templates
 from icedepot.core import auth, browse, catalog, cost, download, restore, reveal, search, status
 from icedepot.web import library
 from icedepot.web import shown as shown_file
-from icedepot.web.archive import SHOW_LABELS, percent
+from icedepot.web.archive import SHOW_LABELS
 from icedepot.web.file import wants_part
+from icedepot.web.review_list import percent
 from icedepot.web.security import CSRF_FIELD, csrf_ok, csrf_token
 from icedepot.web.settings import ServerSettings
 

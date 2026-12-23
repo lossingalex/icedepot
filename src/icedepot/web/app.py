@@ -55,6 +55,10 @@ def _plural(count: int, word: str, many: str = "") -> str:
     return f"{count:,} {word if count == 1 else many or word + 's'}"
 
 
+def _grouped(value: int) -> str:
+    return f"{value:,}"
+
+
 def _icon(name: str, extra: str = "") -> Markup:
     """An icon of the vendored sprite. It only decorates: the text next to it says the same."""
     return Markup(
@@ -64,6 +68,7 @@ def _icon(name: str, extra: str = "") -> Markup:
 
 templates.env.filters.update(
     plural=_plural,
+    number=_grouped,
     day=human.day,
     moment=human.moment,
     ago=human.ago,
