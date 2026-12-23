@@ -31,6 +31,19 @@ def test_moment(value: object, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-12-22T14:00:00Z", "today, 21:00"),
+        ("2026-12-21T16:00:00Z", "yesterday, 23:00"),
+        ("2026-12-26T02:00:00Z", "on Sat 26 Dec, 09:00"),
+        ("soon", "at an unknown time"),
+    ],
+)
+def test_when(value: object, expected: str) -> None:
+    assert human.when(value, now=NOW, zone=ZONE) == expected
+
+
+@pytest.mark.parametrize(
     ("minutes", "expected"),
     [
         (0, "just now"),

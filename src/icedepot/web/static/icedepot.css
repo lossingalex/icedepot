@@ -386,32 +386,73 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .move-side .how { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
 
 .lines { width: 100%; border-collapse: collapse; }
-.lines th { padding: 6px 10px; font-size: 13px; font-weight: 600; text-align: left; color: var(--muted); }
-.lines tbody td { height: 48px; padding: 0 10px; border-top: 1px solid var(--line); }
+.lines th { padding: 0 10px; font-size: 13.5px; font-weight: 600; text-align: left; white-space: nowrap; }
+.lines th a { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; color: var(--ink); text-decoration: none; }
+.lines th a:hover { text-decoration: underline; }
+.lines th .icon { width: 14px; height: 14px; color: var(--muted); }
+.lines [aria-sort] a, .lines [aria-sort] .icon { color: var(--glacier); }
+.lines tbody td { height: 66px; padding: 0 10px; border-top: 1px solid var(--line); }
 .lines :is(th, td):first-child { padding-left: 4px; }
 .lines tbody tr:hover, .lines tr:has(.pick :checked) { background: var(--ice-well); }
 .lines td:has(.pick), .lines .pick { width: 40px; }
 .lines .pick { display: grid; place-items: center; height: 44px; cursor: pointer; }
-.lines .when, .lines .size { width: 1%; white-space: nowrap; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lines :is(.type, .date, .size) { width: 1%; white-space: nowrap; }
+.lines td:is(.type, .date, .size) { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .lines .size { text-align: right; }
-.line { display: flex; align-items: center; gap: 12px; min-height: 47px; color: var(--ink); text-decoration: none; }
+.line { display: flex; align-items: center; gap: 14px; min-height: 65px; color: var(--ink); text-decoration: none; }
 .line:hover .name { text-decoration: underline; }
-.line .name { min-width: min(12ch, 100%); }
+.line .name { min-width: min(9ch, 100%); font-weight: 500; }
+.line strong.name { font-weight: 600; }
 .line .hint { white-space: nowrap; }
-.line .thumb { width: 36px; height: 36px; }
-.line .kind { display: grid; place-items: center; padding: 5px; color: var(--glacier); }
+.line .state { justify-self: start; }
+.line .thumb { width: 48px; height: 48px; border-radius: 9px; }
+.line .kind { padding: 9px; background: var(--well); }
+.line .folder-art { width: 48px; }
+.text { display: grid; min-width: 0; }
+/* Where the list is narrow, its names need the room. */
+@media (max-width: 860px), (min-width: 1101px) and (max-width: 1260px) {
+  .lines .type { display: none; }
+}
+@media (max-width: 345px), (min-width: 701px) and (max-width: 725px) {
+  .line { gap: 8px; }
+  .line .thumb, .line .folder-art { width: 36px; height: auto; }
+  .line .thumb { height: 36px; }
+  .line .kind { padding: 6px; }
+}
 .name { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
   .with-tree { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .tree { position: static; max-height: 40vh; }
 }
-.folder-cards { list-style: none; margin: 0 0 24px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 16px; }
-.folder { display: grid; gap: 2px; color: var(--ink); text-decoration: none; }
-.folder:hover strong { color: var(--glacier); }
-.folder img, .folder .cover { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-card); background: var(--ice-well); margin-bottom: 6px; }
-.folder .cover { display: grid; place-items: center; color: var(--glacier); }
-.folder .cover .icon { width: 38px; height: 38px; }
+/* A folder looks like one, with a picture of its files in it. */
+.folder-art { --back: #6fb9d2; --front: #b9e3f0; position: relative; flex: none; display: block; width: 72px; aspect-ratio: 72 / 60; }
+.folder-art svg { display: block; width: 100%; height: 100%; }
+.folder-art .back { fill: var(--back); }
+.folder-art .sheet { fill: #ffffff; }
+.folder-art .front { fill: var(--front); }
+.folder-art img { position: absolute; left: 4.2%; bottom: 5%; width: 91.6%; height: 63.4%; object-fit: cover; border-radius: 6px; }
+@media (prefers-color-scheme: dark) {
+  .folder-art { --back: #24637a; --front: #3b87a1; }
+  .folder-art .sheet { fill: #cfe3ea; }
+}
+.section { margin: 0 0 26px; }
+.section > summary { display: flex; align-items: center; gap: 10px; width: fit-content; min-height: 44px; margin-bottom: 8px; padding-right: 10px; border-radius: 8px; }
+.section > summary::-webkit-details-marker { display: none; }
+.section > summary:hover h2 { color: var(--glacier); }
+.section > summary .icon { color: var(--muted); }
+.section[open] > summary .icon { transform: rotate(90deg); }
+.section h2 { margin: 0; font-size: 20px; }
+.section:not([open]) + .pages { display: none; }
+.folder-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 12px; }
+.folder { display: flex; align-items: center; gap: 14px; height: 100%; padding: 10px; border-radius: var(--radius-card); color: var(--ink); text-decoration: none; }
+.folder:hover { background: var(--well); color: var(--ink); }
 .folder strong { font-weight: 600; overflow-wrap: anywhere; }
+.grid.framed { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 22px 18px; }
+.framed .tile a { aspect-ratio: 4 / 3; border-radius: var(--radius-card); }
+.framed .tile a > img { object-fit: contain; padding: 12px; }
+.framed .tile a .placeholder.icon { aspect-ratio: auto; height: 100%; }
+.framed .tile .placeholder.icon img { width: 30%; }
+.framed .tile strong { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The viewer is always dark: photos look best on it. Same values as the dark theme above. */
 .viewer {
   color-scheme: dark;
@@ -769,9 +810,10 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
   .years a { border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 13px; margin: 0; }
   .move { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .tree :is(a, label), .tree summary { min-height: 44px; }
-  .lines .when { display: none; }
+  .lines .date { display: none; }
   .switch a { min-height: 40px; }
-  .folder-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .folder-cards { grid-template-columns: minmax(0, 1fr); }
+  .grid.framed { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .selection { bottom: 86px; width: auto; padding-left: 14px; }
   .selection strong { flex-basis: 100%; }
   .button { min-height: 44px; }

@@ -65,6 +65,21 @@ def put_data(s3: Any, name: str, sha: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("device", "saved_at", "expected"),
+    [
+        ("laptop", "2026-12-17T10:00:00Z", " saved by laptop SOON"),
+        ("laptop", "", " saved by laptop"),
+        ("", "2026-12-17T10:00:00Z", " saved SOON"),
+        ("", "", ""),
+    ],
+)
+def test_the_downloaded_line_says_what_is_known(device: str, saved_at: str, expected: str) -> None:
+    result = sync.SyncResult(sync.Action.DOWNLOADED, BUCKET, device=device, saved_at=saved_at)
+    line = result.summary(lambda _text: "SOON")
+    assert line == f"Downloaded the catalog{expected} (0 objects)."
+
+
 def test_nothing_on_either_side(tmp_path: Path, s3: Any) -> None:
     result = sync.sync(s3, BUCKET, folder=tmp_path)
     assert result.action is sync.Action.NOTHING
@@ -109,7 +124,7 @@ def test_download_on_a_second_computer(tmp_path: Path, s3: Any) -> None:
     result = sync.sync(s3, BUCKET, folder=laptop, device="laptop")
     assert result.action is sync.Action.DOWNLOADED
     assert result.device == "desktop"
-    assert "saved by desktop" in result.summary()
+    assert "saved by desktop at 20" in result.summary()
     assert keys(laptop) == ["data/p/a.jpg"]
     assert listing(s3, "") == before  # nothing written to the bucket
     assert sync.sync(s3, BUCKET, folder=laptop).action is sync.Action.UP_TO_DATE

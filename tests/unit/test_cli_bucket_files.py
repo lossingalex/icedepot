@@ -5,6 +5,7 @@ specs/command-line and specs/bucket-files. moto and temporary folders only."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -188,6 +189,7 @@ def test_expired_lock_is_taken_over(tmp_path: Path, session: boto3.Session) -> N
     result = archive_folder(folder_with_files(tmp_path))
     assert result.exit_code == 0, result.output
     assert "Took over the archive lock left by laptop: it expired at" in result.output
+    assert not re.search(r"\dT\d\d:\d\d:\d\dZ", result.output)  # local, not UTC
     assert stored_marker(session)["lock"] is None
 
 
@@ -311,9 +313,10 @@ def test_unlock_removes_a_stale_lock(session: boto3.Session) -> None:
     put_marker(session, locked_by("laptop", datetime.now(UTC) + timedelta(minutes=5), catalog))
     result = runner.invoke(cli.app, ["unlock"], input="y\n")
     assert result.exit_code == 0, result.output
-    assert "The archive is locked by laptop since" in result.output
+    assert re.search(r"locked by laptop since \d{4}-\d\d-\d\d \d\d:\d\d \(it", result.output)
     assert "unless renewed" in result.output
     assert "Remove the archive lock held by laptop?" in result.output
+    assert not re.search(r"\dT\d\d:\d\d:\d\dZ", result.output)  # local, not UTC
     assert "Archive lock removed." in result.output
     assert stored_marker(session)["lock"] is None
     assert stored_marker(session)["catalog"] == catalog

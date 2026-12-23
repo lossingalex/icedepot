@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from icedepot.core import auth, sync
+from icedepot.web import human
 from icedepot.web.runner import ArchiveRunner
 
 # Syncs the catalog of a bucket, given the connection that reaches it.
@@ -37,7 +38,7 @@ class CatalogSyncer:
         self._started = False
         self._running = False
         self._again = False
-        self._view = SyncView()
+        self._last: SyncView | sync.SyncResult = SyncView()
 
     def start_once(self, connection: auth.Connection) -> None:
         """Start the first sync of this server run, when none was started yet."""
@@ -74,18 +75,18 @@ class CatalogSyncer:
 
     def _work(self, connection: auth.Connection, bucket: str) -> None:
         while True:
-            view = self._sync(connection, bucket)
+            last = self._sync(connection, bucket)
             with self._guard:
                 if self._again:
                     self._again = False
                     continue
-                self._view = view
+                self._last = last
                 self._running = False
                 return
 
-    def _sync(self, connection: auth.Connection, bucket: str) -> SyncView:
+    def _sync(self, connection: auth.Connection, bucket: str) -> SyncView | sync.SyncResult:
         try:
-            result = self._run(connection, bucket)
+            return self._run(connection, bucket)
         except sync.SyncError as error:
             return SyncView(line=f"The catalog was not synced: {error}.", problem=True)
         except Exception as error:  # never leave the sync looking alive
@@ -93,14 +94,17 @@ class CatalogSyncer:
                 line=f"The catalog was not synced: unexpected error ({type(error).__name__}).",
                 problem=True,
             )
-        return SyncView(
-            line=result.summary(),
-            problem=result.action is sync.Action.BUSY,
-            warnings=list(result.warnings),
-        )
 
     def view(self) -> SyncView:
         with self._guard:
             if self._running:
                 return SyncView(running=True, line="Syncing the catalog with the bucket…")
-            return self._view
+            last = self._last
+        if isinstance(last, SyncView):
+            return last
+        # In words at each look, not once: "today" is "yesterday" a day later.
+        return SyncView(
+            line=last.summary(human.when),
+            problem=last.action is sync.Action.BUSY,
+            warnings=list(last.warnings),
+        )

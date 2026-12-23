@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import boto3
@@ -16,7 +17,18 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from icedepot.core import archive_delete, auth, catalog, config, deletions, marker, media, storage
+from icedepot.core import (
+    archive_delete,
+    auth,
+    catalog,
+    config,
+    deletions,
+    marker,
+    media,
+    snapshot,
+    storage,
+    sync,
+)
 from icedepot.core import remove_path as core_remove_path
 from icedepot.web import delete as delete_page
 from icedepot.web import shown
@@ -31,6 +43,7 @@ REGION = "eu-west-3"
 BUCKET = f"icedepot-123456789012-{REGION}"
 SHA = "ef" * 32
 KEY = "data/trips/Koh Samui/IMG_1.jpg"
+SNAPSHOT = snapshot.snapshot_key(datetime(2019, 7, 2, tzinfo=UTC))
 THUMB = storage.thumbnail_key(SHA, media.P512)
 
 
@@ -112,6 +125,21 @@ def present(s3: Any, key: str) -> bool:
 def in_catalog() -> bool:
     with catalog.open_read_only() as cat:
         return cat.object_by_key(KEY, BUCKET) is not None
+
+
+def test_the_last_sync_is_in_local_words() -> None:
+    def last_sync(at: datetime) -> str:
+        record = sync.Record(1, SNAPSHOT, SHA, marker.format_time(at.astimezone(UTC)))
+        sync.save_record(BUCKET, record)
+        text = Page().client.get(f"/delete?id={object_id}").text
+        [line] = re.findall(rf"last matched the bucket {BUCKET} ([^.]+)\.", text)
+        return str(line)
+
+    object_id = add_file()
+    now = datetime.now().astimezone()
+    noon = now.replace(hour=12, minute=5)
+    assert last_sync(noon) == "today, 12:05"
+    assert last_sync(datetime(2019, 7, 2, 21, 35).astimezone()) == "on Tue 2 Jul 2019, 21:35"
 
 
 def test_form_shows_what_goes_and_the_charge() -> None:

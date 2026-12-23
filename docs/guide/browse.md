@@ -36,14 +36,14 @@ A file without a preview, such as a Word document, shows an icon of its type.
 
 ## Folders: everything by folder
 
-![The Folders page as a tree, with the folders on the left and the files of one folder on the right](images/folders.webp)
+![The Folders page as a tree, with the folders on the left and what is in one folder on the right, sorted by name](images/folders.webp)
 
 **Folders** shows your collections and the folders inside them, as they were on your computer. The switch at the top changes how they look:
 
-- **Thumbnails:** large pictures.
-- **Tree:** all your folders on the left, the files of one folder on the right, as in the Finder or Windows Explorer.
+- **Thumbnails:** folders first, each with a picture of its files in it, then the files as large pictures. Press the title **Folders** or **Files** to close that part, and again to open it.
+- **Tree:** all your folders on the left, and what is in one folder on the right, as in the Finder or Windows Explorer. Press **Name**, **Type**, **Date** or **Size** to sort the list, and press it again to turn the order round. Folders always come first.
 
-IceDepot remembers which one you prefer.
+IceDepot remembers which one you prefer, and the order of the list.
 
 ## Sort files into other folders
 

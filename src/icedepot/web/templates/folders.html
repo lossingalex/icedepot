@@ -5,9 +5,9 @@
 {% block width %} wide{% endblock %}
 {% macro card(folder, collection) %}
         <li><a class="folder" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': collection})|urlencode }}">
-          {% if folder.cover %}<img src="/previews/{{ folder.cover }}/s256" alt="" loading="lazy" width="256" height="256">{% else %}<span class="cover">{{ icon("folder") }}</span>{% endif %}
-          <strong>{{ folder.name }}</strong>
-          <span class="hint">{{ folder.files|plural("file") }}, {{ folder.size|size }}</span>
+          {% with cover = folder.cover %}{% include "_folder_art.html" %}{% endwith %}
+          <span class="text"><strong>{{ folder.name }}</strong>
+          <span class="hint">{{ folder.files|plural("file") }}, {{ folder.size|size }}</span></span>
         </a></li>
 {% endmacro %}
 {% macro view_switch() %}
@@ -81,13 +81,15 @@
       </div>
       {% else %}
         {% if folders %}
-      <ul class="folder-cards">
-        {% for f in folders %}{{ card(f, collection or f.name) }}{% endfor %}
-      </ul>
+      <details class="section" data-section="folders"{% if "folders" not in (closed or []) %} open{% endif %}>
+        {% with title = "Folders" if view else "All folders", count = folders|length %}{% include "_section.html" %}{% endwith %}
+        <ul class="folder-cards">
+          {% for f in folders %}{{ card(f, collection or f.name) }}{% endfor %}
+        </ul>
+      </details>
         {% endif %}
         {% if view and view.files.total %}
-          {% if view.folders %}<h2>Files in this folder</h2>{% endif %}
-          {% set files = view.files %}{% set captions = true %}{% include "_grid.html" %}
+          {% set files = view.files %}{% set cards = "Files" %}{% include "_grid.html" %}
         {% endif %}
       {% endif %}
     {% endif %}
@@ -96,4 +98,5 @@
   <script src="/static/copy.js" defer></script>
   <script src="/static/selection.js" defer></script>
   <script src="/static/move.js" defer></script>{% if tree %}
-  <script src="/static/tree.js" defer></script>{% endif %}{% endblock %}
+  <script src="/static/tree.js" defer></script>{% else %}
+  <script src="/static/sections.js" defer></script>{% endif %}{% endblock %}
