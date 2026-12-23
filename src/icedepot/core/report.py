@@ -18,7 +18,7 @@ import sys
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from icedepot.core.catalog import Catalog, PathRecord
@@ -83,6 +83,8 @@ class Report:
     # (record, modified time). ``record_confirmations`` saves them, so a later report
     # from the catalog alone also finds these files safe.
     confirmations: list[tuple[PathRecord, int]] = field(default_factory=list)
+    # When the files were looked at. What changed since is not known.
+    checked: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def whole_folder(self) -> bool:
@@ -271,6 +273,7 @@ def printable(text: str) -> str:
 def note_text(report: Report, version: str, now: datetime | None = None) -> str:
     """The plain-text "where did my files go" note, listing only safe files."""
     moment = (now or datetime.now().astimezone()).astimezone()
+    looked = report.checked.astimezone()
     buckets = [report.bucket] if report.bucket else report.buckets
     if buckets:
         bucket = ", ".join(buckets)
@@ -287,8 +290,10 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
         f"Written on {moment:%Y-%m-%d %H:%M} (UTC{moment:%z}) by IceDepot {version}.",
         "",
         "The files listed below were copied to Amazon S3 Glacier Deep Archive by IceDepot,",
-        "checked after upload (size and checksums), and had not changed since. IceDepot did",
-        "not delete them: if they are gone from this computer, you removed them yourself.",
+        "checked after upload (size and checksums). On this computer they had the same size and",
+        f"modified time when last looked at, on {looked:%Y-%m-%d %H:%M} (UTC{looked:%z}).",
+        "IceDepot did not delete them: if they are gone from this computer, you removed them",
+        "yourself. A file changed after that time is not in the archive as it is now.",
         "",
         f"Folder on this computer: {printable(str(report.root))}",
         f"Collection: {printable(report.collection)}",

@@ -7,9 +7,11 @@ folders. One test uses the real worker thread.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -26,6 +28,7 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from icedepot.core import (
+    archive,
     archive_job,
     auth,
     awake,
@@ -36,6 +39,7 @@ from icedepot.core import (
     reveal,
     reviews,
     scanner,
+    storage,
 )
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
@@ -725,6 +729,125 @@ def test_upload_shows_result_report_and_note(folder: Path, session: boto3.Sessio
     assert page.post("/archive/upload").status_code == 409
 
 
+def test_safe_to_delete_is_looked_at_again(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert "The whole folder is safe to delete" in page.text("/archive/run")
+    assert "Checked today," in page.text("/archive/run")
+
+    write(folder / "c.txt", b"changed")  # and a new file
+    write(folder / "new.jpg", b"new")
+    text = page.text("/archive/run")
+    assert "The whole folder is safe" not in text and "2 files safe to delete" in text
+    assert "c.txt: changed since it was archived" in text and "new.jpg: not archived" in text
+    note = page.get("/archive/note").text
+    assert "a.jpg -> " in note and "c.txt -> " not in note and "new.jpg" not in note
+
+    with catalog.open_catalog() as cat:  # the archived copies are deleted from the archive
+        for record in cat.all_objects():
+            cat.set_status(record.id, "missing")
+    text = page.text("/archive/run")
+    assert "Nothing in this folder is safe to delete now." in text
+    assert "2 files were archived and verified" in text  # what the upload did
+    assert "a.jpg: not archived" in text and "Keep the note" not in text
+    assert " -> " not in page.get("/archive/note").text.partition("Files (path")[2][60:]
+
+
+def test_safe_to_delete_when_the_folder_is_gone(folder: Path, session: boto3.Session) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    folder.rename(folder.with_name("moved"))
+    text = page.text("/archive/run")
+    assert "is not on this computer any more" in text and "See it in the library" in text
+    assert "is safe to delete" not in text and "Keep the note" not in text
+    note = page.get("/archive/note")
+    assert note.status_code == 404 and "is not on this computer any more" in note.text
+
+
+def edit_in_place(path: Path, content: bytes) -> None:
+    """As some programs do: the same size, and the old date put back."""
+    before = path.stat()
+    assert len(content) == before.st_size
+    path.write_bytes(content)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_an_edit_that_kept_its_date_and_was_not_archived_is_never_safe(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    edit_in_place(folder / "c.txt", b"XYZ")
+    page.post("/archive/plan", folder=str(folder))
+    review = page.runner.current
+    assert review is not None and review.job.view().to_do == 1  # it was read again
+    original = archive.carry_out
+
+    def stop_at_once(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **{**kwargs, "stop": lambda: True})
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise storage.StorageError("no connection")
+
+    if stopped:
+        monkeypatch.setattr(archive, "carry_out", stop_at_once)
+    else:
+        monkeypatch.setattr(storage, "upload", refuse)
+    page.post("/archive/upload")
+    text = page.text("/archive/run")
+    assert "The whole folder is safe" not in text
+    assert "c.txt: changed since it was archived" in text
+    assert "c.txt -> " not in page.get("/archive/note").text
+
+    # An edit after that, which the catalog alone can judge, is not safe either.
+    write(folder / "c.txt", b"longer")
+    assert "c.txt: changed since it was archived" in page.text("/archive/run")
+
+
+def test_safe_to_delete_when_the_folder_cannot_be_read(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No permission any more, or a network share that went away."""
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    original = os.stat
+
+    def refused(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == str(folder):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", refused)
+    monkeypatch.setattr(Path, "is_dir", lambda self: stat.S_ISDIR(os.stat(self).st_mode))
+    text = page.text("/archive/run")
+    assert "could not check what is safe to delete now: the folder cannot be read" in text
+    assert "folder is safe to delete" not in text
+    note = page.get("/archive/note")
+    assert note.status_code == 404 and "the folder cannot be read" in note.text
+    assert "Permission denied" not in note.text
+
+
+def test_safe_to_delete_is_not_claimed_without_the_catalog(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+
+    def busy(*_: object) -> catalog.Catalog:
+        raise catalog.CatalogBusy("the catalog is in use")
+
+    monkeypatch.setattr(catalog, "open_read_only", busy)
+    text = page.text("/archive/run")
+    assert "could not check what is safe to delete now: the catalog cannot be read" in text
+    assert "Keep the note" not in text
+
+
 def test_note_before_any_report() -> None:
     assert Page(fakes.overview()).get("/archive/note").status_code == 404
 
@@ -790,7 +913,7 @@ def test_some_files_fail(
     page.post("/archive/upload")
     text = page.text("/archive/run")
     assert "Not archived, left in place: 1 file." in text
-    assert "c.txt: changed since it was hashed" in text
+    assert "c.txt: not archived" in text
     assert "Not safe to delete: keep these" in text
 
 

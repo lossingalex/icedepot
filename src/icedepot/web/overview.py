@@ -206,14 +206,14 @@ def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
 
 
 def clean_up(review: Review) -> list[Todo]:
-    """The files a run of this server found safe to delete."""
+    """A folder archived since the server started, still here. Its page says which files are safe
+    to delete: it looks again, and what was safe then may not be now."""
     state = review.job.view()
     found: report.Report | None = state.report
-    if state.running or found is None or not found.safe:
+    if state.running or found is None or not found.safe or not on_this_computer(str(state.folder)):
         return []
-    size = archive_job.format_size(found.safe_bytes)
-    text = f"{files_text(len(found.safe))}, {size}, in {state.folder.name or state.folder}"
-    return [Todo("verified", "Safe to delete", text, f"/archive/run?id={review.id}")]
+    text = f"{state.folder.name or state.folder} is archived. See what is safe to delete here"
+    return [Todo("archived", "Clean up", text, f"/archive/run?id={review.id}")]
 
 
 def unfinished(batches: list[catalog.Batch]) -> list[Todo]:

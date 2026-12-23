@@ -17,6 +17,7 @@ import math
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -403,8 +404,11 @@ def time_left(seconds: float | None) -> str:
     return f"about {round(hours / 24)} days left"
 
 
-def details(state: archive_job.State) -> dict[str, dict[str, object]]:
-    """Counts and lists the run page shows, worked out here to keep the template plain."""
+def details(
+    state: archive_job.State, safe_now: report.Report | None = None
+) -> dict[str, dict[str, object]]:
+    """Counts and lists the run page shows, worked out here to keep the template plain.
+    ``safe_now`` is the safe-to-delete report made for this page."""
     result = state.result
     failed = (
         []
@@ -467,14 +471,41 @@ def details(state: archive_job.State) -> dict[str, dict[str, object]]:
             "renamed": [f"{item.rel_path} -> {item.key}" for item in result.renamed],
             "not_archived": failed,
         }
-    found = state.report
-    if found is not None:
+    if safe_now is not None:
         out["report_lists"] = {
-            "folders": [f"{folder}/" for folder in found.safe_folders],
-            "loose": [item.rel_path for item in found.loose_files],
-            "keep": [f"{item.rel_path}: {item.text}" for item in found.not_safe],
+            "folders": [f"{folder}/" for folder in safe_now.safe_folders],
+            "loose": [item.rel_path for item in safe_now.loose_files],
+            "keep": [f"{item.rel_path}: {item.text}" for item in safe_now.not_safe],
         }
     return out
+
+
+def is_gone(folder: Path) -> bool:
+    """Whether the folder is not there, not only impossible to read now."""
+    try:
+        return not stat.S_ISDIR(os.stat(folder).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+def report_now(review: Review) -> tuple[report.Report | None, str]:
+    """Which files are safe to delete now, or why that is not known."""
+    folder = review.request.folder
+    try:
+        return review.job.report_now(), ""
+    except (scanner.ScanError, catalog.CatalogError) as error:
+        if is_gone(folder):
+            return None, f"{folder} is not on this computer any more, so there is nothing to check."
+        log.warning("Safe to delete: %s", error)
+        # The reason in words of our own: the text of an error stays in the server's log.
+        what = "the folder" if isinstance(error, scanner.ScanError) else "the catalog"
+        return None, (
+            f"IceDepot could not check what is safe to delete now: {what} cannot be read. "
+            "Open this page again in a moment. The details are in the terminal window where "
+            "IceDepot runs."
+        )
 
 
 async def form_lists(request: Request, token: str) -> dict[str, list[str]] | None:
@@ -766,10 +797,14 @@ def add_archive_routes(
         if review is None:
             return to("/archive")
         state = review.job.view()
+        # Looked at again each time the page opens: files change after an upload.
+        safe_now, not_checked = (None, "") if state.running else report_now(review)
         return render(
             request,
             "archive_run.html",
             {
+                "rep": safe_now,
+                "not_checked": not_checked,
                 **run_context(review, state),
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
                 "others": len(runner.reviews()) - 1,
@@ -779,7 +814,7 @@ def add_archive_routes(
                 "show_label": SHOW_LABELS.get(system),
                 "show_failed": shown == "no",
                 "composition": composition(state.plan) if state.plan is not None else [],
-                **details(state),
+                **details(state, safe_now),
             },
         )
 
@@ -894,9 +929,9 @@ def add_archive_routes(
     @app.get("/archive/note")
     def note(id: str = "") -> Response:
         review = asked(id)
-        result = review.job.view().report if review is not None else None
+        result, problem = report_now(review) if review is not None else (None, "")
         if result is None:
-            return PlainTextResponse("No safe-to-delete report yet.\n", 404)
+            return PlainTextResponse(f"{problem or 'No safe-to-delete report yet.'}\n", 404)
         return Response(
             report.note_text(result, version("icedepot")),
             media_type="text/plain; charset=utf-8",

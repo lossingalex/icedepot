@@ -50,7 +50,7 @@ The overview SHALL show the number of files of each year (by capture date, else 
 - **THEN** the library opens with the files of 2019
 
 ### Requirement: To do list
-The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, folders reviewed on the archive page that wait for an answer, files that the runs since IceDepot started found safe to delete, and uploads of folders on this computer that ended early, with the folder and without choosing it in the form, since the run may have been for a few of its files. When nothing waits, it SHALL say so.
+The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, folders reviewed on the archive page that wait for an answer, folders archived since IceDepot started, and uploads of folders on this computer that ended early, with the folder but without choosing it in the form (the run may have been for a few of its files). When nothing waits, it SHALL say so.
 
 #### Scenario: Restored files wait
 - **WHEN** 4 files of one request can be downloaded until Saturday
@@ -67,6 +67,10 @@ The overview SHALL list what waits for the user, each line leading to its page: 
 #### Scenario: Reviewed folders wait
 - **WHEN** two folders of the archive page are reviewed and not agreed to yet
 - **THEN** the list says that 2 folders wait for an answer, and leads to the archive page
+
+#### Scenario: Archived folder
+- **WHEN** a folder was archived and is still on this computer
+- **THEN** the list leads to its page, and does not itself call any file safe to delete
 
 ### Requirement: Last runs and health lines
 The overview SHALL list the last archive runs and restore requests together, the newest first, and the files archived last with their thumbnails. It SHALL give one line each on the bucket checks, the catalog sync and the audit, leading to that part of the health page.

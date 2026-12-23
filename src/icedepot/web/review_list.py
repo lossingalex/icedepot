@@ -118,9 +118,10 @@ def row(review: Review, uploading: bool = False) -> Row:
         word = "Not all archived" if some else "Not archived"
         return made("failed", word, text, again="Try again")
     if phase is Phase.DONE:
-        safe = state.report.safe if state.report is not None else []
-        text = f"{files_text(len(safe))} safe to delete here" if safe else "Open it for the details"
-        return made("verified" if safe else "archived", "Archived", text)
+        # What was safe to delete then may not be now: the page of the folder looks again.
+        safe = state.report is not None and state.report.safe
+        text = "Open it to see what is safe to delete here" if safe else "Open it for the details"
+        return made("archived", "Archived", text)
     if phase is Phase.STOPPED:
         return made("", "Stopped", "What was done is kept", again="Go on")
     if state.can_upload:

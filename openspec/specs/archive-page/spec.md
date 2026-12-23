@@ -313,3 +313,26 @@ When a page run could not give its archive lock back, its page SHALL say so and 
 #### Scenario: Release refused
 - **WHEN** an upload ends and S3 refuses to write `icedepot.json`
 - **THEN** the run page shows what was archived, says that the lock could not be given back, and links to the unlock page
+
+### Requirement: Safe to delete is checked again
+The report SHALL be made again, from the folder and the catalog as they are, each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
+
+#### Scenario: A file changed after the upload
+- **WHEN** a file of the folder is changed, or a new one added, and the page is opened again
+- **THEN** that file is listed as one to keep, and the folder is not called safe to delete
+
+#### Scenario: Deleted from the archive
+- **WHEN** an archived copy is deleted from the archive and the page is opened again
+- **THEN** the file on this computer is listed as not archived, and is not in the note
+
+#### Scenario: An edit that kept its date
+- **WHEN** a file was edited in place with its size and date kept, the review found the change, and its upload failed or was stopped
+- **THEN** the page and the note do not call that file safe
+
+#### Scenario: Folder that cannot be read
+- **WHEN** the folder is on a network share that went away, or its permission was taken back
+- **THEN** the page opens and says that IceDepot could not check it now
+
+#### Scenario: Folder gone
+- **WHEN** the user deleted the folder and opens the page again
+- **THEN** the page says that the folder is not on this computer any more, and leads to its files in the library
