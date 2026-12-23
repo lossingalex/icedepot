@@ -2694,6 +2694,12 @@ from icedepot.cli.remove_path import remove_path_command  # noqa: E402 - uses th
 
 app.command("remove-path")(remove_path_command)
 
-from icedepot.cli.move import move_command  # noqa: E402 - uses the helpers above
+from icedepot.cli.move import (  # noqa: E402 - uses the helpers above
+    move_command,
+    new_folder_command,
+    remove_folder_command,
+)
 
 app.command("move")(move_command)
+app.command("new-folder")(new_folder_command)
+app.command("remove-folder")(remove_folder_command)

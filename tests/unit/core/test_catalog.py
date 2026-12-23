@@ -619,6 +619,7 @@ def test_older_bytes_are_upgraded_in_memory(tmp_path: Path) -> None:
         "DROP TABLE media",
         "DROP TABLE search",
         "DROP TABLE moves",
+        "DROP TABLE folders",
         *(f"DROP TRIGGER {name}" for name in ALIAS_TRIGGERS),
         "PRAGMA user_version = 2",
     )

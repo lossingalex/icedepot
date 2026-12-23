@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import gzip
 import json
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -553,13 +554,20 @@ LINE = {"key": "data/trips/c.jpg", "collection": "Family", "rel_path": "c.jpg"}
         gzip.compress(json.dumps(HEAD).encode())[:-9],
         [7],
         [{"kind": "other"}, LINE],
-        [{**HEAD, "version": 2}, LINE],
+        [{**HEAD, "version": 3}, LINE],
         [HEAD, {**LINE, "rel_path": "../../c.jpg"}],
         [HEAD, {**LINE, "collection": "a/b"}],
         [HEAD, {**LINE, "key": None}],
+        [HEAD, {"folder": "made", "collection": "Family", "rel_path": ""}],
+        [{**HEAD, "version": 2}, {"folder": "made", "collection": "..", "rel_path": ""}],
+        [{**HEAD, "version": 2}, {"folder": "kept", "collection": "Family", "rel_path": ""}],
+        [{**HEAD, "version": 2}, {"folder": "made", "collection": "Family", "rel_path": None}],
         gzip.compress(b"[" * 200_000),
     ],
-    ids=["gzip", "json", "cut", "list", "kind", "newer", "outside", "slash", "key", "deep"],
+    ids=[
+        *("gzip", "json", "cut", "list", "kind", "newer", "outside", "slash", "key"),
+        *("early folder", "folder outside", "folder word", "folder path", "deep"),
+    ],
 )
 def test_a_record_that_is_not_right_is_left_out(s3: Any, lines: Any) -> None:
     put_record(s3, "20261223T060000000000Z-aaaaaa", [HEAD, LINE])
@@ -888,7 +896,7 @@ def test_a_broken_record_is_reported_once_and_a_newer_one_each_time(
     with catalog.open_catalog() as cat:
         assert len(moves.catch_up(s3, BUCKET, cat).problems) == 1
         assert moves.catch_up(s3, BUCKET, cat) == moves.Followed()
-        put_record(s3, "20261223T070000000000Z-bbbbbb", [{**HEAD, "version": 2}, LINE])
+        put_record(s3, "20261223T070000000000Z-bbbbbb", [{**HEAD, "version": 3}, LINE])
         for _ in range(2):
             found = moves.catch_up(s3, BUCKET, cat)
             assert "newer IceDepot" in found.problems[-1] and not found.changed
@@ -971,3 +979,302 @@ def test_a_video_moved_apart_from_its_photo_is_listed(cat: catalog.Catalog) -> N
     assert [item.name for item in browse.folder(cat, BUCKET, "Work", "").files.items] == [
         "IMG_9.jpg"
     ]
+
+
+# Folders the user made
+
+
+def make(cat: catalog.Catalog, moved: moves.MovePlan) -> None:
+    """Do ``moved`` in the catalog alone."""
+    found = [(one.key, *one.target) for one in moved.files]
+    cat.set_places(BUCKET, found, made=moved.made, gone=moved.gone)
+
+
+def new(cat: catalog.Catalog, inside: str, name: str) -> moves.MovePlan:
+    return moves.plan_new(cat, BUCKET, moves.parse(inside), name)
+
+
+def tops(cat: catalog.Catalog) -> list[str]:
+    return [one.name for one in browse.collections(cat, BUCKET)]
+
+
+def make_in(s3: Any, inside: str, name: str, app: Path | None = None) -> str:
+    with catalog.open_catalog(app) as cat:
+        planned = new(cat, inside, name)
+    return moves.run(planned, s3=s3, open_catalog=lambda: catalog.open_catalog(app))
+
+
+def folders_in(app: Path | None = None) -> list[str]:
+    with catalog.open_catalog(app) as cat:
+        return [places.join(*one) for one in cat.folders(BUCKET)]
+
+
+def test_an_empty_folder_shows_everywhere(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "trips", "2026/Alps"))
+    assert cat.folders(BUCKET) == [("trips", "2026"), ("trips", "2026/Alps")]
+    view = browse.folder(cat, BUCKET, "trips")
+    assert [(one.name, one.files, one.cover) for one in view.folders] == [
+        ("2026", 0, None),
+        ("Samui", 3, None),
+    ]
+    assert view.total == 4
+    assert browse.folder(cat, BUCKET, "trips", "2026").folders[0].path == "2026/Alps"
+    alps = browse.folder(cat, BUCKET, "trips", "2026/Alps")
+    assert not alps.folders and not alps.files.items and alps.total == 0
+    assert [name for name, _ in alps.parents] == ["trips", "2026", "Alps"]
+    assert [(one.name, one.has_folders) for one in browse.branches(cat, BUCKET, "trips")] == [
+        ("2026", True),
+        ("Samui", True),
+    ]
+    with pytest.raises(browse.NotFound):
+        browse.folder(cat, BUCKET, "trips", "2026/Alp")
+
+    make(cat, new(cat, "", "Family"))
+    make(cat, new(cat, "phone", "x"))
+    assert tops(cat) == ["Family", "phone", "trips"]
+    tree = browse.tree(cat, BUCKET, "trips", "2026/Alps")
+    assert [(one.name, one.files, one.has_folders) for one in tree] == [
+        ("Family", 0, False),
+        ("phone", 2, True),
+        ("trips", 4, True),
+    ]
+    assert tree[2].folders[0].folders[0].current
+    assert browse.collections(cat, "another-bucket") == [] and cat.folders(None) == []
+
+
+def test_empty_folders_are_sorted_with_the_others(cat: catalog.Catalog) -> None:
+    for name in ("alps", "Zoo", "beta"):
+        make(cat, new(cat, "trips", name))
+
+    def names(sort: str) -> list[str]:
+        view = browse.folder(cat, BUCKET, "trips", sort=browse.parse_sort(sort))
+        return [one.name for one in view.folders]
+
+    assert names("name") == ["alps", "beta", "Samui", "Zoo"]
+    assert names("-name") == ["Zoo", "Samui", "beta", "alps"]
+    assert names("-size") == names("-date") == ["Samui", "alps", "beta", "Zoo"]
+
+
+@pytest.mark.parametrize(
+    ("inside", "name", "why"),
+    [
+        ("trips", "", moves.Why.NO_NAME),
+        ("trips", " / ", moves.Why.NO_NAME),
+        ("trips", "..", moves.Why.BAD_NAME),
+        ("trips", "a\\b", moves.Why.BAD_NAME),
+        ("trips", "samui", moves.Why.THERE),
+        ("", "Trips", moves.Why.THERE),
+        ("trips", "Samui/Beach", moves.Why.THERE),
+        ("trips", "A.txt", moves.Why.A_FILE),
+        ("trips", "a.txt/b", moves.Why.A_FILE),
+        ("trips", "x" * 1019, moves.Why.TOO_LONG),
+        ("", "x" * 600, moves.Why.TOO_LONG),
+    ],
+)
+def test_a_folder_that_cannot_be_made(
+    cat: catalog.Catalog, inside: str, name: str, why: moves.Why
+) -> None:
+    with pytest.raises(moves.MoveError) as refused:
+        new(cat, inside, name)
+    assert refused.value.why is why
+
+
+def test_a_folder_stays_when_its_files_leave(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "", "Best of"))
+    best = moves.folder(cat, BUCKET, moves.TOP, "best of")
+    make(cat, moves.plan(cat, BUCKET, best, keys=["data/trips/a.txt"]))
+    make(cat, moves.plan(cat, BUCKET, best, folders=[("trips", "Samui/beach")]))
+    assert tops(cat)[0] == "Best of"
+    make(cat, moves.plan(cat, BUCKET, ("phone", ""), folders=[("Best of", "beach")]))
+    make(cat, moves.plan_back(cat, BUCKET, keys=["data/trips/a.txt"]))
+    assert browse.folder(cat, BUCKET, "Best of").total == 0
+
+
+def test_empty_folders_move_with_their_folder(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "trips/Samui", "to sort/new"))
+    make(cat, new(cat, "", "Family"))
+    before = cat.folders(BUCKET), shown(cat)
+    planned = moves.plan(cat, BUCKET, ("Family", ""), folders=[("trips", "Samui")])
+    assert planned.gone == (("trips", "Samui/to sort"), ("trips", "Samui/to sort/new"))
+    assert planned.made == (("Family", "Samui/to sort"), ("Family", "Samui/to sort/new"))
+    make(cat, planned)
+    assert len(changed(cat)) == 3
+    # An empty folder alone, to the top and into one that has an empty folder of its name.
+    alone = moves.plan(cat, BUCKET, moves.TOP, folders=[("Family", "Samui/to sort")])
+    assert not alone.files and not alone.nothing
+    make(cat, alone)
+    assert cat.folders(BUCKET) == [("Family", ""), ("to sort", ""), ("to sort", "new")]
+    make(cat, new(cat, "Family", "to sort"))
+    joined = moves.plan(cat, BUCKET, ("Family", ""), folders=[("to sort", "")])
+    assert joined.made == (("Family", "to sort/new"),)
+    make(cat, joined)
+    make(cat, joined.back())
+    assert ("Family", "to sort") in cat.folders(BUCKET)  # it was there before the move
+    for undone in (alone, planned):
+        cat.set_places(BUCKET, [], folders=set(cat.folders(BUCKET)) - {("Family", "to sort")})
+        make(cat, undone.back())
+    assert (cat.folders(BUCKET), shown(cat)) == before
+    stays = moves.plan(cat, BUCKET, ("trips", "Samui"), folders=[("trips", "Samui/to sort")])
+    assert stays.nothing
+    with pytest.raises(moves.MoveError) as refused:
+        moves.plan(cat, BUCKET, ("trips", "Samui/to sort/new"), folders=[("trips", "Samui")])
+    assert refused.value.why is moves.Why.INTO_ITSELF
+
+
+def test_a_file_does_not_take_the_name_of_an_empty_folder(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "phone", "a.txt"))
+    planned = moves.plan(cat, BUCKET, ("phone", ""), keys=["data/trips/a.txt"])
+    assert planned.files[0].target == ("phone", "a (2).txt")
+
+
+def test_only_an_empty_folder_is_removed(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "trips", "2026/Alps"))
+    make(cat, new(cat, "trips/Samui", "new"))
+    planned = moves.plan_remove(cat, BUCKET, ("trips", "2026"))
+    assert planned.gone == (("trips", "2026"), ("trips", "2026/Alps"))
+    make(cat, planned)
+    assert cat.folders(BUCKET) == [("trips", "Samui/new")]
+    for folder, why in (
+        (("trips", "Samui"), moves.Why.NOT_EMPTY),
+        (("trips", "2026"), moves.Why.GONE),
+        (moves.TOP, moves.Why.NOTHING),
+    ):
+        with pytest.raises(moves.MoveError) as refused:
+            moves.plan_remove(cat, BUCKET, folder)
+        assert refused.value.why is why
+
+
+def test_a_new_folder_is_recorded_and_undone(s3: Any, tmp_path: Path) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    with catalog.open_catalog() as cat:
+        planned = new(cat, "trips", "2026")
+    key = moves.run(planned, s3=s3, device="Mac")
+    body = gzip.decompress(s3.get_object(Bucket=BUCKET, Key=key)["Body"].read())
+    head, line = (json.loads(text) for text in body.splitlines())
+    assert head["version"] == 2
+    assert line == {"folder": "made", "collection": "trips", "rel_path": "2026"}
+    assert folders_in() == ["trips/2026"]
+    with pytest.raises(moves.MoveError) as refused:
+        moves.run(planned, s3=s3)  # it is there now
+    assert refused.value.why is moves.Why.CHANGED
+    moves.run(planned.back(), s3=s3)
+    assert folders_in() == []
+    with pytest.raises(moves.MoveError) as refused:
+        moves.run(planned.back(), s3=s3)
+    assert refused.value.why is moves.Why.CHANGED
+
+
+@pytest.mark.parametrize("use_snapshots", [True, False])
+def test_a_rebuilt_catalog_keeps_the_empty_folders(
+    s3: Any, tmp_path: Path, use_snapshots: bool
+) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    make_in(s3, "trips", "2026/Alps")
+    make_in(s3, "", "Family")
+    sync.sync(s3, BUCKET)
+    move(s3, ("Family", ""), folders=[("trips", "2026")])
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=use_snapshots).catalog as rebuilt:
+        assert rebuilt.folders(BUCKET) == [
+            ("Family", ""),
+            ("Family", "2026"),
+            ("Family", "2026/Alps"),
+        ]
+
+
+def test_empty_folders_reach_the_other_computer(s3: Any, tmp_path: Path) -> None:
+    one, two = two_computers(s3, tmp_path)
+    make_in(s3, "", "Family", one)
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UPLOADED
+    # Both changed: each made a folder, and the first removed its own.
+    make_in(s3, "trips", "New", two)
+    assert moves.forget_folder(
+        ("Family", ""), BUCKET, s3=s3, open_catalog=lambda: catalog.open_catalog(one)
+    )
+    make_in(s3, "trips", "One", one)
+    sync.sync(s3, BUCKET, folder=one)
+    assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.MERGED
+    sync.sync(s3, BUCKET, folder=one)
+    assert folders_in(one) == folders_in(two) == ["trips/New", "trips/One"]
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UP_TO_DATE
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_folder_that_comes_while_another_is_made_stays(
+    s3: Any, tmp_path: Path, monkeypatch: Any, sent: bool
+) -> None:
+    """Another program on this computer makes one, or a sync brings the other computer's."""
+    one, two = two_computers(s3, tmp_path)
+    make_in(s3, "", "Gone", one)
+    make_in(s3, "", "From two", two)
+    real, meanwhile = s3.put_object, []
+
+    def put_object(**wanted: Any) -> Any:
+        if meanwhile or not wanted["Key"].startswith("_moves/"):
+            return real(**wanted)
+        meanwhile.append(1)
+        answer = real(**wanted) if sent else None  # a sync can follow the record at once
+        with monkeypatch.context() as other_program:
+            other_program.setattr(moves, "_ONE_AT_A_TIME", threading.Lock())
+            make_in(s3, "", "Terminal", one)
+            with catalog.open_catalog(one) as cat:
+                assert moves.catch_up(s3, BUCKET, cat).changed
+        return answer or real(**wanted)
+
+    monkeypatch.setattr(s3, "put_object", put_object)
+    with catalog.open_read_only(one) as cat:
+        planned = moves.plan(cat, BUCKET, ("trips", ""), folders=[("Gone", "")])
+    moves.run(planned, s3=s3, open_catalog=lambda: catalog.open_catalog(one))
+    assert meanwhile == [1]
+    assert folders_in(one) == ["From two", "Terminal", "trips/Gone"]
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as rebuilt:
+        assert [places.join(*found) for found in rebuilt.folders(BUCKET)] == folders_in(one)
+
+
+def test_a_catalog_saved_by_an_older_version_does_not_lose_empty_folders(
+    s3: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    one, two = two_computers(s3, tmp_path)
+    make_in(s3, "trips", "New", one)
+    sync.sync(s3, BUCKET, folder=one)
+    archive_more(s3, tmp_path, two)
+    patch = older_version(monkeypatch)
+    sync.sync(s3, BUCKET, folder=two)
+    patch.__exit__(None, None, None)
+    assert folders_in(two) == []
+    assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.DOWNLOADED
+    assert folders_in(one) == ["trips/New"]
+    sync.sync(s3, BUCKET, folder=two)
+    assert folders_in(two) == ["trips/New"]
+
+
+def test_a_folder_is_forgotten_after_its_files_were_deleted(s3: Any, tmp_path: Path) -> None:
+    archive_folder(make_folder(tmp_path / "trips"), s3)
+    make_in(s3, "trips", "Samui/new/one")
+    make_in(s3, "trips", "Samui 2")
+    before = moves.read(s3, BUCKET).names
+    assert moves.forget_folder(("trips", "Samu"), BUCKET, s3=s3) is None
+    assert moves.forget_folder(moves.TOP, BUCKET, s3=s3) is None
+    assert moves.read(s3, BUCKET).names == before
+    record = moves.forget_folder(("trips", "Samui"), BUCKET, s3=s3)
+    assert moves.read(s3, BUCKET).names == [*before, record]
+    assert folders_in() == ["trips/Samui 2"]
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as rebuilt:
+        assert rebuilt.folders(BUCKET) == [("trips", "Samui 2")]
+
+
+def test_a_folder_from_the_bucket_that_leads_out_is_not_used(cat: catalog.Catalog) -> None:
+    with catalog.open_in_memory() as other:
+        add(other, "x.txt", collection="trips", bucket=BUCKET)
+        folders = [("trips", "ok"), ("..", ""), ("trips", "../x"), ("a/b", ""), ("trips", "a//b")]
+        other.set_places(BUCKET, [], folders=folders)
+        cat.replace_bucket(other, BUCKET)
+    assert cat.folders(BUCKET) == [("trips", "ok")]
+
+
+def test_folders_of_another_bucket_stay(cat: catalog.Catalog) -> None:
+    make(cat, new(cat, "trips", "2026"))
+    with catalog.open_in_memory() as other:
+        add(other, "x.txt", collection="trips", bucket="other")
+        cat.replace_bucket(other, "other")
+        assert cat.bucket_copy("other").folders(BUCKET) == []
+    assert cat.bucket_copy(BUCKET).folders(BUCKET) == [("trips", "2026")]

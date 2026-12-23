@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`icedepot move WHAT... TO`: show files and folders in another folder (specs/move-files).
-The files in Deep Archive and on this computer are not touched."""
+"""`icedepot move WHAT... TO`: show files and folders in another folder, and `new-folder` and
+`remove-folder` for empty folders (specs/move-files). The files in Deep Archive and on this
+computer are not touched."""
 
 from __future__ import annotations
 
 import os
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -38,8 +39,11 @@ def _split(cat: Catalog, bucket: str, texts: list[str]) -> tuple[list[str], list
 
 
 def _print_plan(plan: moves.MovePlan) -> None:
-    files = plural(len(plan.files), "file")
-    typer.echo(f"{files}, {format_size(plan.size)}, will show in another folder:")
+    if plan.files:
+        files = plural(len(plan.files), "file")
+        typer.echo(f"{files}, {format_size(plan.size)}, will show in another folder:")
+    else:
+        typer.echo("The folder is empty. It will show in another folder.")
     for one in plan.files[:LISTED]:
         typer.echo(
             f"  {printable(places.join(*one.source))} -> {printable(places.join(*one.target))}"
@@ -78,7 +82,7 @@ def run_move(
             else:
                 target = moves.folder(cat, bucket, moves.parse(to))
                 plan = moves.plan(cat, bucket, target, keys=keys, folders=folders)
-        if not plan.files:
+        if plan.nothing:
             typer.echo(moves.Why.THERE_ALREADY.value)
             return 0
         _print_plan(plan)
@@ -92,15 +96,45 @@ def run_move(
     except (catalog.CatalogError, moves.MoveError) as error:
         typer.echo(f"Error: {printable(str(error))}", err=True)
         return 1
-    typer.echo(f"Moved {plural(len(plan.files), 'file')}.")
+    typer.echo(f"Moved {plural(len(plan.files), 'file')}." if plan.files else "Moved the folder.")
+    _sync(s3, bucket, "The move is")
+    return 0
+
+
+def _sync(s3: Any, bucket: str, what: str) -> None:
     try:
         _print_sync(sync.sync(s3, bucket))
     except sync.SyncError as error:
         typer.echo(
-            f"Warning: the catalog was not synced: {printable(str(error))}. The move is recorded "
+            f"Warning: the catalog was not synced: {printable(str(error))}. {what} recorded "
             "in the bucket; run `icedepot sync` later.",
             err=True,
         )
+
+
+def run_folder(text: str, remove: bool, overview: OverviewProvider = status.overview) -> int:
+    """Make the empty folder ``text``, or remove it, then sync. Returns the exit code."""
+    if os.name == "nt":
+        text = text.replace("\\", "/")
+    ready = _signed_in(overview)
+    if ready is None:
+        return 1
+    bucket = str(ready.connection.bucket)
+    s3 = ready.connection.client("s3")
+    try:
+        with catalog.open_read_only() as cat:
+            if remove:
+                plan = moves.plan_remove(cat, bucket, moves.parse(text))
+            else:
+                plan = moves.plan_new(cat, bucket, moves.TOP, text)
+        moves.run(plan, s3=s3)
+    except (catalog.CatalogError, moves.MoveError) as error:
+        typer.echo(f"Error: {printable(str(error))}", err=True)
+        return 1
+    for place in plan.gone if remove else plan.made:
+        what = "Removed the empty folder" if remove else "Made the folder"
+        typer.echo(f"{what} {printable(places.join(*place))}.")
+    _sync(s3, bucket, "The folder is" if not remove else "This is")
     return 0
 
 
@@ -131,5 +165,30 @@ def move_command(
     if (to is None) == (not back):
         raise typer.BadParameter("Say where to move them with --to, or use --back.")
     code = run_move(what, to, yes, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def new_folder_command(
+    folder: Annotated[
+        str,
+        typer.Argument(help="The folder to make, such as Family/2026. / separates the folders."),
+    ],
+) -> None:
+    """Make an empty folder in the archive, to sort files into it later with `icedepot move` or
+    on the Folders page. Only IceDepot shows it: nothing is made on this computer."""
+    code = run_folder(folder, False, status.overview)
+    if code:
+        raise typer.Exit(code=code)
+
+
+def remove_folder_command(
+    folder: Annotated[
+        str, typer.Argument(help="The empty folder, as `icedepot folders` shows it.")
+    ],
+) -> None:
+    """Remove an empty folder from the archive, with the empty folders in it. A folder that
+    holds a file is refused."""
+    code = run_folder(folder, True, status.overview)
     if code:
         raise typer.Exit(code=code)

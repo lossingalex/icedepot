@@ -192,7 +192,9 @@ def add_library_routes(
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
-                context["collections"] = [c.name for c in browse.collections(cat, bucket)]
+                context["collections"] = [
+                    c.name for c in browse.collections(cat, bucket) if c.files
+                ]
                 states = browse_pages.restore_states(bucket)
                 query = make_query(values, page, states)
                 results = search.search(cat, bucket, query)
