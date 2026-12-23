@@ -1,0 +1,121 @@
+# move-files Specification
+
+## Purpose
+
+Lets the user sort archived files and folders into other folders in IceDepot, without touching the files in Deep Archive or on the computer, and keeps that sorting safe in the bucket.
+
+## Requirements
+
+### Requirement: Moving is sorting only
+A move SHALL change only the place where IceDepot shows a file: its collection and the path in it. It SHALL NOT write, copy, rename, restore or delete anything under `data/`, and SHALL NOT touch a local file. The path a file was archived from SHALL stay recorded.
+
+#### Scenario: Folder moved
+- **WHEN** the user moves the folder `trips/Samui` into `Family`
+- **THEN** its files show under `Family/Samui`, and the objects under `data/` are the same as before
+
+### Requirement: The place shown counts for finding files
+Folders, the library's collections, search, the restore basket, downloads and share links SHALL use the place shown and its file name.
+
+#### Scenario: Restore after a move
+- **WHEN** `trips/Samui/a.jpg` was moved to `Family/Samui/a.jpg`, then restored and downloaded into a folder
+- **THEN** it is saved as `Family/Samui/a.jpg` in that folder
+
+### Requirement: The archived path counts for local files
+The archive plan, the safe-to-delete report, the audit and the delete from the archive SHALL use the path a file was archived from.
+
+#### Scenario: Archived again after a move
+- **WHEN** the files of the folder `trips` were moved elsewhere and the user archives `trips` again unchanged
+- **THEN** nothing is uploaded, and the report lists the local files as safe to delete
+
+### Requirement: Where files can go
+Files and folders SHALL be movable into any folder of the same bucket, also outside the collection they are in, and into a new folder. A folder SHALL also be movable to the top, where it is a collection, and a collection into a folder. Both parts of a Live Photo SHALL move together. A folder that exists already SHALL be used as it is written, whatever the case typed.
+
+#### Scenario: New folder
+- **WHEN** the user moves a file into the new folder `2019/Summer` of `Family`
+- **THEN** the file shows in `Family/2019/Summer`
+
+#### Scenario: Case of a folder
+- **WHEN** the folder `Family` exists and the user moves a file into `family`
+- **THEN** the file shows in `Family`
+
+### Requirement: Moves that are refused
+A move SHALL be refused, and change nothing, when it puts a folder into itself, a file outside every folder, or files at a path longer than 1,024 bytes, when a new folder's name is only dots or holds a backslash, a control or an invisible character, when a file there has the name of the folder, or when a file is no longer what the user chose. The user SHALL be told why.
+
+#### Scenario: Into itself
+- **WHEN** the user moves `trips/Samui` into `trips/Samui/beach`
+- **THEN** nothing is moved, and the message says to choose a folder outside it
+
+### Requirement: Taken names get a number
+When a name is taken in the new folder, whatever its case, the file moved SHALL get the next free number, such as `IMG_1 (2).jpg`, and the file there SHALL stay as it is. Files moved together that share the name before the extension SHALL get the same number. The user SHALL be told how many files got one.
+
+#### Scenario: Same name
+- **WHEN** `phone/IMG_1.jpg` is moved into a folder that shows another `IMG_1.jpg`
+- **THEN** it shows there as `IMG_1 (2).jpg`
+
+### Requirement: Move record
+Before a move changes the catalog, IceDepot SHALL write one record `_moves/<UTC time>-<6 hex>.jsonl.gz` in `STANDARD`, with `If-None-Match: *`, naming the key and the new place of each file. When it cannot be written, nothing SHALL be moved. When the catalog cannot be changed after it, the user SHALL be told that the move is recorded and that a rebuild shows it. A move SHALL NOT need the archive lock.
+
+#### Scenario: Record refused
+- **WHEN** S3 refuses the record
+- **THEN** every file stays where it was shown, and the message says so
+
+#### Scenario: Moved during an upload
+- **WHEN** the user moves a folder while an upload runs
+- **THEN** the folder is moved at once, and the upload goes on
+
+### Requirement: Records come back
+A catalog rebuild and a merge of two computers SHALL show each file at its place in the last record that names it, in the order S3 received the records. A file archived again under its key after that record SHALL show where it was archived. A record that cannot be read, or that names an unusable path, SHALL be reported and skipped. `icedepot rebuild-catalog` SHALL print how many files show where they were moved.
+
+#### Scenario: Lost catalog
+- **WHEN** a folder was moved, and the catalog is rebuilt from the run lists alone
+- **THEN** its files show where they were moved
+
+#### Scenario: Both computers changed
+- **WHEN** one computer moved a folder while the other archived files, and both sync
+- **THEN** both show the new files, and the folder where it was moved
+
+### Requirement: Move page
+"Move to…" for ticked files and in the viewer, and "Move this folder" on a folder's page, SHALL open a page that names what will move and shows all folders to choose one, with a field for a new folder in it. Showing the page SHALL change nothing. It SHALL work with the keyboard and without JavaScript. After a refused move, the page SHALL keep what was chosen and say why. An error's own text SHALL NOT be shown.
+
+#### Scenario: Ticked files
+- **WHEN** the user ticks 3 files, presses "Move to…" and chooses `Family`
+- **THEN** the page they were ticked on is shown again, with "3 files moved to Family"
+
+#### Scenario: Signed out
+- **WHEN** the user sends the form while signed out
+- **THEN** nothing is moved, and the page keeps the choices and leads to the sign-in
+
+### Requirement: Drag and drop
+On the folder pages, a file, a subfolder or a folder of the tree SHALL be movable by dragging it onto a folder of the page, of the tree or of the path in the header. Dragging a ticked file SHALL move all ticked files of the page. The folder under the pointer SHALL be marked, and one the files cannot go into SHALL NOT be. A closed branch of the tree SHALL open when the pointer stays on it.
+
+#### Scenario: Onto the tree
+- **WHEN** the user ticks two files and drags one of them onto `Family` in the tree
+- **THEN** both files show in `Family`
+
+### Requirement: Undo and put back
+After a move, the page SHALL say how many files went where, and offer "Undo", which shows them where they were before. For files moved earlier, the Move page SHALL offer "Put back where archived from". Both SHALL write a record of their own. An undo SHALL be refused when a file was moved on since.
+
+#### Scenario: Undo
+- **WHEN** the user moves a folder and presses "Undo"
+- **THEN** its files show where they were, and the page says so
+
+### Requirement: Moving is explained
+The Folders page SHALL say in plain words, open on its first page, how to move files, that files in Deep Archive and on the computer are not touched, that the sorting is there to organize the archive and to make restoring easier, that a restore saves files in the folders shown, and that files archived later show at the path they have on the computer. The Move page SHALL say that the files are not touched.
+
+#### Scenario: First visit
+- **WHEN** the user opens Folders
+- **THEN** "How moving works" is open and says that the files in Deep Archive are never touched
+
+### Requirement: Sync after a move
+After a move on the pages, IceDepot SHALL start a catalog sync in the background. When a sync is under way, one more SHALL follow it. During an upload none SHALL start: the upload saves the catalog when it ends.
+
+#### Scenario: Two moves in a row
+- **WHEN** the user moves a second folder while the sync of the first move runs
+- **THEN** one more sync runs after it, and the bucket's newest catalog holds both moves
+
+### Requirement: Move command
+`icedepot move <file or folder>... --to <folder>` SHALL print what will move and where, ask, then move and sync the catalog. Files and folders are named as `icedepot folders` shows them; `--to /` is the top. `--back` instead of `--to` SHALL put them back where they were archived from, and `--yes` SHALL skip the question. It SHALL exit with 1 when nothing was moved because of an error or the answer.
+
+#### Scenario: Folder moved
+- **WHEN** the user runs `icedepot move trips/Samui --to Family` and answers yes
+- **THEN** the files show under `Family/Samui`, and the output says that the files in Deep Archive are not touched

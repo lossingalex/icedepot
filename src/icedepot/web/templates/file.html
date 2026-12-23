@@ -5,6 +5,7 @@
     <p class="crumbs"><a href="/library">Library</a></p>
     <h1>{{ item.name if file else "File not found" }}</h1>
     {% if added %}<p class="notice" role="status">Added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+    {% include "_moved.html" %}
     {% if file %}
     <div class="file-page">
       <div class="file-media">

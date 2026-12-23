@@ -26,6 +26,7 @@ from icedepot.web import (
     human,
     library,
     look,
+    move,
     previews,
     restore,
     share,
@@ -180,6 +181,7 @@ def create_app(
         return JSONResponse(*find(request))
 
     source = preview_source or previews.PreviewSource()
+    app.state.moves = last_moves = move.Moves()
     archive_runner = runner
     frame = shell.Shell(last_overview, lambda: archive_runner.current, source.open_catalog, locks)
     app.state.shell = frame
@@ -235,6 +237,15 @@ def create_app(
     )
     share.add_share_routes(
         app, templates, settings, connect=connect, open_catalog=source.open_catalog
+    )
+    move.add_move_routes(
+        app,
+        templates,
+        settings,
+        last_moves,
+        connect=connect,
+        changed=syncer.after_change,
+        open_catalog=source.open_catalog,
     )
     delete.add_delete_routes(
         app,

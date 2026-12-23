@@ -450,8 +450,7 @@ class Store:
                     (
                         basket.id,
                         found.key,
-                        found.collection,
-                        found.rel_path,
+                        *found.place,
                         found.size,
                         found.sha256,
                         IN_BASKET,
@@ -844,8 +843,8 @@ def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> li
     path = path.strip().strip("/")
     prefix = f"{path}/" if path else ""
     rows = cat.query(
-        "SELECT id FROM objects WHERE bucket = ? AND status = ? AND collection = ? "
-        "AND substr(rel_path, 1, ?) = ? ORDER BY rel_path COLLATE NOCASE, id",
+        "SELECT id FROM objects WHERE bucket = ? AND status = ? AND place_collection = ? "
+        "AND substr(place_path, 1, ?) = ? ORDER BY place_path COLLATE NOCASE, id",
         (bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
     )
     return [int(row[0]) for row in rows]

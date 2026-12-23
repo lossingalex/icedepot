@@ -64,7 +64,9 @@ def _page_links(page: browse.Page, base: dict[str, str], path: str) -> dict[str,
 
 def here(request: Request) -> str:
     """This page's local address, to come back to after adding files to the restore basket."""
-    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "added"])
+    query = urlencode(
+        [(k, v) for k, v in request.query_params.multi_items() if k not in ("added", "moved")]
+    )
     return f"{request.url.path}?{query}" if query else request.url.path
 
 
@@ -89,6 +91,7 @@ def restore_context(request: Request, csrf: str) -> dict[str, Any]:
         "back": here(request),
         "added": request.query_params.get("added", "") if csrf else "",
         "scope": None,
+        "moved": request.app.state.moves.find(request.query_params.get("moved")) if csrf else None,
     }
 
 
@@ -170,12 +173,15 @@ def add_browse_routes(
         return render(request, "folders.html", context)
 
     @app.get("/browse/tree", response_class=HTMLResponse)
-    def tree_branch(request: Request, collection: str = "", path: str = "") -> Response:
-        """The folders of one branch of the tree, for its arrow."""
+    def tree_branch(
+        request: Request, collection: str = "", path: str = "", pick: str = ""
+    ) -> Response:
+        """The folders of one branch of the tree, for its arrow: links, or with ``pick`` the
+        choices of a form (specs/move-files)."""
         try:
             with open_catalog() as cat:
                 found = browse.branches(cat, cat.last_bucket(), collection, path)
         except catalog.CatalogError as error:
             text = catalog_failed(error, "Folder tree")
             return render(request, "_folder_tree.html", {"error": text, "branches": []}, 503)
-        return render(request, "_folder_tree.html", {"branches": found})
+        return render(request, "_folder_tree.html", {"branches": found, "pick": bool(pick)})

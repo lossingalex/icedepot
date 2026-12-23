@@ -5,8 +5,9 @@ It records archived objects, the other paths where their content was found (alia
 archive batches, and the media metadata and thumbnails of photos and videos. Every object
 belongs to one bucket: lookups take the bucket, and an object counts as archived only there.
 The schema version is kept in ``PRAGMA user_version``; each entry of ``MIGRATIONS`` takes the
-file one version up. Version 5 adds the full-text search index used by ``core.search``. Tables
-for jobs and restores are added by the pieces that use them, as new migrations.
+file one version up. Version 5 adds the full-text search index used by ``core.search``, version
+6 the place where a moved file is shown (``core.moves``). Tables for jobs and restores are added
+by the pieces that use them, as new migrations.
 """
 
 from __future__ import annotations
@@ -14,14 +15,14 @@ from __future__ import annotations
 import functools
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from icedepot.core import config, storage
+from icedepot.core import config, places, storage
 
 if TYPE_CHECKING:
     from icedepot.core.media import Media
@@ -45,18 +46,41 @@ _SEARCH_ROW = """
     m.place,
     trim(coalesce(m.camera, '') || ' ' || coalesce(m.lens, ''))
 """
+# Since version 6 also the place a moved file is shown at.
+_SEARCH_ROW_6 = _SEARCH_ROW.replace(
+    "o.rel_path ||",
+    "o.rel_path || coalesce(' ' || o.shown_collection || '/' || o.shown_path, '') ||",
+    1,
+)
 
 
-def _index_trigger(name: str, event: str, *object_ids: str) -> str:
+def _index_trigger(name: str, event: str, *object_ids: str, row: str = _SEARCH_ROW) -> str:
     """A trigger that indexes the objects ``object_ids`` again after ``event``."""
     body = "".join(
         f"DELETE FROM search WHERE rowid = {object_id}; "  # noqa: S608 - fixed SQL, no input
         f"INSERT INTO search (rowid, paths, taken, kind, place, camera) "
-        f"SELECT {_SEARCH_ROW} FROM objects o LEFT JOIN media m ON m.object_id = o.id "
+        f"SELECT {row} FROM objects o LEFT JOIN media m ON m.object_id = o.id "
         f"WHERE o.id = {object_id}; "
         for object_id in object_ids
     )
     return f"CREATE TRIGGER {name} {event} BEGIN {body}END;"
+
+
+# The triggers that index an object again, with the row of version 6.
+_INDEX_TRIGGERS_6: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("objects_search_insert", "AFTER INSERT ON objects", ("NEW.id",)),
+    (
+        "objects_search_paths",
+        "AFTER UPDATE OF collection, rel_path, shown_collection, shown_path ON objects",
+        ("NEW.id",),
+    ),
+    ("aliases_search_insert", "AFTER INSERT ON aliases", ("NEW.object_id",)),
+    ("aliases_search_update", "AFTER UPDATE ON aliases", ("NEW.object_id", "OLD.object_id")),
+    ("aliases_search_delete", "AFTER DELETE ON aliases", ("OLD.object_id",)),
+    ("media_search_insert", "AFTER INSERT ON media", ("NEW.object_id",)),
+    ("media_search_update", "AFTER UPDATE ON media", ("NEW.object_id", "OLD.object_id")),
+    ("media_search_delete", "AFTER DELETE ON media", ("OLD.object_id",)),
+)
 
 
 MIGRATIONS: tuple[str, ...] = (
@@ -216,6 +240,26 @@ MIGRATIONS: tuple[str, ...] = (
     INSERT INTO search (rowid, paths, taken, kind, place, camera)
     SELECT {_SEARCH_ROW} FROM objects o LEFT JOIN media m ON m.object_id = o.id;
     """,  # noqa: S608 - fixed SQL, no input
+    # Version 6: the place where a moved file is shown (specs/move-files). Both columns are
+    # empty for a file that was never moved: it is shown at the path it was archived from.
+    # ``place_collection`` and ``place_path`` are worked out from the others and never stored.
+    # No file has a place yet, so the search index stays as it is; its triggers are made again
+    # to follow the place.
+    f"""
+    ALTER TABLE objects ADD COLUMN shown_collection TEXT;
+    ALTER TABLE objects ADD COLUMN shown_path TEXT;
+    ALTER TABLE objects ADD COLUMN place_collection TEXT
+        GENERATED ALWAYS AS (coalesce(shown_collection, collection)) VIRTUAL;
+    ALTER TABLE objects ADD COLUMN place_path TEXT
+        GENERATED ALWAYS AS (coalesce(shown_path, rel_path)) VIRTUAL;
+    CREATE INDEX objects_place ON objects(bucket, place_collection, place_path);
+    {
+        "".join(
+            f"DROP TRIGGER {name}; {_index_trigger(name, event, *ids, row=_SEARCH_ROW_6)}"
+            for name, event, ids in _INDEX_TRIGGERS_6
+        )
+    }
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -295,6 +339,23 @@ def _drop_unexpected_thumbs(
     return dropped
 
 
+def _drop_unusable_places(
+    incoming: dict[str, tuple[list[str], list[tuple[Any, ...]]]],
+) -> None:
+    """Show the objects of ``incoming`` whose place cannot be used where they were archived."""
+    columns, rows = incoming["objects"]
+    at_collection, at_path = (columns.index(name) for name in ("shown_collection", "shown_path"))
+    kept = []
+    for row in rows:
+        collection, path = row[at_collection], row[at_path]
+        if (collection, path) != (None, None) and not places.is_place(collection, path):
+            values = list(row)
+            values[at_collection] = values[at_path] = None
+            row = tuple(values)
+        kept.append(row)
+    incoming["objects"] = (columns, kept)
+
+
 @functools.cache
 def _own_columns() -> dict[str, tuple[str, ...]]:
     """The column names of each table of ``_BUCKET_TABLES`` in this IceDepot's schema."""
@@ -359,10 +420,26 @@ class ArchivedObject:
     status: str
     batch_id: str | None = None
     bucket: str | None = None
+    # Where the file is shown when it was moved (specs/move-files), else None.
+    shown_collection: str | None = None
+    shown_path: str | None = None
+
+    @property
+    def place(self) -> tuple[str, str]:
+        """The collection and path the file is shown at."""
+        if self.shown_collection is None or self.shown_path is None:
+            return self.collection, self.rel_path
+        return self.shown_collection, self.shown_path
+
+    @property
+    def name(self) -> str:
+        """The file's name where it is shown."""
+        return self.place[1].rsplit("/", 1)[-1]
 
 
 _OBJECT = (
-    "id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id, bucket FROM objects"
+    "id, key, collection, rel_path, size, sha256, mtime_ns, status, batch_id, bucket, "
+    "shown_collection, shown_path FROM objects"
 )
 
 
@@ -526,10 +603,11 @@ class Catalog:
         """Every object in ``bucket`` found at this path, as its own path or as an alias."""
         return self._objects(
             "SELECT o.id, o.key, o.collection, o.rel_path, o.size, o.sha256, o.mtime_ns, "
-            "o.status, o.batch_id, o.bucket FROM objects o "
+            "o.status, o.batch_id, o.bucket, o.shown_collection, o.shown_path FROM objects o "
             "WHERE o.bucket = ? AND o.collection = ? AND o.rel_path = ? "
             "UNION SELECT o.id, o.key, o.collection, o.rel_path, o.size, o.sha256, o.mtime_ns, "
-            "o.status, o.batch_id, o.bucket FROM objects o JOIN aliases a ON a.object_id = o.id "
+            "o.status, o.batch_id, o.bucket, o.shown_collection, o.shown_path FROM objects o "
+            "JOIN aliases a ON a.object_id = o.id "
             "WHERE o.bucket = ? AND a.collection = ? AND a.rel_path = ? ORDER BY 1",
             (bucket, collection, rel_path, bucket, collection, rel_path),
         )
@@ -675,6 +753,13 @@ class Catalog:
         if bucket is None:
             return int(self._rows("SELECT COUNT(*) FROM objects", ())[0][0])
         return int(self._rows("SELECT COUNT(*) FROM objects WHERE bucket = ?", (bucket,))[0][0])
+
+    def moved_count(self, bucket: str) -> int:
+        """How many files of ``bucket`` are shown in another place than their own path."""
+        rows = self._rows(
+            "SELECT count(*) FROM objects WHERE bucket = ? AND shown_path IS NOT NULL", (bucket,)
+        )
+        return int(rows[0][0])
 
     def holds_bucket(self, bucket: str) -> bool:
         """Whether any object or batch of ``bucket`` is recorded."""
@@ -861,7 +946,9 @@ class Catalog:
         with self.bucket_copy(bucket) as copy:
             return copy.image()
 
-    def replace_bucket(self, other: Catalog, bucket: str) -> list[str]:
+    def replace_bucket(
+        self, other: Catalog, bucket: str, check: Callable[[], None] | None = None
+    ) -> list[str]:
         """Replace this catalog's records of ``bucket`` with ``other``'s, in one transaction.
 
         Records of other buckets, and objects with no bucket, are kept. A replaced object
@@ -871,16 +958,23 @@ class Catalog:
         ``other`` may come from the bucket (a snapshot, or a merge or rebuild of manifests),
         which a stolen everyday sign-in can write. So a thumbnail record whose key is not the
         standard one for its object's content and variant is left out. Returns those left
-        out, as ``<object key>: <variant> <recorded key>``.
+        out, as ``<object key>: <variant> <recorded key>``. A file whose place cannot be used
+        is shown where it was archived.
+
+        ``check`` runs once nothing else can write to this catalog, before anything is
+        replaced; what it raises stops the replacement.
         """
         if self.read_only:
             raise CatalogError("The catalog was opened read-only; nothing was written.")
         incoming = {table: (columns, rows) for table, columns, rows in other._bucket_rows(bucket)}
         dropped = _drop_unexpected_thumbs(incoming)
+        _drop_unusable_places(incoming)
         db = self._db
         try:
             db.execute("BEGIN IMMEDIATE")
             try:
+                if check is not None:
+                    check()
                 for statement in _DROP_BUCKET:
                     db.execute(statement, (bucket,) * statement.count("?"))
                 self._insert_bucket(incoming)
@@ -1070,11 +1164,13 @@ class Catalog:
     ) -> None:
         """Point an unfinished (``uploading`` or ``missing``) object at its new upload.
 
-        A verified object is never changed: its key and record stay as they are.
+        A verified object is never changed: its key and record stay as they are. The file is
+        shown where it is archived from, as any new file is.
         """
         self._update_one(
             "UPDATE objects SET key = ?, mtime_ns = ?, batch_id = ?, source_path = ?, "
-            "version_id = ?, status = ? WHERE id = ? AND status != ?",
+            "version_id = ?, status = ?, shown_collection = NULL, shown_path = NULL "
+            "WHERE id = ? AND status != ?",
             (
                 key,
                 mtime_ns,
@@ -1200,6 +1296,40 @@ class Catalog:
             "DELETE FROM aliases WHERE object_id = ? AND collection = ? AND rel_path = ?",
             (object_id, collection, rel_path),
         )
+
+    def set_places(self, bucket: str, found: Iterable[tuple[str, str, str]]) -> int:
+        """Show files at a place, each as (key, collection, path), in one step. Returns how
+        many are in the catalog.
+
+        Only the place changes: the path the file was archived from and its key stay. A place
+        that is that path is not recorded: the file is back where it was."""
+        if self.read_only:
+            raise CatalogError("The catalog was opened read-only; nothing was written.")
+        rows = [
+            {"collection": collection, "path": path, "bucket": bucket, "key": key}
+            for key, collection, path in found
+        ]
+        db = self._db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                changed = db.executemany(
+                    "UPDATE objects SET "
+                    "shown_collection = CASE WHEN collection = :collection AND rel_path = :path "
+                    "THEN NULL ELSE :collection END, "
+                    "shown_path = CASE WHEN collection = :collection AND rel_path = :path "
+                    "THEN NULL ELSE :path END "
+                    "WHERE bucket = :bucket AND key = :key",
+                    rows,
+                ).rowcount
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as error:
+            raise _explain(error, self.path) from None
+        return max(0, changed)
 
     def set_status(self, object_id: int, status: str) -> None:
         if status not in STATUSES:

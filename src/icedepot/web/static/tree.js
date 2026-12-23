@@ -12,7 +12,7 @@
   }
 
   function showCurrent() {
-    var current = tree.querySelector("[aria-current]");
+    var current = tree.querySelector("[aria-current], label:has(:checked)");
     if (!current) {
       return;
     }

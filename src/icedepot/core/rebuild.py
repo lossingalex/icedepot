@@ -7,7 +7,8 @@ manifest, recovered from their object metadata. Everything found is recorded in 
 being read. Objects of that bucket recorded as verified that it no longer holds become
 ``missing``, except those named in a deletion record under ``_deletions/`` (deleted from the
 archive on purpose), whose records are removed. Objects of other buckets that a snapshot holds
-keep their own bucket and status. Thumbnails are matched by content. The bucket is only listed
+keep their own bucket and status. Thumbnails are matched by content. Files moved in the Folders
+page are shown where the records under ``_moves/`` say (``core.moves``). The bucket is only listed
 and read: nothing in it is written or deleted.
 """
 
@@ -22,7 +23,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import catalog, deletions, media, snapshot, storage
+from icedepot.core import catalog, deletions, media, moves, snapshot, storage
 from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, Catalog
 
 DATA_PREFIX = "data/"
@@ -60,6 +61,7 @@ class RebuildResult:
     paths_removed: int = 0  # left out: removed by the user
     recovered: int = 0
     thumbnails_matched: int = 0
+    moved: int = 0  # shown in another place than the one they were archived from
     problems: list[str] = field(default_factory=list)
     unrecoverable: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
@@ -155,7 +157,19 @@ def rebuild(
         thumbs = list(_list(s3, bucket, storage.THUMBS_PREFIX))
         records = deletions.read(s3, bucket)
         result.problems += records.problems
+        moved = moves.read(s3, bucket)
+        result.problems += moved.problems
         _Builder(s3, bucket, cat, result).run(data, manifests, thumbs, records)
+        # A file archived again after its move is shown where it was archived.
+        cat.set_places(
+            bucket,
+            [
+                (key, collection, path)
+                for key, (collection, path, received) in moved.places.items()
+                if key in data and data[key].modified <= received
+            ],
+        )
+        result.moved = cat.moved_count(bucket)
     except BaseException:
         cat.close()
         raise

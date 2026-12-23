@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Folder view and timeline over the catalog (SPEC 4.3, specs/archive-browsing).
 
-Everything here only reads the catalog: the verified objects of one bucket, by their own
-collection and path (alias paths are found by search), and the variants recorded for them.
+Everything here only reads the catalog: the verified objects of one bucket, by the collection
+and path they are shown at (alias paths are found by search; ``core.moves`` changes where a file
+is shown), and the variants recorded for them.
 Subfolders are grouped in SQL so a large folder is listed without loading every path.
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
-from icedepot.core import file_icons, live_photos, media
+from icedepot.core import file_icons, live_photos, media, places
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog, MediaRecord
 from icedepot.core.search import WHEN_SQL
 
@@ -143,6 +144,11 @@ class Branch:
     folders: tuple[Branch, ...] = ()
     current: bool = False
 
+    @property
+    def place(self) -> str:
+        """The collection and the path in one text."""
+        return places.join(self.collection, self.path)
+
 
 @dataclass(frozen=True)
 class Month:
@@ -190,9 +196,9 @@ def _cover(text: str | None) -> str | None:
 def collections(cat: Catalog, bucket: str | None) -> list[Folder]:
     """The collections of ``bucket``, sorted by name ignoring case. None with no bucket."""
     rows = cat.query(
-        f"SELECT o.collection, count(*), coalesce(sum(o.size), 0), {_COVER_SQL} "  # noqa: S608
+        f"SELECT o.place_collection, count(*), coalesce(sum(o.size), 0), {_COVER_SQL} "  # noqa: S608
         f"FROM objects o {_COVER_JOIN} WHERE {_VERIFIED} "
-        "GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
+        "GROUP BY o.place_collection ORDER BY o.place_collection COLLATE NOCASE",
         (bucket,),
     )
     return [Folder(row[0], "", int(row[1]), int(row[2]), _cover(row[3])) for row in rows]
@@ -218,7 +224,7 @@ def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
         return {}
     marks = ", ".join("?" for _ in ids)
     rows = cat.query(
-        f"SELECT o.id, o.sha256, o.collection, o.rel_path, o.size, m.kind, {WHEN_SQL}, "  # noqa: S608
+        f"SELECT o.id, o.sha256, o.place_collection, o.place_path, o.size, m.kind, {WHEN_SQL}, "  # noqa: S608
         f"o.key FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE o.id IN ({marks})",
         ids,
     )
@@ -278,6 +284,7 @@ class Details:
     media: MediaRecord | None = None
     other_paths: tuple[str, ...] = ()
     archived_at: str | None = None  # when its archive run started
+    moved_from: str | None = None  # the path it was archived from, when shown in another place
 
     @property
     def folder(self) -> str:
@@ -297,6 +304,9 @@ def details(cat: Catalog, bucket: str | None, object_id: int) -> Details:
         media=cat.media_for(object_id),
         other_paths=tuple(cat.alias_paths(object_id)),
         archived_at=batch.started_at if batch else None,
+        moved_from=None
+        if found.place == (found.collection, found.rel_path)
+        else f"{found.collection}/{found.rel_path}",
     )
 
 
@@ -318,8 +328,8 @@ def folder(
     prefix = f"{path}/" if path else ""
     start = len(prefix) + 1
     # The rest of the path after the folder's prefix, and its first part.
-    rest = f"substr(o.rel_path, {start})"
-    where = f"{_VERIFIED} AND o.collection = ? AND substr(o.rel_path, 1, ?) = ?"
+    rest = f"substr(o.place_path, {start})"
+    where = f"{_VERIFIED} AND o.place_collection = ? AND substr(o.place_path, 1, ?) = ?"
     params: list[object] = [bucket, collection, len(prefix), prefix]
     folders = [
         Folder(row[0], f"{prefix}{row[0]}", int(row[1]), int(row[2]), _cover(row[3]))
@@ -343,7 +353,7 @@ def folder(
         int(row[0])
         for row in cat.query(
             f"SELECT o.id FROM objects o WHERE {files_where} "  # noqa: S608
-            "ORDER BY o.rel_path COLLATE NOCASE, o.id LIMIT ? OFFSET ?",
+            "ORDER BY o.place_path COLLATE NOCASE, o.id LIMIT ? OFFSET ?",
             [*params, limit, offset],
         )
     ]
@@ -367,12 +377,12 @@ def branches(cat: Catalog, bucket: str | None, collection: str, path: str = "") 
     path = clean_path(path)
     prefix = f"{path}/" if path else ""
     # The rest of the path after the folder's prefix, then what follows its first part.
-    rest = f"substr(o.rel_path, {len(prefix) + 1})"
+    rest = f"substr(o.place_path, {len(prefix) + 1})"
     after = f"substr({rest}, instr({rest}, '/') + 1)"
     rows = cat.query(
         f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, count(*), "  # noqa: S608
-        f"max(instr({after}, '/') > 0) FROM objects o WHERE {_VERIFIED} AND o.collection = ? "
-        f"AND substr(o.rel_path, 1, ?) = ? AND instr({rest}, '/') > 0 "
+        f"max(instr({after}, '/') > 0) FROM objects o WHERE {_VERIFIED} AND o.place_collection = ? "
+        f"AND substr(o.place_path, 1, ?) = ? AND instr({rest}, '/') > 0 "
         "GROUP BY name ORDER BY name COLLATE NOCASE, name",
         (bucket, collection, len(prefix), prefix),
     )
@@ -387,8 +397,8 @@ def tree(
     """Every collection of ``bucket``, with the way to one folder open and that folder marked."""
     path = clean_path(path)
     rows = cat.query(
-        "SELECT o.collection, count(*), max(instr(o.rel_path, '/') > 0) FROM objects o "  # noqa: S608
-        f"WHERE {_VERIFIED} GROUP BY o.collection ORDER BY o.collection COLLATE NOCASE",
+        "SELECT o.place_collection, count(*), max(instr(o.place_path, '/') > 0) FROM objects o "  # noqa: S608
+        f"WHERE {_VERIFIED} GROUP BY o.place_collection ORDER BY o.place_collection COLLATE NOCASE",
         (bucket,),
     )
 

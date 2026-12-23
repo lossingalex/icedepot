@@ -334,6 +334,9 @@ def _objects(folder: Path | None, bucket: str) -> int:
         return local.object_count(bucket)
 
 
+CHANGED_MEANWHILE = "the local catalog changed while syncing; it was not replaced. Sync again"
+
+
 def _unchanged(local: catalog.Catalog, digest: str, bucket: str) -> bool:
     """Whether the local part for ``bucket`` is still the one seen at the start ("": none)."""
     if not digest:
@@ -364,11 +367,12 @@ def _download(
     with downloaded:
         try:
             with catalog.open_catalog(folder) as local:
-                if not _unchanged(local, digest, bucket):
-                    raise SyncError(
-                        "the local catalog changed while syncing; it was not replaced. Sync again"
-                    )
-                dropped = local.replace_bucket(downloaded, bucket)
+
+                def check() -> None:
+                    if not _unchanged(local, digest, bucket):
+                        raise SyncError(CHANGED_MEANWHILE)
+
+                dropped = local.replace_bucket(downloaded, bucket, check)
                 new_digest = catalog_digest(local, bucket)
                 objects = local.object_count(bucket)
         except catalog.CatalogError as error:
@@ -476,12 +480,14 @@ def _merge(s3: Any, bucket: str, folder: Path | None, clock: Clock) -> SyncResul
     with rebuilt.catalog as merged:
         try:
             with catalog.open_catalog(folder) as local:
-                if catalog_digest(local, bucket) != before:
-                    raise SyncError(
-                        "the local catalog changed while syncing; it was not replaced. Sync again"
-                    )
+
+                def check() -> None:
+                    if catalog_digest(local, bucket) != before:
+                        raise SyncError(CHANGED_MEANWHILE)
+
+                check()
                 kept = _keep_copy(local, clock)
-                dropped = local.replace_bucket(merged, bucket)
+                dropped = local.replace_bucket(merged, bucket, check)
                 objects = local.object_count(bucket)
         except catalog.CatalogError as error:
             raise SyncError(str(error)) from None
