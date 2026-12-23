@@ -352,21 +352,39 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree ul ul { margin-left: 13px; padding-left: 6px; border-left: 1px solid var(--line); }
 .tree li { position: relative; }
-.tree a { min-width: 170px; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px 5px 28px; border-radius: 8px; color: var(--ink); font-size: 14px; text-decoration: none; }
-.tree a:hover { background: var(--ice-well); color: var(--ink); }
-.tree a[aria-current] { background: var(--ice); font-weight: 600; }
-.tree a .icon { width: 17px; height: 17px; color: var(--glacier); }
-.tree a .hint { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.tree a[aria-current] .hint { color: var(--ice-ink); }
+.tree :is(a, label) { min-width: 170px; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px 5px 28px; border-radius: 8px; color: var(--ink); font-size: 14px; text-decoration: none; }
+.tree :is(a, label):hover { background: var(--ice-well); color: var(--ink); }
+.tree a[aria-current], .tree label:has(:checked) { background: var(--ice); font-weight: 600; }
+.tree :is(a, label) .icon { width: 17px; height: 17px; color: var(--glacier); }
+.tree :is(a, label) .hint { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tree a[aria-current] .hint, .tree label:has(:checked) .hint { color: var(--ice-ink); }
 .tree details { margin: 0; }
 .tree summary { position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 28px; height: 36px; min-height: 0; border-radius: 8px; color: var(--muted); }
 .tree summary:hover { color: var(--ink); }
 .tree summary::-webkit-details-marker { display: none; }
 .tree summary .icon { width: 15px; height: 15px; }
 .tree [open] > summary .icon { transform: rotate(90deg); }
-.tree a .icon.shut, .tree li:has(> [open]) > a .icon.open { display: inline-block; }
-.tree a .icon.open, .tree li:has(> [open]) > a .icon.shut { display: none; }
+.tree .icon.shut, .tree li:has(> [open]) > :is(a, label) .icon.open { display: inline-block; }
+.tree .icon.open, .tree li:has(> [open]) > :is(a, label) .icon.shut { display: none; }
 .tree div > .hint { margin: 0; padding: 0 0 6px 28px; }
+/* Moving files and folders */
+.drop-here, .tree a.drop-here { outline: 2px solid var(--glacier); outline-offset: -2px; background: var(--ice); }
+.drag-label { position: fixed; top: -100px; left: 0; padding: 6px 12px; border-radius: 8px; background: var(--abyss); color: #ffffff; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.notice.moved { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
+.notice.moved > * { margin: 0; }
+.how { margin-bottom: 18px; }
+.how p { max-width: 76ch; color: var(--muted); font-size: 14.5px; }
+.move { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 30px; align-items: start; }
+.move .tree { max-height: 60vh; margin: 0; min-width: 0; border: none; }
+.move legend { float: left; width: 100%; padding: 4px 8px 8px; font-weight: 600; }
+.move legend + ul { clear: both; }
+.move .tree label { cursor: pointer; }
+.move .tree label:has(:disabled) { cursor: default; opacity: 0.55; }
+.move .tree input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--glacier); }
+.move-side > label { display: block; margin-bottom: 6px; font-weight: 600; }
+.move-side input[type="text"] { width: 100%; }
+.move-side .how { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
+
 .lines { width: 100%; border-collapse: collapse; }
 .lines th { padding: 6px 10px; font-size: 13px; font-weight: 600; text-align: left; color: var(--muted); }
 .lines tbody td { height: 48px; padding: 0 10px; border-top: 1px solid var(--line); }
@@ -743,7 +761,8 @@ input.mono { font-family: var(--mono); font-size: 13.5px; }
   .years { margin: 0 -16px 10px; overflow-x: auto; }
   .years ul { position: static; display: flex; gap: 6px; border: 0; padding: 2px 16px; width: max-content; }
   .years a { border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 13px; margin: 0; }
-  .tree a, .tree summary { min-height: 44px; }
+  .move { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .tree :is(a, label), .tree summary { min-height: 44px; }
   .lines .when { display: none; }
   .switch a { min-height: 40px; }
   .folder-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }

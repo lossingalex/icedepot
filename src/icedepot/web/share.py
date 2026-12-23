@@ -97,7 +97,7 @@ def add_share_routes(
                 "file": shown.reference(found),
                 "bucket": found.bucket,
                 "key": found.key,
-                "name": found.rel_path.rsplit("/", 1)[-1],
+                "name": found.name,
                 "has_preview": previews.best_variant(cat, found.id) is not None,
                 "ready": state is not None and state.state == restore.READY,
             }

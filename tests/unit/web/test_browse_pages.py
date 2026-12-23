@@ -269,6 +269,7 @@ def test_tree(authed: TestClient, shas: dict[str, str]) -> None:
     tree = re.search(r'<nav class="tree".*?</nav>', text, re.S)
     assert tree is not None
     assert re.findall(r'<a href="([^"]*)"( aria-current="page")?>', tree[0]) == [
+        ("/browse", ""),
         ("/browse?collection=flat", ""),
         ("/browse?collection=other", ""),
         ("/browse?collection=photos-2019", ""),

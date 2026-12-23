@@ -45,7 +45,7 @@ class Place:
 PLACES = (
     Place("overview", "Overview", "/", "house", (), only_wide=True),
     Place("library", "Library", "/library", "images", ("/library",)),
-    Place("folders", "Folders", "/browse", "folder", ("/browse",)),
+    Place("folders", "Folders", "/browse", "folder", ("/browse", "/move")),
     Place("archive", "Archive", "/archive", "upload", ("/archive",)),
     Place("restore", "Restore", "/restore", "download", ("/restore",)),
     Place(

@@ -219,7 +219,7 @@ DAY_SQL = f"substr({WHEN_SQL}, 1, 10)"
 _ORDER = {
     "newest": f"{WHEN_SQL} DESC, o.id DESC",
     "oldest": f"{WHEN_SQL} ASC, o.id ASC",
-    "path": "o.collection, o.rel_path COLLATE NOCASE, o.id",
+    "path": "o.place_collection, o.place_path COLLATE NOCASE, o.id",
     "largest": "o.size DESC, o.id",
     "smallest": "o.size ASC, o.id",
     "best": "s.rank, o.id",
@@ -262,7 +262,7 @@ def _source(bucket: str, query: Query) -> tuple[str, list[object], bool]:
         where.append("m.camera LIKE ? ESCAPE '\\'")
         params.append(_like(query.camera))
     if query.collection:
-        where.append("o.collection = ?")
+        where.append("o.place_collection = ?")
         params.append(query.collection)
     if query.keys is not None:
         where.append("o.key IN (SELECT value FROM json_each(?))")
@@ -313,7 +313,7 @@ def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
     found = {
         int(row[0]): row
         for row in cat.query(
-            "SELECT o.id, o.bucket, o.key, o.collection, o.rel_path, o.size, "  # noqa: S608
+            "SELECT o.id, o.bucket, o.key, o.place_collection, o.place_path, o.size, "  # noqa: S608
             f"{KIND_SQL}, {DAY_SQL}, m.captured_at, m.camera, m.place, o.status, "
             f"(SELECT t.key FROM thumbs t WHERE t.object_id = o.id AND t.variant = '{media.GRID}') "
             "FROM objects o LEFT JOIN media m ON m.object_id = o.id "

@@ -18,7 +18,7 @@ The library, the folder view, the page of a file and the viewer SHALL read only 
 - **THEN** it is not listed
 
 ### Requirement: Folder view
-`GET /browse` SHALL list the collections of the archive, and `GET /browse?collection=<name>&path=<folder>` that folder's subfolders and the files directly in it, sorted by name ignoring case, as thumbnails or as a tree. Each collection and subfolder SHALL show the number and total size of all files below it. An unknown collection or folder SHALL get a 404 with a message and a way back to all folders.
+`GET /browse` SHALL list the collections of the archive, and `GET /browse?collection=<name>&path=<folder>` that folder's subfolders and the files directly in it, sorted by name ignoring case, as thumbnails or as a tree. Files SHALL be listed at the place they are shown, which a move can change. Each collection and subfolder SHALL show the number and size of all files below it. An unknown collection or folder SHALL get a 404 with a message and a way back to all folders.
 
 #### Scenario: Nested folders
 - **WHEN** a collection holds `Koh Samui/IMG_1.jpg`, `Koh Samui/beach/IMG_2.jpg` and `notes.txt`
@@ -27,6 +27,10 @@ The library, the folder view, the page of a file and the viewer SHALL read only 
 #### Scenario: Unknown folder
 - **WHEN** the browser asks for a folder with no archived file below it
 - **THEN** the server answers 404
+
+#### Scenario: Moved file
+- **WHEN** `photos-2019/notes.txt` was moved into the collection `papers`
+- **THEN** `papers` shows `notes.txt`, and `photos-2019` does not
 
 ### Requirement: Thumbnail grid
 Each file in a grid SHALL show its grid thumbnail from `/previews/<SHA-256>/s256` when the catalog records one, otherwise the icon of its type, with its name as the text alternative. Each tile SHALL link to the page of the file, which shows its largest stored still: the photo preview `p1600`, else `p1024`, else `p512`, else the poster, else the thumbnail. A grid SHALL show at most 200 files per page with links to the previous and next pages.
@@ -237,7 +241,7 @@ The folder pages SHALL offer two displays, Thumbnails and Tree, in a switch that
 - **THEN** the tree is shown
 
 ### Requirement: Folder tree
-The Tree display SHALL show all collections with the folders below them, and mark the folder shown. The chosen folder and those above it SHALL be open. The arrow of a folder SHALL open it in the tree without leaving the page, and the name SHALL show its content. A folder without subfolders SHALL have no arrow. Without JavaScript, the name of a folder SHALL still open it in the tree.
+The Tree display SHALL start with "All folders", show all collections with the folders below them, and mark the folder shown. The chosen folder and those above it SHALL be open. The arrow of a folder SHALL open it in the tree without leaving the page, and the name SHALL show its content. A folder without subfolders SHALL have no arrow. Without JavaScript, the name of a folder SHALL still open it in the tree.
 
 #### Scenario: Open a branch
 - **WHEN** the user presses the arrow of `photos-2019` while another collection is shown
@@ -267,3 +271,10 @@ In the Tree display, the content of the folder SHALL be a list: its subfolders w
 #### Scenario: Files ticked
 - **WHEN** the user ticks two files of the list and adds them to the restore basket
 - **THEN** the basket holds them, and the same folder is shown again as a tree with "2 files added"
+
+### Requirement: Moved file in the viewer
+The page of a file and the viewer SHALL offer to move the file. For a moved file they SHALL show the folder it is shown in, and the path it was archived from.
+
+#### Scenario: Moved file
+- **WHEN** a file archived from `phone/IMG_1.jpg` was moved to `Family/IMG_1.jpg`
+- **THEN** its page shows the folder `Family` and "Archived as `phone/IMG_1.jpg`"

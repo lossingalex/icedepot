@@ -36,6 +36,7 @@ class CatalogSyncer:
         self._guard = threading.Lock()
         self._started = False
         self._running = False
+        self._again = False
         self._view = SyncView()
 
     def start_once(self, connection: auth.Connection) -> None:
@@ -62,24 +63,41 @@ class CatalogSyncer:
             self._started = True
         return True
 
+    def after_change(self, connection: auth.Connection) -> None:
+        """Send this computer's catalog to the bucket soon: files were moved. A sync under way
+        is done once more, and an upload under way sends the catalog when it ends."""
+        with self._guard:
+            if self._running:
+                self._again = True
+                return
+        self.start(connection)
+
     def _work(self, connection: auth.Connection, bucket: str) -> None:
+        while True:
+            view = self._sync(connection, bucket)
+            with self._guard:
+                if self._again:
+                    self._again = False
+                    continue
+                self._view = view
+                self._running = False
+                return
+
+    def _sync(self, connection: auth.Connection, bucket: str) -> SyncView:
         try:
             result = self._run(connection, bucket)
-            view = SyncView(
-                line=result.summary(),
-                problem=result.action is sync.Action.BUSY,
-                warnings=list(result.warnings),
-            )
         except sync.SyncError as error:
-            view = SyncView(line=f"The catalog was not synced: {error}.", problem=True)
+            return SyncView(line=f"The catalog was not synced: {error}.", problem=True)
         except Exception as error:  # never leave the sync looking alive
-            view = SyncView(
+            return SyncView(
                 line=f"The catalog was not synced: unexpected error ({type(error).__name__}).",
                 problem=True,
             )
-        with self._guard:
-            self._view = view
-            self._running = False
+        return SyncView(
+            line=result.summary(),
+            problem=result.action is sync.Action.BUSY,
+            warnings=list(result.warnings),
+        )
 
     def view(self) -> SyncView:
         with self._guard:

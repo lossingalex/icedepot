@@ -3,12 +3,12 @@
   {% from "_page_head.html" import page_head %}
   {% call page_head([("Folders", "/browse")], "Koh Samui 2019") %}...buttons...{% endcall %}
 
-`crumbs` are the pages above this one, the first one on top, as (label, address); the back button goes to the last one. `title` is the heading, with `name` in a lighter color after it. `here` names this page at the end of the path (default: `name`, or else `title`). `back` is the text of the back button (default: "Back to" the last crumb). `lede` is a line under the title, in the code font with `mono`. `width` is the class of the page's own width: "roomy", "wide" or "". `under` is markup below it all. The buttons may be left out: call it as a plain function then. #}
-{% macro page_head(crumbs, title, name="", here="", back="", icon_name="folder-open", lede="", mono=false, width="", under="") %}
+`crumbs` are the pages above this one, the first one on top, as (label, address); the back button goes to the last one. `title` is the heading, with `name` in a lighter color after it. `here` names this page at the end of the path (default: `name`, or else `title`). `back` is the text of the back button (default: "Back to" the last crumb), and `back_to` its address, when it is not the last crumb's. `lede` is a line under the title, in the code font with `mono`. `width` is the class of the page's own width: "roomy", "wide" or "". `under` is markup below it all. The buttons may be left out: call it as a plain function then. #}
+{% macro page_head(crumbs, title, name="", here="", back="", icon_name="folder-open", lede="", mono=false, width="", under="", back_to="") %}
 <header class="page-head">
   <div class="page {{ width }}">
     <div class="page-way">
-      <a class="button secondary" id="page-back" href="{{ crumbs[-1][1] }}">{{ icon("chevron-left") }} {{ back or "Back to " ~ crumbs[-1][0] }}</a>
+      <a class="button secondary" id="page-back" href="{{ back_to or crumbs[-1][1] }}">{{ icon("chevron-left") }} {{ back or "Back to " ~ crumbs[-1][0] }}</a>
       <nav aria-label="Path">
         <ol>
           {% for label, address in crumbs %}

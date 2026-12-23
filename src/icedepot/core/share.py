@@ -252,7 +252,7 @@ def make_link(
     if connection.state is not auth.SignIn.READY or bucket is None:
         raise NotSignedIn("Not signed in. Sign in with aws login and try again.")
     archived = _archived(catalog, key, bucket)
-    name = archived.rel_path.rsplit("/", 1)[-1]
+    name = archived.name
     s3 = connection.client("s3")
     restored: datetime | None = None
     if preview:

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_page_head.html" import page_head %}
+{% block title %}Move: IceDepot{% endblock %}
+{% block head %}{% include "_htmx.html" %}{% endblock %}
+{% block width %} roomy{% endblock %}
+{% block page_head %}
+  {% set title = "Move" if not what else ("Move " ~ (names[0] if names|length == 1 and not more else total|plural("file"))) %}
+  {% set lede = "" if not what else (total|plural("file") if folders and names|length == 1 else "") %}
+  {{ page_head([("Folders", "/browse")], title, here="Move", back="Back", back_to=back, icon_name="folder-input", lede=lede, width="roomy") }}
+{% endblock %}
+{% block content %}
+  {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
+  {% if what %}
+  {% if names|length > 1 or more %}<p class="hint">{{ names|join(", ") }}{% if more %} and {{ more }} more{% endif %}</p>{% endif %}
+  <form method="post" action="/move/run" class="move">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    {% for one in files %}<input type="hidden" name="file" value="{{ one }}">{% endfor %}
+    {% for one in folders %}<input type="hidden" name="folder" value="{{ one }}">{% endfor %}
+    <fieldset class="tree">
+      <legend>Move to</legend>
+      <ul><li><label><input type="radio" name="to" value="/" required{% if not to %} checked{% endif %}>{{ icon("archive") }}<span class="name">All folders</span></label></li></ul>
+      {% with branches = tree, pick = true, moving = folders, error = "" %}{% include "_folder_tree.html" %}{% endwith %}
+    </fieldset>
+    <div class="move-side">
+      <label for="new">New folder in it, if you want one</label>
+      <input type="text" id="new" name="new" value="{{ new }}" placeholder="Family" autocomplete="off" aria-describedby="new-hint">
+      <p class="hint" id="new-hint">For a folder inside another one, write Family/2019. For a new folder at the top, choose All folders.</p>
+      <p class="actions">
+        <button type="submit" class="button">{{ icon("folder-input") }} Move here</button>
+        <a class="button quiet" href="{{ back }}">Cancel</a>
+      </p>
+      {% if moved %}
+      <p class="hint">{{ moved|plural("file") }} {{ "was" if moved == 1 else "were" }} moved before.</p>
+      <p><button type="submit" name="home" value="yes" class="button secondary" formnovalidate>{{ icon("undo-2") }} Put back where archived from</button></p>
+      {% endif %}
+      <div class="how">{% include "_move_note.html" %}</div>
+    </div>
+  </form>
+  {% else %}
+  <p><a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back</a></p>
+  {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/tree.js" defer></script>{% endblock %}

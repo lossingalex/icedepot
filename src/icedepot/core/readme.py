@@ -12,7 +12,7 @@ from typing import Any
 
 from icedepot.core import bucket_files, storage
 
-VERSION = 1
+VERSION = 2
 META_README = "icedepot-readme"
 CONTENT_TYPE = "text/plain; charset=utf-8"
 PROJECT_URL = "https://github.com/lossingalex/icedepot"
@@ -61,6 +61,10 @@ _restores/
 _deletions/
     One record (JSON) each time files were deleted from the archive on purpose: their keys,
     sizes and SHA-256, and when. Rebuilding the catalog leaves these files out.
+_moves/
+    One record (gzip, JSON lines) each time files were sorted into another folder in
+    IceDepot. This only changes where IceDepot shows them: the files themselves stay where
+    they are under data/, so look for them there by the name and folder they came with.
 icedepot.json
     Marks this bucket for IceDepot: bucket layout version, newest catalog copy, write lock.
 README.txt

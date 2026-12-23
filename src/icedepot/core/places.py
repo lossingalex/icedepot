@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Where an archived file is shown (specs/move-files).
+
+A file has the path it was archived from, which never changes, and a place in the Folders page:
+a collection and a path in it. The two are the same until the file is moved. Places can come
+from the bucket (move records, catalog snapshots), so each one is checked before it is used.
+"""
+
+from __future__ import annotations
+
+# As long as an S3 key can be: every path that was archived fits.
+MAX_PLACE_BYTES = 1024
+
+
+def join(collection: str, rel_path: str) -> str:
+    return f"{collection}/{rel_path}" if rel_path else collection
+
+
+def is_place(collection: object, rel_path: object) -> bool:
+    """Whether a file can be shown there: named folders only, with no way out of them."""
+    if not isinstance(collection, str) or not isinstance(rel_path, str) or "/" in collection:
+        return False
+    whole = f"{collection}/{rel_path}"
+    if any(part in ("", ".", "..") for part in whole.split("/")) or "\0" in whole:
+        return False
+    try:
+        return len(whole.encode("utf-8")) <= MAX_PLACE_BYTES
+    except UnicodeEncodeError:
+        return False

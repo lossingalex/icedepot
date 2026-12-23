@@ -120,7 +120,8 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 ### 4.3 Browse and search
 | Feature | Priority | Notes |
 |---|---|---|
-| Folder view (collections and original paths) | Must | |
+| Folder view (collections and original paths) | Must | As thumbnails or as a tree of the whole archive. |
+| Move files and folders into other folders | Should | Decided 2026-12-23: sorting only. It changes where IceDepot shows a file and where a restore saves it; the object keeps its key. Recorded in the bucket (7). |
 | Library: grid with a full screen viewer (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
@@ -297,8 +298,10 @@ s3://icedepot-123456789012-us-east-1/
 │   └── catalog-<UTC timestamp>-<6 hex>.sqlite.gz   last 10 snapshots kept
 ├── _restores/                              STANDARD
 │   └── <basket-id>.json                    keys of a restore basket, read by the email function
-└── _deletions/                             STANDARD
-    └── <UTC timestamp>-<6 hex>.json        keys, sizes and SHA-256 of files deleted from the archive
+├── _deletions/                             STANDARD
+│   └── <UTC timestamp>-<6 hex>.json        keys, sizes and SHA-256 of files deleted from the archive
+└── _moves/                                 STANDARD
+    └── <UTC timestamp>-<6 hex>.jsonl.gz    keys of files moved in IceDepot, and the folder each is shown in
 ```
 
 **Conventions**
@@ -313,6 +316,7 @@ s3://icedepot-123456789012-us-east-1/
 - **Packs (after 1.0):** `_packs/` is reserved for bundling very small files into standard ZIP files. Not built in 1.0: every file is its own object.
 - **Manifests make the catalog rebuildable:** list the bucket, read the manifests, match thumbnails by hash. Objects missing from every manifest (a crash between upload and manifest) are recovered from their object metadata.
 - **Deletion records.** Manifests are never replaced, so they still list a file deleted from the archive. Before deleting, the app writes `_deletions/<UTC timestamp>-<6 hex>.json` (with `If-None-Match: *`, by the everyday role): the keys, sizes and SHA-256 of the files. A rebuild or merge leaves out a key that a record names and `data/` no longer holds, instead of marking it missing. Removing one other path of a file (`icedepot remove-path`) writes the same kind of record, with no deleted file and the path under `paths`: a rebuild or merge leaves the path out unless a later archive run recorded it again.
+- **Move records.** Moving files in IceDepot only changes the place where they are shown; their keys never change. Each move writes `_moves/<UTC timestamp>-<6 hex>.jsonl.gz` (with `If-None-Match: *`, never replaced): one line per file with its key, collection and path. A rebuild or merge applies them in the order S3 received them, and the last one wins. The catalog keeps the names of the records it followed; a sync that finds another one in the bucket follows them all again. A file archived again under its key later is shown where it was archived.
 - **README.txt** explains in plain language: what the bucket is, how to restore a file in the AWS console (Restore, Bulk, wait up to 48 hours, then download), and where the manifests are.
 
 ---
@@ -321,7 +325,7 @@ s3://icedepot-123456789012-us-east-1/
 
 | Table | Key columns |
 |---|---|
-| `objects` | id, key, collection, rel_path, size, sha256, mtime, storage_class, s3_checksum, version_id, mime, batch_id, source_path, uploaded_at, status (uploading, verified, missing) |
+| `objects` | id, key, collection, rel_path, size, sha256, mtime, storage_class, s3_checksum, version_id, mime, batch_id, source_path, uploaded_at, status (uploading, verified, missing), shown_collection and shown_path (where a moved file is shown; empty for the others) |
 | `aliases` | object_id, collection, rel_path, batch_id (other paths where the same content was found) |
 | `media` | object_id, kind (photo, video, other), captured_at, width, height, duration_s, camera, lens, lat, lon, place |
 | `thumbs` | object_id, variant (s256, poster, p512, p1024, p1600, clip480-5s, clip480), key, bytes |
@@ -329,7 +333,7 @@ s3://icedepot-123456789012-us-east-1/
 | `jobs` | id, type (hash, thumb, upload, verify, restore, download), state, payload JSON, attempts, last_error |
 | `restores` / `restore_items` | Not in the catalog: kept in `restores.sqlite`, a separate local file (see below) |
 | `tags`, `notes`, `saved_searches` | user organization |
-| `search` (FTS5) | file name, path, tags, notes, place, caption |
+| `search` (FTS5) | file name, path (where it is shown and where it was archived from), tags, notes, place, caption |
 | `settings`, `profiles` | bucket, region, preview options, ignore rules, bandwidth |
 
 Snapshots: gzip of the SQLite file to `_catalog/` after each session and before risky operations. Rebuild command: `icedepot rebuild-catalog`.
@@ -344,6 +348,7 @@ The archive is used from more than one computer (for example a desktop and a lap
 - On start, the app compares its local generation with the bucket. Bucket newer: download the snapshot. Local newer (a session that ended before its snapshot): upload it.
 - Both changed: never pick one silently. Rebuild the file list from the manifests, merge tags, notes and favorites by most recent change, and tell the user.
 - One writer at a time: a job that changes the archive first writes a short-lived lock in `icedepot.json` (device, time), using S3 conditional writes. Another computer that sees the lock opens read-only until it clears or expires. The lock lasts 15 minutes and is renewed every 5 minutes while the job runs. `icedepot unlock`, or the unlock page that the sign in the menu leads to, removes a lock left by a job that stopped, after asking. Only the lock that was shown is removed: one that was renewed since stays.
+- Moving files needs no lock: each move only adds a record with a name of its own (7), which the other computer reads when it merges. A sync that finds the local records changed since it started leaves them and asks to sync again.
 
 ---
 
@@ -604,6 +609,7 @@ None of these block the build: each has a build default to follow until decided 
 | Delete from the archive removes every version, and writes a deletion record first (2026-12-18) | Versioning would keep a deleted original 180 more days at full price, so the delete removes all versions and delete markers through the MFA-guarded admin role; the everyday role still cannot delete. A record under `_deletions/` lets a rebuild or another computer's merge leave the file out instead of calling it missing. Thumbnails stay while another file has the same content. The person types `delete` after seeing the list and the early-deletion charge (the storage of the days left of the 180-day minimum); there is no skip option. No template change: the admin role already had these rights |
 | Downloads go straight to their final file name, created only where no file exists (2026-12-17) | Safety rule 2 forbids renaming a temporary file, so a download is written with an exclusive create, resumed with a `Range` request when it stopped, and a copy whose SHA-256 differs is reported and left for the user to delete. The free download allowance is counted from IceDepot's own downloads on each computer, since the app cannot see the account's other transfers |
 | A list of folder reviews on the archive page, saved on this computer only (2026-12-22) | Folders can be added while others are read or uploaded. A synced list could make one computer upload what was chosen on another, so it never enters the catalog. A folder is checked again just before its upload, and after a restart the person is asked again |
+| Moving a file only changes where IceDepot shows it (2026-12-23) | S3 cannot rename an object in Deep Archive: a real move is a restore (up to 48 hours), a copy and an admin delete of what may be the only copy. A second place in the catalog, with a record in the bucket for each move, gives the same view, is instant and free, and can be undone. The path archived from stays, so "already archived" and "safe to delete" keep working. A real move can be added on top later |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
 | Spec-driven workflow with OpenSpec (chosen 2026-12-10, added to M0 on 2026-12-16) | One living spec plus change proposals reviewed as deltas fits the "update the spec in the same pull request" rule; light enough for a solo weekend project. Spec Kit to be tried on one feature only, for workshops; BMAD and Kiro set aside |

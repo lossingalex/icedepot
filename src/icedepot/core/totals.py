@@ -39,7 +39,7 @@ def archive_totals(cat: Catalog, bucket: str | None) -> Totals:
     where = "FROM objects o WHERE o.bucket = ? AND o.status = ?"
     params = (bucket, STATUS_VERIFIED)
     files, size, names, since = cat.query(
-        "SELECT count(*), coalesce(sum(o.size), 0), count(DISTINCT o.collection), "
+        "SELECT count(*), coalesce(sum(o.size), 0), count(DISTINCT o.place_collection), "
         f"min(o.uploaded_at) {where}",
         params,
     )[0]
