@@ -147,9 +147,10 @@ def test_the_file_shows_at_its_other_place(archived: catalog.Catalog) -> None:
 def test_only_the_folder_and_what_is_below_it(
     s3: Any, cat: catalog.Catalog, tmp_path: Path
 ) -> None:
-    files = {"Samui/a.txt": "1", "Samui/beach/b.txt": "2", "Samui 2020/c.txt": "3", "samui/d": "4"}
-    if not (tmp_path / "TRIPS").exists():  # the last folder needs a disk that knows upper case
-        send(write(tmp_path / "trips", files), s3, cat, "trips")
+    files = {"Samui/a.txt": "1", "Samui/beach/b.txt": "2", "Samui 2020/c.txt": "3"}
+    send(write(tmp_path / "trips", files), s3, cat, "trips")
+    # On its own, because a disk of Windows or macOS takes samui and Samui for one folder.
+    send(write(tmp_path / "lower", {"samui/d": "4"}), s3, cat, "trips")
     assert [item.path for item in of(cat, "trips/Samui").leaving.items] == [
         "trips/Samui/a.txt",
         "trips/Samui/beach/b.txt",
