@@ -272,7 +272,9 @@ def add_sign_in_routes(
         if request.query_params.get("run") != str(attempt.number):
             return None
         # The person may have signed out since.
-        gone = attempt.problem is None and not aws_login.signed_in_here(aws_login.read_profile())
+        found = attempt.connection
+        was = found is not None and found.somebody
+        gone = was and not aws_login.signed_in_here(aws_login.read_profile())
         return None if gone else attempt
 
     @app.get("/sign-in", response_class=HTMLResponse)

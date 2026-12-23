@@ -3,8 +3,9 @@
 
 specs/quality-checks, "No code path deletes local files". The only exceptions are IceDepot's
 own settings file, replaced in one step when saved, its own LaunchAgent file, removed
-when the background service is uninstalled, and the copies the Apple Photos import exported
-into its own staging chunk folder, removed once verified in the archive. Any new exception
+when the background service is uninstalled, the copies the Apple Photos import exported
+into its own staging chunk folder, removed once verified in the archive, and the copies of
+previews in its own preview cache, removed to keep the cache within its limit. Any new exception
 must be added to ALLOWED below by file and call, so it shows up in review.
 """
 
@@ -28,13 +29,16 @@ FORBIDDEN_METHODS = {"unlink", "rmdir", "rename", "replace"}
 FORBIDDEN_MODULES = {"send2trash"}
 
 # (path relative to src/icedepot, method name): replaces its own settings file, removes
-# IceDepot's own LaunchAgent file when the background service is uninstalled, and removes
-# the verified copies (and then empty folders) of its own Photos staging chunk folder.
+# IceDepot's own LaunchAgent file when the background service is uninstalled, removes
+# the verified copies (and then empty folders) of its own Photos staging chunk folder, and
+# removes saved previews (and then empty folders) of its own preview cache.
 ALLOWED = {
     ("core/config.py", "replace"),
     ("core/service.py", "unlink"),
     ("core/photos_import.py", "unlink"),
     ("core/photos_import.py", "rmdir"),
+    ("core/preview_cache.py", "unlink"),
+    ("core/preview_cache.py", "rmdir"),
 }
 
 
@@ -125,14 +129,21 @@ def test_the_settings_file_is_an_exception() -> None:
     assert found[0].endswith("calls .replace()")
 
 
-def test_the_launch_agent_is_the_other_exception() -> None:
+def test_the_launch_agent_is_an_exception() -> None:
     found = _violations(SOURCE / "core" / "service.py", "elsewhere.py")
     assert found == [found[0]] and found[0].endswith("calls .unlink()")
 
 
-def test_the_photos_staging_cleanup_is_the_last_exception() -> None:
+def test_the_photos_staging_cleanup_is_an_exception() -> None:
     found = _violations(SOURCE / "core" / "photos_import.py", "elsewhere.py")
     assert sorted(line.rsplit(" ", 1)[1] for line in found) == [".rmdir()", ".unlink()"]
+
+
+def test_the_preview_cache_is_the_last_exception() -> None:
+    found = _violations(SOURCE / "core" / "preview_cache.py", "elsewhere.py")
+    assert sorted(line.rsplit(" ", 1)[1] for line in found) == [".rmdir()", ".unlink()"]
+    for rel in ("core/previews.py", "web/previews.py", "web/settings_page.py"):
+        assert _violations(SOURCE / rel, "elsewhere.py") == []
 
 
 def test_no_other_photos_file_deletes() -> None:

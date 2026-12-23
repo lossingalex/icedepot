@@ -17,8 +17,8 @@
     <div class="actions"><a class="button" href="/sign-in">{{ icon("log-in") }} Sign in to AWS</a></div>
     {% else %}
     <p>Signed in as <strong>{{ person(profile.session) }}</strong>.</p>
-    {% if uploading %}<p class="banner">An upload is under way: <strong>{{ uploading.name or uploading }}</strong>. Signing out stops it. IceDepot waits up to one minute for the current file; a larger file is cut short and uploaded again next time. What is archived already stays archived.</p>{% endif %}
-    {% if working %}<p class="banner">IceDepot is syncing the catalog, running an audit or deleting from the archive. It waits up to one minute for that to end, then stops it.</p>{% endif %}
+    {% if uploading %}<p class="banner">An upload is under way: <strong>{{ uploading.name or uploading }}</strong>. Signing out stops it. IceDepot waits about a minute for the current file; a larger file is cut short and uploaded again next time. What is archived already stays archived.</p>{% endif %}
+    {% if working %}<p class="banner">IceDepot is syncing the catalog, running an audit or deleting from the archive. It waits about a minute for that to end, then stops it.</p>{% endif %}
     {% if downloading %}<p class="banner">Restored files are being downloaded. Signing out stops that after the current file. You can go on after you sign in again.</p>{% endif %}
     <h2>What changes</h2>
     <ul>

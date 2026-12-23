@@ -564,6 +564,7 @@ def test_offline_the_way_out_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     page = Offline(stand_in(tmp_path, "works"))
     page.client.get("/")
     text = page.text("/health")
+    assert "cannot check who is signed in" in text and "Not signed in to your" not in text
     assert "AWS not reached" in text and text.count('href="/sign-out"') == 2
 
 

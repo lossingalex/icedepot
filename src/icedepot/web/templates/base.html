@@ -16,6 +16,7 @@
       <a class="brand" href="/">{{ icon("icedepot-mark", "mark") }} IceDepot</a>
       {% if shell.health %}
       {% with where = "top" %}{% include "_shell_health.html" %}{% endwith %}
+      <a class="top-settings" href="/settings"{% if shell.active == "settings" %} aria-current="page"{% endif %}>{{ icon("settings") }}<span class="sr-only">Settings</span></a>
       {% endif %}
       <nav class="main-nav" aria-label="Main">
         <ul class="nav">

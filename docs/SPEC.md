@@ -189,7 +189,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 9. **Safe to delete:** for each verified file, check that its size and modified time have not changed since hashing, and list it as safe to delete; a folder is safe to delete only when all its files are. The list can be saved as a "where did my files go" note. The app never deletes, moves or trashes local files: the user removes them outside the app.
 
 ### 5.2 Browse and search
-All reads come from the local catalog and the `_thumbs/` objects (cached locally after first view). No restore is needed for anything in this flow.
+All reads come from the local catalog and the `_thumbs/` objects (cached locally after first view, 5 GB at most unless the user chooses another limit in Settings). No restore is needed for anything in this flow.
 
 ### 5.3 Restore
 1. Add items to the basket.
@@ -204,7 +204,7 @@ All reads come from the local catalog and the `_thumbs/` objects (cached locally
 2. osxphotos exports originals plus edited versions (optional) with metadata into a staging folder, downloading missing originals from iCloud. Export in chunks of a few GB so the staging folder never fills the disk.
 3. Run the normal archive flow on the staging folder.
 4. Add the archived items to the Photos album "IceDepot: archived". The user deletes them in Photos manually, because deleting there also removes them from iCloud on every device.
-5. Remove the exported copies that are verified in the archive from the staging chunk folder (both files of a Live Photo), unless `--keep-staging` is given. These are IceDepot's own temporary copies: the originals in Photos are never deleted, moved or changed. This is the one exception to safety rule 2 (decision of December 18, 2026).
+5. Remove the exported copies that are verified in the archive from the staging chunk folder (both files of a Live Photo), unless `--keep-staging` is given. These are IceDepot's own temporary copies: the originals in Photos are never deleted, moved or changed. This is one of the two exceptions to safety rule 2 (decision of December 18, 2026).
 
 ### 5.5 Cloud-synced folders (iCloud Drive, Google Drive for desktop)
 Most of the files to archive live in folders synced by iCloud Drive or Google Drive, which behave differently from plain folders:
@@ -471,7 +471,7 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 - AWS behaviour mocked with moto (check its restore emulation for Deep Archive) and tested end to end against a real test bucket with tiny files once per release.
 - Media fixtures: JPEG, PNG, HEIC, HEIC with GPS, iPhone HEVC MOV, H.264 MP4, a RAW file, odd file names (NFD, emoji, Windows-invalid characters, very long paths).
 - CI matrix: macOS (Apple Silicon), Windows, Linux; Python 3.11 to 3.13. The repository is public, so Actions minutes are free and every pull request, push to `main` and manual run checks all three systems with Python 3.11 to 3.13; a push to `main` skips the tests when the merged pull request passed them with the very same files (while it was private, only Linux ran on pull requests, to save minutes). CI does not run on other branches or on tags. macOS runs in its own workflow, because GitHub often gives macOS jobs no runner (since November 2026); the macOS workflow is then re-run on its own, does not turn the main CI red and does not hold up a merge; its result is followed up afterwards.
-- Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function; the named exceptions are IceDepot's own settings file, LaunchAgent file and verified Photos staging copies); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
+- Safety tests: no code path deletes, moves or trashes a local file (a test fails if the code calls a file-delete or trash function; the named exceptions are IceDepot's own settings file, LaunchAgent file, verified Photos staging copies and its own saved copies of previews); a crash mid-batch leaves files untouched and resumes cleanly; a file changed after hashing is not listed as safe to delete; every delete from the archive asks for confirmation first.
 - Automated tests never touch real user folders or a real AWS account: temporary folders and moto only. Real-bucket tests run only when `ICEDEPOT_TEST_BUCKET` is set.
 - Static checks: ruff, mypy (core), dependency audit.
 
@@ -612,6 +612,7 @@ None of these block the build: each has a build default to follow until decided 
 | Downloads go straight to their final file name, created only where no file exists (2026-12-17) | Safety rule 2 forbids renaming a temporary file, so a download is written with an exclusive create, resumed with a `Range` request when it stopped, and a copy whose SHA-256 differs is reported and left for the user to delete. The free download allowance is counted from IceDepot's own downloads on each computer, since the app cannot see the account's other transfers |
 | A list of folder reviews on the archive page, saved on this computer only (2026-12-22) | Folders can be added while others are read or uploaded. A synced list could make one computer upload what was chosen on another, so it never enters the catalog. A folder is checked again just before its upload, and after a restart the person is asked again |
 | Moving a file only changes where IceDepot shows it (2026-12-23) | S3 cannot rename an object in Deep Archive: a real move is a restore (up to 48 hours), a copy and an admin delete of what may be the only copy. A second place in the catalog, with a record in the bucket for each move, gives the same view, is instant and free, and can be undone. The path archived from stays, so "already archived" and "safe to delete" keep working. A real move can be added on top later |
+| Saved previews have a size limit, and the least recently used go first (2026-12-23) | They are copies IceDepot downloaded itself and can download again, and without a limit they slowly fill the disk. The limit is 5 GB unless the user chooses another one. Removing them is a second, narrow exception to safety rule 2, held in one module and named in the safety test |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
 | Spec-driven workflow with OpenSpec (chosen 2026-12-10, added to M0 on 2026-12-16) | One living spec plus change proposals reviewed as deltas fits the "update the spec in the same pull request" rule; light enough for a solo weekend project. Spec Kit to be tried on one feature only, for workshops; BMAD and Kiro set aside |
@@ -690,7 +691,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 **Safety rules (this app moves people's only copies)**
 1. Tests and development runs use temporary folders and moto. Never a real user folder and never a real AWS account, unless the maintainer has set `ICEDEPOT_TEST_BUCKET`.
-2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app. One exception: the Apple Photos import removes the copies it exported itself into its own staging chunk folder, once each is verified in the archive (never anything in the Photos library or elsewhere on disk), unless the user passes `--keep-staging`.
+2. No code path deletes, moves or trashes a local file. The app only reads local files: it copies them to the archive and makes thumbnails. Removing local copies is done by the user, outside the app. Two exceptions, both for IceDepot's own copies: the Apple Photos import removes the copies it exported itself into its own staging chunk folder, once each is verified in the archive (never anything in the Photos library or elsewhere on disk), unless the user passes `--keep-staging`; and the copies of previews that IceDepot downloaded into the `previews` folder of its app data folder are removed, least recently used first, to keep them within the limit in Settings (never another file there, and nothing in the bucket).
 3. No code path overwrites or deletes an object under `data/`, except the admin delete feature, which always asks the user to confirm first.
 4. Never ask for, print, log or store AWS secrets. Credentials come from the boto3 chain only.
 5. No network calls except to AWS endpoints. All web assets are vendored.
@@ -729,7 +730,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 
 ## 22. No local deletes (2026-12-16)
 
-The app never deletes, moves or trashes a local file, in any story, apart from the Apple Photos import's own staging copies once verified (5.4, added December 18, 2026). It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
+The app never deletes, moves or trashes a local file, in any story, apart from the Apple Photos import's own staging copies once verified (5.4, added December 18, 2026) and its own saved copies of previews when they pass their size limit (5.2, added December 23, 2026). It only reads local files: it copies the selected files and folders to Deep Archive, makes thumbnails and previews, verifies every object and reports which local copies are safe to delete. The user deletes them outside the app. This replaces the "move to the Trash after verification" flow, including the "Free space" row of section 21.
 
 | Area | Change |
 |---|---|

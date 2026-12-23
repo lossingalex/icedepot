@@ -56,6 +56,7 @@ PLACES = (
         ("/health", "/setup", "/unlock", "/sign-in", "/sign-out"),
         only_wide=True,
     ),
+    Place("settings", "Settings", "/settings", "settings", ("/settings",), only_wide=True),
 )
 FROM_THE_LIBRARY = ("/file", "/share", "/delete")
 

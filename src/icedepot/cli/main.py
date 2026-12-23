@@ -42,6 +42,7 @@ from icedepot.core import (
     media,
     pacing,
     plan,
+    preview_cache,
     previews,
     readme,
     rebuild,
@@ -2317,7 +2318,15 @@ def run_preview(
             if variant is None:
                 typer.echo(f"Error: {key} has no thumbnail or preview.", err=True)
                 return 1
-            local = previews.fetch(archive_catalog, item.sha256, variant, s3_for=s3_for, root=cache)
+            keeper = preview_cache.Keeper(cache, start=preview_cache.at_once)
+            local = previews.fetch(
+                archive_catalog,
+                item.sha256,
+                variant,
+                s3_for=s3_for,
+                root=cache,
+                saved=keeper.saved,
+            )
     except (catalog.CatalogError, previews.PreviewError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
@@ -2349,6 +2358,51 @@ def preview_command(
     code = run_preview(key, output, status.overview)
     if code:
         raise typer.Exit(code=code)
+
+
+@app.command("settings")
+def settings_command(
+    preview_limit: Annotated[
+        str | None,
+        typer.Option(
+            "--preview-limit",
+            metavar="GB",
+            help="The most room the previews saved on this computer may take, from "
+            f"{config.MIN_PREVIEW_LIMIT:,} to {config.MAX_PREVIEW_LIMIT:,} GB.",
+        ),
+    ] = None,
+) -> None:
+    """Show or change the settings of IceDepot on this computer. Makes no AWS call.
+
+    Previews you have looked at are saved on this computer. When they take more than the limit,
+    the ones you looked at longest ago are removed. They are downloaded again when needed.
+    """
+    keeper = preview_cache.Keeper()
+    try:
+        saved = config.load()
+        if preview_limit is not None:
+            saved = replace(saved, preview_limit_gb=config.validate_preview_limit(preview_limit))
+            config.save(saved)
+    except config.ConfigError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    except OSError as error:
+        typer.echo(f"Error: the settings cannot be saved: {error.strerror or error}.", err=True)
+        raise typer.Exit(code=1) from None
+    if preview_limit is not None:
+        done = keeper.make_room(preview_cache.limit_bytes(saved))
+        typer.echo(f"The limit on the saved previews is now {saved.preview_limit:,} GB.")
+        if done.removed:
+            noun = "saved preview" if done.removed == 1 else "saved previews"
+            freed = archive_job.format_size(done.freed)
+            typer.echo(f"Removed {done.removed:,} {noun} ({freed}).")
+        used = done.left
+    else:
+        used = preview_cache.usage(keeper.root)
+    typer.echo(
+        f"Saved previews: {archive_job.format_size(used)} of {saved.preview_limit:,} GB used, "
+        f"in {keeper.root}"
+    )
 
 
 def run_share(

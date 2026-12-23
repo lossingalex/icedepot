@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,16 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, previews, scanner, storage
+from icedepot.core import (
+    archive,
+    catalog,
+    media,
+    plan,
+    preview_cache,
+    previews,
+    scanner,
+    storage,
+)
 from tests.media_fixtures import photo, video
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
 
@@ -218,8 +229,88 @@ def test_too_large_object_is_refused(
     assert not target.exists()
 
 
-def test_cache_root_is_in_the_app_folder(tmp_path: Path) -> None:
-    assert previews.cache_root(tmp_path) == tmp_path / "previews"
+def test_a_good_later_copy_is_used_when_the_damaged_one_is_gone(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg", (2000, 1500))
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    root = tmp_path / "cache"
+    first = previews.fetch(cat, sha, media.P512, s3_for=Counting(s3), root=root)
+    second = previews.cache_path(root, sha, media.P512, 1)
+    second.write_bytes(first.read_bytes())
+    first.unlink()
+    nobody = Counting(None)
+    assert previews.fetch(cat, sha, media.P512, s3_for=nobody, root=root) == second
+    assert nobody.buckets == []
+
+
+def test_a_shown_copy_is_marked_as_used_and_only_a_download_is_reported(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, cat: catalog.Catalog
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+    sha = sha_of(jpg)
+    root = tmp_path / "cache"
+    sizes: list[int] = []
+    path = previews.fetch(cat, sha, media.GRID, s3_for=Counting(s3), root=root, saved=sizes.append)
+    assert sizes == [path.stat().st_size]
+    os.utime(path, (1e9, 1e9))
+    previews.fetch(cat, sha, media.GRID, s3_for=Counting(None), root=root, saved=sizes.append)
+    assert len(sizes) == 1
+    assert abs(path.stat().st_mtime - time.time()) < 60
+
+
+def test_a_copy_removed_at_the_moment_it_is_shown_is_downloaded_again(
+    tmp_path: Path,
+    s3: Any,
+    checksums: ChecksumStore,
+    cat: catalog.Catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "photos"
+    jpg = photo(folder / "a.jpg")
+    archive_folder(folder, s3, cat)
+    root = tmp_path / "cache"
+    first = previews.fetch(cat, sha_of(jpg), media.GRID, s3_for=Counting(s3), root=root)
+    mark = preview_cache.mark_used
+
+    def just_removed(path: Path) -> bool:
+        path.unlink()  # room is made between the look at the copy and its mark
+        return mark(path)
+
+    monkeypatch.setattr(preview_cache, "mark_used", just_removed)
+    path = previews.fetch(cat, sha_of(jpg), media.GRID, s3_for=Counting(s3), root=root)
+    assert path == first and path.is_file()
+
+
+def test_the_folder_is_made_again_when_it_went_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Making room removes empty folders, also the one a download is about to use."""
+    parent = tmp_path / "ab" / ("ab" * 32)
+    mkdir = Path.mkdir
+    made: list[Path] = []
+
+    def then_removed(path: Path, *args: Any, **kwargs: Any) -> None:
+        mkdir(path, *args, **kwargs)
+        if path == parent:
+            made.append(path)
+            if len(made) == 1:
+                path.rmdir()
+
+    monkeypatch.setattr(Path, "mkdir", then_removed)
+    with previews._temporary_folder(parent) as folder:
+        assert Path(folder).parent == parent
+    assert len(made) > 1
+
+
+def test_a_cache_folder_that_cannot_be_made_is_a_preview_error(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("not a folder")
+    with pytest.raises(previews.PreviewError, match="cannot be made"):
+        previews._temporary_folder(tmp_path / "file" / "ab")
 
 
 def test_catalog_stored_thumb_needs_a_verified_object(

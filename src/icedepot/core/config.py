@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Local settings in `config.toml`, in the app data folder.
 
-Only plain, non-secret settings live here (the AWS region, the account ID and the setup steps
-marked as done). AWS credentials are
+Only plain, non-secret settings live here (the AWS region, the account ID, the setup steps
+marked as done and the limit on the saved previews). AWS credentials are
 never written to disk by IceDepot (safety rule 4).
 """
 
@@ -20,6 +20,10 @@ APP_NAME = "IceDepot"
 CONFIG_FILE = "config.toml"
 DATA_DIR_VARIABLE = "ICEDEPOT_DATA_DIR"
 DEFAULT_REGION = "us-east-1"
+# The room the saved previews may take on this computer, in GB (10^9 bytes).
+DEFAULT_PREVIEW_LIMIT = 5
+MIN_PREVIEW_LIMIT = 1
+MAX_PREVIEW_LIMIT = 1000
 
 _KEY = re.compile(r"^[a-z_]+$")
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d+$")
@@ -47,12 +51,31 @@ def validate_region(region: str) -> str:
     return region
 
 
+def validate_preview_limit(value: object) -> int:
+    """The limit on the saved previews in GB, from a number or its text."""
+    text = str(value).strip()
+    # At most 9 digits, so a very long number is not even converted.
+    if re.fullmatch(r"[0-9]{1,9}", text) and (MIN_PREVIEW_LIMIT <= int(text) <= MAX_PREVIEW_LIMIT):
+        return int(text)
+    raise ConfigError(
+        f"The limit must be a whole number of GB, from {MIN_PREVIEW_LIMIT:,} to "
+        f"{MAX_PREVIEW_LIMIT:,}."
+    )
+
+
 @dataclass(frozen=True)
 class Settings:
     region: str | None = None
     account_id: str | None = None
     # Setup phases the person marked as done, because IceDepot cannot check them itself.
     setup_done: tuple[str, ...] = ()
+    # The most room the saved previews may take, in GB. None: the default.
+    preview_limit_gb: int | None = None
+
+    @property
+    def preview_limit(self) -> int:
+        """The limit on the saved previews in GB, chosen or not."""
+        return DEFAULT_PREVIEW_LIMIT if self.preview_limit_gb is None else self.preview_limit_gb
 
 
 def load(folder: Path | None = None) -> Settings:
@@ -62,7 +85,7 @@ def load(folder: Path | None = None) -> Settings:
     try:
         with path.open("rb") as handle:
             raw = tomllib.load(handle)
-    except tomllib.TOMLDecodeError as error:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ConfigError(f"{path} is not valid TOML ({error}). Fix or delete that file.") from None
     except OSError as error:
         raise ConfigError(f"{path} cannot be read: {error.strerror or error}.") from None
@@ -74,11 +97,18 @@ def load(folder: Path | None = None) -> Settings:
         validate_region(region)
     if account_id is not None and not _ACCOUNT.match(str(account_id)):
         raise ConfigError(f"account_id in {path} must be 12 digits.")
+    limit = raw.get("preview_limit_gb")
+    if limit is not None:
+        try:
+            limit = validate_preview_limit(limit)
+        except ConfigError as error:
+            raise ConfigError(f"preview_limit_gb in {path}: {error}") from None
     done = raw.get("setup_done", "")
     return Settings(
         region=region,
         account_id=None if account_id is None else str(account_id),
         setup_done=tuple(name for name in str(done).split(",") if name),
+        preview_limit_gb=limit,
     )
 
 
@@ -91,6 +121,10 @@ def save(settings: Settings, folder: Path | None = None) -> Path:
         ("region", settings.region),
         ("account_id", settings.account_id),
         ("setup_done", ",".join(settings.setup_done) or None),
+        (
+            "preview_limit_gb",
+            None if settings.preview_limit_gb is None else str(settings.preview_limit_gb),
+        ),
     )
     for key, value in values:
         if value is None:

@@ -461,10 +461,9 @@ class Held:
             if self.released:
                 return not self.lost
             self.released = True
-            _AT_WORK.remove(self)
-            if self.lost:
-                return False
             try:
+                if self.lost:
+                    return False
                 return self._rewrite(
                     lambda marker: replace(
                         marker,
@@ -475,6 +474,8 @@ class Held:
             except MarkerError:
                 _OURS.discard(self._own.id)
                 raise
+            finally:
+                _AT_WORK.remove(self)  # only now: a sign-out waits until the lock is given back
 
     @contextmanager
     def keep_alive(self, every: timedelta = RENEW_EVERY) -> Iterator[Held]:

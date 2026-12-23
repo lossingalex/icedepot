@@ -206,7 +206,8 @@ def recovered_lines(recovered: Recovered) -> list[str]:
         runs = "1 earlier run" if count == 1 else f"{count} earlier runs"
         lines.append(
             f"Finished the records of {runs} that stopped before the end "
-            f"(the program was closed or stopped): {', '.join(recovered.batches)}."
+            "(IceDepot was closed, lost the connection or was signed out): "
+            f"{', '.join(recovered.batches)}."
         )
     lines += [
         f"An earlier unfinished run is tried again next time: {error}."

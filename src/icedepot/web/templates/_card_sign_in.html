@@ -4,7 +4,7 @@
   {% if connection is none %}
   <p class="waits">{% if seen.error %}Your sign-in could not be checked.{% else %}<span class="dot waiting"></span> Asking AWS who is signed in…{% endif %}</p>
   {% elif not seen.signed_in %}
-  <p class="hint">Not signed in to your archive.</p>
+  <p class="hint">{% if connection.state.value == "offline" %}AWS cannot be reached, so IceDepot cannot check who is signed in.{% else %}Not signed in to your archive.{% endif %}</p>
   {% if connection.somebody %}<p class="actions"><a class="button secondary" href="/sign-out">{{ icon("log-out") }} Sign out</a></p>{% endif %}
   {% else %}
   <dl class="facts">

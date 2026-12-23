@@ -3,7 +3,7 @@
 <div id="sign-out-live"{% if not a.over %} hx-get="/sign-out/live?run={{ a.number }}&amp;mark={{ a.step.value }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
 {% if not a.over %}
   <p class="waits"><span class="dot waiting"></span> {% if a.step == Step.STOPPING %}Stopping the work that needs AWS…{% else %}Removing the sign-in from this computer…{% endif %}</p>
-  {% if a.step == Step.STOPPING %}<p class="hint">If a file is being uploaded, this can take up to a minute. You can close this page: it goes on.</p>{% endif %}
+  {% if a.step == Step.STOPPING %}<p class="hint">If a file is being uploaded, this can take a minute or two. You can close this page: it goes on.</p>{% endif %}
 {% elif a.problem == Problem.NO_CLI %}
   <p class="banner"><strong>You are still signed in.</strong> IceDepot signs out with the AWS CLI, AWS's own free program, and did not find it on this computer.</p>
   {% with again = "/sign-out" %}{% include "_cli_steps.html" %}{% endwith %}

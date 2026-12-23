@@ -413,7 +413,9 @@ def test_the_work_of_this_process(s3: Any, monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(marker.LockBusy):
         marker.acquire(s3, BUCKET)
     assert marker.at_work()
+    monkeypatch.setattr(marker, "_write", look)
     assert held.release() and not marker.at_work()
+    assert seen == [True, True]  # and until the lock is given back
 
 
 def test_every_lock_is_given_back(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:

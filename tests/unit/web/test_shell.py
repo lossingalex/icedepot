@@ -34,6 +34,7 @@ PAGES = (
     "/health",
     "/setup",
     "/about",
+    "/settings",
     "/share?id=1",
     "/delete?id=1",
     "/share?id=999",
@@ -65,7 +66,7 @@ def files() -> None:
 @pytest.mark.parametrize("path", PAGES)
 def test_every_page_has_the_frame_and_one_title(authed: TestClient, files: None, path: str) -> None:
     text = authed.get(path).text
-    for label in ("Overview", "Library", "Folders", "Archive", "Restore", "Health"):
+    for label in ("Overview", "Library", "Folders", "Archive", "Restore", "Health", "Settings"):
         assert re.search(rf"</svg> {label}\b", text), label
     assert text.count("<h1") == 1
     assert '<a class="skip" href="#content">' in text
@@ -86,6 +87,7 @@ def test_every_page_has_the_frame_and_one_title(authed: TestClient, files: None,
         ("/restore/20261201T100000Z-abcdef", "restore"),
         ("/setup", "health"),
         ("/health", "health"),
+        ("/settings", "settings"),
         ("/healthz", ""),
         ("/archived", ""),
     ],
