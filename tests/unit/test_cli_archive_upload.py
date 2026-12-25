@@ -20,15 +20,18 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.core import (
+    archive_delete,
     auth,
     catalog,
     cost,
     health,
+    marker,
     pacing,
     preview_cache,
     scanner,
     status,
     storage,
+    sync,
 )
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
@@ -666,6 +669,59 @@ def test_nothing_to_do_still_finishes_a_closed_run(
     s3.head_object(Bucket=BUCKET, Key=storage.manifest_key(batch_id))
     with catalog.open_read_only() as cat:
         assert cat.unfinished_batches(BUCKET) == []
+        assert cat.ended_early(BUCKET) == []  # nor does the first page remind of it
+
+
+def test_photos_deleted_on_another_computer_meanwhile_are_not_called_safe(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other computer deletes while this one waits for the answer to its question."""
+    ready(monkeypatch, session)
+    s3, two = session.client("s3"), tmp_path / "two"
+    write(tmp_path / "family" / "a.jpg", b"same")
+    write(tmp_path / "work" / "a.jpg", b"same")
+    write(tmp_path / "work" / "new.txt", b"new")
+    assert archive(tmp_path / "family", "--yes").exit_code == 0
+    sync.sync(s3, BUCKET, folder=two)
+    real = cli._take_lock
+
+    def delete_first(*args: Any) -> Any:
+        monkeypatch.setattr(cli, "_take_lock", real)
+        held = marker.acquire(s3, BUCKET, device="two")
+        with catalog.open_catalog(two) as cat:
+            wanted = archive_delete.plan(cat, BUCKET, ["data/family/a.jpg"])
+            archive_delete.delete(wanted, s3=s3, admin_s3=s3, cat=cat, confirmed=True)
+        saved = sync.save_under_lock(s3, BUCKET, held, folder=two).saved
+        held.release(sync.catalog_info(held, saved))
+        return real(*args)
+
+    monkeypatch.setattr(cli, "_take_lock", delete_first)
+    result = archive(tmp_path / "work", "--yes")
+    assert "Another computer saved a newer catalog" in result.output
+    safe, keep = result.output.split("Not safe to delete: keep these")
+    assert "a.jpg" in keep.split("Your local files")[0]
+    assert "The whole folder" not in safe
+
+
+@pytest.mark.parametrize("why", ["refused", "locked"])
+def test_a_report_without_a_saved_catalog_says_what_it_can_miss(
+    tmp_path: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    ready(monkeypatch, session)
+    write(tmp_path / "work" / "a.jpg")
+    assert archive(tmp_path / "work", "--yes").exit_code == 0
+
+    def refuse(*_: object, **__: object) -> Any:
+        if why == "locked":
+            raise marker.MarkerError("S3 refused the request")
+        raise sync.SyncError("S3 refused the request")
+
+    if why == "locked":
+        monkeypatch.setattr(cli.marker, "acquire", refuse)
+    else:
+        monkeypatch.setattr(sync, "save_under_lock", refuse)
+    output = archive(tmp_path / "work").output
+    assert "A file deleted from the archive on another computer since then" in output
 
 
 def test_speed_limit_option(

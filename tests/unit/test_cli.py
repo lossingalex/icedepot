@@ -271,13 +271,13 @@ def test_ctrl_c_during_a_catalog_sync(ctrl_c: None, monkeypatch: pytest.MonkeyPa
     fake = _FakeRunner(busy=True, uploads=False)
     monkeypatch.setattr(cli, "make_runner", lambda: fake)
     output = runner.invoke(cli.app, ["serve", "--no-browser"]).output
-    assert "A catalog sync or an audit is still going" in output
+    assert "A catalog sync, an audit or a delete is still going" in output
     assert "rchive run" not in output
 
     fake = _FakeRunner(busy=True, uploads=False, interrupt_wait=True)
     monkeypatch.setattr(cli, "make_runner", lambda: fake)
     output = runner.invoke(cli.app, ["serve", "--no-browser"]).output
-    assert "Quit before the catalog sync or the audit ended" in output
+    assert "Quit before the catalog sync, the audit or the delete ended" in output
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without a signal")

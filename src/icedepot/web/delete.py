@@ -60,6 +60,15 @@ BUSY = (
     "Nothing was deleted: an archive run holds the bucket's lock (on this computer or "
     "another one). Try again when it is done."
 )
+NOT_SYNCED = (
+    "Nothing was deleted: the catalog could not be synced with the bucket, so IceDepot does not "
+    "know what your other computers changed. "
+    "The details are in the terminal window where IceDepot runs."
+)
+NEWER = (
+    "Nothing was deleted: another computer uses a newer IceDepot, and wrote changes that this "
+    "one cannot read. Update IceDepot on this computer, then try again."
+)
 PATH_BUSY = BUSY.replace("deleted", "changed")
 NOT_DONE = (
     "Nothing was deleted: the deletion record could not be written. "
@@ -154,6 +163,7 @@ def add_delete_routes(
         return {
             "stale": sync.staleness_line(found.bucket, when=human.when),
             "file": shown.reference(found),
+            "file_id": found.id,
             "seen": archive_delete.fingerprint(deletion),
             "name": found.name,
             "thumb": f"/previews/{found.sha256}/{picture}" if picture else None,
@@ -175,8 +185,11 @@ def add_delete_routes(
             return render(request, {"error": NO_FILE}, 404)
         return render(request, context)
 
-    def remove(context: dict[str, Any]) -> tuple[archive_delete.Outcome | None, str]:
-        """Sign in, take the admin role and delete. The outcome, or None and the text to show."""
+    def remove(
+        context: dict[str, Any], lookup: shown.Lookup
+    ) -> tuple[archive_delete.Outcome | None, str]:
+        """Sign in, take the admin role, sync and delete. The outcome, or None and the text to
+        show."""
         connection = connect()
         if connection.state is not auth.SignIn.READY or connection.bucket is None:
             return None, NOT_SIGNED_IN
@@ -188,10 +201,17 @@ def add_delete_routes(
         except auth.AdminUnavailable as error:
             log.warning("Delete: %s", error)
             return None, NO_ADMIN if str(error) != auth.ADMIN_NEEDS_MFA else auth.ADMIN_NEEDS_MFA
+        s3 = connection.client("s3")
         try:
+            synced = sync.sync(s3, deletion.bucket)
+            if synced.action is sync.Action.BUSY:
+                return None, BUSY
+            again = planned(lookup)
+            if again is None or again["seen"] != context["seen"]:
+                return None, CHANGED
             outcome = archive_delete.run(
-                deletion,
-                s3=connection.client("s3"),
+                again["deletion"],
+                s3=s3,
                 admin_s3=admin_s3,
                 open_catalog=open_writable,
                 confirmed=True,
@@ -199,6 +219,14 @@ def add_delete_routes(
         except marker.MarkerError as error:
             log.warning("Delete: lock not taken: %s", error)
             return None, BUSY
+        except sync.SyncError as error:
+            log.warning("Delete: catalog not synced: %s", error)
+            return None, NOT_SYNCED
+        except archive_delete.Changed:
+            return None, CHANGED
+        except archive_delete.NotCertain as error:
+            log.warning("Delete: %s", error)
+            return None, NEWER if isinstance(error, archive_delete.NewerRecords) else NOT_SYNCED
         except archive_delete.DeleteError as error:
             log.warning("Delete: %s", error)
             return None, NOT_DONE
@@ -208,6 +236,8 @@ def add_delete_routes(
             log.warning("Delete: left in the bucket: %s", leftover)
         for warning in outcome.warnings:
             log.warning("Delete: %s", warning)
+        if outcome.result.moved and not outcome.result.deleted and not outcome.result.failed:
+            return None, CHANGED
         return outcome, ""
 
     @app.post("/delete", response_class=HTMLResponse)
@@ -227,7 +257,14 @@ def add_delete_routes(
             return render(request, {**context, "error": CHANGED}, 409)
         if (fields.get("confirm") or "").strip() != archive_delete.CONFIRM_WORD:
             return render(request, {**context, "error": NOT_CONFIRMED}, 400)
-        outcome, problem = await run_in_threadpool(remove, context)
+        lookup = shown.by_form(fields)
+        try:
+            outcome, problem = await run_in_threadpool(remove, context, lookup)
+            if problem == CHANGED:  # show the file as it is now
+                context = await run_in_threadpool(planned, lookup) or {}
+        except catalog.CatalogError as error:
+            log.warning("Delete: catalog: %s", error)
+            return render(request, {**context, "error": f"Nothing was deleted. {NO_CATALOG}"}, 503)
         if outcome is None:
             return render(request, {**context, "error": problem}, 409)
         result = outcome.result

@@ -17,7 +17,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import rebuild, storage
+from icedepot.core import deletions, rebuild, storage
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED, Catalog
 
 DATA_PREFIX = rebuild.DATA_PREFIX
@@ -191,6 +191,7 @@ class _Listed:
     key: str
     size: int
     storage_class: str
+    modified: str = ""  # when S3 received it
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,7 @@ def _list(s3: Any, bucket: str, prefix: str) -> Iterator[_Listed]:
                     str(item["Key"]),
                     int(item.get("Size", 0)),
                     str(item.get("StorageClass") or storage.STANDARD),
+                    deletions.received(item),
                 )
     except (ClientError, BotoCoreError) as error:
         raise AuditError(f"The bucket could not be listed under {prefix}: {error}") from None
@@ -242,7 +244,8 @@ def audit(s3: Any, bucket: str, cat: Catalog, *, check_objects: bool = False) ->
     data = {item.key: item for item in _list(s3, bucket, DATA_PREFIX)}
     manifests = sorted(_list(s3, bucket, storage.MANIFEST_PREFIX), key=lambda item: item.key)
     thumbs = [item.key for item in _list(s3, bucket, storage.THUMBS_PREFIX)]
-    return _Audit(s3, bucket, cat, check_objects).run(data, manifests, thumbs)
+    deleted = deletions.read(s3, bucket)
+    return _Audit(s3, bucket, cat, check_objects).run(data, manifests, thumbs, deleted)
 
 
 class _Audit:
@@ -254,12 +257,19 @@ class _Audit:
         self.lines: dict[str, _Line] = {}
         self.aliases: dict[tuple[str, str, str], str] = {}  # (key, collection, path): manifest
         self.manifest_batches: set[str] = set()
+        # The lines of all manifests, each with its manifest, before ``_leave_out_deleted``.
+        self.object_lines: list[tuple[_Listed, dict[str, Any]]] = []
+        self.alias_lines: list[tuple[_Listed, dict[str, Any]]] = []
 
     def add(self, kind: Kind, key: str, detail: str = "") -> None:
         self.result.findings.append(Finding(kind, key, detail))
 
     def run(
-        self, data: dict[str, _Listed], manifests: list[_Listed], thumbs: list[str]
+        self,
+        data: dict[str, _Listed],
+        manifests: list[_Listed],
+        thumbs: list[str],
+        deleted: deletions.Records,
     ) -> AuditResult:
         records = self._records()
         result = self.result
@@ -268,6 +278,7 @@ class _Audit:
         result.thumbnails = len(thumbs)
         for manifest in manifests:
             self._manifest(manifest)
+        self._lines(data, deleted)
         result.manifest_objects = len(self.lines)
         unfinished = {batch.id for batch in self.cat.unfinished_batches(self.bucket)}
         recovered = self._recovered_batches()
@@ -291,11 +302,7 @@ class _Audit:
 
     def _recovered_batches(self) -> set[str]:
         """Batches a catalog rebuild recorded from object metadata: they have no manifest."""
-        rows = self.cat.query(
-            "SELECT id, report FROM batches WHERE bucket = ? AND report LIKE ?",
-            (self.bucket, '%"rebuilt_from": "object metadata"%'),
-        )
-        return {str(row[0]) for row in rows}
+        return self.cat.batches_without_manifest(self.bucket)
 
     # Manifests
 
@@ -318,12 +325,38 @@ class _Audit:
         for number, line in enumerate(lines, start=1):
             kind = line.get("type") if isinstance(line, dict) else None
             if kind == "object" and rebuild._valid_object(line):
-                self._object_line(listed.key, line)
+                self.object_lines.append((listed, line))
             elif kind == "alias" and rebuild._valid_alias(line):
-                place = (str(line["key"]), str(line["collection"]), str(line["rel_path"]))
-                self.aliases.setdefault(place, listed.key)
+                self.alias_lines.append((listed, line))
             else:
                 self.add(MANIFEST, listed.key, f"line {number}: missing or wrong field")
+
+    def _lines(self, data: dict[str, _Listed], deleted: deletions.Records) -> None:
+        """Take the lines that still count, as a rebuild does: not those about a file that was
+        deleted when its key was used again since, and not the paths that were removed."""
+        for problem in deleted.problems:
+            name, _, why = problem.partition(": ")
+            self.add(MANIFEST, name, why)
+        # The keys used again after a delete: when that was, and when S3 got the file of now.
+        again: dict[str, tuple[str, str]] = {}
+        for key in deleted.keys:
+            if key in data and (when := deleted.since(key, data[key].modified)):
+                again[key] = (when, data[key].modified)
+        for listed, line in self.object_lines:
+            if listed.modified >= again.get(line["key"], ("", ""))[1]:
+                self._object_line(listed.key, line)
+        removed = deleted.removed()
+        for listed, line in self.alias_lines:
+            place = (line["key"], line["collection"], line["rel_path"])
+            named = self.lines.get(line["key"])
+            sha256 = named.sha256 if named is not None else line.get("sha256")
+            times = again.get(line["key"], ("", ""))
+            if not rebuild.counts(line, sha256, listed.modified, *times):
+                continue
+            started = rebuild.batch_moment(listed.key[len(storage.MANIFEST_PREFIX) :])
+            if place in removed and removed[place].includes(listed.modified, started):
+                continue
+            self.aliases.setdefault(place, listed.key)
 
     def _object_line(self, manifest: str, line: dict[str, Any]) -> None:
         key = str(line["key"])

@@ -14,8 +14,6 @@ bucket, and only deleting the file from the archive takes it away.
 
 from __future__ import annotations
 
-import json
-import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -82,44 +80,16 @@ def plan(cat: Catalog, bucket: str, key: str, path: str) -> PathPlan:
     return PathPlan(bucket, key, obj.sha256, obj.size, stored, collection, rel_path, tuple(others))
 
 
-def record_body(removal: PathPlan, moment: datetime, device: str) -> bytes:
-    """A deletion record that deletes no file (``objects`` is empty) and names the path."""
-    return json.dumps(
-        {
-            "kind": deletions.KIND,
-            "version": archive_delete.RECORD_VERSION,
-            "deleted_at": moment.isoformat(timespec="seconds"),
-            "device": device,
-            "objects": [],
-            "paths": [
-                {
-                    "key": removal.key,
-                    "collection": removal.collection,
-                    "rel_path": removal.rel_path,
-                }
-            ],
-        },
-        indent=1,
-        ensure_ascii=True,
-    ).encode("ascii")
-
-
 def _write_record(s3: Any, removal: PathPlan, moment: datetime, device: str) -> str:
-    key = f"{deletions.PREFIX}{moment.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}.json"
+    """A deletion record that deletes no file and names the path."""
+    path = (removal.key, removal.collection, removal.rel_path)
     try:
-        s3.put_object(
-            Bucket=removal.bucket,
-            Key=key,
-            Body=record_body(removal, moment, device),
-            ContentType="application/json",
-            IfNoneMatch="*",
-        )
+        return deletions.write(s3, removal.bucket, moment, device, paths=[path])
     except (ClientError, BotoCoreError) as error:
         raise RemovePathError(
             f"The record of the removal could not be written ({deletions.reason(error)}); "
             "nothing was changed."
         ) from None
-    return key
 
 
 def run(

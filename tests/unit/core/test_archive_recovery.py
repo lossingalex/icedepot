@@ -10,9 +10,21 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import archive, catalog, media, plan, scanner, storage
+from icedepot.core import (
+    archive,
+    catalog,
+    marker,
+    media,
+    plan,
+    rebuild,
+    scanner,
+    snapshot,
+    storage,
+    sync,
+)
 from icedepot.core.archive import Outcome
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, ChecksumStore, emulate_checksums, make_bucket
@@ -277,3 +289,93 @@ def test_empty_unfinished_batch_is_finished_without_a_manifest(
     batch = cat.batch("20260103T000000Z-cccccc")
     assert batch is not None
     assert batch.finished_at is not None
+
+
+def test_a_sync_finishes_a_closed_run(
+    tmp_path: Path, s3: Any, checksums: ChecksumStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another computer that merges reads the paths of the run in its manifest."""
+    one = tmp_path / "one"
+    write(tmp_path / "in" / "a.jpg", b"same")
+    write(tmp_path / "in" / "copy.jpg", b"same")
+    write(tmp_path / "in" / "z.jpg", b"never sent")
+    with catalog.open_catalog(one) as cat:
+        batch_id = killed_after_first(tmp_path / "in", s3, cat, monkeypatch)
+        [found] = cat.all_objects()
+        cat.add_alias(found.id, "photos", "copy.jpg", batch_id, 5)
+    assert manifests(s3) == []
+
+    class Refused:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def put_object(self, **kwargs: Any) -> Any:
+            if str(kwargs["Key"]).startswith("_manifests/"):
+                raise ClientError({"Error": {"Code": "SlowDown"}}, "PutObject")
+            return s3.put_object(**kwargs)
+
+    # A catalog with paths that no manifest has is not saved: a merge elsewhere forgets them.
+    with pytest.raises(sync.SyncError, match="not saved: an archive run that ended early"):
+        sync.sync(Refused(), BUCKET, folder=one)
+    held = marker.acquire(s3, BUCKET, device="one")
+    with pytest.raises(sync.SyncError, match="not saved: an archive run that ended early"):
+        sync.save_under_lock(Refused(), BUCKET, held, folder=one)
+    held.release()
+    assert snapshot.list_snapshots(s3, BUCKET) == []
+
+    with catalog.open_catalog(one) as cat:
+        monkeypatch.setattr(archive, "_running", {batch_id})  # a run that is still at work
+        [error] = archive.finish_unfinished(s3, BUCKET, cat).errors
+        assert "has not ended yet" in error
+        monkeypatch.setattr(archive, "_running", set())
+        saved = snapshot.save(s3, BUCKET, cat, generation_after=0)  # as an older IceDepot did
+    info = sync.bucket_catalog(s3, BUCKET, marker.load(s3, BUCKET))
+    assert info is not None and saved.sha256 is not None
+    known = sync.Record(info.generation, saved.key, saved.sha256, "2026-12-23T00:00:00+00:00")
+    sync.save_record(BUCKET, known, one)
+    assert "Finished the records of 1 earlier run" in sync.sync(s3, BUCKET, folder=one).summary()
+    assert len(manifests(s3)) == 1
+    assert [line["type"] for line in read_manifest(s3, manifests(s3)[0])] == ["object", "alias"]
+    with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
+        [found] = again.all_objects()
+        assert again.alias_paths(found.id) == ["photos/copy.jpg"]
+    with catalog.open_catalog(one) as cat:  # the first page reminds of it until the next run
+        assert [batch.id for batch in cat.ended_early(BUCKET)] == [batch_id]
+        run(tmp_path / "in", s3, cat)
+        assert cat.ended_early(BUCKET) == []
+
+
+def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksums: Any) -> None:
+    """A sync between the plan and the upload can give the files other numbers."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        write(tmp_path / "in" / "a.txt", b"a")
+        write(tmp_path / "in" / "b.txt", b"b")
+        run(tmp_path / "in", s3, cat)
+        write(tmp_path / "work" / "copy.txt", b"b")
+        hashed = scanner.hash_files(scanner.scan(tmp_path / "work"))
+        made = plan.build_plan(hashed, "work", cat, bucket=BUCKET)
+        with cat.bucket_copy(BUCKET) as old, catalog.open_in_memory() as synced:
+            # The same files, recorded in the other order.
+            for batch_id in old.batch_ids():
+                synced.start_batch(batch_id, "x", "photos", BUCKET)
+            for item in reversed(old.all_objects()):
+                synced.add_object(
+                    bucket=BUCKET,
+                    key=item.key,
+                    collection=item.collection,
+                    rel_path=item.rel_path,
+                    size=item.size,
+                    sha256=item.sha256,
+                    mtime_ns=item.mtime_ns,
+                    status=item.status,
+                    batch_id=item.batch_id,
+                )
+            cat.replace_bucket(synced, BUCKET)
+        archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
+        found = {item.rel_path: cat.alias_paths(item.id) for item in cat.all_objects()}
+        assert found == {"a.txt": [], "b.txt": ["work/copy.txt"]}
+        # A file deleted meanwhile has no copy any more.
+        [b] = [item for item in cat.all_objects() if item.rel_path == "b.txt"]
+        cat.remove_object(b.id)
+        result = archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
+        assert [one.outcome for one in result.results] == [Outcome.FAILED]

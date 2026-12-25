@@ -102,7 +102,7 @@ After the files of a batch are processed, IceDepot SHALL write `_manifests/<batc
 - **THEN** that run writes the manifest of the earlier batch first, with its objects and its aliases
 
 ### Requirement: Manifest lines
-An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. The object line of a photo, video or PDF SHALL also hold its media metadata and the key and size of each thumbnail stored for it. An alias line SHALL hold the object's key, the collection, the relative path, the modified time of the file found there and the batch ID.
+An object line SHALL hold the key, collection, relative path, size, SHA-256, modified time, CRC64NVME, version ID, storage class, batch ID and the batch named in the object's metadata. The object line of a photo, video or PDF SHALL also hold its media metadata and the key and size of each thumbnail stored for it. An alias line SHALL hold the object's key, the collection, the relative path, the SHA-256 and the modified time of the file found there and the batch ID.
 
 #### Scenario: Object line
 - **WHEN** `a.jpg` is uploaded and verified in batch `B`
@@ -114,7 +114,7 @@ An object line SHALL hold the key, collection, relative path, size, SHA-256, mod
 
 #### Scenario: Alias line
 - **WHEN** `copy/a.jpg` is recorded as an alias of `a.jpg` in batch `B`
-- **THEN** its manifest line holds the key of `a.jpg`, the collection, `copy/a.jpg`, its modified time and `B`
+- **THEN** its manifest line holds the key of `a.jpg`, the collection, `copy/a.jpg`, its SHA-256, its modified time and `B`
 
 ### Requirement: Stopping a run
 When the user stops an archive (Ctrl+C in the terminal, or a stop check that the caller passes, such as the page's Stop button, checked before each file), IceDepot SHALL stop, keep every object already verified, write the manifest for them, finish the batch with a report that says it was stopped, and report the run as stopped. Ctrl+C stops at once; a stop check stops before the next file. Running the same archive again SHALL carry on with the files not yet archived.
@@ -168,7 +168,7 @@ A run that ends on an error IceDepot does not expect SHALL still, when it can, w
 - **THEN** the manifest lists the first file, the batch is finished and marked as stopped, and the error is reported
 
 ### Requirement: Finish runs left unfinished
-A batch that a run never finished (the program was closed or crashed) SHALL be finished by the next archive run of the same bucket, also one with nothing to upload: its manifest is written and the batch is marked as stopped and recovered. Batches recorded by a catalog rebuild are left alone. A batch whose manifest cannot be written SHALL stay unfinished for the next run. The run SHALL say which batches it finished and which it could not.
+A batch that a run never finished (the program was closed or crashed) SHALL be finished by the next sync that saves a catalog or the next archive run of the same bucket, also one with nothing to upload: its manifest is written and the batch is marked as stopped and recovered. Batches recorded by a catalog rebuild are left alone. A batch whose manifest cannot be written SHALL stay unfinished for the next run. The run SHALL say which batches it finished and which it could not.
 
 #### Scenario: Closed during a run
 - **WHEN** the program is closed after the first of 3 files is verified, then the same folder is archived again
@@ -228,3 +228,10 @@ On Windows, the upload SHALL open each file with the long path form when its pat
 #### Scenario: File locked at upload time
 - **WHEN** another program holds a planned file open for itself when its upload starts
 - **THEN** that file fails with the in-use reason, nothing is stored for it, and the other files go on
+
+### Requirement: A copy is recorded for the file that is there
+Before an archive run records a file as a copy of an archived one, it SHALL look that one up again by its key. When it is no longer verified in the catalog with the same SHA-256, the file SHALL be reported as not archived.
+
+#### Scenario: Sync between plan and upload
+- **WHEN** the catalog was replaced by a sync after the plan was made
+- **THEN** each copy is recorded for the archived file with its content

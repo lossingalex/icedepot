@@ -32,6 +32,7 @@ from icedepot.web import (
     archive,
     browse,
     delete,
+    delete_places,
     file,
     human,
     library,
@@ -204,7 +205,14 @@ def create_app(
     source = preview_source or previews.PreviewSource()
     app.state.moves = last_moves = move.Moves()
     archive_runner = runner
-    frame = shell.Shell(last_overview, lambda: archive_runner.current, source.open_catalog, locks)
+    deleter = delete_places.Deleter(runner)
+    frame = shell.Shell(
+        last_overview,
+        lambda: archive_runner.current,
+        source.open_catalog,
+        locks,
+        deleter.pill,
+    )
     app.state.shell = frame
     add_overview_routes(
         app,
@@ -232,7 +240,7 @@ def create_app(
         app, templates, settings, desk, aws, lambda: last_overview.last, system=system
     )
     app.state.sign_out_desk = sign_out_desk = SignOutDesk(
-        desk, runner, sign_in_changed, find_cli=find_cli
+        desk, runner, sign_in_changed, stop_delete=deleter.stop, find_cli=find_cli
     )
     downloads = restore.DownloadRunner()
     add_sign_out_routes(
@@ -281,6 +289,15 @@ def create_app(
         app,
         templates,
         settings,
+        connect=connect,
+        admin=admin_client,
+        open_catalog=source.open_catalog,
+    )
+    delete_places.add_delete_place_routes(
+        app,
+        templates,
+        settings,
+        deleter,
         connect=connect,
         admin=admin_client,
         open_catalog=source.open_catalog,

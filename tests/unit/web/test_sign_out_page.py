@@ -27,10 +27,11 @@ from icedepot.core import (
     catalog,
     config,
     marker,
+    place_delete,
     status,
     sync,
 )
-from icedepot.web import previews, shell, sign_in, sign_out
+from icedepot.web import delete_places, previews, shell, sign_in, sign_out
 from icedepot.web import runner as web_runner
 from icedepot.web.app import create_app
 from icedepot.web.archive import ArchiveRunner
@@ -419,6 +420,41 @@ def test_a_delete_ends_first(cloud: pytest.MonkeyPatch, tmp_path: Path, page: Pa
     assert outcome.result.deleted and not outcome.result.failed and outcome.saved is not None
     keys = data_keys(boto3.Session(region_name=REGION))
     assert "data/one/a.jpg" not in keys and "data/one/b.jpg" in keys
+
+
+def test_the_delete_of_a_folder_stops_after_the_files_under_way(
+    cloud: pytest.MonkeyPatch, tmp_path: Path, page: Page
+) -> None:
+    server = Uploading(tmp_path, wait_seconds=60)
+    server.go_on.set()
+    assert server.runner.wait(20)
+    deleter = delete_places.Deleter(server.runner)
+    server.desk._stop_delete = deleter.stop
+    with catalog.open_catalog() as cat:
+        wanted = place_delete.plan(cat, BUCKET, folders=[("one", "")])
+    begun, go_on = threading.Event(), threading.Event()
+
+    def hold(**_: Any) -> None:
+        begun.set()
+        assert go_on.wait(20)
+
+    admin = auth.admin_client(server.connection)
+    admin.meta.events.register("before-parameter-build.s3.DeleteObjects", hold)
+    assert deleter.start(delete_places.RunView("one", wanted, "/browse"), server.connection, admin)
+    assert begun.wait(20)
+    server.desk.begin()
+    wait_for(lambda: (view := deleter.view()) is not None and view.stopping)
+    assert server.step() is Step.STOPPING and token_file(NEW).exists()
+    go_on.set()
+    wait_for(lambda: server.step() is Step.OVER)
+    assert not token_file(NEW).exists() and server.lock() is None
+    view = deleter.view()
+    assert view is not None and view.outcome is not None and view.outcome.stopped
+    assert view.outcome.deleted == 1
+    with catalog.open_catalog() as cat:
+        left = cat.object_by_key("data/one/b.jpg", BUCKET)
+        assert left is not None and left.status == catalog.STATUS_VERIFIED
+    assert page.out._stop_delete.__name__ == "stop"  # the app connects the two
 
 
 def test_a_delete_that_takes_too_long_gives_the_lock_back(

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_page_head.html" import page_head %}
+{% block title %}Delete: IceDepot{% endblock %}
+{% block width %} roomy{% endblock %}
+{# The names of a plan: the first ones, more when asked, and how many are not listed. #}
+{% macro names(lines) %}
+  <ul class="names">{% for line in lines[:first] %}{{ name_of(line) }}{% endfor %}</ul>
+  {% if lines|length > first %}
+  <details class="more">
+    <summary>Show {{ "all " if lines|length <= listed else "" }}{{ [lines|length, listed]|min|plural("file") }}</summary>
+    <ul class="names">{% for line in lines[first:listed] %}{{ name_of(line) }}{% endfor %}</ul>
+    {% if lines|length > listed %}<p>and {{ (lines|length - listed)|plural("file") }} more</p>{% endif %}
+  </details>
+  {% endif %}
+{% endmacro %}
+{% macro name_of(line) %}
+    <li>{{ line.path }}{% if line.stays_at %} <span class="hint">stays at {{ line.stays_at }}</span>{% endif %}
+      {%- if line.key %}<br><strong>Check this one:</strong> the bucket holds it as <code>{{ line.key }}</code>{% endif %}
+      {%- for note in line.notes %}<br><span class="hint">{{ note }}</span>{% endfor %}</li>
+{% endmacro %}
+{% block page_head %}
+  {% set lede = "" if not wanted else ("Folder " ~ folder ~ ", " ~ wanted.count|plural("file") if folder else "") %}
+  {{ page_head([("Folders", "/browse")], "Delete " ~ name if wanted else "Delete", here="Delete", back="Back", back_to=back, icon_name="trash-2", lede=lede, width="roomy") }}
+{% endblock %}
+{% block content %}
+  {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
+  {% if wanted %}
+  {% set gone = wanted.leaving["items"]|length %}
+  {% set stay = wanted.staying|length %}
+  {% if gone %}
+  <section class="danger-box" aria-label="What leaves the archive">
+    <p><strong>{{ gone|plural("file") }}, {{ wanted.leaving.size|size }}, {{ "leaves" if gone == 1 else "leave" }} the archive for good.</strong> This cannot be undone. Files on this computer are not touched.</p>
+    {{ names(leaving) }}
+    <p>{{ wanted.leaving.charge_text() }}</p>
+  </section>
+  {% endif %}
+  {% if stay %}
+  <section class="stays" aria-label="What stays in the archive">
+    <p><strong>{{ stay|plural("file") }} {{ "stays" if stay == 1 else "stay" }} in the archive</strong>, because {{ "it is" if stay == 1 else "they are" }} in another folder too. Only {{ "its" if stay == 1 else "their" }} place {{ "in this folder" if folder else "here" }} goes.</p>
+    {{ names(staying) }}
+  </section>
+  {% endif %}
+  {% if wanted.uploading %}<p class="hint">{{ wanted.uploading|plural("file") }} {{ "is" if wanted.uploading == 1 else "are" }} still being uploaded and {{ "stays" if wanted.uploading == 1 else "stay" }}.</p>{% endif %}
+  {% if wanted.not_shown %}<p class="hint">{{ wanted.not_shown|plural("file") }} {{ "stays" if wanted.not_shown == 1 else "stay" }} here: the other path is too long to be shown.</p>{% endif %}
+  <form method="post" action="/delete/run" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="seen" value="{{ wanted.fingerprint }}">
+    {% if folder %}<input type="hidden" name="folder" value="{{ folder }}">{% endif %}
+    {% for one in files %}<input type="hidden" name="file" value="{{ one }}">{% endfor %}
+    {% if gone %}
+    <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
+    <input type="text" id="confirm" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="confirm-hint">
+    <p class="hint" id="confirm-hint">Deleting needs a sign-in with MFA in the last 12 hours.</p>
+    {% endif %}
+    <p class="actions">
+      <button type="submit" class="button danger">{{ icon("trash-2") }} {% if gone %}Delete {{ gone|plural("file") }} for good{% else %}Delete from {{ "this folder" if folder else "here" }}{% endif %}</button>
+      <a class="button quiet" href="{{ back }}">Cancel</a>
+    </p>
+  </form>
+  <p class="hint">IceDepot first looks for changes made on your other computers. If there are any for these files, it deletes nothing and asks you to look at them again.</p>
+  {% else %}
+  <p><a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back</a></p>
+  {% endif %}
+{% endblock %}

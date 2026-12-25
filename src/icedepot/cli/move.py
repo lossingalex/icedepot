@@ -19,7 +19,9 @@ from icedepot.web.app import OverviewProvider
 LISTED = 10
 
 
-def _split(cat: Catalog, bucket: str, texts: list[str]) -> tuple[list[str], list[moves.Place]]:
+def split_places(
+    cat: Catalog, bucket: str, texts: list[str]
+) -> tuple[list[str], list[moves.Place]]:
     """The keys of the files and the folders that ``texts`` name. A name that ends with ``/``
     is a folder."""
     keys: list[str] = []
@@ -82,7 +84,7 @@ def run_move(
     s3 = ready.connection.client("s3")
     try:
         with catalog.open_read_only() as cat:
-            keys, folders = _split(cat, bucket, texts)
+            keys, folders = split_places(cat, bucket, texts)
             if to is None:
                 plan = moves.plan_back(cat, bucket, keys=keys, folders=folders)
             else:

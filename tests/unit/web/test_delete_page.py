@@ -540,3 +540,48 @@ def test_a_file_name_with_a_line_break_survives_the_form(s3: Any) -> None:
         form = Page().form(found.id)
         assert "\n" not in form["file"]
         assert shown.find(cat, form["file"]) == found
+
+
+def test_a_place_found_on_another_computer_keeps_the_file(s3: Any) -> None:
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    object_id = add_file()
+    form = page.form(object_id)
+    real = sync.sync
+
+    def found_elsewhere(*args: Any, **kwargs: Any) -> sync.SyncResult:
+        add_alias(object_id)
+        return real(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sync, "sync", found_elsewhere)
+        response = page.send(form)
+    assert response.status_code == 409
+    assert delete_page.CHANGED in response.text and "phone/IMG_1.jpg" in response.text
+    assert present(s3, KEY)
+    assert page.send(hidden_fields(response.text)).status_code == 200  # shown now, so it goes
+
+
+@pytest.mark.parametrize(
+    ("where", "error", "text"),
+    [
+        ("sync", sync.SyncError("arn:aws"), delete_page.NOT_SYNCED),
+        ("run", archive_delete.NotCertain("arn:aws"), delete_page.NOT_SYNCED),
+        ("run", archive_delete.NewerRecords("arn:aws"), delete_page.NEWER),
+        ("run", archive_delete.Changed("arn:aws"), delete_page.CHANGED),
+        ("run", catalog.CatalogError("arn:aws"), delete_page.NO_CATALOG),
+    ],
+)
+def test_nothing_goes_when_the_archive_is_not_known(
+    s3: Any, monkeypatch: pytest.MonkeyPatch, where: str, error: Exception, text: str
+) -> None:
+    page = Page(connect=moto_connect, admin=lambda _connection: s3)
+    form = page.form(add_file())
+
+    def fails(*_: Any, **__: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(sync if where == "sync" else archive_delete, where, fails)
+    response = page.send(form)
+    assert response.status_code in (409, 503)
+    assert text in response.text and "arn:aws" not in response.text
+    assert present(s3, KEY)

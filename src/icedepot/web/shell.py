@@ -42,10 +42,12 @@ class Place:
     only_wide: bool = False  # on a phone it is in the top bar, not in the bottom tabs
 
 
+# A folder or ticked files; the delete page of one file belongs to the library, as the file does.
+DELETE_PLACES = ("/delete/folder", "/delete/files", "/delete/run")
 PLACES = (
     Place("overview", "Overview", "/", "house", (), only_wide=True),
     Place("library", "Library", "/library", "images", ("/library",)),
-    Place("folders", "Folders", "/browse", "folder", ("/browse", "/move")),
+    Place("folders", "Folders", "/browse", "folder", ("/browse", "/move", *DELETE_PLACES)),
     Place("archive", "Archive", "/archive", "upload", ("/archive",)),
     Place("restore", "Restore", "/restore", "download", ("/restore",)),
     Place(
@@ -135,12 +137,13 @@ def health_line(last: status.Overview | None) -> HealthLine:
 
 @dataclass(frozen=True)
 class RunPill:
-    """The archive run under way, for the sidebar of every page."""
+    """The archive run or the delete under way, for the sidebar of every page."""
 
     title: str
     detail: str
     percent: int | None = None
     id: int = 0
+    href: str = ""  # its page, when it is not an archive run
 
 
 def run_pill(review: Review | None) -> RunPill | None:
@@ -214,6 +217,7 @@ class Shell:
     review: Callable[[], Review | None]
     open_catalog: Callable[[], catalog.Catalog]
     locks: LockWatch
+    deleting: Callable[[], RunPill | None] = lambda: None
 
     def synced(self) -> str:
         """When the catalog last matched the bucket, such as ``5 min ago``."""
@@ -235,7 +239,7 @@ def context(request: Request) -> dict[str, Any]:
         values.update(
             health=health_line(last := found.overview.last),
             signed_in=last is not None and last.connection.somebody,
-            run=run_pill(found.review()),
+            run=found.deleting() or run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),
             lock=found.locks.sign,  # called only by the frame, so only pages look again

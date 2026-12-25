@@ -34,7 +34,7 @@ Do this when other people use the computer, or before you [give it away](#before
 1. Press **Sign out** at the bottom of the menu, or on the **Health** page.
 2. Read what changes, then press **Sign out**.
 
-This removes the AWS sign-in from the computer. Your archive and your files stay as they are. If an upload is under way, IceDepot stops it first, and you can go on with it after you sign in again. If you can, let it end before you sign out.
+This removes the AWS sign-in from the computer. Your archive and your files stay as they are. If an upload is under way, IceDepot stops it first, and you can go on with it after you sign in again. If you can, let it end before you sign out. The delete of a folder stops too: delete the folder again to go on.
 
 It also signs out other programs that use the same AWS profile. Links you shared keep working until their time is over.
 
@@ -83,17 +83,27 @@ To choose another limit, press **Settings** in the menu, type a number from 1 to
 
 ## Delete from the archive
 
-This removes the archived copy **for good**. It cannot be undone, and files on your computer are not touched.
+This removes archived copies **for good**. It cannot be undone, and files on your computer are not touched.
 
-1. Open the file, press **More**, then **Delete from the archive**.
-2. Read what will go, and whether there is a charge. A file stored for less than 180 days is still billed for the days left.
-3. Type `delete` and press **Delete for good**.
+First choose what to delete:
+
+- **A folder:** open it in Folders and press **Delete this folder**. Everything in it goes, with its subfolders. A folder that is empty has **Remove this folder** instead.
+- **Several files:** tick them in Folders or in the Library and press **Delete…**
+- **One file:** open it and press **Delete from the archive**.
+
+Nothing is deleted yet. Then:
+
+1. Read what will go, and whether there is a charge. Deleting itself is free or costs a few cents, but a file stored for less than 180 days is still billed for the days left.
+2. Type `delete` and press the red button.
+
+A large folder takes a while. The page shows how far it is, and you can press **Stop**. What is left stays in the folder, so you can delete the folder again to go on.
 
 You need MFA, and a sign-in with your code in the last 12 hours. If yours is older, sign in again first.
 
-You delete one file at a time on the page. There is no button to delete a whole folder.
+> [!NOTE]
+> **Was the same file found in several folders?** IceDepot stores it only once and shows it in one of them, but remembers the others. Deleting that folder does not delete the file: it then shows in the next folder. The archived copy goes when you delete it from its last folder. The page tells you which files go for good and which ones stay, and where.
 
-**Found in several places?** When the same file was archived from several folders, the delete page also lets you remove just one of those places from the list. The file stays.
+If a folder you deleted is still on your computer and you archive it again, its files are archived again.
 
 ## Update IceDepot
 
@@ -134,8 +144,10 @@ Your files are kept. Afterwards, sign in again in IceDepot.
 - **Rebuild:** `icedepot rebuild-catalog` makes the catalog again from the bucket alone. It only reads the bucket.
 - **The lock** is kept in `icedepot.json`, lasts 15 minutes and is renewed every 5 minutes while a run goes on. In a terminal: `icedepot unlock`.
 - **The audit** is `icedepot audit` in a terminal. It exits with 1 when it finds a problem.
-- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes a record under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. In a terminal, `icedepot delete` takes several files.
-- **Several places:** `icedepot remove-path KEY PATH` does the same as the button.
+- **Deleting** goes through the `IceDepotAdmin` role. It removes every version of the file, then its previews, unless another archived file has the same content. It writes records under `_deletions/`, so another computer does not show the file as missing. When a delete stops part way, a file that may be gone is recorded as missing, never as archived, so it is not called safe to delete. The next sync looks again, and shows the files that are still there. In a terminal, `icedepot delete` takes several files, and `icedepot delete --place trips/Samui` a folder.
+- **Deleting a folder** first syncs the catalog, so a place recorded by another computer counts. If the files are not the ones the page showed, or the bucket does not say, nothing is deleted. A file that somebody moves to another folder while the delete runs stays. Files go in groups of 100, with several requests at the same time; 1,000 files take about $0.02 of requests, as S3 does not charge for delete requests.
+- **A file that stays** is shown at its other place with a record under `_moves/`, and the places taken out are listed in a record under `_deletions/`. So the result survives a rebuild. The path it was archived from stays recorded, and the local file there still counts as archived.
+- **Several places:** `icedepot remove-path KEY PATH` does the same as **Remove this path** on the delete page of a file.
 
 More: [How it works behind](how-it-works.md) and [Who can do what in AWS](../aws-access.md).
 

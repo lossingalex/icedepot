@@ -1,0 +1,42 @@
+{# A delete of a folder or of ticked files: its progress, then its result (specs/archive-delete). htmx asks for it every 2 seconds while it runs. Expects `run` (delete_places.RunView); when it ended, `back` and `warnings`; `part` when it is sent on its own. #}
+<div id="delete-run"{% if run.running %} hx-get="/delete/run" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{% if run.running %}
+  <h1>Deleting {{ run.name }}</h1>
+  <div class="live">
+    {% if run.deleting %}
+    {% set percent, ring_label = run.percent, "Deleting" %}{% include "_ring.html" %}
+    <div>
+      <p class="big">{{ run.done|number }} <span class="of">of {{ run.total|plural("file") }}</span></p>
+      <p class="hint">{% if run.stopping %}Stopping after the files under way.{% else %}You can leave this page: the delete goes on while IceDepot runs.{% endif %}</p>
+    </div>
+    {% else %}
+    <span class="disc">{{ icon("search") }}</span>
+    <p class="status">{% if run.stopping %}Stopping.{% else %}Checking the files, then deleting.{% endif %}</p>
+    {% endif %}
+  </div>
+  {% if not run.stopping %}
+  <form method="post" action="/delete/stop" class="actions">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="button secondary">Stop</button>
+  </form>
+  {% endif %}
+  <noscript><p><a class="button secondary" href="/delete/run">{{ icon("refresh-cw") }} Refresh</a></p></noscript>
+{% elif run.problem %}
+  <h1>Not deleted: {{ run.name }}</h1>
+  <p class="banner" role="alert">{{ run.problem }}{% if locked %} If no IceDepot is at work, <a href="/unlock">look at the lock</a>: it may be left behind.{% endif %}</p>
+  <p class="actions">{% if run.again %}<a class="button" href="{{ run.again }}">Look at it again</a>{% endif %} <a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back to the folders</a></p>
+{% else %}
+  {% set done = run.outcome %}
+  {% set left = run.total - done.deleted - done.moved %}
+  <h1>{% if done.complete %}Deleted: {{ run.name }}{% elif done.stopped %}Stopped: {{ run.name }}{% else %}Not all deleted: {{ run.name }}{% endif %}</h1>
+  <div class="notice" role="status">
+    {% if done.deleted or not (done.stayed or done.moved) %}<p>{{ done.deleted|plural("file") }} left the archive{% if done.result and done.result.thumbs_removed %}, with {{ "its" if done.deleted == 1 else "their" }} thumbnails and previews{% endif %}.</p>{% endif %}
+    {% if done.stayed %}<p>{{ done.stayed|plural("file") }} {{ "stays" if done.stayed == 1 else "stay" }} in the archive, in {{ "another folder" if done.stayed == 1 else "other folders" }}.</p>{% endif %}
+    {% if done.moved %}<p>{{ done.moved|plural("file") }} {{ "was" if done.moved == 1 else "were" }} moved to another folder while the delete ran, and {{ "stays" if done.moved == 1 else "stay" }} in the archive.</p>{% endif %}
+    {% if not done.complete %}<p>{% if left %}{{ left|plural("file") }} {{ "was" if left == 1 else "were" }} not deleted. {% endif %}Delete the rest again to go on.</p>{% endif %}
+  </div>
+  {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
+  <p class="actions">{% if not done.complete and run.again %}<a class="button" href="{{ run.again }}">Delete the rest</a>{% endif %} <a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back to the {{ "library" if back.startswith("/library") else "folders" }}</a></p>
+{% endif %}
+</div>
+{% if part %}{% set oob = true %}{% include "_run_pill.html" %}{% endif %}

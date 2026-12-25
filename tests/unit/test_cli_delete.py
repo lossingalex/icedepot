@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -12,7 +13,17 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, config, deletions, marker, media, status, storage
+from icedepot.core import (
+    auth,
+    catalog,
+    config,
+    deletions,
+    marker,
+    media,
+    place_delete,
+    status,
+    storage,
+)
 from icedepot.core import remove_path as core_remove_path
 from tests import fakes
 
@@ -182,6 +193,168 @@ def test_partly_deleted_is_said(s3: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     with catalog.open_read_only() as cat:
         found = cat.object_by_key(KEY, BUCKET)
         assert found is not None and found.status == catalog.STATUS_MISSING
+
+
+# --- --place (specs/archive-delete, a folder or a file where it is shown) -----------------
+
+
+def add_file(s3: Any, key: str, *also_at: str) -> None:
+    """One more archived file, also found at the places of ``also_at``."""
+    collection, _, rel_path = key.removeprefix("data/").partition("/")
+    sha = hashlib.sha256(key.encode()).hexdigest()
+    with catalog.open_catalog() as cat:
+        found = cat.add_object(
+            bucket=BUCKET,
+            key=key,
+            collection=collection,
+            rel_path=rel_path,
+            size=5,
+            sha256=sha,
+            mtime_ns=0,
+            status=catalog.STATUS_VERIFIED,
+        )
+        for place in also_at:
+            cat.add_alias(found.id, *place.split("/", 1))
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=key,
+        Body=b"photo",
+        StorageClass="DEEP_ARCHIVE",
+        Metadata={storage.META_SHA256: sha},
+    )
+
+
+def shown() -> list[str]:
+    with catalog.open_read_only() as cat:
+        return [
+            "/".join(row)
+            for row in cat.query("SELECT place_collection, place_path FROM objects ORDER BY 1, 2")
+        ]
+
+
+def test_place_deletes_a_folder(s3: Any) -> None:
+    add_file(s3, "data/trips/Samui/a.jpg")
+    add_file(s3, "data/trips/Samui/b.jpg", "phone/b.jpg")
+    result = delete("--place", "trips/Samui", answer="delete")
+    assert result.exit_code == 0, result.output
+    assert (
+        f"1 file, 5 bytes, leaves the archive of bucket {BUCKET} for good:\n"
+        "  trips/Samui/a.jpg\n" in result.output
+    )
+    assert "This cannot be undone. Your local files are not touched." in result.output
+    assert (
+        "1 file is in another folder too, and stays in the archive there:\n"
+        "  trips/Samui/b.jpg -> stays at phone/b.jpg\n" in result.output
+    )
+    assert "Deleted 1 file and 0 thumbnails" in result.output
+    assert "Taken out of the folder, still archived: 1 file." in result.output
+    assert "Catalog snapshot saved: _catalog/" in result.output
+    assert shown() == ["phone/b.jpg", "trips/IMG_1.jpg"]
+    assert not present(s3, "data/trips/Samui/a.jpg") and present(s3, "data/trips/Samui/b.jpg")
+
+
+def test_place_deletes_one_file(s3: Any) -> None:
+    add_file(s3, "data/trips/IMG_2.jpg")
+    result = delete("--place", "trips/IMG_1.jpg", answer="delete")
+    assert result.exit_code == 0, result.output
+    assert "Taken out" not in result.output
+    assert shown() == ["trips/IMG_2.jpg"]
+
+
+def test_place_needs_no_word_and_no_role_when_every_file_stays(
+    s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(_connection: auth.Connection) -> Any:
+        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+
+    monkeypatch.setattr(auth, "admin_client", refused)
+    add_file(s3, "data/trips/Samui/b.jpg", "phone/b.jpg")
+    result = delete("--place", "trips/Samui", answer="n")
+    assert result.exit_code == 1
+    assert "Nothing was deleted." in result.output
+    assert "trips/Samui/b.jpg" in shown()
+    result = delete("--place", "trips/Samui", answer="y")
+    assert result.exit_code == 0, result.output
+    assert "Type delete" not in result.output
+    assert "Deletion record" not in result.output
+    assert shown() == ["phone/b.jpg", "trips/IMG_1.jpg"]
+    result = delete("--place", "trips", answer="delete")
+    assert result.exit_code == 1
+    assert "MFA in the last 12 hours" in result.output
+    assert present(s3, KEY)
+
+
+def test_place_that_leads_nowhere_and_wrong_use(s3: Any) -> None:
+    result = delete("--place", "trips/nope", answer="delete")
+    assert result.exit_code == 1
+    assert "No archived file is there. Nothing was deleted." in result.output
+    result = delete("--place", "/", answer="delete")
+    assert result.exit_code == 1
+    assert "Choose a folder. Nothing was deleted." in result.output
+    assert delete().exit_code == 2
+    assert delete(KEY, "--place", "trips").exit_code == 2
+    assert present(s3, KEY)
+
+
+def test_place_word_not_typed_and_lock_busy(s3: Any) -> None:
+    result = delete("--place", "trips", answer="y")
+    assert result.exit_code == 1
+    assert "Nothing was deleted." in result.output
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    result = delete("--place", "trips", answer="delete")
+    assert result.exit_code == 1
+    assert "Nothing was deleted." in result.output
+    held.release()
+    assert present(s3, KEY)
+
+
+def test_place_that_changed_while_asking(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = place_delete.run
+
+    def changed(*args: Any, **kwargs: Any) -> place_delete.Outcome:
+        with catalog.open_catalog() as cat:
+            found = cat.object_by_key(KEY, BUCKET)
+            assert found is not None
+            cat.add_alias(found.id, "phone", "IMG_1.jpg")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(place_delete, "run", changed)
+    result = delete("--place", "trips", answer="delete")
+    assert result.exit_code == 1
+    assert "The archive changed since the plan was made. Nothing was deleted." in result.output
+    assert present(s3, KEY)
+
+
+def test_place_with_a_file_moved_there_and_many_files(s3: Any) -> None:
+    with catalog.open_catalog() as cat:
+        found = cat.object_by_key(KEY, BUCKET)
+        assert found is not None
+        for number in range(25):
+            cat.add_alias(found.id, "junk", f"{number:02}.jpg")
+    add_file(s3, "data/family/party.jpg")
+    assert runner.invoke(cli.app, ["move", "family", "--to", "junk", "--yes"]).exit_code == 0
+    result = delete("--place", "junk", answer="")
+    assert (
+        "  junk/family/party.jpg (moved here; the bucket holds it as data/family/party.jpg)"
+        in result.output
+    )
+    assert "  junk/19.jpg -> stays at trips/IMG_1.jpg\n  and 5 more\n" in result.output
+
+
+def test_place_partly_deleted_is_said(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Refuses:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(s3, name)
+
+        def delete_objects(self, **_kwargs: Any) -> Any:
+            return {"Errors": [{"Code": "InternalError", "Key": KEY}]}
+
+    monkeypatch.setattr(auth, "admin_client", lambda _connection: Refuses())
+    result = delete("--place", "trips", answer="delete")
+    assert result.exit_code == 1
+    assert f"Error: stopped at {KEY}" in result.output
+    assert "Run the same command again to go on with the rest." in result.output
+    assert present(s3, KEY)
 
 
 # --- remove-path (specs/remove-path) --------------------------------------------------

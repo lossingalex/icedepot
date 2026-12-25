@@ -18,8 +18,11 @@ A run that saves a snapshot under the lock (an archive, ``icedepot snapshot``) d
 check first with ``save_under_lock``: when another computer saved a newer catalog since this
 one last synced, it merges before saving, so neither computer's batches are dropped.
 
-Nothing under ``data/`` or ``_manifests/`` is written or deleted, and no local file is touched
-besides the catalog, its kept copy and ``catalog-sync.json``.
+Before a snapshot is saved, the records of archive runs that were cut off are finished: their
+manifest is written, so that every computer learns what they archived.
+
+Nothing under ``data/`` is written or deleted, a manifest is never changed or deleted, and no
+local file is touched besides the catalog, its kept copy and ``catalog-sync.json``.
 """
 
 from __future__ import annotations
@@ -28,12 +31,13 @@ import enum
 import hashlib
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import catalog, config, marker, moves, rebuild, snapshot
+from icedepot.core import archive, catalog, config, marker, moves, rebuild, snapshot, storage
 
 STATE_FILE = "catalog-sync.json"
 STATE_KIND = "catalog sync record"
@@ -48,6 +52,10 @@ def _utc_now() -> datetime:
 class SyncError(Exception):
     """The sync could not be done. The message says why; the local catalog is unchanged
     unless the message says otherwise."""
+
+
+class NewerRecords(SyncError):
+    """The bucket holds records that only a newer IceDepot can read."""
 
 
 class LockLost(SyncError):
@@ -91,16 +99,18 @@ class SyncResult:
     objects: int = 0  # objects in the local catalog afterwards
     added: int = 0  # objects added by a merge (from manifests and recovered)
     moved: int = 0  # files shown elsewhere after following move records that were missing
+    finished: archive.Recovered = field(default_factory=archive.Recovered)  # runs cut off
     missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def summary(self, when: Callable[[str], str] = _at) -> str:
         """One plain line on what the sync did. ``when`` puts the time of a saved catalog in
         words, with its "at" or "on"."""
+        lines = [self._summary(when)]
         if self.moved:
             files = "1 moved file is" if self.moved == 1 else f"{self.moved} moved files are"
-            return f"{self._summary(when)} {files} back in the folder you chose."
-        return self._summary(when)
+            lines.append(f"{files} back in the folder you chose.")
+        return " ".join([*lines, *archive.recovered_lines(self.finished)])
 
     def _summary(self, when: Callable[[str], str]) -> str:
         if self.action is Action.UP_TO_DATE:
@@ -299,6 +309,119 @@ def _same(record: Record | None, info: marker.CatalogInfo) -> bool:
     )
 
 
+def settle(
+    s3: Any,
+    bucket: str,
+    held: marker.Held,
+    cat: catalog.Catalog,
+    *,
+    folder: Path | None = None,
+    clock: Clock = _utc_now,
+) -> bool:
+    """Under the archive lock, make sure that the local catalog ``cat`` knows every place that a
+    computer recorded in the bucket: for work that cannot be undone.
+
+    False when another computer saved a catalog that this one has not taken over yet: sync
+    first. An archive run whose computer stopped before it saved its catalog is taken in from
+    its manifest, a run of this computer that was cut off gets its manifest, and moves are
+    followed. Raises SyncError when the bucket does not say, and NewerRecords when this IceDepot
+    is too old to know.
+    """
+    info = bucket_catalog(s3, bucket, marker.Found(held.marker, None))
+    if info is not None and not _same(load_records(folder).get(bucket), info):
+        return False
+    try:
+        if rebuild.unknown_runs(s3, bucket, cat):
+            _merge(s3, bucket, folder, clock)
+            if rebuild.unknown_runs(s3, bucket, cat):
+                raise SyncError("an archive run recorded in the bucket could not be taken in")
+        _written(archive.finish_unfinished(s3, bucket, cat, remind=True))
+        followed = moves.catch_up(s3, bucket, cat)
+    except (rebuild.RebuildError, catalog.CatalogError) as error:
+        raise SyncError(str(error)) from None
+    if followed.newer:
+        raise NewerRecords("files were moved with a newer IceDepot: update this one")
+    if followed.incomplete:
+        raise SyncError("; ".join(followed.problems))
+    return True
+
+
+# Files that an interrupted delete left recorded as missing
+
+LOOK_AGAIN = 200  # at most: a delete leaves 100. An audit lists more
+
+
+def _still_there(s3: Any, bucket: str, folder: Path | None) -> list[int]:
+    """The ids of files recorded missing that the bucket holds, unchanged. A delete records its
+    files missing first, so one that lost the network leaves some that were not deleted.
+    Raises CatalogError. A file that S3 does not answer for stays as it is."""
+    if not catalog.catalog_path(folder).exists():
+        return []
+    with catalog.open_catalog(folder) as local:
+        rows = local.query(
+            "SELECT id, key, size, sha256 FROM objects WHERE bucket = ? AND status = ? LIMIT ?",
+            (bucket, catalog.STATUS_MISSING, LOOK_AGAIN + 1),
+        )
+    if not rows or len(rows) > LOOK_AGAIN:
+        return []
+
+    def there(row: Any) -> bool:
+        try:
+            stored = storage.head(s3, bucket, row[1])
+        except storage.StorageError:
+            return False
+        return stored is not None and (stored.size, stored.sha256) == (row[2], row[3])
+
+    with ThreadPoolExecutor(10) as pool:
+        return [
+            int(row[0]) for row, found in zip(rows, pool.map(there, rows), strict=True) if found
+        ]
+
+
+def _show_again(s3: Any, bucket: str, folder: Path | None) -> None:
+    """Under the lock, so that no delete is at work: record those files as archived again."""
+    try:
+        found = _still_there(s3, bucket, folder)
+        if found:
+            with catalog.open_catalog(folder) as local:
+                for object_id in found:
+                    local.set_status(object_id, catalog.STATUS_VERIFIED)
+    except catalog.CatalogError as error:
+        raise SyncError(str(error)) from None
+
+
+def _cut_off(bucket: str, folder: Path | None) -> bool:
+    """Whether the local catalog holds an archive run that was cut off. An older IceDepot saved
+    such catalogs in the bucket too, so it can be the same as the one there."""
+    if not catalog.catalog_path(folder).exists():
+        return False
+    with catalog.open_catalog(folder) as local:
+        return bool(local.unfinished_batches(bucket))
+
+
+def _finish_runs(
+    s3: Any, bucket: str, folder: Path | None, *, remind: bool = False
+) -> archive.Recovered:
+    """Under the lock, before a catalog is saved: write the manifests of archive runs that were
+    cut off. Raises SyncError when one cannot be written. A merge on another computer would not
+    know the paths of that run, and this computer would then take over its catalog."""
+    try:
+        with catalog.open_catalog(folder) as local:
+            finished = archive.finish_unfinished(s3, bucket, local, remind=remind)
+            return _written(finished, SNAPSHOT_NOT_SAVED)
+    except catalog.CatalogError as error:
+        raise SyncError(str(error)) from None
+
+
+def _written(finished: archive.Recovered, prefix: str = "") -> archive.Recovered:
+    if finished.errors:
+        raise SyncError(
+            f"{prefix}an archive run that ended early is not in the bucket's records "
+            f"yet ({'; '.join(finished.errors)})"
+        )
+    return finished
+
+
 # The sync
 
 
@@ -318,6 +441,7 @@ def sync(
     info = bucket_catalog(s3, bucket, found)
     try:
         digest, empty = _local_digest(folder, bucket)
+        interrupted = _cut_off(bucket, folder) or bool(_still_there(s3, bucket, folder))
     except catalog.CatalogError as error:
         raise SyncError(str(error)) from None
     record = load_records(folder).get(bucket)
@@ -331,6 +455,8 @@ def sync(
         if empty:
             return SyncResult(Action.NOTHING, bucket)
         return _under_lock(s3, bucket, None, record, folder, device, clock)
+    if interrupted:
+        return _under_lock(s3, bucket, info, record, folder, device, clock)
     if not differs and _same(record, info):
         followed = _follow_moves(s3, bucket, folder)
         if followed.changed:
@@ -467,6 +593,7 @@ def _under_lock(
     result: SyncResult
     try:
         with held.keep_alive():
+            _show_again(s3, bucket, folder)
             # The bucket may have changed between the first look and taking the lock.
             info = bucket_catalog(s3, bucket, marker.Found(held.marker, None)) or seen
             if info is not None and not _same(record, info):
@@ -479,6 +606,8 @@ def _under_lock(
                     moved=followed.moved,
                     warnings=_move_warnings(followed),
                 )
+            # After a merge: a path of a file deleted meanwhile must not get into a manifest.
+            result.finished = _finish_runs(s3, bucket, folder, remind=True)
             saved = _save(s3, bucket, folder, held.marker.generation)
     finally:
         try:
@@ -613,6 +742,7 @@ def save_under_lock(
     if info is not None and not _same(load_records(folder).get(bucket), info):
         merged = _merge(s3, bucket, folder, clock)
         found = _still_held(s3, bucket, held)  # a merge reads the whole bucket: look again
+    _finish_runs(s3, bucket, folder)
     saved = _save(s3, bucket, folder, max(found.generation, held.marker.generation))
     return Settled(saved, merged)
 

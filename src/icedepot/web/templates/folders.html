@@ -41,6 +41,7 @@
         {% include "_restore_add.html" %}
         {{ new_folder() }}
         <a class="button quiet" href="/move?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("folder-input") }} Move this folder</a>
+        {% if view.total %}<a class="button quiet danger-text" href="/delete/folder?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("trash-2") }} Delete this folder</a>{% endif %}
         {% if csrf and not view.total %}
         <form method="post" action="/move/remove">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">

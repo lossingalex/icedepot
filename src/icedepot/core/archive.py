@@ -16,7 +16,7 @@ import enum
 import json
 import mimetypes
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,10 @@ from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.plan import Action, ArchivePlan, PlanEntry, free_key, key_for, too_long
 
 MAX_RENAMES = 20
+
+# The batches that a run of this process is still at work on. One can go on for a moment after
+# it lost the archive lock, for example when the computer slept: its records are not final yet.
+_running: set[str] = set()
 
 
 class Outcome(enum.Enum):
@@ -155,19 +159,25 @@ class ArchiveResult:
         )
 
 
-def finish_unfinished(s3: Any, bucket: str, catalog: Catalog) -> Recovered:
+def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = False) -> Recovered:
     """Finish the batches of ``bucket`` that an earlier run started and never finished.
 
     Such a run was ended without its last step (the program was closed or crashed): its
     verified files are in the catalog, but its manifest may be missing. The manifest is
     written from the catalog, unless the bucket already holds it, then the batch is finished
     and marked as stopped. A batch whose manifest cannot be written stays unfinished and is
-    tried again next time. Call it while holding the archive lock. Never raises for S3.
+    tried again next time, and so does one that a run of this process is still at work on.
+    ``remind`` keeps the reminder that the upload ended early, until the next archive run: the
+    user has not asked to go on with it yet. Call it while holding the archive lock. Never
+    raises for S3.
     """
     batches: list[str] = []
     manifests: list[str] = []
     errors: list[str] = []
     for batch in catalog.unfinished_batches(bucket):
+        if batch.id in _running:
+            errors.append(f"batch {batch.id}: its run has not ended yet")
+            continue
         lines = manifest_lines(catalog, batch.id)
         manifest: str | None = None
         if lines:
@@ -189,6 +199,7 @@ def finish_unfinished(s3: Any, bucket: str, catalog: Catalog) -> Recovered:
                     "interrupted": True,
                     "manifest": manifest,
                     "recovered": True,
+                    "remind": remind,
                     "objects": len(objects),
                 },
                 sort_keys=True,
@@ -267,6 +278,7 @@ def manifest_lines(catalog: Catalog, batch_id: str) -> list[dict[str, object]]:
                 "key": alias.key,
                 "collection": alias.collection,
                 "rel_path": alias.rel_path,
+                "sha256": alias.sha256,
                 "mtime_ns": alias.mtime_ns,
                 "batch_id": batch_id,
             }
@@ -526,8 +538,15 @@ class _Run:
     # Aliases
 
     def alias(self, entry: PlanEntry) -> FileResult:
-        if entry.action is Action.DUPLICATE_OF_ARCHIVE and entry.object_id is not None:
-            target: tuple[int, str] | None = (entry.object_id, entry.key)
+        target: tuple[int, str] | None = None
+        if entry.action is Action.DUPLICATE_OF_ARCHIVE:
+            found = self.catalog.object_by_key(entry.key, self.bucket)
+            if (
+                found is not None
+                and found.status == STATUS_VERIFIED
+                and found.sha256 == entry.file.sha256
+            ):
+                target = (found.id, found.key)
         else:
             target = self.verified.get(entry.file.sha256)
         if target is None:
@@ -549,6 +568,7 @@ class _Run:
                     "key": key,
                     "collection": collection,
                     "rel_path": entry.rel_path,
+                    "sha256": entry.file.sha256,
                     "mtime_ns": entry.file.mtime_ns,
                     "batch_id": self.batch_id,
                 }
@@ -575,6 +595,15 @@ def plan_fits(plan: ArchivePlan, bucket: str, catalog: Catalog) -> bool:
     if plan.bucket == bucket:
         return True
     return plan.bucket is None and not catalog.has_objects(bucket)
+
+
+@contextlib.contextmanager
+def _at_work(batch_id: str) -> Iterator[None]:
+    _running.add(batch_id)
+    try:
+        yield
+    finally:
+        _running.discard(batch_id)
 
 
 def carry_out(
@@ -609,42 +638,44 @@ def carry_out(
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
     recovered = finish_unfinished(s3, bucket, catalog)
+    catalog.went_on(bucket)
     if not needs_work(plan):
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()
-    catalog.start_batch(batch_id, str(source), plan.collection, bucket)
-    run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews, pacer)
-    result = ArchiveResult(batch_id=batch_id, recovered=recovered)
-    try:
-        for entry in plan.entries:
-            if pacer is not None:
-                pacer.wait()
-            if stop is not None and stop():
-                result.interrupted = True
-                break
-            if entry.action is Action.UPLOAD:
-                done = run.upload(entry)
-            elif entry.action in (Action.DUPLICATE_OF_ARCHIVE, Action.DUPLICATE_IN_BATCH):
-                done = run.alias(entry)
-            else:
-                continue
-            result.results.append(done)
-            if progress is not None:
-                progress(done)
-    except KeyboardInterrupt:
-        # Stopped by the user: keep what is verified, write its manifest, finish the batch.
-        # The next run carries on, as the catalog and the bucket already show what is done.
-        # The caller sees ``interrupted`` and reports that the run stopped.
-        result.interrupted = True
-    except BaseException:
-        # An unexpected error: still write the manifest of what is verified and finish the
-        # batch when possible, so nothing verified is left without its record in the bucket.
-        result.interrupted = True
-        with contextlib.suppress(Exception):
-            _close(result, run, s3, bucket, catalog, batch_id)
-        raise
-    _close(result, run, s3, bucket, catalog, batch_id)
-    return result
+    with _at_work(batch_id):
+        catalog.start_batch(batch_id, str(source), plan.collection, bucket)
+        run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews, pacer)
+        result = ArchiveResult(batch_id=batch_id, recovered=recovered)
+        try:
+            for entry in plan.entries:
+                if pacer is not None:
+                    pacer.wait()
+                if stop is not None and stop():
+                    result.interrupted = True
+                    break
+                if entry.action is Action.UPLOAD:
+                    done = run.upload(entry)
+                elif entry.action in (Action.DUPLICATE_OF_ARCHIVE, Action.DUPLICATE_IN_BATCH):
+                    done = run.alias(entry)
+                else:
+                    continue
+                result.results.append(done)
+                if progress is not None:
+                    progress(done)
+        except KeyboardInterrupt:
+            # Stopped by the user: keep what is verified, write its manifest, finish the batch.
+            # The next run carries on, as the catalog and the bucket already show what is done.
+            # The caller sees ``interrupted`` and reports that the run stopped.
+            result.interrupted = True
+        except BaseException:
+            # An unexpected error: still write the manifest of what is verified and finish the
+            # batch when possible, so nothing verified is left without its record in the bucket.
+            result.interrupted = True
+            with contextlib.suppress(Exception):
+                _close(result, run, s3, bucket, catalog, batch_id)
+            raise
+        _close(result, run, s3, bucket, catalog, batch_id)
+        return result
 
 
 def _close(

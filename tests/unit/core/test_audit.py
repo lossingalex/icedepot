@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,16 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from icedepot.core import archive, audit, catalog, plan, rebuild, scanner, storage
+from icedepot.core import (
+    archive,
+    audit,
+    catalog,
+    place_delete,
+    plan,
+    rebuild,
+    scanner,
+    storage,
+)
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING
 from tests.media_fixtures import photo
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
@@ -352,3 +362,55 @@ def test_report_as_dict(cat: catalog.Catalog, s3: Any) -> None:
     ]
     assert report["notes"] == []
     json.dumps(report)
+
+
+def test_clean_after_deletes_and_archiving_again(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What older manifests say of a deleted file, or of a path taken out, is no problem."""
+    clock = [datetime(2026, 12, 18, 9, tzinfo=UTC)]
+    monkeypatch.setattr("moto.s3.models.utcnow", lambda: clock[0].replace(tzinfo=None))
+    app = tmp_path / "app"
+
+    def send(number: int, collection: str, files: dict[str, bytes]) -> None:
+        clock.append(clock.pop() + timedelta(seconds=5))
+        folder = tmp_path / str(number) / collection
+        for name, content in files.items():
+            write(folder / name, content)
+        with catalog.open_catalog(app) as opened:
+            hashes = scanner.hash_files(scanner.scan(folder))
+            made = plan.build_plan(hashes, collection, opened, bucket=BUCKET)
+            assert archive.carry_out(
+                made, s3, BUCKET, opened, source=folder, part_size=storage.MIN_PART_SIZE
+            ).ok
+
+    def delete(folder: str) -> None:
+        clock.append(clock.pop() + timedelta(seconds=5))
+        with catalog.open_catalog(app) as opened:
+            wanted = place_delete.plan(opened, BUCKET, folders=[(folder, "")])
+        place_delete.run(
+            wanted,
+            s3=s3,
+            admin_s3=s3,
+            open_catalog=lambda: catalog.open_catalog(app),
+            confirmed=True,
+        )
+
+    def problems() -> list[str]:
+        with catalog.open_catalog(app) as opened:
+            return [found.line() for found in audit.audit(s3, BUCKET, opened).problems]
+
+    monkeypatch.setenv("ICEDEPOT_DATA_DIR", str(app))
+    send(1, "family", {"f.txt": b"f"})
+    send(1, "phone", {"copy.txt": b"f", "p.txt": b"p"})
+    send(1, "trip", {"a.txt": b"old", "b.txt": b"b"})
+    send(1, "old", {"a.txt": b"old"})
+    assert problems() == []
+    delete("phone")  # copy.txt stays, in family
+    assert problems() == []
+    delete("old")
+    delete("trip")
+    send(2, "trip", {"a.txt": b"new", "b.txt": b"b"})
+    assert problems() == []
+    s3.put_object(Bucket=BUCKET, Key="_deletions/x.json", Body=b"{")
+    assert problems() == ["_deletions/x.json: not a valid deletion record"]

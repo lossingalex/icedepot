@@ -75,15 +75,18 @@ class SignOutDesk:
         runner: ArchiveRunner,
         then: Callable[[], None],
         *,
+        stop_delete: Callable[[], None] = lambda: None,
         find_cli: FindCli = aws_login.installed,
         start: Callable[[Callable[[], None]], None] = start_thread,
         clock: Callable[[], float] = time.monotonic,
         wait_seconds: float = WAIT_SECONDS,
     ) -> None:
-        """``then`` is called once nobody is signed in any more."""
+        """``then`` is called once nobody is signed in any more. ``stop_delete`` asks the delete
+        of a folder to stop after the files under way."""
         self._sign_in = sign_in_desk
         self._runner = runner
         self._then = then
+        self._stop_delete = stop_delete
         self._find_cli = find_cli
         self._start = start
         self._clock = clock
@@ -166,7 +169,8 @@ class SignOutDesk:
         cut = False
         while not self._closing.is_set():
             self._runner.hold_uploads(HELD)
-            # A delete does not run in the runner, but it holds the archive lock.
+            self._stop_delete()
+            # The delete of one file does not run in the runner, but it holds the archive lock.
             if not marker.at_work() and self._runner.alone(remove):
                 return True
             if self._clock() >= until:

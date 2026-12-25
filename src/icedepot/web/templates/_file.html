@@ -17,7 +17,7 @@
   <div><dt>Size</dt><dd>{{ item.size|size }}{% if m and m.width and m.height %}, {{ m.width }} × {{ m.height }}{% endif %}</dd></div>
   {% if item.motion %}<div><dt>Live Photo</dt><dd>with its video, {{ item.motion.size|size }}</dd></div>{% endif %}
   <div><dt>Folder</dt><dd><a href="/browse?{{ ({'collection': item.collection, 'path': file.folder} if file.folder else {'collection': item.collection})|urlencode }}">{{ item.collection }}{% if file.folder %}/{{ file.folder }}{% endif %}</a></dd></div>
-  {% if file.moved_from %}<div><dt>Archived as</dt><dd>{{ file.moved_from }} <span class="hint">You moved it in IceDepot. The file in Deep Archive stays there.</span></dd></div>{% endif %}
+  {% if file.moved_from %}<div><dt>Archived as</dt><dd>{{ file.moved_from }} <span class="hint">IceDepot shows it in another folder now. The file in Deep Archive stays there.</span></dd></div>{% endif %}
   {% if file.other_paths %}<div><dt>Also at</dt><dd>{% for path in file.other_paths[:5] %}{{ path }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if file.other_paths|length > 5 %}<br>and {{ (file.other_paths|length - 5)|plural("other place") }}{% endif %}</dd></div>{% endif %}
   {% if file.archived_at %}<div><dt>Archived</dt><dd>{{ file.archived_at|day }}</dd></div>{% endif %}
 </dl>
@@ -38,9 +38,6 @@
   {% endif %}
   <a class="button secondary" href="/share?id={{ item.id }}" data-sheet>{{ icon("share-2") }} Share</a>
   <a class="button secondary" href="/move?{{ {'id': item.id, 'back': '/file?id=' ~ item.id}|urlencode }}">{{ icon("folder-input") }} Move to…</a>
+  <a class="button quiet danger-text" href="/delete?id={{ item.id }}" data-sheet>{{ icon("trash-2") }} Delete from the archive</a>
 </div>
-<details class="more">
-  <summary>{{ icon("ellipsis") }} More</summary>
-  <p><a class="button quiet danger-text" href="/delete?id={{ item.id }}" data-sheet>{{ icon("trash-2") }} Delete from the archive</a></p>
-</details>
 {% endif %}

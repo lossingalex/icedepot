@@ -192,7 +192,8 @@ def test_busy_server_does_not_start() -> None:
     response = page.run()
     assert response.headers["location"] == "/health?busy=1#audit"
     assert calls.checks == []
-    assert "Another run (an archive or a catalog sync) is under way." in page.text("/health?busy=1")
+    busy = "Another run (an archive, a catalog sync or a delete) is under way."
+    assert busy in page.text("/health?busy=1")
 
 
 def test_wrong_csrf_is_refused() -> None:

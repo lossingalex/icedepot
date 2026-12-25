@@ -8,7 +8,7 @@ There are two ways to look: **Library** shows everything by date, and **Folders*
 
 ## Library: everything by date
 
-![The library with four photos ticked, and the bar to add them to the restore basket or move them](images/library.webp)
+![The library with four photos ticked, and the bar to add them to the restore basket, move them or delete them](images/library.webp)
 
 Files are grouped by the month the photo was taken. The years on the right take you further back.
 
@@ -26,7 +26,7 @@ Some files carry a word:
 
 ## See one file
 
-![A photo shown large, with its date, camera, size and folder, and buttons to restore, share or move it](images/viewer.webp)
+![A photo shown large, with its date, camera, size and folder, and buttons to restore, share, move or delete it](images/viewer.webp)
 
 Press a photo or video to see it large. Use the arrow keys, or swipe, to go to the next one. The panel on the side shows when it was taken, the camera, the size and the folder.
 
@@ -69,6 +69,8 @@ Three things that may surprise you:
 - A folder you made stays when you move its last file away. A folder that came with your files goes with its last file.
 
 If you use IceDepot on several computers, [update it on all of them](look-after.md#update-icedepot): an older version cannot show the moves and the new folders.
+
+To remove a folder or files from the archive, see [Delete from the archive](look-after.md#delete-from-the-archive).
 
 ## Share a photo or a video
 

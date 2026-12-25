@@ -442,7 +442,7 @@ def test_the_delete_page_says_where_a_moved_file_is_shown(s3: Any) -> None:
     page = Page()
     page.move(file=reference("data/phone/IMG_1.jpg"), to="trips")
     text = words(page.get(f"/delete?id={object_id('data/phone/IMG_1.jpg')}"))
-    assert "you moved it: IceDepot shows it as trips/IMG_1.jpg" in text
+    assert "IceDepot shows it as trips/IMG_1.jpg" in text
 
 
 def test_a_file_cannot_go_to_the_top(s3: Any) -> None:

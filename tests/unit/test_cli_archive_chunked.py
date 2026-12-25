@@ -16,7 +16,7 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, chunks, marker, scanner, status
+from icedepot.core import archive_delete, auth, catalog, chunks, marker, scanner, status, sync
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -243,3 +243,37 @@ def test_a_lost_lock_stops_while_waiting_for_space(
     text = capsys.readouterr()
     assert marker.LOST_LOCK in text.err
     assert "Chunks done: 0 of 3." in text.out
+
+
+def test_the_list_before_the_first_chunk_knows_what_another_computer_deleted(
+    folder: Path,
+    tmp_path: Path,
+    session: boto3.Session,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second run waits for its answer while the other computer deletes what the first did."""
+    s3, two = session.client("s3"), tmp_path / "two"
+    assert run(folder, session) == 0
+    write(folder / "new.jpg", b"n" * 40)
+    sync.sync(s3, BUCKET, folder=two)
+    real = cli._take_lock
+
+    def delete_first(*args: Any) -> Any:
+        monkeypatch.setattr(cli, "_take_lock", real)
+        held = marker.acquire(s3, BUCKET, device="two")
+        with catalog.open_catalog(two) as cat:
+            keys = [item.key for item in cat.all_objects()]
+            wanted = archive_delete.plan(cat, BUCKET, keys)
+            archive_delete.delete(wanted, s3=s3, admin_s3=s3, cat=cat, confirmed=True)
+        saved = sync.save_under_lock(s3, BUCKET, held, folder=two).saved
+        held.release(sync.catalog_info(held, saved))
+        return real(*args)
+
+    monkeypatch.setattr(cli, "_take_lock", delete_first)
+    capsys.readouterr()
+    room = iter([10, 10 * GB])
+    run(folder, session, free=lambda _: next(room, 10 * GB), sleep=lambda _: None)
+    waited = capsys.readouterr().out.split("Waiting for free space")[1].split("Chunk 1 of")[0]
+    assert "a.jpg" not in waited
+    assert "Safe to delete so far" not in waited
