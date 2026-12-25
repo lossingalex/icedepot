@@ -8,7 +8,9 @@ import logging
 import re
 import socket
 import sys
+import time
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import httpx2 as httpx
@@ -16,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import config, phone
+from icedepot.web import phone as web_phone
 from icedepot.web import wifi
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
@@ -155,10 +158,96 @@ def test_a_file_over_a_real_connection(computer: Computer, tmp_path: Path) -> No
         )
         sock.sendall(head.encode() + b"half")
     computer.switch()  # it waits until the server has ended
-    whole, cut = sorted((tmp_path / "from phone").rglob("*.HEIC"))
+    (whole,) = [path for path in (tmp_path / "from phone").rglob("*") if path.is_file()]
     assert whole.read_bytes() == body
     assert whole.stat().st_mtime == 1_700_000_000
-    assert cut.read_bytes() == b""
+
+
+def signed_in(computer: Computer) -> tuple[str, str]:
+    """(cookies, the number of a sending with what the page's script needs)."""
+    computer.switch(switch="on", password="my-own-password")
+    with phone_at(computer.url) as client:
+        assert sign_in(client, "my-own-password") == 303
+        found = re.search(r'name="csrf" value="([^"]+)"', client.get("/").text)
+        assert found
+        number = client.post("/send", headers={"X-IceDepot-Csrf": found[1]}).json()["id"]
+        cookies = "; ".join(f"{name}={value}" for name, value in client.cookies.items())
+    return f"Cookie: {cookies}\r\nX-IceDepot-Csrf: {found[1]}\r\n", number
+
+
+def ask(computer: Computer, start: str, headers: str = "", body: bytes = b"") -> socket.socket:
+    sock = socket.create_connection((LOOPBACK, computer.settings.port), timeout=10)
+    host = f"Host: {LOOPBACK}:{computer.settings.port}\r\n"
+    sock.sendall(f"{start} HTTP/1.1\r\n{host}{headers}".encode() + body)
+    return sock
+
+
+def ended(sock: socket.socket) -> bytes:
+    """What came until the server closed the connection."""
+    found = b""
+    with sock, suppress(ConnectionError):
+        while part := sock.recv(65_536):
+            found += part
+    return found
+
+
+def test_a_phone_that_goes_silent(
+    computer: Computer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web_phone, "SILENT_SECONDS", 0.3)
+    monkeypatch.setattr(wifi, "REQUEST_SECONDS", 0.1)  # not for a photo on its way
+    headers, number = signed_in(computer)
+    start = f"POST /send/{number}/file?name=IMG_1.HEIC&size=1000"
+    answer = ended(ask(computer, start, f"{headers}Content-Length: 1000\r\n\r\n", b"half"))
+    assert b"422" in answer.split(b"\r\n")[0]
+    assert b"did not arrive whole" in answer
+    assert [path for path in (tmp_path / "from phone").rglob("*") if path.is_file()] == []
+
+
+@pytest.mark.parametrize(
+    ("start", "headers"),
+    [
+        ("GET /sign-in", ""),  # never finished
+        ("POST /sign-in", "Content-Length: 100\r\n\r\npass"),
+        ("GET /sign-in", "\r\n"),  # answered, then nothing
+        ("POST /send/x/file", "Content-Length: 100\r\n\r\nabc"),  # not signed in
+    ],
+)
+def test_a_connection_that_asks_for_nothing_is_closed(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, start: str, headers: str
+) -> None:
+    monkeypatch.setattr(wifi, "REQUEST_SECONDS", 0.2)
+    monkeypatch.setattr(wifi, "REST_SECONDS", 0.2)
+    computer.switch(switch="on", password="my-own-password")
+    began = time.monotonic()
+    ended(ask(computer, start, headers))
+    assert time.monotonic() - began < 4
+
+
+def test_connections_have_a_limit(computer: Computer) -> None:
+    computer.switch(switch="on", password="my-own-password")
+    address = (LOOPBACK, computer.settings.port)
+    idle = [socket.create_connection(address, timeout=10) for _ in range(wifi.MOST_AT_ONCE)]
+    try:
+        with phone_at(computer.url) as client, pytest.raises(httpx.TransportError):
+            client.get("/sign-in")
+    finally:
+        for sock in idle:
+            sock.close()
+    with phone_at(computer.url) as client:
+        for _ in range(50):  # until the server has seen that they are closed
+            with suppress(httpx.TransportError):
+                assert client.get("/sign-in").status_code == 200
+                return
+            time.sleep(0.1)
+    pytest.fail("no connection is taken any more")
+
+
+def test_nothing_is_kept_of_a_body_without_a_length(computer: Computer) -> None:
+    computer.switch(switch="on", password="my-own-password")
+    chunked = "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n"
+    with ask(computer, "POST /sign-in", chunked, b"5\r\nhello\r\n") as sock:
+        assert b" 411 " in sock.recv(1000)
 
 
 @pytest.mark.parametrize("password", ["abc", "", "x" * 65])
@@ -226,6 +315,7 @@ def test_much_guessing_turns_it_off(computer: Computer, monkeypatch: pytest.Monk
     text = words(computer.page())
     assert "Somebody sent 30 wrong passwords" in text
     assert "Wi-Fi Off" in text
+    assert re.fullmatch(r"ice-\w{4}", computer.password)  # not the one that was guessed at
     computer.access.turn_off()
     assert "Somebody sent" not in words(computer.page())
 

@@ -90,6 +90,11 @@
   }
 
   function finish() {
+    var unsent = document.createElement("input");
+    unsent.type = "hidden";
+    unsent.name = "unsent";
+    unsent.value = failed.length;
+    form.appendChild(unsent);
     form.action = "/send/" + sending + "/done";
     form.submit();
   }

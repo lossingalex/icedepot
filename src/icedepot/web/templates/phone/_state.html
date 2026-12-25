@@ -1,4 +1,4 @@
-{# The moving part of a sending: replaced every 2 seconds by htmx while the computer works (specs/phone-access). Expects `id`, `review`, `s`, `Phase`, `going_on`, `percent`, `counts`, `waits`. Errors are told in fixed words: the details are on the computer. #}
+{# The moving part of a sending: replaced every 2 seconds by htmx while the computer works (specs/phone-access). Expects `id`, `files`, `review`, `s`, `Phase`, `going_on`, `percent`, `counts`, `matched`, `waits`. The numbers add up to the files that arrived, and only what S3 confirmed is green. Errors are told in fixed words: the details are on the computer. #}
 {% macro disc(name) %}<span class="disc">{{ icon(name) }}</span>{% endmacro %}
 {% macro press(label, look="", shown=none) %}
   <form method="post" action="/send/{{ id }}/archive">
@@ -7,9 +7,15 @@
     <button type="submit" class="button full {{ look }}">{{ label }}</button>
   </form>
 {% endmacro %}
-<div id="state" class="phone-state"{% if going_on %} hx-get="/send/{{ id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{# The files that did not have to be uploaded: only the catalog of this computer says so when it was not compared with the archive. #}
+{% macro before(count) %}
+  {% if count and s.synced %}<p>{{ count|plural("file") }} {{ "was" if count == 1 else "were" }} in Deep Archive already.</p>
+  {% elif count %}<p class="banner">{{ count|plural("file") }} {{ "was" if count == 1 else "were" }} in Deep Archive{% if matched %} when this computer last looked, {{ matched }}{% else %}, as far as this computer knows{% endif %}. It could not look again now, so keep {{ "it" if count == 1 else "them" }} on your phone. Open IceDepot on the computer to see why.</p>{% endif %}
+{% endmacro %}
+{% macro twice(count) %}{% if count > 0 %}<p>{{ count|plural("file") }} came twice, and {{ "is" if count == 1 else "are" }} stored once.</p>{% endif %}{% endmacro %}
+<div id="state" class="phone-state"{% if going_on %} hx-get="/send/{{ id }}/live" hx-trigger="every 2s" hx-swap="outerHTML" hx-request='{"timeout": 10000}'{% endif %}>
   {% if not s %}
-    <p class="banner">Somebody took these photos off the list on the computer. Archive them there, or send them again.</p>
+    <p class="banner">These photos are no longer in the list on the computer, so this page cannot say more. Look in Archive for the ones that are there.</p>
   {% elif going_on %}
     <div class="live">
     {% if review.agreed and not s.running %}
@@ -30,11 +36,11 @@
   {% elif s.phase == Phase.PLANNED %}
     {% set e = s.estimate.estimate %}
     {% if s.changed %}<p class="banner" role="alert">Something changed since you looked, so nothing was uploaded. Look at the numbers again.</p>{% endif %}
-    {% if s.left_out %}<p class="banner">{{ s.left_out|length|plural("file") }} could not be read on the computer. Open IceDepot there to see why.</p>{% endif %}
+    {% if counts.unread %}<p class="banner">{{ counts.unread|plural("file") }} could not be read on the computer. Open IceDepot there to see why.</p>{% endif %}
     {% if counts.upload %}
     <section class="card" aria-labelledby="cost-title">
       <h2 id="cost-title">Archive {{ counts.upload|plural("file") }} in {{ s.into }}?</h2>
-      {% if counts.archived %}<p>{{ counts.archived|plural("other file") }} {{ "is" if counts.archived == 1 else "are" }} already in Deep Archive.</p>{% endif %}
+      {{ before(counts.archived) }}{{ twice(counts.twice) }}
       {% if e %}
       <dl class="facts long">
         <div><dt>Upload, once</dt><dd>{{ e.upload|money }}</dd></div>
@@ -46,7 +52,10 @@
       {{ press("Archive " ~ counts.upload|plural("file"), shown=s.shown) }}
     </section>
     {% elif counts.archived %}
-    <section class="success">{{ icon("shield-check") }}<div><h2>Already in Deep Archive</h2><p>There is nothing to upload. They stay in the folder where they are.</p></div></section>
+    {% if s.synced %}
+    <section class="success">{{ icon("shield-check") }}<div><h2>{{ counts.archived|plural("file") }} already in Deep Archive</h2><p>There is nothing to upload. They stay in the folder where they are.</p></div></section>
+    {% else %}{{ before(counts.archived) }}{% endif %}
+    {{ twice(counts.twice) }}
     {% if s.needs_work %}{{ press("Finish", "secondary", s.shown) }}{% endif %}
     {% else %}
     <p class="banner">There is nothing to archive.</p>
@@ -61,6 +70,7 @@
     {% if archived or not s.not_archived %}
     <section class="success" role="status">{{ icon("shield-check") }}<div><h2>{% if archived %}{{ archived|plural("file") }} in Deep Archive{% else %}Done{% endif %}</h2>{% if archived %}<p>Uploaded and verified.</p>{% endif %}</div></section>
     {% endif %}
+    {{ before(counts.archived) }}{{ twice(files|length - archived - s.not_archived - counts.archived) }}
     <p class="hint">The archive holds what your phone sent. The originals on your phone can hold more, such as the place or the moving part of a Live Photo.</p>
     <p class="actions"><a class="button" href="/">Add more photos</a> <a class="button secondary" href="/photos">See the archive</a></p>
   {% else %}

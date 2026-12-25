@@ -167,6 +167,8 @@ class State:
     # What happened to the catalog: the sync before the plan, a merge before the snapshot.
     catalog_notes: list[str] = field(default_factory=list)
     stop_requested: bool = False
+    # The catalog matched the bucket when the plan was made: what it calls archived is.
+    synced: bool = False
     # Some of what was read could not be saved for a restart.
     unsaved: bool = False
     # The folder is looked at again just before the upload, and what was found when it is not
@@ -664,6 +666,7 @@ class ArchiveJob:
         self._set(
             into=into,
             phase=Phase.SCANNING,
+            synced=False,
             error="",
             changed="",
             sign_in=None,
@@ -752,6 +755,7 @@ class ArchiveJob:
         if result.action is sync.Action.BUSY:
             self._warn(result.summary())
             return
+        self._set(synced=True)
         if result.action in (sync.Action.UP_TO_DATE, sync.Action.NOTHING):
             return  # nothing changed: nothing to say
         with self._lock:

@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import os
 import re
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 
@@ -245,30 +248,79 @@ def test_never_over_a_file_that_is_there(tmp_path: Path) -> None:
     assert (one.folder / "b.jpg").read_bytes() == b"mine"
 
 
-def test_a_file_that_is_cut_is_emptied_and_can_come_again(tmp_path: Path) -> None:
+def photos_in(root: Path) -> list[str]:
+    return sorted(path.name for path in root.rglob("*.jpg"))
+
+
+def test_no_half_file_has_the_name_of_a_photo(tmp_path: Path) -> None:
     one = sending(tmp_path)
     arriving = one.receive("a.jpg", 10)
     arriving.write(b"half")
+    # What a crash now would leave, and what archiving the folder on the computer would find.
+    assert photos_in(tmp_path) == []
+    if os.name != "nt":
+        assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
     with pytest.raises(phone.PhoneError, match="whole"):
         arriving.done()
     arriving.cut()
     arriving.cut()  # a second time does nothing
-    assert arriving.path.read_bytes() == b""
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
     assert one.arrived == ()
-    again = take(one, "a.jpg", b"0123456789")
-    assert again.name == "a.jpg"
-    assert arriving.path.read_bytes() == b"0123456789"
-    arriving.cut()  # late: the file of the second try stays
-    assert arriving.path.read_bytes() == b"0123456789"
+    assert take(one, "a.jpg", b"0123456789").name == "a.jpg"
 
 
-def test_the_name_of_a_cut_file_filled_by_somebody_else_is_left_alone(tmp_path: Path) -> None:
+def test_photos_of_one_name_with_one_cut(tmp_path: Path) -> None:
+    """An iPhone can call every photo ``image.jpg``."""
     one = sending(tmp_path)
+    take(one, "image.jpg", b"first")
+    one.receive("image.jpg", 10).cut()
+    take(one, "image.jpg", b"second")
+    assert photos_in(tmp_path) == ["image (2).jpg", "image.jpg"]
+    assert all(path.stat().st_size for path in tmp_path.rglob("*.jpg"))
+
+
+def test_the_disk_is_full_at_the_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    one = sending(tmp_path)
+    take(one, "a.jpg", b"first")
     arriving = one.receive("a.jpg", 10)
+    arriving.write(b"0123456789")
+    real = phone._write
+
+    def full(handle: IO[bytes], data: bytes) -> None:
+        real(handle, data[:4])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(phone, "_write", full)
+    with pytest.raises(phone.PhoneError, match="could not save"):
+        arriving.done()
     arriving.cut()
-    arriving.path.write_bytes(b"mine")
+    assert one.folder is not None
+    left = one.folder / "a (2).jpg"
+    assert left.read_bytes() == b""  # no half photo, and the room is given back
+    monkeypatch.undo()
+    assert take(one, "a.jpg", b"0123456789").name == left.name  # it is used again
+    assert photos_in(tmp_path) == ["a (2).jpg", "a.jpg"]
+
+
+def test_an_emptied_file_filled_by_somebody_else_is_left_alone(tmp_path: Path) -> None:
+    one = sending(tmp_path)
+    take(one, "b.jpg", b"1")
+    assert one.folder is not None
+    path = one.folder / "a.jpg"
+    path.write_bytes(b"mine")
+    one._empty["a.jpg"] = path
     assert take(one, "a.jpg", b"new").name == "a (2).jpg"
-    assert arriving.path.read_bytes() == b"mine"
+    assert path.read_bytes() == b"mine"
+
+
+def test_a_write_in_parts() -> None:
+    class Slow(io.BytesIO):
+        def write(self, data: Any) -> int:
+            return super().write(bytes(data)[:3])
+
+    handle = Slow()
+    phone._write(handle, b"0123456789")
+    assert handle.getvalue() == b"0123456789"
 
 
 def test_more_than_was_said_is_refused(tmp_path: Path) -> None:
@@ -284,7 +336,7 @@ def test_an_empty_file_is_refused(tmp_path: Path) -> None:
 
 
 def test_some_room_stays_free(tmp_path: Path) -> None:
-    one = phone.Sending(tmp_path / "new", free=lambda _: phone.KEPT_FREE + 99)
+    one = phone.Sending(tmp_path / "new", free=lambda _: phone.KEPT_FREE + 199)
     with pytest.raises(phone.PhoneError, match="free space"):
         one.receive("a.jpg", 100)
     assert not (tmp_path / "new").exists()

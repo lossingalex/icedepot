@@ -2,9 +2,10 @@
 """What the access of a phone over Wi-Fi needs (specs/phone-access): the address of this computer
 on the home network, the password, a brake on guessing it, and the files a phone sends.
 
-``Sending`` writes the files of one sending into a new folder of its own. Each file is written
-where it stays, never over another one, and is emptied when it does not arrive whole: nothing is
-moved or deleted (safety rule 2). The archive then reads that folder like any other.
+``Sending`` keeps the files of one sending in a new folder of its own. While a file arrives, it is
+in a temporary file without a name, which the system drops by itself when it is closed, also after
+a crash. Only a whole file gets a name, never one that is taken: no half photo looks like a photo,
+and nothing is moved or deleted (safety rule 2). The archive then reads that folder like any other.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -27,7 +29,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO
 
 from platformdirs import user_pictures_dir
 
@@ -189,6 +191,7 @@ class Guesses:
 
 FOLDER = "IceDepot from phone"
 KEPT_FREE = 10**9  # 1 GB of the disk stays free
+COPY_BYTES = 2**20
 MOST_NAME_BYTES = 200
 # A photo from before digital photos, or from the future, has a wrong clock.
 OLDEST_MS = 631_152_000_000  # 1990
@@ -254,54 +257,51 @@ class Arrived:
         return {"JPG": "JPEG", "JPE": "JPEG", "HEIF": "HEIC", "TIF": "TIFF"}.get(ending, ending)
 
 
-class Arriving:
-    """One file on its way. ``write`` its bytes, then ``done``; ``cut`` when the rest does not
-    come. All but ``done`` may be called again."""
+def _write(handle: IO[bytes], data: bytes) -> None:
+    """Write all of ``data``: a file without a buffer may take a part of it only."""
+    left = memoryview(data)
+    while left:
+        left = left[handle.write(left) :]
 
-    def __init__(self, sending: Sending, path: Path, handle: BinaryIO, size: int) -> None:
+
+class Arriving:
+    """One file on its way. ``write`` its bytes, then ``done``. ``cut`` always, at the end: what
+    has no name yet is gone then."""
+
+    def __init__(self, sending: Sending, name: str, handle: IO[bytes], size: int) -> None:
         self._sending = sending
+        self._name = name
         self._handle = handle
         self._size = size
         self._written = 0
-        self.path = path
 
     def write(self, data: bytes) -> None:
         if self._written + len(data) > self._size:
             raise PhoneError(Refusal.NOT_WHOLE)
         try:
-            self._handle.write(data)
+            _write(self._handle, data)
         except OSError:
             raise PhoneError(Refusal.NOT_WRITTEN) from None
         self._written += len(data)
 
     def done(self, modified_ms: int = 0) -> Arrived:
-        """The file is whole and on the disk. Raises PhoneError when it is not."""
+        """The file is whole, and on the disk under its name. Raises PhoneError when it is not."""
         if self._written != self._size:
             raise PhoneError(Refusal.NOT_WHOLE)
         try:
-            self._handle.flush()
-            os.fsync(self._handle.fileno())
-            self._handle.close()
+            path = self._sending.keep(self._name, self._handle)
         except OSError:
             raise PhoneError(Refusal.NOT_WRITTEN) from None
         if OLDEST_MS <= modified_ms <= time.time() * 1000:
             with suppress(OSError):  # the date of a file is no reason to refuse it
-                os.utime(self.path, ns=(modified_ms * 10**6, modified_ms * 10**6))
-        arrived = Arrived(self.path.name, self._size, media.has_place(self.path))
-        self._sending.keep(arrived)
+                os.utime(path, ns=(modified_ms * 10**6, modified_ms * 10**6))
+        arrived = Arrived(path.name, self._size, media.has_place(path))
+        self._sending.count(arrived)
         return arrived
 
     def cut(self) -> None:
-        """Empty the file, so that no half photo looks like a whole one. Its name is used again
-        by the next try."""
-        if self._handle.closed:
-            return
-        with suppress(OSError, ValueError):
-            self._handle.seek(0)
-            self._handle.truncate()
         with suppress(OSError):
             self._handle.close()
-        self._sending.emptied(self.path.name)
 
 
 class Sending:
@@ -320,7 +320,7 @@ class Sending:
         self._guard = threading.Lock()
         self._folder: Path | None = None
         self._taken: set[str] = set()
-        self._empty: set[str] = set()
+        self._empty: dict[str, Path] = {}  # by the name it was meant for
         self._arrived: list[Arrived] = []
 
     @property
@@ -346,14 +346,12 @@ class Sending:
             except FileExistsError:
                 number += 1
 
-    def _open(self, folder: Path, name: str) -> tuple[Path, BinaryIO]:
-        """A new file for ``name``, with a number when the name is taken. The file of an earlier
-        try that did not arrive is used again."""
-        if name in self._empty:
-            self._empty.discard(name)
-            path = folder / name
-            if path.is_file() and not path.stat().st_size:
-                return path, path.open("r+b")
+    def _open(self, folder: Path, name: str) -> tuple[Path, IO[bytes]]:
+        """A new file for ``name``, with a number when the name is taken. A file that could not be
+        filled at an earlier try is used again."""
+        path = self._empty.pop(name, None)
+        if path is not None and path.is_file() and not path.stat().st_size:
+            return path, path.open("r+b", buffering=0)
         number = 1
         while True:
             one = name if number == 1 else plan.numbered_key(name, number)
@@ -362,7 +360,7 @@ class Sending:
                 continue
             self._taken.add(one.casefold())
             with suppress(FileExistsError):
-                return folder / one, (folder / one).open("xb")
+                return folder / one, (folder / one).open("xb", buffering=0)
 
     def receive(self, given: str, size: int) -> Arriving:
         """Begin to take a file of ``size`` bytes. Raises PhoneError."""
@@ -371,22 +369,42 @@ class Sending:
             raise PhoneError(Refusal.EMPTY)
         with self._guard:
             try:
-                if self._free(self._root) - size < KEPT_FREE:
+                # Twice, since it is copied once it is whole.
+                if self._free(self._root) - 2 * size < KEPT_FREE:
                     raise PhoneError(Refusal.DISK_FULL)
                 if self._folder is None:
                     self._folder = self._make_folder()
-                path, handle = self._open(self._folder, name)
+                # On the same disk, but not in the folder that is archived.
+                handle = tempfile.TemporaryFile(  # noqa: SIM115 - Arriving closes it
+                    dir=self._root, buffering=0, prefix="arriving ", suffix=".part"
+                )
             except OSError:
                 raise PhoneError(Refusal.NOT_WRITTEN) from None
-        return Arriving(self, path, handle, size)
+        return Arriving(self, name, handle, size)
 
-    def keep(self, arrived: Arrived) -> None:
+    def keep(self, name: str, whole: IO[bytes]) -> Path:
+        """Copy a whole file to its place, on the disk for good. Raises OSError; an empty file is
+        left then, which the next try fills."""
+        with self._guard:
+            assert self._folder is not None  # noqa: S101 - ``receive`` made it
+            path, handle = self._open(self._folder, name)
+        with handle:
+            try:
+                whole.seek(0)
+                while data := whole.read(COPY_BYTES):
+                    _write(handle, data)
+                os.fsync(handle.fileno())
+            except OSError:
+                with suppress(OSError):
+                    handle.truncate(0)
+                with self._guard:
+                    self._empty[name] = path
+                raise
+        return path
+
+    def count(self, arrived: Arrived) -> None:
         with self._guard:
             self._arrived.append(arrived)
-
-    def emptied(self, name: str) -> None:
-        with self._guard:
-            self._empty.add(name)
 
 
 def types(files: Sequence[Arrived]) -> list[tuple[str, int]]:

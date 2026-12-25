@@ -13,7 +13,7 @@ import boto3
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import auth, catalog, media
+from icedepot.core import auth, catalog, config, media, sync
 from icedepot.web import archive as web_archive
 from icedepot.web import phone as web_phone
 from icedepot.web.app import HERE, templates
@@ -189,7 +189,9 @@ def test_a_picture_and_a_file_need_a_sign_in(stranger: Phone, root: Path) -> Non
     picture = stranger.client.get("/previews/" + "0" * 64 + "/s256.webp", headers={"accept": "*/*"})
     assert picture.status_code == 401
     for path in ("/send", "/send/x/file?name=a.jpg&size=1", "/send/x/done", "/send/x/archive"):
-        assert stranger.client.post(path, content=b"1").status_code == 401
+        for_script = {"accept": "*/*"}
+        assert stranger.client.post(path, content=b"1", headers=for_script).status_code == 401
+        assert stranger.client.post(path, content=b"1").headers["location"] == "/sign-in"
     assert not root.exists()
 
 
@@ -231,7 +233,8 @@ def test_a_large_form_is_not_read(phone: Phone, stranger: Phone) -> None:
     def pieces() -> Iterator[bytes]:
         yield b"password=right-one"
 
-    assert stranger.client.post("/sign-in", content=pieces()).status_code == 413
+    assert stranger.client.post("/sign-in", content=pieces()).status_code == 411
+    assert phone.client.post("/send/x/file", content=pieces()).status_code == 411
 
 
 # --- Only what a phone may do --------------------------------------------------------------
@@ -433,7 +436,7 @@ def test_from_the_phone_to_deep_archive(session: boto3.Session, root: Path, tmp_
 
     # The same photos again: nothing is uploaded a second time.
     again = arrived(phone, tmp_path)
-    assert "Already in Deep Archive" in phone.text(f"/send/{again}")
+    assert "2 files already in Deep Archive" in phone.text(f"/send/{again}")
     assert len(data_keys(session)) == 2
 
     # Also when another folder is typed: they stay where they are, stored once.
@@ -444,6 +447,75 @@ def test_from_the_phone_to_deep_archive(session: boto3.Session, root: Path, tmp_
 
     # The phone sees them, with a preview from the computer.
     assert "2 photos and videos" in phone.text("/photos")
+
+
+def test_what_another_computer_deleted_is_not_called_archived(
+    root: Path, session: boto3.Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = Phone(root, ready(session))
+    number = arrived(phone, tmp_path)
+    phone.form(f"/send/{number}/archive", shown=phone.shown(number))
+
+    def offline(*_: Any) -> sync.SyncResult:
+        raise sync.SyncError("no connection")
+
+    monkeypatch.setattr(sync, "sync", offline)
+    again = arrived(phone, tmp_path)
+    html = phone.client.get(f"/send/{again}").text
+    assert 'class="success"' not in html
+    text = words(html)
+    assert "2 files were in Deep Archive when this computer last looked, today" in text
+    assert "keep them on your phone" in text
+    assert BUCKET not in html
+    # With a new one among them, too.
+    phone.send(new := phone.begin(), "IMG_0.jpg", (tmp_path / "in" / "0.jpg").read_bytes())
+    phone.send(new, "new.jpg", photo(tmp_path / "new.jpg", (70, 70)).read_bytes())
+    phone.form(f"/send/{new}/done", into="iPhone")
+    assert "1 file was in Deep Archive when this computer last looked" in phone.text(f"/send/{new}")
+    sync.state_path().write_text("{}")
+    assert "as far as this computer knows" in phone.text(f"/send/{new}")
+
+
+def test_the_numbers_add_up(root: Path, session: boto3.Session, tmp_path: Path) -> None:
+    phone = Phone(root, ready(session))
+    old = photo(tmp_path / "old.jpg", (90, 90)).read_bytes()
+    first = phone.begin()
+    phone.send(first, "old.jpg", old)
+    phone.form(f"/send/{first}/done", into="iPhone")
+    phone.form(f"/send/{first}/archive", shown=phone.shown(first))
+
+    number = phone.begin()
+    new = photo(tmp_path / "new.jpg", (80, 80)).read_bytes()
+    for name, body in (("old.jpg", old), ("1.jpg", new), ("2.jpg", new), ("gone.jpg", b"x")):
+        phone.send(number, name, body)
+    next(root.rglob("gone.jpg")).unlink()
+    phone.form(f"/send/{number}/done", into="iPhone", unsent="3")
+    text = phone.text(f"/send/{number}")
+    for part in (
+        "4 files on the computer",
+        "3 other files you chose are not on the computer",
+        "Archive 1 file in iPhone?",
+        "1 file was in Deep Archive already",
+        "1 file came twice, and is stored once",
+        "1 file could not be read",
+    ):
+        assert part in text
+    phone.form(f"/send/{number}/archive", shown=phone.shown(number))
+    text = phone.text(f"/send/{number}")
+    for part in (
+        "1 file in Deep Archive",
+        "1 file was in Deep Archive already",
+        "1 file came twice, and is stored once",
+        "1 file could not be archived",
+        "3 other files",
+    ):
+        assert part in text
+
+
+def test_the_page_says_when_the_computer_is_gone(phone: Phone, tmp_path: Path) -> None:
+    html = phone.client.get(f"/send/{arrived(phone, tmp_path)}").text
+    assert '<script src="/static/phone-live.js" defer>' in html
+    assert re.search(r'id="no-answer" role="alert" hidden>The computer does not answer', html)
 
 
 def test_the_folder_field_of_the_phone(root: Path, session: boto3.Session, tmp_path: Path) -> None:
@@ -473,7 +545,7 @@ def test_a_second_press_is_no_second_review(phone: Phone, tmp_path: Path) -> Non
 def test_rules_do_not_leave_out_what_was_sent(
     phone: Phone, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from icedepot.core import config, rules
+    from icedepot.core import rules
 
     config.save(config.Settings(leave_out=rules.checked(["*.jpg"], [], "", "")))
     number = arrived(phone, tmp_path)
@@ -515,7 +587,7 @@ def test_while_the_computer_works(root: Path, tmp_path: Path) -> None:
 def test_taken_off_the_list_on_the_computer(phone: Phone, tmp_path: Path) -> None:
     number = arrived(phone, tmp_path)
     phone.runner.remove(phone.runner.reviews()[0].id)
-    assert "off the list on the computer" in phone.text(f"/send/{number}")
+    assert "no longer in the list on the computer" in phone.text(f"/send/{number}")
     assert "Taken off the list" in phone.text("/")
 
 

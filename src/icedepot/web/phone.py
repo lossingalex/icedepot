@@ -9,6 +9,7 @@ local path, bucket or account, and errors are told in fixed words.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from collections.abc import Callable
@@ -36,8 +37,9 @@ from icedepot.core import (
     phone,
     plan,
     search,
+    sync,
 )
-from icedepot.web import archive, folder_field, library, previews
+from icedepot.web import archive, folder_field, human, library, previews
 from icedepot.web import browse as browse_pages
 from icedepot.web.review_list import into_of, progress
 from icedepot.web.runner import ArchiveRunner, Review
@@ -61,6 +63,8 @@ CSRF_HEADER = "x-icedepot-csrf"
 # A form of these pages is far smaller. Only a photo may be larger, and is never held in memory.
 MOST_FORM_BYTES = 16_384
 A_PHOTO = "/file"
+# A phone that leaves the Wi-Fi says nothing. After this time without a byte, the file is cut.
+SILENT_SECONDS = 60.0
 WRITE_BYTES = 2**20  # what is written to the disk in one go
 SHOWN_SENDINGS = 5
 MOST_SENDINGS = 100
@@ -109,6 +113,9 @@ class PhoneGate:
         if headers.get("host", "").lower() not in hosts:
             await plain_answer(send, 400, "Bad Host header.\n")
             return
+        if "transfer-encoding" in headers:  # browsers always give the length, which is checked
+            await plain_answer(send, 411, "Give the length.\n")
+            return
         path, method = scope["path"], scope["method"]
         if method not in SAFE_METHODS:
             origin = headers.get("origin")
@@ -123,7 +130,7 @@ class PhoneGate:
         session = cookie_of(headers.get("cookie", ""), SESSION_COOKIE) or ""
         known = self.access.knows(session)
         if not known and path != SIGN_IN and not path.startswith(STATIC_PREFIX):
-            if method == "GET" and "text/html" in headers.get("accept", ""):
+            if "text/html" in headers.get("accept", ""):  # a page or a form, not a script
                 await _to_sign_in(send)
             else:
                 await plain_answer(send, 401, "Sign in first.\n")
@@ -154,25 +161,31 @@ class Sent:
 
     sending: phone.Sending
     review: int | None = None
+    unsent: int = 0  # files the person chose, and went on without
     guard: threading.Lock = field(default_factory=threading.Lock)
 
 
 async def _take(
     request: Request, arriving: phone.Arriving, modified: int, stay_awake: Callable[[], None]
 ) -> phone.Arrived:
-    """Write the body of ``request`` to the disk. Raises PhoneError. A file that does not come
-    whole is emptied, also when the phone or the server goes away."""
+    """Write the body of ``request`` to the disk. Raises PhoneError. Nothing is left of a file
+    that does not come whole, also when the phone or the server goes away."""
     buffer = bytearray()
+    body = request.stream()
     try:
-        async for chunk in request.stream():
-            buffer += chunk
+        while True:
+            try:
+                async with asyncio.timeout(SILENT_SECONDS):
+                    buffer += await anext(body)
+            except StopAsyncIteration:
+                break
             if len(buffer) >= WRITE_BYTES:
                 stay_awake()
                 await run_in_threadpool(arriving.write, bytes(buffer))
                 buffer.clear()
         await run_in_threadpool(arriving.write, bytes(buffer))
         return await run_in_threadpool(arriving.done, modified)
-    except ClientDisconnect:
+    except (ClientDisconnect, TimeoutError):
         raise phone.PhoneError(phone.Refusal.NOT_WHOLE) from None
     finally:
         arriving.cut()
@@ -246,8 +259,9 @@ def create_phone_app(
 
     def last_folder() -> str:
         """Where the photos sent last go, for the next ones."""
-        gone = [review for sent in all_sent.values() if (review := review_of(sent)) is not None]
-        return into_of(gone[-1]) if gone else ""
+        found = [review_of(sent) for sent in list(all_sent.values())]
+        gone = [into_of(review) for review in found if review is not None]
+        return gone[-1] if gone else ""
 
     def field_for(typed: str) -> dict[str, object]:
         """The field for the folder of the archive. A phone's photos are in no folder there, so
@@ -270,7 +284,7 @@ def create_phone_app(
     def send_page(request: Request) -> Response:
         rows = [
             {"id": key, "sent": sent, "state": review.job.view() if review else None}
-            for key, sent in reversed(all_sent.items())
+            for key, sent in reversed(list(all_sent.items()))
             if sent.sending.arrived
             for review in [review_of(sent)]
         ]
@@ -290,7 +304,7 @@ def create_phone_app(
         if not from_script(request):
             return JSONResponse(REFUSED, 403)
         if len(all_sent) >= MOST_SENDINGS:  # forget the tries where nothing came
-            for key in [key for key, sent in all_sent.items() if not sent.sending.arrived]:
+            for key in [key for key, sent in list(all_sent.items()) if not sent.sending.arrived]:
                 all_sent.pop(key, None)
         sending = phone.Sending(folder())
         all_sent[sending.id] = Sent(sending)
@@ -332,16 +346,37 @@ def create_phone_app(
         except destination.PlanError:
             wrong = {"bad": BAD_FOLDER, "field": field_for(given)}
             return page(request, "sent", {**about(number, sent), **wrong})
-        await run_in_threadpool(read, sent, into)
+        await run_in_threadpool(read, sent, into, _whole(fields.get("unsent")))
         return RedirectResponse(f"/send/{sent.sending.id}", 303)
 
-    def read(sent: Sent, into: str) -> None:
+    def read(sent: Sent, into: str, unsent: int) -> None:
         with sent.guard:  # a second press finds the first
             where = sent.sending.folder
             if sent.review is not None or where is None:
                 return
             names = tuple(one.name for one in sent.sending.arrived)
+            sent.unsent = unsent
             sent.review = runner.plan(where, into, names=names)
+
+    def last_matched() -> str:
+        """When this computer's catalog last matched the archive, in words, "" when unknown."""
+        try:
+            with source.open_catalog() as cat:
+                record = sync.load_records().get(cat.last_bucket() or "")
+        except catalog.CatalogError:
+            return ""
+        return human.when(record.synced_at) if record is not None else ""
+
+    def counted(files: int, found: plan.ArchivePlan) -> dict[str, int]:
+        """What the computer found, by kind. The numbers add up to ``files``."""
+        action = plan.Action
+        counts = {
+            "upload": found.count(action.UPLOAD),
+            "archived": found.count(action.ALREADY_ARCHIVED)
+            + found.count(action.DUPLICATE_OF_ARCHIVE),
+            "twice": found.count(action.DUPLICATE_IN_BATCH),
+        }
+        return {**counts, "unread": max(0, files - sum(counts.values()))}
 
     def about(number: str, sent: Sent) -> dict[str, object]:
         """What the page of a sending shows."""
@@ -349,8 +384,6 @@ def create_phone_app(
         review = review_of(sent)
         state = review.job.view() if review is not None else None
         found = state.plan if state is not None else None
-        action = plan.Action
-        archived = (action.ALREADY_ARCHIVED, action.DUPLICATE_OF_ARCHIVE)
         going_on = (
             review is not None
             and state is not None
@@ -366,12 +399,9 @@ def create_phone_app(
             "review": review,
             "s": state,
             "Phase": archive_job.Phase,
-            "counts": {
-                "upload": found.count(action.UPLOAD),
-                "archived": sum(found.count(one) for one in archived),
-            }
-            if found is not None
-            else {},
+            "unsent": sent.unsent,
+            "counts": counted(len(files), found) if found is not None else {},
+            "matched": last_matched() if state is not None and not state.synced else "",
             "waits": bool(runner.paused_by),
             "going_on": going_on,
             "percent": (progress(state) or 0) if state is not None else 0,

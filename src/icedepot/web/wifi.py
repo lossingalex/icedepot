@@ -9,6 +9,7 @@ are kept in memory only.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import secrets
@@ -20,21 +21,26 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import h11
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from icedepot.core import phone
 from icedepot.web import archive
+from icedepot.web.phone import A_PHOTO
 from icedepot.web.settings import ServerSettings
 
 log = logging.getLogger(__name__)
 
 START_SECONDS = 10.0
 STOP_SECONDS = 2  # how long a page or a photo on its way may take when the switch goes off
-MOST_AT_ONCE = 100  # connections: a phone needs about six
+MOST_AT_ONCE = 40  # connections: a phone needs about six
+REQUEST_SECONDS = 10.0  # for a request to come whole, but for a photo
+REST_SECONDS = 60.0  # for the rest of a photo that was refused
 MOST_DEVICES = 20
 
 NOT_AT_HOME = (
@@ -47,7 +53,7 @@ NOT_OPENED = (
 )
 GUESSED = (
     "Somebody sent {count} wrong passwords, so IceDepot turned the access off. Turn it on again "
-    "only if you know who that was, with another password."
+    "only if you know who that was. The password above is a new one."
 )
 
 
@@ -100,6 +106,47 @@ def _listen(address: str, port: int) -> socket.socket:
     return sock
 
 
+class _Connection(H11Protocol):
+    """A connection of the phone's server. Anybody on the Wi-Fi can open one without a password,
+    and the computer has a limited number for all of IceDepot. So one too many is closed at once,
+    and one that asks for nothing is closed soon."""
+
+    _timer: asyncio.TimerHandle | None = None
+
+    def connection_made(self, transport: asyncio.Transport) -> None:  # type: ignore[override]
+        super().connection_made(transport)
+        if len(self.connections) > MOST_AT_ONCE:
+            transport.abort()
+        else:
+            self._expect(REQUEST_SECONDS)
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._forget()
+        super().connection_lost(exc)
+
+    def on_response_complete(self) -> None:
+        # The browser sends the rest of a photo that was refused before it reads the answer.
+        rest = self.conn.their_state is h11.SEND_BODY
+        self._expect(REST_SECONDS if rest else REQUEST_SECONDS)
+        super().on_response_complete()
+
+    def _forget(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _expect(self, seconds: float) -> None:
+        self._forget()
+        self._timer = self.loop.call_later(seconds, self._too_slow)
+
+    def _too_slow(self) -> None:
+        answering = self.cycle is not None and not self.cycle.response_complete
+        if answering and self.scope["path"].endswith(A_PHOTO):
+            return  # ``web.phone`` cuts a photo that stops coming
+        if self.conn.their_state in (h11.IDLE, h11.SEND_BODY):
+            self.transport.abort()
+
+
 class _Running:
     """The phone's server, in a thread of its own."""
 
@@ -114,7 +161,8 @@ class _Running:
                 date_header=False,
                 lifespan="off",
                 proxy_headers=False,  # the address of a visitor is never taken from a header
-                limit_concurrency=MOST_AT_ONCE,
+                http=_Connection,
+                backlog=MOST_AT_ONCE,  # what waits is accepted in one go, before it is counted
                 timeout_graceful_shutdown=STOP_SECONDS,
             )
         )
@@ -265,6 +313,7 @@ class WifiAccess:
             if running is not None:
                 with self._guard:
                     self._problem = GUESSED.format(count=guesses.wrong)
+                    self._password = phone.suggested_password()
                 log.warning("Phone access: turned off after %s wrong passwords", guesses.wrong)
                 running.stop(wait=False)  # this is a request to that very server
         return None, right is None
