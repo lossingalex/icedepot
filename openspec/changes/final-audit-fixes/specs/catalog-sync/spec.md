@@ -7,27 +7,54 @@ The sync record SHALL also hold when the local catalog last matched the bucket, 
 - **WHEN** a sync a day later finds nothing new
 - **THEN** the record holds the time of that later sync, taken when it began to look
 
-### Requirement: Sync before saying what is safe
-Before the page of an archived folder or its note says what is safe to delete, IceDepot SHALL sync the catalog and wait for that at most 5 seconds. Only a sync that began after the page was asked for SHALL count. The page SHALL NOT sync again when it only refreshes itself.
+### Requirement: Look before saying what is safe
+Before the page of an archived folder or its note says what is safe to delete, IceDepot SHALL look whether the bucket has a catalog or a deletion record that this computer does not know, whatever else it does at that moment. When it has, IceDepot SHALL sync, and only a sync that began after the page was asked for SHALL count. Both together SHALL take at most 5 seconds. The page SHALL NOT look again when it only refreshes itself.
 
 #### Scenario: Deleted on another computer
 - **WHEN** a folder was archived here, another computer deleted it from the archive, and the user opens the folder's page
 - **THEN** nothing in the folder is called safe to delete, and the note lists none of its files
 
-### Requirement: No sync before saying what is safe
-When that sync was not possible (an upload or other work under way, no connection, no sign-in, another bucket, no answer in time), the page and the note SHALL still open. They SHALL say when this computer's catalog last matched the bucket, and that a file deleted on another computer since then may still be listed as safe.
-
 #### Scenario: While another folder uploads
-- **WHEN** the user opens the page of an archived folder during the upload of another one
+- **WHEN** nothing changed elsewhere, and the user opens the page of an archived folder during the upload of another one
+- **THEN** the page says what is safe and when that was checked
+
+#### Scenario: A large archive
+- **WHEN** the archive holds 60,000 photos and nothing changed elsewhere
+- **THEN** the page opens without a full comparison of the catalogs
+
+### Requirement: No answer before saying what is safe
+When IceDepot could not look or could not sync (an upload or other work under way, no connection, no sign-in, another bucket, the lock of another computer, no answer in time), the page and the note SHALL still open. They SHALL say when this computer's catalog last matched the bucket, and that a file deleted on another computer since then may still be listed as safe.
+
+#### Scenario: New, and an upload under way
+- **WHEN** another computer deleted files, and the user opens the page during an upload here
 - **THEN** the page opens and names the time the catalog last matched the bucket beside what is safe
 
 #### Scenario: AWS is slow
-- **WHEN** the sync has no answer after 5 seconds
-- **THEN** the page opens with that time, and the sync goes on
+- **WHEN** there is no answer after 5 seconds
+- **THEN** the page opens with that time, and a sync under way goes on
 
 #### Scenario: Note without a connection
 - **WHEN** the user asks for the note while AWS cannot be reached
 - **THEN** the note says when this computer's catalog last matched the bucket
+
+### Requirement: Deletes that no catalog takes in yet
+A deletion record that the bucket's catalog does not take in SHALL count as a change in the bucket: the delete is under way on another computer, or was cut off before its catalog was saved. A sync, and each run before it saves a catalog, SHALL then merge, under the lock. A run that deletes SHALL do it before its own records. When the records cannot be listed, IceDepot SHALL NOT say that the catalog is level.
+
+#### Scenario: Cut off
+- **WHEN** another computer deleted a folder and lost its power before it saved the catalog, and its lock has run out
+- **THEN** the next sync here takes the delete in, and calls none of those files safe
+
+#### Scenario: Under way
+- **WHEN** another computer is deleting a folder, and the user opens the page of that folder here
+- **THEN** the page says that it was not checked
+
+#### Scenario: Then an upload here
+- **WHEN** a delete was cut off on another computer, and this computer uploads a folder
+- **THEN** the catalog saved after the upload holds none of the deleted files
+
+#### Scenario: Catalog of an older IceDepot
+- **WHEN** the catalog does not say how many records it takes in
+- **THEN** a record that S3 received after that catalog, or in the same second, counts as not taken in
 
 ## MODIFIED Requirements
 

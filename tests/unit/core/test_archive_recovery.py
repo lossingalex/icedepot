@@ -398,3 +398,10 @@ def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksu
         cat.remove_object(b.id)
         result = archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
         assert [one.outcome for one in result.results] == [Outcome.FAILED]
+
+
+@pytest.mark.parametrize(
+    "report", ['{"counts": {"failed": 1e999}}', "[" * 200_000, "[]", '{"counts": 3}', "no", None]
+)
+def test_a_summary_that_is_not_ours_says_nothing(report: str | None) -> None:
+    assert archive.not_done(report) == (0, False)

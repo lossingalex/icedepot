@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from icedepot.core import auth, sync
@@ -40,8 +41,10 @@ class CatalogSyncer:
         runner: ArchiveRunner,
         run: SyncFunction | None = None,
         clock: Callable[[], float] = time.time,
+        look: Callable[[auth.Connection, str], bool] | None = None,
     ) -> None:
         self._runner = runner
+        self._look = look or (lambda connection, bucket: sync.look(connection.client("s3"), bucket))
         self._run = run or (lambda connection, bucket: sync.sync(connection.client("s3"), bucket))
         self._clock = clock
         self._guard = threading.Lock()
@@ -82,9 +85,14 @@ class CatalogSyncer:
         return True
 
     def refresh(self, connection: auth.Connection, seconds: float = REFRESH_WAIT_SECONDS) -> bool:
-        """Sync now and wait for it, ``seconds`` at most. True when the catalog matches the
-        bucket: a sync that began after this call succeeded. False when it did not, when it
-        takes longer (it goes on), and when an upload or other work is under way."""
+        """Whether this computer knows of every delete in the bucket. Looks first, which is quick
+        and also works during an upload here. When something changed, syncs and waits for it,
+        ``seconds`` at most in all: True when a sync that began after this call succeeded, False
+        when it did not, when it takes longer (it goes on), and when other work is under way."""
+        until = time.monotonic() + seconds
+        same = self._nothing_new(connection, seconds)
+        if same is not False:
+            return same is True
         with self._guard:
             wanted = self._begun + 1
         for wait in (0.05, 0.2, None):  # a sync that ended just now may not have made room yet
@@ -94,7 +102,7 @@ class CatalogSyncer:
                 return False
             time.sleep(wait)
         with self._ended:
-            if not self._ended.wait_for(lambda: self._done >= wanted, seconds):
+            if not self._ended.wait_for(lambda: self._done >= wanted, until - time.monotonic()):
                 return False
             last = self._last
         return (
@@ -102,6 +110,22 @@ class CatalogSyncer:
             and last.bucket == connection.bucket
             and last.action is not sync.Action.BUSY
         )
+
+    def _nothing_new(self, connection: auth.Connection, seconds: float) -> bool | None:
+        """None when AWS does not answer in time."""
+        bucket = connection.bucket
+        if connection.state is not auth.SignIn.READY or bucket is None or connection.ended:
+            return None
+        found: list[bool] = []
+
+        def work() -> None:
+            with suppress(Exception):
+                found.append(self._look(connection, bucket))
+
+        thread = threading.Thread(target=work, name="icedepot-look", daemon=True)
+        thread.start()
+        thread.join(seconds)
+        return found[0] if found else None
 
     def _join(self) -> bool:
         """Ask the sync under way to look at the bucket once more. False when there is none."""

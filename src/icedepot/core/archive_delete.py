@@ -853,7 +853,7 @@ def _delete_and_save(
     if not outcome.result.changed:
         return outcome
     try:
-        settled = sync.save_under_lock(s3, deletion.bucket, held)
+        settled = sync.save_under_lock(s3, deletion.bucket, held, deleting=True)
     except sync.SyncError as error:
         outcome.warnings.append(
             f"Catalog snapshot not saved: {sync.snapshot_problem(error)}. "

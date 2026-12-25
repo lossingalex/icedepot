@@ -354,8 +354,13 @@ def test_a_failed_file_does_not_hold_the_email_back(
     fake.restores = {KEYS[2]: error("AccessDenied")}
     again = restore.request(store, fake, BUCKET, result.basket.id, clock=clock)
     assert (again.requested, again.failed) == (1, 1)
-    assert fake.deleted == marks
+    # The email of the other file may be sent already: this file gets one of its own.
+    sent = f"_restores/{result.basket.id}.sent"
+    assert fake.deleted == [*marks, sent]
     assert fake.puts[len(marks) + 1 :] == [result.basket.basket_key, marks[1]]
+    fake.restores = dict.fromkeys(KEYS, error("AccessDenied"))
+    restore.request(store, fake, BUCKET, result.basket.id, clock=clock)
+    assert fake.deleted == [*marks, sent, marks[1]]  # nothing will come: no second email
     # A marker that stays only lets the email come too early.
     fake.restores, fake.refuse_deletes = {}, error("AccessDenied")
     assert restore.request(store, fake, BUCKET, result.basket.id, clock=clock).requested == 1

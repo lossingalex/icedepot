@@ -38,7 +38,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import archive, catalog, config, marker, moves, rebuild, snapshot, storage
+from botocore.exceptions import BotoCoreError, ClientError
+
+from icedepot.core import (
+    archive,
+    catalog,
+    config,
+    deletions,
+    marker,
+    moves,
+    rebuild,
+    snapshot,
+    storage,
+)
 
 STATE_FILE = "catalog-sync.json"
 STATE_KIND = "catalog sync record"
@@ -132,8 +144,8 @@ class SyncResult:
             )
         holder = self.lock.device if self.lock else "another computer"
         return (
-            f"This computer's catalog has changes, but the archive is in use by {holder}: "
-            "they are sent at the next sync."
+            f"Left for later: the archive is in use by {holder}. "
+            "The next sync brings this computer's catalog and the bucket's together."
         )
 
 
@@ -332,7 +344,7 @@ def settle(
     if info is not None and not _same(load_records(folder).get(bucket), info):
         return False
     try:
-        if rebuild.unknown_runs(s3, bucket, cat):
+        if rebuild.unknown_runs(s3, bucket, cat) or _missed_delete(s3, bucket, info):
             _merge(s3, bucket, folder, clock)
             if rebuild.unknown_runs(s3, bucket, cat):
                 raise SyncError("an archive run recorded in the bucket could not be taken in")
@@ -423,7 +435,56 @@ def _written(finished: archive.Recovered, prefix: str = "") -> archive.Recovered
     return finished
 
 
+# Deletes that another computer did not finish
+
+
+def _recorded(s3: Any, bucket: str) -> tuple[int, str]:
+    try:
+        return deletions.recorded(s3, bucket)
+    except (ClientError, BotoCoreError) as error:
+        raise SyncError(
+            f"the deletion records could not be listed ({deletions.reason(error)})"
+        ) from None
+
+
+def _missed_delete(s3: Any, bucket: str, info: marker.CatalogInfo | None) -> bool:
+    """Whether the bucket has a deletion record that its catalog ``info`` does not take in: the
+    delete is under way on another computer, or was cut off before it saved a catalog. The files
+    can be gone already. Raises SyncError."""
+    count, newest = _recorded(s3, bucket)
+    if not count or info is None:
+        return count > 0
+    try:
+        stored = s3.head_object(Bucket=bucket, Key=info.snapshot)
+    except (ClientError, BotoCoreError) as error:
+        raise SyncError(f"the catalog could not be read ({deletions.reason(error)})") from None
+    known = snapshot.taken_in(stored)
+    if known is None:  # saved by an older IceDepot: only S3's times tell
+        return newest >= deletions.received(stored)
+    return known != count
+
+
+def missed_delete(s3: Any, bucket: str, held: marker.Held) -> bool:
+    """The same, for a run that holds the lock and is about to write a record of its own."""
+    return _missed_delete(s3, bucket, bucket_catalog(s3, bucket, marker.Found(held.marker, None)))
+
+
 # The sync
+
+
+def look(s3: Any, bucket: str, *, folder: Path | None = None) -> bool:
+    """Whether nothing was deleted elsewhere since this computer's catalog last matched the
+    bucket: a few small requests, whatever the size of the archive. Raises SyncError."""
+    try:
+        found = marker.load(s3, bucket)
+    except marker.MarkerError as error:
+        raise SyncError(str(error)) from None
+    info = bucket_catalog(s3, bucket, found)
+    return (
+        info is not None
+        and _same(load_records(folder).get(bucket), info)
+        and not _missed_delete(s3, bucket, info)
+    )
 
 
 def sync(
@@ -457,7 +518,7 @@ def sync(
         if empty:
             return SyncResult(Action.NOTHING, bucket)
         return _under_lock(s3, bucket, None, record, folder, device, clock)
-    if interrupted:
+    if interrupted or _missed_delete(s3, bucket, info):
         return _under_lock(s3, bucket, info, record, folder, device, clock)
     if not differs and _same(record, info):
         followed = _follow_moves(s3, bucket, folder)
@@ -610,7 +671,8 @@ def _under_lock(
             _show_again(s3, bucket, folder)
             # The bucket may have changed between the first look and taking the lock.
             info = bucket_catalog(s3, bucket, marker.Found(held.marker, None)) or seen
-            if info is not None and not _same(record, info):
+            other = info is not None and not _same(record, info)
+            if other or _missed_delete(s3, bucket, info):
                 result = _merge(s3, bucket, folder, clock)
             else:
                 followed = followed or _follow_moves(s3, bucket, folder)
@@ -657,9 +719,16 @@ def _under_lock(
 
 
 def _save(s3: Any, bucket: str, folder: Path | None, generation_after: int) -> snapshot.Saved:
+    """Under the lock, once the catalog takes in every deletion record of the bucket."""
     try:
         with catalog.open_read_only(folder) as local:
-            return snapshot.save(s3, bucket, local, generation_after=generation_after)
+            return snapshot.save(
+                s3,
+                bucket,
+                local,
+                generation_after=generation_after,
+                deleted=_recorded(s3, bucket)[0],
+            )
     except (catalog.CatalogError, snapshot.SnapshotError) as error:
         raise SyncError(f"{SNAPSHOT_NOT_SAVED}{error}") from None
 
@@ -741,6 +810,7 @@ def save_under_lock(
     *,
     folder: Path | None = None,
     clock: Clock = _utc_now,
+    deleting: bool = False,
 ) -> Settled:
     """Save the catalog snapshot of a run that holds the archive lock. Raises SyncError.
 
@@ -753,7 +823,9 @@ def save_under_lock(
     found = _still_held(s3, bucket, held)
     info = bucket_catalog(s3, bucket, marker.Found(found, None))
     merged: SyncResult | None = None
-    if info is not None and not _same(load_records(folder).get(bucket), info):
+    # The records of a run that deletes are its own: ``settle`` took the others in.
+    other = info is not None and not _same(load_records(folder).get(bucket), info)
+    if other or (not deleting and _missed_delete(s3, bucket, info)):
         merged = _merge(s3, bucket, folder, clock)
         found = _still_held(s3, bucket, held)  # a merge reads the whole bucket: look again
     _finish_runs(s3, bucket, folder)

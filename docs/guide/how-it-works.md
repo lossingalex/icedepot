@@ -54,7 +54,7 @@ When `previews/` takes more than its limit, IceDepot removes the copies shown lo
 
 A local file is **safe to delete** when the catalog has a verified object for that path in the current bucket, and the size and modified time of the file are still those recorded. A folder is safe only when everything in it is, apart from system files such as `.DS_Store`.
 
-The page of an archived folder and its note sync the catalog first, so files deleted from another computer count. When that is not possible (no connection, an upload under way, or no answer within 5 seconds), they say when the catalog last matched the bucket.
+The page of an archived folder and its note look at the archive first, so files deleted from another computer count, also when that delete was cut off. When something changed, they sync the catalog. When that is not possible (no connection, another computer at work, or no answer within 5 seconds), they say when the catalog last matched the bucket.
 
 ## Why an archived file cannot be replaced
 

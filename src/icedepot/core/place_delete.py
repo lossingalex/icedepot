@@ -415,7 +415,7 @@ def _forget_folders(
 
 def _save(s3: Any, bucket: str, held: marker.Held, outcome: Outcome) -> None:
     try:
-        settled = sync.save_under_lock(s3, bucket, held)
+        settled = sync.save_under_lock(s3, bucket, held, deleting=True)
     except sync.SyncError as error:
         outcome.warnings.append(
             f"Catalog snapshot not saved: {sync.snapshot_problem(error)}. "

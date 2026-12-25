@@ -97,6 +97,14 @@ def received(item: dict[str, Any]) -> str:
     return modified.astimezone(UTC).isoformat(timespec="seconds")
 
 
+def recorded(s3: Any, bucket: str) -> tuple[int, str]:
+    """How many records the bucket has, and when S3 received the newest one ("": there is none).
+    Records are never removed. Raises ClientError or BotoCoreError."""
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=PREFIX)
+    times = [received(item) for page in pages for item in page.get("Contents", [])]
+    return len(times), max(times, default="")
+
+
 @dataclass(frozen=True)
 class RemovedPath:
     """Another path of the file at ``key``, removed at ``removed_at`` by the clock of the computer

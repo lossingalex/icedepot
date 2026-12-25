@@ -167,7 +167,8 @@ def not_done(report: str | None) -> tuple[int, bool]:
         counts = found.get("counts") or {}
         failed = sum(int(counts.get(outcome.name.lower(), 0)) for outcome in FAILURES)
         return failed, found.get("interrupted") is True
-    except (AttributeError, TypeError, ValueError):  # not a summary of ours
+    # Not a summary of ours: the file came from the bucket, so it can hold anything.
+    except (AttributeError, TypeError, ValueError, OverflowError, RecursionError):
         return 0, False
 
 

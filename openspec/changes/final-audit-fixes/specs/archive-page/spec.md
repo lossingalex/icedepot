@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Safe to delete is checked again
-The report SHALL be made again, from the folder and the catalog as they are, after a sync of the catalog (catalog-sync), each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
+The report SHALL be made again, from the folder and the catalog as they are, after a look at the archive (catalog-sync), each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
 
 #### Scenario: A file changed after the upload
 - **WHEN** a file of the folder is changed, or a new one added, and the page is opened again

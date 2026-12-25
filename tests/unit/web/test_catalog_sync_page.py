@@ -91,9 +91,12 @@ def connected() -> auth.Connection:
     return fakes.overview(auth.SignIn.READY, fakes.all_ok())().connection
 
 
-def syncer_of(run: Any, start: Any = at_once, clock: Any = None) -> CatalogSyncer:
+def syncer_of(
+    run: Any, start: Any = at_once, clock: Any = None, look: Any = lambda *_: False
+) -> CatalogSyncer:
+    """``look`` finds something new in the bucket, unless it is given."""
     runner = web_archive.ArchiveRunner(fakes.overview(), start=start)
-    return CatalogSyncer(runner, run, clock or Clock())
+    return CatalogSyncer(runner, run, clock or Clock(), look)
 
 
 @pytest.mark.parametrize("result", [UP_TO_DATE, sync.SyncError("no answer")])
@@ -132,6 +135,27 @@ def test_refresh_does_not_wait_for_an_upload_or_a_slow_sync() -> None:
     assert syncer._runner._claim()
     assert not syncer.refresh(connected())
     assert calls.count == 1
+
+
+def test_refresh_syncs_only_when_something_is_new() -> None:
+    """So it also answers while another folder uploads, and at once for a large archive."""
+    calls = Calls()
+    syncer = syncer_of(calls, look=lambda *_: True)
+    assert syncer._runner._claim()
+    assert syncer.refresh(connected()) and calls.count == 0
+    assert not syncer.refresh(fakes.overview()().connection)  # signed out
+
+
+def test_refresh_when_the_look_fails_or_takes_too_long() -> None:
+    def fails(*_: object) -> bool:
+        raise sync.SyncError("no answer")
+
+    calls = Calls()
+    assert not syncer_of(calls, look=fails).refresh(connected())
+    answer = threading.Event()
+    assert not syncer_of(calls, look=lambda *_: answer.wait(5)).refresh(connected(), 0.01)
+    answer.set()
+    assert calls.count == 0
 
 
 def test_refresh_does_not_trust_a_sync_that_began_before() -> None:

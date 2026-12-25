@@ -12,7 +12,7 @@ A file that this computer deletes from the archive SHALL leave the open basket a
 - **THEN** the page says that 2 files were taken out because they are not in the archive any more, and the price is for the others
 
 ### Requirement: A refused file does not hold back the email
-When S3 will restore some files of a basket and the request of others failed, IceDepot SHALL write the marker for the failed ones too, or the email would wait for them for ever. Before such a file is requested again, its marker SHALL be removed. The basket file SHALL be written only once.
+When S3 will restore some files of a basket and the request of others failed, IceDepot SHALL write the marker for the failed ones too, or the email would wait for them for ever. Before such a file is requested again, its marker SHALL be removed. When S3 then accepts one, the `.sent` file of the basket SHALL be removed too, so an email comes for it. The basket file SHALL be written only once.
 
 #### Scenario: One file fails
 - **WHEN** S3 refuses the restore of one file of a three-file basket
@@ -21,6 +21,10 @@ When S3 will restore some files of a basket and the request of others failed, Ic
 #### Scenario: Asked for again
 - **WHEN** the user requests the refused file once more
 - **THEN** its marker is removed first, so the email waits for it
+
+#### Scenario: After the first email
+- **WHEN** the email for the other files was sent, and S3 accepts the refused file at the second request
+- **THEN** a second email comes when that file is ready
 
 ## MODIFIED Requirements
 

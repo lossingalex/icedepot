@@ -30,6 +30,7 @@ from moto import mock_aws
 
 from icedepot.core import (
     archive,
+    archive_delete,
     archive_job,
     auth,
     awake,
@@ -985,8 +986,9 @@ def test_a_catalog_that_could_not_be_synced_is_said_beside_safe_to_delete(
         def fails(*_: object, **__: object) -> sync.SyncResult:
             raise sync.SyncError("the bucket could not be read")
 
-        monkeypatch.setattr(sync, "sync", fails)
-    elif why == "busy":  # another folder is being uploaded
+        monkeypatch.setattr(sync, "look", fails)
+    elif why == "busy":  # something is new, and another folder is being uploaded
+        monkeypatch.setattr(sync, "look", lambda *_: False)
         assert page.runner._claim()
     elif why == "signed out":
         seen[0] = fakes.overview()()
@@ -1007,6 +1009,46 @@ def test_a_catalog_that_could_not_be_synced_is_said_beside_safe_to_delete(
     assert "on another computer since then may still be listed as safe to delete" in text
     note = re.sub(r"\s+", " ", page.get("/archive/note").text)
     assert f"This computer's catalog last matched the bucket {BUCKET} at 20" in note
+
+
+def test_a_folder_is_checked_while_another_one_uploads(
+    folder: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert page.runner._claim()
+    text = page.text("/archive/run")
+    assert "The whole folder is safe to delete" in text and "Not checked against" not in text
+
+
+def test_a_delete_cut_off_on_another_computer_counts(
+    folder: Path, session: boto3.Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files are gone, and no catalog says so yet: only the deletion record does."""
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+
+    def cut_off(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as killed, pytest.raises(KeyboardInterrupt):
+        killed.setattr(sync, "save_under_lock", cut_off)
+        killed.setattr(archive_delete, "release_lock", lambda *_: None)
+        on_another_computer(session, tmp_path / "other computer", "2019")
+    assert data_keys(session) == []
+    for held in marker._AT_WORK.held():  # it was another process
+        marker._AT_WORK.remove(held)
+    marker._OURS.clear()
+    text = page.text("/archive/run")  # its lock is still there
+    assert "Not checked against the archive just now." in text
+    found = marker.load(session.client("s3"), BUCKET).marker.lock
+    assert found is not None
+    marker.remove_lock(session.client("s3"), BUCKET, found.id, found.expires)
+    text = page.text("/archive/run")
+    assert "Nothing in this folder is safe to delete now." in text
+    assert "Not checked against the archive" not in text
 
 
 def test_safe_to_delete_is_looked_at_again(folder: Path, session: boto3.Session) -> None:

@@ -28,6 +28,7 @@ MAX_IMAGE_BYTES = 4 * 1000**3
 META_CATALOG_VERSION = "icedepot-catalog-version"
 META_OBJECTS = "icedepot-objects"
 META_GENERATION = "icedepot-generation"
+META_DELETIONS = "icedepot-deletions"  # how many deletion records the catalog takes in
 GZIP = "application/gzip"
 
 _NAME = re.compile(r"^_catalog/catalog-(\d{8}T\d{6}Z)-[0-9a-f]{6}\.sqlite\.gz$")
@@ -96,15 +97,27 @@ def list_snapshots(s3: Any, bucket: str) -> list[Snapshot]:
     return sorted(found, key=lambda snap: snap.key)
 
 
-def _stored(s3: Any, bucket: str, key: str) -> tuple[str | None, int | None]:
-    """The snapshot's ``icedepot-sha256`` and ``icedepot-generation``, when it has them."""
+def _stored(s3: Any, bucket: str, key: str) -> tuple[str | None, int | None, int | None]:
+    """The snapshot's ``icedepot-sha256``, ``icedepot-generation`` and ``icedepot-deletions``,
+    when it has them."""
     try:
         answer = s3.head_object(Bucket=bucket, Key=key)
     except (ClientError, BotoCoreError):
-        return None, None
+        return None, None, None
     meta = {str(k).lower(): str(v) for k, v in (answer.get("Metadata") or {}).items()}
-    generation = meta.get(META_GENERATION, "")
-    return meta.get(storage.META_SHA256), int(generation) if generation.isdigit() else None
+    return meta.get(storage.META_SHA256), _number(meta, META_GENERATION), taken_in(answer)
+
+
+def _number(meta: dict[str, str], name: str) -> int | None:
+    value = meta.get(name, "")
+    return int(value) if value.isdigit() else None
+
+
+def taken_in(answer: dict[str, Any]) -> int | None:
+    """How many deletion records the snapshot of this HeadObject answer takes in. None when an
+    older IceDepot saved it."""
+    meta = {str(k).lower(): str(v) for k, v in (answer.get("Metadata") or {}).items()}
+    return _number(meta, META_DELETIONS)
 
 
 def save(
@@ -115,21 +128,23 @@ def save(
     keep: int = KEEP,
     now: datetime | None = None,
     generation_after: int = 0,
+    deleted: int = 0,
 ) -> Saved:
     """Save a snapshot of the catalog's part for ``bucket``, unless the newest one holds it.
 
     A new snapshot gets the generation one above the highest of ``generation_after`` (the
     generation in ``icedepot.json``) and the newest snapshot's. Then the snapshots older than
-    the newest ``keep`` are removed. Raises SnapshotError when the snapshot cannot be saved;
+    the newest ``keep`` are removed. ``deleted`` is the number of deletion records that the
+    catalog takes in. Raises SnapshotError when the snapshot cannot be saved;
     a failed removal is only reported in the result.
     """
     image = cat.bucket_image(bucket)
     digest = hashlib.sha256(image).hexdigest()
     existing = list_snapshots(s3, bucket)
-    newest_sha, newest_generation = (
-        _stored(s3, bucket, existing[-1].key) if existing else (None, None)
+    newest_sha, newest_generation, newest_deleted = (
+        _stored(s3, bucket, existing[-1].key) if existing else (None, None, None)
     )
-    if existing and newest_sha == digest:
+    if existing and newest_sha == digest and (newest_deleted or 0) == deleted:
         saved = Saved(existing[-1].key, unchanged=True, generation=newest_generation, sha256=digest)
     else:
         generation = max(generation_after, newest_generation or 0) + 1
@@ -147,6 +162,7 @@ def save(
                     META_CATALOG_VERSION: str(catalog.SCHEMA_VERSION),
                     META_OBJECTS: str(cat.object_count(bucket)),
                     META_GENERATION: str(generation),
+                    META_DELETIONS: str(deleted),
                     storage.META_SCHEMA: storage.LAYOUT_VERSION,
                 },
                 ChecksumCRC64NVME=storage.crc64nvme_b64(storage.crc64nvme(data)),

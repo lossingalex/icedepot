@@ -1023,12 +1023,17 @@ def _mark_failed(
 def _unmark(s3: Any, bucket: str, basket_id: str, keys: list[str]) -> None:
     """Take the markers of failed files away before they are asked for again: the email waits for
     them now. A marker that stays only means that the email may come too early."""
-    for start in range(0, len(keys), 1000):
-        markers = [{"Key": ready_marker_key(basket_id, key)} for key in keys[start : start + 1000]]
+    _take_away(s3, bucket, [ready_marker_key(basket_id, key) for key in keys])
+
+
+def _take_away(s3: Any, bucket: str, markers: list[str]) -> None:
+    """Remove markers of the restore email, empty objects under ``_restores/``. Never raises."""
+    for start in range(0, len(markers), 1000):
+        some = [{"Key": key} for key in markers[start : start + 1000]]
         try:
-            s3.delete_objects(Bucket=bucket, Delete={"Objects": markers, "Quiet": True})
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": some, "Quiet": True})
         except (ClientError, BotoCoreError) as error:
-            log.warning("Ready markers of basket %s not taken away: %s", basket_id, error)
+            log.warning("Markers of the restore email not taken away: %s", error)
             return
 
 
@@ -1147,6 +1152,10 @@ def request(
         answers = list(pool.map(lambda key: _restore_one(s3, bucket, key, tier, days, stamp), todo))
         results = list(zip(todo, answers, strict=True))
         store._record(basket.id, results)
+        if basket.requested_at is not None and any(a.state in (REQUESTED, READY) for a in answers):
+            # Files asked for again: the email of the others may be sent already, and there is one
+            # for each ``.sent``. Before the markers, which can make the function send it.
+            _take_away(s3, bucket, [f"{BASKETS_PREFIX}{basket.id}.sent"])
         ready_keys = [key for key, answer in results if answer.state == READY]
         unmarked = sum(1 for key in ready_keys if not _mark_ready(s3, bucket, basket.id, key))
         failed = [key for key, answer in results if answer.state == FAILED]
