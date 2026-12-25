@@ -1,4 +1,4 @@
-{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit). #}
+{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit), and what `_phone_access.html` expects. #}
 {% extends "base.html" %}
 {% block title %}Settings: IceDepot{% endblock %}
 {% block content %}
@@ -9,7 +9,7 @@
 
     <section class="card" aria-labelledby="previews-title">
       <h2 id="previews-title">Pictures saved on this computer</h2>
-      <p>The first time you look at a picture or a video, IceDepot downloads its preview from your bucket and keeps a copy on this computer. Next time it opens at once, without a download.</p>
+      <p>IceDepot keeps the previews you looked at on this computer, so that they open at once the next time.</p>
       {% if limit %}
       <p class="room" id="room">{{ used|size }} of {{ limit|number }} GB used</p>
       <progress max="{{ limit_bytes }}" value="{{ [used, limit_bytes]|min }}" aria-labelledby="room"></progress>
@@ -23,13 +23,15 @@
         <p class="hint" id="limit-hint">From {{ range.MIN_PREVIEW_LIMIT|number }} to {{ range.MAX_PREVIEW_LIMIT|number }} GB. {{ range.DEFAULT_PREVIEW_LIMIT }} GB is a good choice for most people.</p>
       </form>
       {% endif %}
-      <p>When the space is full, the pictures you looked at longest ago are removed from this computer. IceDepot downloads them again when you open them. Your own files and your archive are never touched.</p>
+      <p>When the space is full, the previews you looked at longest ago make room. Your own files and your archive are never touched.</p>
       <p class="hint">Folder: <code>{{ folder }}</code></p>
     </section>
 
+    {% include "_phone_access.html" %}
+
     <section class="card" id="leave-out" aria-labelledby="leave-out-title">
       <h2 id="leave-out-title">Files to leave out of the archive</h2>
-      <p>When you archive a folder, IceDepot does not read or upload the files you leave out here. The review lists them. After an upload, IceDepot does not call them, or a folder that holds one, safe to delete.</p>
+      <p>IceDepot does not read or upload these files when you archive a folder. The review lists them. They are never called safe to delete, nor is a folder that holds one.</p>
       {% if rules_saved %}<p class="notice" role="status">Saved.</p>{% endif %}
       {% if rules_problem %}<p class="banner problem" role="alert">{{ rules_problem }}</p>{% endif %}
       {% if limit %}
@@ -54,7 +56,7 @@
         <div class="actions"><button class="button">Save</button></div>
       </form>
       {% endif %}
-      <p>These files stay on your computer. What is in the archive already stays there. A folder you reviewed before a change here is looked at again before its upload.</p>
+      <p>What is in the archive already stays there. A folder you reviewed before a change here is looked at again before its upload.</p>
       <p class="hint">System and temporary files are always left out: {% for name in always %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Files you choose one by one, and the Apple Photos import, do not follow these rules.</p>
     </section>
 {% endblock %}

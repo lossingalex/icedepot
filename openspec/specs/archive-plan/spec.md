@@ -7,33 +7,14 @@ Defines how IceDepot turns the hashed files of a chosen folder into an archive p
 ## Requirements
 
 ### Requirement: Keys keep the original path
-The key of a file to upload SHALL be `data/<collection>/<relative path>`, with `/` separators, normalized to Unicode NFC. Characters that are not allowed in Windows file names SHALL be kept in the key.
+The key of a file to upload SHALL be `data/<folder of the archive>/<path in the chosen folder>` (specs/archive-folders), with `/` separators, normalized to Unicode NFC. Characters that are not allowed in Windows file names SHALL be kept in the key.
 
 #### Scenario: File in a subfolder
-- **WHEN** the file `Koh Samui/IMG_4821.HEIC` is planned in the collection `photos-2019`
+- **WHEN** the file `Koh Samui/IMG_4821.HEIC` is planned into the folder `photos-2019`
 - **THEN** its key is `data/photos-2019/Koh Samui/IMG_4821.HEIC`
 
-### Requirement: Collection names
-The collection name SHALL default to the name of the chosen folder as given (not the target of a link), in NFC form. A name that is empty, `.` or `..`, longer than 255 bytes in UTF-8, holds `/`, `\`, control or invisible formatting characters or line breaks, or starts or ends with any whitespace, SHALL be refused with a message that says why.
-
-#### Scenario: Default name
-- **WHEN** the user plans the folder `/Users/me/Pictures/photos-2019` without a collection name
-- **THEN** the collection is `photos-2019`
-
-#### Scenario: Linked folder
-- **WHEN** the chosen folder `Trips 2019` is a link to a folder named `real-name`
-- **THEN** the collection is `Trips 2019`
-
-#### Scenario: Invisible character
-- **WHEN** the user gives a collection name holding a zero-width space
-- **THEN** the plan is refused with a message about invisible characters
-
-#### Scenario: Name with a slash
-- **WHEN** the user gives the collection name `2019/trips`
-- **THEN** the plan is refused with a message that a collection name cannot hold `/`
-
 ### Requirement: Already archived files are left out
-A file SHALL be planned as already archived, and not uploaded, when the catalog holds a verified object in the plan's bucket with the same SHA-256 at the same collection and relative path, as its own path or as an alias. A verified object in another bucket, or in no recorded bucket, SHALL NOT count.
+A file SHALL be planned as already archived, and not uploaded, when the catalog holds a verified object in the plan's bucket with the same SHA-256 at the place the file is planned for, as its own path or as an alias. A verified object in another bucket, or in no recorded bucket, SHALL NOT count.
 
 #### Scenario: Same folder archived twice
 - **WHEN** every file of a folder is already in the catalog, verified in the plan's bucket, at the same paths with the same SHA-256

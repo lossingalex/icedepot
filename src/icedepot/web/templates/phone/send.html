@@ -1,0 +1,62 @@
+{# Choose photos and send them to the computer (specs/phone-access). phone.js sends them. Expects `field` (see `_folder_field.html`) and `rows`, the last sendings. #}
+{% extends "phone/base.html" %}
+{% set active = "send" %}
+{% block title %}Add photos: IceDepot{% endblock %}
+{% block content %}
+    <h1>Add photos</h1>
+    <p class="lede">Your phone sends them to your computer, which archives them.</p>
+    <noscript><p class="banner" role="alert">Sending photos needs JavaScript. Turn it on for this page, then reload it.</p></noscript>
+
+    <section class="card" id="originals" aria-labelledby="original-title">
+      <h2 id="original-title">To send the originals</h2>
+      <p>An iPhone sends converted copies without the place, unless you change this. Check it each time you choose:</p>
+      <ol class="phone-steps">
+        <li>In the list of your photos, tap <strong>Options</strong>.</li>
+        <li>Under Format, choose <strong>Current</strong>.</li>
+        <li>Turn on <strong>Location</strong>.</li>
+      </ol>
+      <p class="hint">Of a Live Photo, the iPhone sends the photo without its moving part. It may convert a video all the same.</p>
+    </section>
+
+    <form method="post" class="phone-form" data-send hidden>
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <div data-choose>
+        <input type="file" id="files" class="sr-only" accept="image/*,video/*" multiple>
+        <label for="files" class="button full">{{ icon("images") }} Choose photos and videos</label>
+      </div>
+      <div data-chosen hidden>
+        <p class="status" data-count aria-live="polite"></p>
+        {% include "_folder_field.html" %}
+        <button type="submit" class="button full">{{ icon("upload") }} Send to the computer</button>
+        <label for="files" class="button secondary full">Choose others</label>
+      </div>
+      <div data-sending hidden>
+        <p class="status" data-progress-text aria-live="polite"></p>
+        <progress max="1" value="0" aria-label="Sending"></progress>
+        <p class="hint">Keep this page open and your phone unlocked until everything is sent.</p>
+      </div>
+      <div data-failed hidden>
+        <div class="banner" role="alert"><p data-failed-text></p><ul class="paths" data-failed-list></ul></div>
+        <button type="button" class="button full" data-retry>{{ icon("refresh-cw") }} Send the rest</button>
+        <button type="button" class="button secondary full" data-go-on>Go on without them</button>
+      </div>
+    </form>
+
+    {% if rows %}
+    <section aria-labelledby="last-title">
+      <h2 id="last-title">Sent earlier</h2>
+      <ul class="phone-rows">
+        {% for row in rows %}
+        <li><a href="/send/{{ row.id }}"><strong>{{ row.sent.sending.arrived|length|plural("file") }}, {{ row.sent.sending.at.strftime("%H:%M") }}</strong>
+          <span class="hint">{% if not row.sent.review %}Sent, not looked at yet{% elif not row.state %}Taken off the list on the computer
+            {%- elif row.state.phase == Phase.PLANNED %}Waits for your answer
+            {%- elif row.state.phase == Phase.DONE %}Finished
+            {%- elif row.state.phase in (Phase.FAILED, Phase.STOPPED) %}Not archived yet
+            {%- else %}On its way{% endif %}</span></a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/folder-field.js" defer></script>
+  <script src="/static/phone.js" defer></script>{% endblock %}

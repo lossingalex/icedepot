@@ -517,6 +517,23 @@ def _exif_media(exif: Image.Exif) -> Media:
     )
 
 
+def has_place(path: Path) -> bool | None:
+    """Whether a photo says where it was taken. None when that is not known: for a video, or a
+    photo that cannot be read. Reads the metadata only, not the picture."""
+    if kind_of(path.name) != PHOTO:
+        return None
+    try:
+        if path.suffix.lower() in HEIF_EXTENSIONS:
+            exif = Image.Exif()
+            exif.load(bmff.read_still(path).exif or b"")
+        else:
+            with Image.open(path) as image:
+                exif = image.getexif()
+        return _exif_media(exif).lat is not None
+    except Exception:  # any decoder error: it is only not known
+        return None
+
+
 _EXIF_DATE = re.compile(r"^\s*(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
 _OFFSET = re.compile(r"^\s*([+-])(\d{2}):?(\d{2})\s*$")
 

@@ -128,13 +128,13 @@ def test_files_already_archived_are_not_read_again(app_dir: Path) -> None:
                 status=catalog.STATUS_VERIFIED,
                 bucket=BUCKET,
             )
-        parts = chunks.split(files, GB, collection="photos", archive_catalog=cat, bucket=BUCKET)
+        parts = chunks.split(files, GB, into="photos", archive_catalog=cat, bucket=BUCKET)
         assert [entry.rel_path for entry in parts.known] == ["done.jpg"]
         assert parts.known_bytes == 4
         assert names(parts.chunks[0]) == ["touched.jpg", "new.jpg"]
-        other = chunks.split(files, GB, collection="photos", archive_catalog=cat, bucket="other")
+        other = chunks.split(files, GB, into="photos", archive_catalog=cat, bucket="other")
         assert other.known == []
-        none = chunks.split(files, GB, collection="photos", archive_catalog=cat, bucket=None)
+        none = chunks.split(files, GB, into="photos", archive_catalog=cat, bucket=None)
         assert none.known == []
 
 
@@ -232,7 +232,7 @@ def run_chunks(
     return chunks.carry_out_in_chunks(
         parts.chunks,
         root=folder,
-        collection="photos",
+        into="photos",
         s3=s3,
         bucket=BUCKET,
         source=folder,
@@ -300,7 +300,7 @@ def test_rerun_reads_only_what_is_left(
     write(folder / "new.jpg", b"N" * 10)
     with catalog.open_catalog(app_dir) as cat:
         parts = chunks.split(
-            scanner.scan(folder).files, 50, collection="photos", archive_catalog=cat, bucket=BUCKET
+            scanner.scan(folder).files, 50, into="photos", archive_catalog=cat, bucket=BUCKET
         )
     assert [entry.rel_path for entry in parts.known] == [
         "a.jpg",

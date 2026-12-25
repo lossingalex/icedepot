@@ -61,7 +61,7 @@ def remove_path_command(
     path: Annotated[
         str,
         typer.Argument(
-            help="The other path to remove, as collection/path, such as phone/a.jpg. "
+            help="The other path to remove, such as phone/a.jpg. "
             "`icedepot delete KEY` lists them before it asks anything."
         ),
     ],

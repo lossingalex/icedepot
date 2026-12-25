@@ -12,7 +12,7 @@ from typing import Any
 
 from icedepot.core import bucket_files, storage
 
-VERSION = 2
+VERSION = 3
 META_README = "icedepot-readme"
 CONTENT_TYPE = "text/plain; charset=utf-8"
 PROJECT_URL = "https://github.com/lossingalex/icedepot"
@@ -46,9 +46,9 @@ folders. Anyone who can sign in to this AWS account can restore them with the AW
 
 WHAT IS WHERE
 -------------
-data/<collection>/<folders>/<file>
-    The archived files, in the Glacier Deep Archive storage class. A collection is the name
-    given to one archived folder, for example data/photos-2019/Holiday/IMG_4821.HEIC.
+data/<folders>/<file>
+    The archived files, in the Glacier Deep Archive storage class, in the folder they were
+    saved in, for example data/photos/2019/Holiday/IMG_4821.HEIC.
 _thumbs/
     Small previews (WebP pictures, MP4 clips), named by the SHA-256 of the file they show.
 _manifests/
@@ -96,12 +96,12 @@ With the AWS CLI (https://aws.amazon.com/cli/), signed in to this account. On Wi
 each command on one line, without the backslashes:
 
   aws s3api restore-object --bucket {bucket} \\
-      --key "data/<collection>/<path>" \\
+      --key "data/<folders>/<file>" \\
       --restore-request '{{"Days":7,"GlacierJobParameters":{{"Tier":"Bulk"}}}}'
 
 Once the restore is completed (up to 48 hours):
 
-  aws s3 cp "s3://{bucket}/data/<collection>/<path>" .
+  aws s3 cp "s3://{bucket}/data/<folders>/<file>" .
 
 For thousands of files, S3 Batch Operations can restore a whole list at once (see the AWS
 documentation for "S3 Batch Operations restore").

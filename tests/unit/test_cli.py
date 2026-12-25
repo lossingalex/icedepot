@@ -2,6 +2,7 @@
 """The `icedepot` command: specs/command-line. The server and the browser are fakes."""
 
 import asyncio
+import errno
 import logging
 import socket
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
@@ -17,21 +19,25 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.core import service
+from icedepot.web.settings import every_browser_knows_the_name
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
-    calls: dict[str, list] = {"run": [], "browser": []}
+def fakes(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, list]]:
+    calls: dict[str, list] = {"run": [], "browser": [], "ipv6": []}
 
-    def fake_run(server, sock: socket.socket) -> None:
-        calls["run"].append((server, sock.getsockname()))
+    def fake_run(server, socks: list[socket.socket]) -> None:
+        calls["run"].append((server, socks[0].getsockname()))
+        calls["ipv6"] += [sock.getsockname()[:2] for sock in socks[1:]]
         server.started = True  # what Uvicorn does once it listens
 
     monkeypatch.setattr(cli, "run_server", fake_run)
+    monkeypatch.setattr(cli, "every_browser_knows_the_name", lambda: True)
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: calls["browser"].append(url))
-    return calls
+    yield calls
+    wait_for_browser_thread()  # or it opens the browser of the next test
 
 
 def wait_for_browser_thread() -> None:
@@ -61,7 +67,8 @@ def test_serve_no_browser(fakes: dict[str, list]) -> None:
     [(_server, (host, port))] = fakes["run"]
     assert host == "127.0.0.1"
     assert port > 0
-    assert f"http://127.0.0.1:{port}/?token=" in result.output
+    assert f"http://icedepot.localhost:{port}/?token=" in result.output
+    assert "put 127.0.0.1 in place of icedepot.localhost" in " ".join(result.output.split())
     wait_for_browser_thread()
     assert fakes["browser"] == []
 
@@ -72,7 +79,7 @@ def test_plain_start_opens_the_browser(fakes: dict[str, list], args: list[str]) 
     assert result.exit_code == 0, result.output
     wait_for_browser_thread()
     [url] = fakes["browser"]
-    assert url.startswith("http://127.0.0.1:")
+    assert url.startswith("http://icedepot.localhost:")
     assert "?token=" in url
     assert url in result.output
 
@@ -105,6 +112,89 @@ def test_port_in_use(fakes: dict[str, list]) -> None:
     assert result.exit_code == 1
     assert f"port {port}" in result.output
     assert fakes["run"] == []
+
+
+@pytest.fixture
+def usual_port(monkeypatch: pytest.MonkeyPatch) -> int:
+    """A usual port that is free now, whatever else runs on this computer."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    monkeypatch.setattr(cli, "DEFAULT_PORT", port)
+    return port
+
+
+def test_the_usual_port() -> None:
+    assert cli.DEFAULT_PORT == 4233
+
+
+@pytest.mark.parametrize("args", [["serve", "--no-browser"], []])
+def test_the_same_port_at_each_start(
+    fakes: dict[str, list], usual_port: int, args: list[str]
+) -> None:
+    for _ in range(2):
+        assert runner.invoke(cli.app, args).exit_code == 0
+    assert [address for _, address in fakes["run"]] == [("127.0.0.1", usual_port)] * 2
+    assert set(fakes["ipv6"]) <= {("::1", usual_port)}
+
+
+def test_the_usual_port_is_taken(fakes: dict[str, list], usual_port: int) -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", usual_port))
+        taken.listen(1)
+        result = runner.invoke(cli.app, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    [(_server, (host, port))] = fakes["run"]
+    assert host == "127.0.0.1"
+    assert port != usual_port
+    assert f"Port {usual_port} is in use" in result.output
+    assert f":{port}/?token=" in result.output
+
+
+def test_a_random_port(fakes: dict[str, list], usual_port: int) -> None:
+    assert runner.invoke(cli.app, ["serve", "--no-browser", "--port", "0"]).exit_code == 0
+    assert fakes["run"][0][1][1] != usual_port
+
+
+def test_somebody_else_on_ipv6_never_gets_the_token(fakes: dict[str, list]) -> None:
+    try:
+        taken = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError:
+        pytest.skip("this computer has no ::1")
+    with taken:
+        port = str(taken.getsockname()[1])
+        result = runner.invoke(cli.app, ["serve", "--no-browser", "--port", port])
+    assert result.exit_code == 0, result.output
+    assert f"http://127.0.0.1:{port}/?token=" in result.output
+    assert "icedepot.localhost" not in result.output
+    assert fakes["ipv6"] == []
+
+
+def test_a_computer_without_ipv6(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_ipv6(port: int, host: str = "") -> socket.socket:
+        raise OSError(errno.EADDRNOTAVAIL, "no such address")
+
+    monkeypatch.setattr(cli, "bind_socket", no_ipv6)
+    assert cli.bind_ipv6(1) == ([], True)
+
+
+def test_an_older_mac_opens_the_number(
+    fakes: dict[str, list], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "every_browser_knows_the_name", lambda: False)
+    result = runner.invoke(cli.app, ["serve"])
+    wait_for_browser_thread()
+    [url] = fakes["browser"]
+    assert url.startswith("http://127.0.0.1:")
+    assert "in Chrome or Firefox: http://icedepot.localhost:" in result.output
+
+
+@pytest.mark.parametrize(
+    ("mac", "known"),
+    [("", True), ("26.1", True), ("16.0", True), ("27", True), ("15.7.2", False), ("11", False)],
+)
+def test_which_macs_know_the_name(mac: str, known: bool) -> None:
+    assert every_browser_knows_the_name(mac) is known
 
 
 def test_no_host_option() -> None:
@@ -294,7 +384,8 @@ def test_sigterm_to_a_real_server(tmp_path: Path) -> None:
         until = time.monotonic() + 60
         while time.monotonic() < until and not (link.is_file() and link.read_text().strip()):
             time.sleep(0.05)
-        url = link.read_text().strip()
+        # Python asks the system for a name, and not every system knows this one.
+        url = link.read_text().strip().replace("icedepot.localhost", "127.0.0.1")
         while time.monotonic() < until:  # until it answers, also with a refusal
             try:
                 urllib.request.urlopen(url, timeout=5).close()  # noqa: S310 - our own

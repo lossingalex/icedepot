@@ -8,6 +8,9 @@ import os
 import subprocess
 import sys
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
@@ -248,3 +251,29 @@ def test_real_caffeinate_on_macos() -> None:
 def test_real_execution_state_on_windows() -> None:
     with keep_awake() as result:
         assert result.state is awake.State.ON
+
+
+# --- While something comes in small pieces --------------------------------------------
+
+
+def test_awake_until_some_time_after_the_last_use() -> None:
+    held: list[str] = []
+    released = threading.Event()
+
+    @contextmanager
+    def keep() -> Iterator[awake.Awake]:
+        held.append("on")
+        yield awake.Awake(awake.State.NOT_AVAILABLE)
+        held.append("off")
+        released.set()
+
+    used = awake.WhileUsed(0.2, keep)
+    for _ in range(5):
+        used()
+        time.sleep(0.05)
+    assert held == ["on"]  # one block for all of them
+    assert released.wait(5)
+    released.clear()
+    used()
+    assert released.wait(5)
+    assert held == ["on", "off", "on", "off"]

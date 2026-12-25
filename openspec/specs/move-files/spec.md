@@ -7,14 +7,14 @@ Lets the user sort archived files and folders into other folders in IceDepot, wi
 ## Requirements
 
 ### Requirement: Moving is sorting only
-A move SHALL change only the place where IceDepot shows a file: its collection and the path in it. It SHALL NOT write, copy, rename, restore or delete anything under `data/`, and SHALL NOT touch a local file. The path a file was archived from SHALL stay recorded.
+A move SHALL change only the place where IceDepot shows a file: its folder and its name. It SHALL NOT write, copy, rename, restore or delete anything under `data/`, and SHALL NOT touch a local file. The path a file was archived from SHALL stay recorded.
 
 #### Scenario: Folder moved
 - **WHEN** the user moves the folder `trips/Samui` into `Family`
 - **THEN** its files show under `Family/Samui`, and the objects under `data/` are the same as before
 
 ### Requirement: The place shown counts for finding files
-Folders, the library's collections, search, the restore basket, downloads and share links SHALL use the place shown and its file name.
+Folders, the library's folders, search, the restore basket, downloads and share links SHALL use the place shown and its file name.
 
 #### Scenario: Restore after a move
 - **WHEN** `trips/Samui/a.jpg` was moved to `Family/Samui/a.jpg`, then restored and downloaded into a folder
@@ -28,7 +28,7 @@ The archive plan, the safe-to-delete report, the audit and the delete of a file 
 - **THEN** nothing is uploaded, and the report lists the local files as safe to delete
 
 ### Requirement: Where files can go
-Files and folders SHALL be movable into any folder of the same bucket, also outside the collection they are in, and into a new folder. A folder SHALL also be movable to the top, where it is a collection, and a collection into a folder. Both parts of a Live Photo SHALL move together. A folder that exists already SHALL be used as it is written, whatever the case typed.
+Files and folders SHALL be movable into any folder of the same bucket, also outside the folder at the top they are in, and into a new folder. A folder SHALL also be movable to the top, and one at the top into a folder. Both parts of a Live Photo SHALL move together. A folder that exists already SHALL be used as it is written, whatever the case typed.
 
 #### Scenario: New folder
 - **WHEN** the user moves a file into the new folder `2019/Summer` of `Family`
@@ -36,7 +36,7 @@ Files and folders SHALL be movable into any folder of the same bucket, also outs
 
 #### Scenario: New folder at the top
 - **WHEN** the user ticks two files, chooses "All folders" and writes `Best of`
-- **THEN** both files show in the new folder `Best of`, beside the other collections
+- **THEN** both files show in the new folder `Best of`, beside the others
 
 #### Scenario: Case of a folder
 - **WHEN** the folder `Family` exists and the user moves a file into `family`
@@ -141,11 +141,11 @@ After a move, the page SHALL say how many files went where, and offer "Undo", wh
 - **THEN** its files show where they were, and the page says so
 
 ### Requirement: Moving is explained
-The Folders page SHALL say in plain words, open on its first page, how to move files, that files in Deep Archive and on the computer are not touched, that the sorting is there to organize the archive and to make restoring easier, that a restore saves files in the folders shown, and that files archived later show at the path they have on the computer. The Move page SHALL say that the files are not touched.
+The Folders page SHALL say in one line on its first page how to sort files, and that the files in Deep Archive do not change. Its help (specs/in-app-help) SHALL say the rest: that nothing changes on the computer either, and that files archived later show in the folder they are archived into, also when that folder was moved. The Move page SHALL say that nothing changes in Deep Archive or on the computer.
 
 #### Scenario: First visit
 - **WHEN** the user opens Folders
-- **THEN** "How moving works" is open and says that the files in Deep Archive are never touched
+- **THEN** one line below the title says to drag files or folders to sort them, and that the files in Deep Archive do not change
 
 ### Requirement: Sync after a move
 After a move on the pages, IceDepot SHALL start a catalog sync in the background. When a sync is under way, one more SHALL follow it. During an upload none SHALL start: the upload saves the catalog when it ends.

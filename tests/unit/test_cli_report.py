@@ -149,9 +149,13 @@ def test_report_collection_option(
     folder = tmp_path / "2019"
     write(folder / "a.jpg", b"one")
     assert archive(folder, "--yes", "--collection", "trips").exit_code == 0
-    assert "a.jpg: not archived" in run_report(folder).output
     result = run_report(folder, "--collection", "trips")
     assert "The whole folder" in result.output
+    # Without a folder, the one it went to last is used, and said.
+    result = run_report(folder)
+    assert "This folder went to trips in the archive before" in result.output
+    assert "The whole folder" in result.output
+    assert "a.jpg: not archived" in run_report(folder, "--folder", "2019").output
 
 
 def test_report_errors(tmp_path: Path) -> None:
@@ -159,9 +163,9 @@ def test_report_errors(tmp_path: Path) -> None:
     assert missing.exit_code == 1
     assert "missing" in missing.output
     write(tmp_path / "2019" / "a.jpg")
-    bad = run_report(tmp_path / "2019", "--collection", "a/b")
+    bad = run_report(tmp_path / "2019", "--collection", "a/..")
     assert bad.exit_code == 1
-    assert "cannot hold" in bad.output
+    assert "cannot be the name" in bad.output
 
 
 def test_report_has_its_options() -> None:

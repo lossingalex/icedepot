@@ -412,7 +412,7 @@ def test_note_text(folder: Path, cat: catalog.Catalog) -> None:
     assert f"last looked at, on {looked:%Y-%m-%d %H:%M}" in text  # not the time it is written
     assert text.startswith("IceDepot: where did my files go\n")
     assert f"Folder on this computer: {folder}" in text
-    assert "Collection: photos" in text
+    assert "Folder in the archive: photos" in text
     assert f"Bucket: {BUCKET}" in text
     assert "Key prefix: data/photos/" in text
     assert "Files listed: 1 (1 bytes)" in text
@@ -463,14 +463,14 @@ def test_note_names_the_bucket_checked(folder: Path, cat: catalog.Catalog) -> No
 
 
 def test_note_without_a_known_bucket(folder: Path) -> None:
-    result = report.Report(root=folder, collection=COLLECTION)
+    result = report.Report(root=folder, into=COLLECTION)
     result.safe.append(report.SafeFile("a.jpg", "data/photos/a.jpg", 1, None))
     text = report.note_text(result, "0.1.0")
     assert "Bucket: the IceDepot bucket of your AWS account" in text
 
 
 def test_note_escapes_line_breaks(folder: Path) -> None:
-    result = report.Report(root=folder, collection=COLLECTION)
+    result = report.Report(root=folder, into=COLLECTION)
     result.safe.append(report.SafeFile("a\nb.jpg", "data/photos/a\nb.jpg", 1, None))
     text = report.note_text(result, "0.1.0")
     assert "a\\nb.jpg -> data/photos/a\\nb.jpg\n" in text

@@ -5,7 +5,7 @@
 | Maintainer | Alex Lossing (@lossingalex) |
 | Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21). No local deletes from 2026-12-16 (section 22) |
 | What it is | Open-source app to copy files into AWS S3 Glacier Deep Archive, verify them, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
-| Platforms | macOS first, Windows compatible. No mobile for now |
+| Platforms | macOS first, Windows compatible. No mobile app; a phone on the home Wi-Fi can add and view photos in its browser (2026-12-25) |
 | Stack | Python 3.11.5+, packaged with uv (`uvx icedepot`), local web interface |
 | License (planned) | Apache-2.0 |
 
@@ -55,7 +55,7 @@
 
 **Non-goals (for now)**
 - Backup or sync of live folders, snapshots, versioned history of changing files.
-- Mobile apps.
+- Mobile apps. (A small page for a phone on the home Wi-Fi exists since 2026-12-25: `openspec/specs/phone-access`.)
 - Multi-user accounts, sharing workspaces, hosted storage.
 - Other storage providers (pCloud, Backblaze B2, Google Cloud). Possible later behind a small interface.
 - Client-side encryption of archived files in v1 (see open questions).
@@ -120,12 +120,12 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 ### 4.3 Browse and search
 | Feature | Priority | Notes |
 |---|---|---|
-| Folder view (collections and original paths) | Must | As thumbnails or as a tree of the whole archive. |
+| Folder view (folders of the archive) | Must | As thumbnails or as a tree of the whole archive. |
 | Move files and folders into other folders | Should | Decided 2026-12-23: sorting only. It changes where IceDepot shows a file and where a restore saves it; the object keeps its key. Recorded in the bucket (7). Empty folders can be made to sort files into; they are recorded the same way. |
 | Library: grid with a full screen viewer (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
-| Filters: date range, type, size, camera, collection, restore status | Must | |
+| Filters: date range, type, size, camera, folder, restore status | Must | |
 | Tags, notes, favorites | Should | Stored in the catalog, backed up to S3. Dropped until there is a real need (26). |
 | Saved searches / smart albums | Should | Dropped until there is a real need (26). |
 | Map view from GPS and offline place names | Could | Offline reverse geocoding (no data leaves the Mac). |
@@ -218,7 +218,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 ## 6. Architecture
 
 ```
-            Browser tab (http://127.0.0.1:<random port>)
+            Browser tab (http://icedepot.localhost:4233)
             Jinja2 pages + HTMX + small scripts of its own (no Node build)
                               │  cookie session, CSRF, Host/Origin checks
 ┌─────────────────────────────▼───────────────────────────────────────┐
@@ -273,15 +273,15 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 
 ## 7. Bucket layout (open spec)
 
-Default bucket name: `icedepot-<account-id>-<region>`. One bucket per owner; several "collections" inside.
+Default bucket name: `icedepot-<account-id>-<region>`. One bucket per owner; several folders inside.
 
 ```
 s3://icedepot-123456789012-us-east-1/
 ├── README.txt                              STANDARD   how to recover files without IceDepot
 ├── icedepot.json                           STANDARD   marks the bucket: layout version, catalog generation, write lock
 ├── data/                                   DEEP_ARCHIVE
-│   └── <collection>/<original relative path>
-│       e.g. data/photos-2019/Koh Samui/IMG_4821.HEIC
+│   └── <folder of the archive>/<path in the chosen folder>
+│       e.g. data/photo/2019/Koh Samui/IMG_4821.HEIC
 │   └── <collection>/_packs/                reserved for small-file packs (after 1.0)
 ├── _thumbs/                                STANDARD
 │   └── <sha256[0:2]>/<sha256>/
@@ -310,7 +310,7 @@ s3://icedepot-123456789012-us-east-1/
 - **Object metadata** (S3 user metadata, 2 KB limit, ASCII only): `icedepot-sha256`, `icedepot-mtime`, `icedepot-batch`, `icedepot-captured`, `icedepot-schema` (layout version).
 - **Integrity.** Every upload carries a full-object CRC64NVME checksum, which S3 verifies on arrival and returns from HeadObject, for single and multipart uploads alike. SHA-256 is the file's identity (duplicates, thumbnails, restore verification) and lives in `icedepot-sha256` and the manifest. S3's own SHA-256 checksum is not used: for a multipart upload it is a checksum of the part checksums, not of the file.
 - **Never overwrite.** A key that already exists is never written again. Same content: skip. Different content: add a ` (2)` suffix before the extension. The app writes with `If-None-Match: *`, and the bucket policy makes S3 refuse any write under `data/` and `_manifests/` without it (9).
-- **Collections** are named by the user when a batch starts (default: the name of the selected folder). Relative paths start at the selected folder.
+- **The folder of the archive** is a path of one or more names that the user gives when a batch starts, with the name of the selected folder at its end unless they say not to (default: that name alone). The records call its first name the `collection`, and keep the rest in `rel_path`, so keys and records are the same as before folder paths (2026-12-25): `data/<collection>/<rel_path>`.
 - **Multipart:** 64 MB parts (fewer requests, room for very large videos).
 - **Storage classes:** originals in `DEEP_ARCHIVE`, everything else in `STANDARD`. Standard-IA is avoided for thumbnails because of its 128 KB minimum billable object size.
 - **Packs (after 1.0):** `_packs/` is reserved for bundling very small files into standard ZIP files. Not built in 1.0: every file is its own object.
@@ -403,9 +403,10 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 **Least privilege in practice.** The everyday IAM user can do nothing on its own except assume the IceDepot roles. Other sessions (`aws login` as another IAM user, or an unsupported session from the boto3 chain) may carry that identity's full rights, often an administrator. In every case the app assumes the `IceDepotUser` role and works with that, and assumes `IceDepotAdmin` only for the delete and setup screens. If the signed-in identity is the account root user, which cannot assume a role, the app does not use the archive at all: it shows a banner asking the person to sign in as the everyday IAM user from the setup stack. If another identity cannot assume `IceDepotUser`, the app says the setup is missing and links to the setup page. The app never works with the session's own rights.
 
 ### 10.2 Local web server hardening
-- Listen on 127.0.0.1 only, random free port.
+- Listen on loopback only (127.0.0.1 and ::1), port 4233, or a random free one when it is taken.
+- A phone never reaches this server. While the user turns on the access over Wi-Fi, a second server with a small app of its own listens on one private address: add and view photos only, behind a password, off at each start (`openspec/specs/phone-access`). It is plain HTTP, and the app says so.
 - A random token generated at each launch is passed once in the opening URL, then kept in an HttpOnly, SameSite=Strict cookie. Requests without it are rejected.
-- Check the Host header (127.0.0.1 or localhost with the right port) to block DNS-rebinding attacks; check Origin on every state-changing request; CSRF tokens on forms; no CORS.
+- Check the Host header (127.0.0.1, localhost or icedepot.localhost with the right port) to block DNS-rebinding attacks; check Origin on every state-changing request; CSRF tokens on forms; no CORS.
 - AWS credentials live only in the server process, never in the browser or local storage. IceDepot keeps no refresh tokens: the AWS CLI keeps the `aws login` session.
 - Strict Content Security Policy; all assets vendored; no calls to third-party servers.
 - Least privilege: the everyday role cannot delete archived originals. Delete features appear only with the admin role.
@@ -591,7 +592,7 @@ None of these block the build: each has a build default to follow until decided 
 | Build an archive manager on Deep Archive | No existing open-source tool combines plain objects, thumbnail catalog, restore basket and a verified "archive, then safe to delete" flow |
 | Not a backup app like Arq | Arq copies what is on the drive; deleted files live only in old backup records; packed and encrypted format; names only, no previews |
 | Open source first (Apache-2.0); paid convenience app only if demand appears | Small, crowded paid market ($15-50 S3 apps); open format builds trust for archives |
-| Python + uv, Mac first, Windows compatible, no mobile | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
+| Python + uv, Mac first, Windows compatible, no mobile app | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
 | No long-term access keys in the app | Use `aws login`; short-lived credentials only. An optional access key for the everyday IAM user stays in the backlog, to decide later (10.1) |
 | Plain objects with original paths, content-addressed thumbnails | Readable without the app; previews survive renames and dedupe |
 | Name: IceDepot (renamed from Frostbox on 2026-12-10) | "Frostbox" is crowded: a social-media backup startup, a Windows media player, iOS and Android apps, and two US trademark filings. "IceDepot" is free on PyPI and npm with no GitHub repos (checked 2026-12-09), and no software product uses it. A polar depot is where supplies are left to be collected later, which matches archive then restore |
@@ -615,6 +616,8 @@ None of these block the build: each has a build default to follow until decided 
 | Moving a file only changes where IceDepot shows it (2026-12-23) | S3 cannot rename an object in Deep Archive: a real move is a restore (up to 48 hours), a copy and an admin delete of what may be the only copy. A second place in the catalog, with a record in the bucket for each move, gives the same view, is instant and free, and can be undone. The path archived from stays, so "already archived" and "safe to delete" keep working. A real move can be added on top later |
 | Deleting a folder removes places; the archived copy goes with the last one (2026-12-23) | The same content is stored once, however many folders it was found in, so deleting one folder must not take a file out of another. A file with another place is shown there, with the move and deletion records that exist already, so no new kind of record and no new catalog version. Another computer's records can hold that other place: the catalog is synced first, and nothing is deleted unless the plan is still the one shown |
 | Saved previews have a size limit, and the least recently used go first (2026-12-23) | They are copies IceDepot downloaded itself and can download again, and without a limit they slowly fill the disk. The limit is 5 GB unless the user chooses another one. Removing them is a second, narrow exception to safety rule 2, held in one module and named in the safety test |
+| Files are saved in a folder path the user chooses, kept in the key too (2026-12-25) | "Collection" was one more word to learn and allowed one level only. The catalog keeps its two fields (the first name of the path, and the rest), so nothing stored changes and an older IceDepot reads the new keys. Files that are in the archive already stay where they are shown |
+| Help is a panel in each page, opened by the browser itself; the guide stays on GitHub (2026-12-25) | Long explanations on the pages were not read. A panel works without JavaScript and with the keyboard, and loads nothing. No tour that opens by itself, no screenshots in the app. Warnings on deleting, costs and "safe to delete" stay on the page where the user decides |
 | Share links limited to the session lifetime | Presigned URLs made with short-lived credentials stop working when those credentials expire |
 | Catalog sync and write lock for several computers | The archive is often used from more than one computer |
 | Spec-driven workflow with OpenSpec (chosen 2026-12-10, added to M0 on 2026-12-16) | One living spec plus change proposals reviewed as deltas fits the "update the spec in the same pull request" rule; light enough for a solo weekend project. Spec Kit to be tried on one feature only, for workshops; BMAD and Kiro set aside |

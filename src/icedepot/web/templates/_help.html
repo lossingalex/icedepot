@@ -1,0 +1,18 @@
+{# The help of the page (specs/in-app-help): a panel that the Help button opens, with no script. Expects `shell.help` (web/guide.py). #}
+{% set help = shell.help %}
+<aside class="help" id="help" popover role="dialog" aria-labelledby="help-title">
+  <div class="help-head">
+    <h2 id="help-title">{{ help.title }}</h2>
+    <button type="button" class="button quiet help-close" popovertarget="help" popovertargetaction="hide" autofocus>{{ icon("x") }}<span class="sr-only">Close the help</span></button>
+  </div>
+  <p>{{ help.lede }}</p>
+  <ol class="help-way" aria-hidden="true">
+    {% for name, word in help.way %}<li>{{ icon(name) }}<span>{{ word }}</span></li>{% endfor %}
+  </ol>
+  <ol class="help-steps">
+    {% for step in help.steps %}<li><span>{{ step }}</span></li>{% endfor %}
+  </ol>
+  {% for note in help.notes %}<p class="help-note">{{ icon("info") }} <span>{{ note }}</span></p>{% endfor %}
+  <p class="actions"><a class="button secondary" href="{{ help.link }}" target="_blank" rel="noopener noreferrer">{{ icon("book-open") }} Read more in the guide {{ icon("external-link") }}</a></p>
+  <p class="hint">The guide opens on GitHub, in a new tab.</p>
+</aside>

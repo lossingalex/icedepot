@@ -30,7 +30,7 @@ def entry(rel_path: str, size: int, action: Action = Action.UPLOAD) -> plan.Plan
 
 
 def a_plan(*entries: plan.PlanEntry) -> plan.ArchivePlan:
-    return plan.ArchivePlan(collection="c", entries=list(entries))
+    return plan.ArchivePlan(into="c", entries=list(entries))
 
 
 @pytest.fixture

@@ -22,7 +22,7 @@ uv tool install https://github.com/lossingalex/icedepot/archive/refs/heads/main.
 icedepot
 ```
 
-IceDepot opens in your browser. It runs on your own computer only (127.0.0.1). Press Ctrl+C in the terminal to stop it.
+IceDepot opens in your browser. It runs on your own computer only, at `http://icedepot.localhost:4233`. If you want, your phone can [send it photos](docs/guide/phone.md) over your home Wi-Fi. Press Ctrl+C in the terminal to stop it.
 
 Never used a terminal? [Get started](docs/guide/get-started.md) goes through it step by step, with the setup of your AWS account.
 

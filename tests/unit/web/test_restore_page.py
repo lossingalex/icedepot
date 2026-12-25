@@ -27,6 +27,7 @@ from tests import browse_fixtures as bf
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, make_bucket
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 KEYS = ("data/trip/a.jpg", "data/trip/day 2/b.jpg", "data/trip/day 2/c.mov")
 
@@ -194,9 +195,9 @@ def test_back_never_leaves_the_site(back: str) -> None:
 def test_basket_page_estimate_remove_and_clear() -> None:
     page = Page()
     page.post("/restore/add", {"scope": "folder", "collection": "trip", "back": "/restore"})
-    html = unescape(page.client.get("/restore?days=3").text)
+    html = unescape(own(page.client.get("/restore?days=3").text))
     assert "3 files, 600 bytes" in html
-    prices = re.findall(r'<h3[^>]*>(\w+)</h3>.*?<p class="price">([^<]+)</p>', html, re.DOTALL)
+    prices = re.findall(r'<h3[^>]*>(\w+) </h3>.*?<p class="price">([^<]+)</p>', html, re.DOTALL)
     assert prices == [("Bulk", "under $0.01"), ("Standard", "under $0.01")]
     # Each speed has its own button, which names the price.
     buttons = re.findall(r'name="tier" value="(\w+)">([^<]+)</button>', html)

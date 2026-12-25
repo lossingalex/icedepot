@@ -215,7 +215,7 @@ class ArchiveRunner:
     # Adding and removing.
 
     def _job(self, request: saved.Request, saved_id: int | None) -> archive_job.ArchiveJob:
-        job = self._new_job(request.folder, request.collection)
+        job = self._new_job(request.folder, request.into)
         job.previews = request.previews
         job.names = request.names
         if self._limit is not None:
@@ -285,13 +285,14 @@ class ArchiveRunner:
     def plan(
         self,
         folder: Path,
-        collection: str | None,
+        into: str | None,
         previews: media.Previews = media.ALL_PREVIEWS,
         names: tuple[str, ...] | None = None,
     ) -> int:
         """Add ``folder``, or its files ``names``, to the list and read it in the background.
+        ``into`` is the folder of the archive they go to, None for the folder's own name.
         Returns its number. The same request in the list is looked at again, not added twice."""
-        request = saved.Request(folder, collection, names, previews)
+        request = saved.Request(folder, into, names, previews)
         with self._guard:  # also while it is saved: a second press must find the first
             same = next((one for one in self._reviews.values() if one.request == request), None)
             if same is not None and same.job.view().phase is not Phase.DONE:

@@ -1,0 +1,24 @@
+{# One sending: what arrived, the cost, the upload (specs/phone-access). Expects what `_state.html` expects, `field` (see `_folder_field.html`), and `bad`, a problem with the folder typed. #}
+{% extends "phone/base.html" %}
+{% set active = "send" %}
+{% block title %}Your photos: IceDepot{% endblock %}
+{% block head %}{% if going_on %}<noscript><meta http-equiv="refresh" content="5"></noscript>
+  {% endif %}{% set answers = "phone-live.js" %}{% include "_htmx.html" %}{% endblock %}
+{% block content %}
+    <h1>{{ files|length|plural("file") }} on the computer</h1>
+    <p class="lede">{{ size|size }}: {% for type, count in types %}{{ count|number }} {{ type }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% if no_place %}<p class="banner">{{ no_place|plural("photo") }} came without the place where {{ "it was" if no_place == 1 else "they were" }} taken. To send the place too, turn on Location under Options when you choose photos. Some photos have none.</p>{% endif %}
+    {% if unsent %}<p class="banner">{{ unsent|plural("other file") }} you chose {{ "is" if unsent == 1 else "are" }} not on the computer: you went on without {{ "it" if unsent == 1 else "them" }}.</p>{% endif %}
+    {% if not read %}
+    {% if bad %}<p class="banner problem" role="alert">{{ bad }}</p>{% endif %}
+    <form method="post" action="/send/{{ id }}/done" class="phone-form">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      {% include "_folder_field.html" %}
+      <button type="submit" class="button full">Go on</button>
+    </form>
+    {% else %}
+    <p class="banner" id="no-answer" role="alert" hidden>The computer does not answer, so this page stands still. Look if it is on, if IceDepot runs there with the Wi-Fi access on, and if your phone is on the same Wi-Fi.</p>
+    {% include "phone/_state.html" %}
+    {% endif %}
+{% endblock %}
+{% block scripts %}{% if not read %}<script src="/static/folder-field.js" defer></script>{% endif %}{% endblock %}

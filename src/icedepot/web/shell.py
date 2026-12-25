@@ -20,7 +20,7 @@ from typing import Any
 from starlette.requests import Request
 
 from icedepot.core import archive_job, auth, catalog, health, restore, status, sync
-from icedepot.web import human
+from icedepot.web import guide, human
 from icedepot.web.lock import LockWatch
 from icedepot.web.review_list import progress
 from icedepot.web.runner import Review
@@ -218,6 +218,7 @@ class Shell:
     open_catalog: Callable[[], catalog.Catalog]
     locks: LockWatch
     deleting: Callable[[], RunPill | None] = lambda: None
+    wifi_on: Callable[[], bool] = lambda: False
 
     def synced(self) -> str:
         """When the catalog last matched the bucket, such as ``5 min ago``."""
@@ -234,6 +235,8 @@ def context(request: Request) -> dict[str, Any]:
         "places": PLACES,
         "active": place_of(request.url.path),
         "version": version("icedepot"),
+        "help": guide.topic_of(request.url.path),
+        "guide": f"{guide.GUIDE_URL}/README.md",
     }
     if found is not None:
         values.update(
@@ -242,6 +245,7 @@ def context(request: Request) -> dict[str, Any]:
             run=found.deleting() or run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),
+            wifi=found.wifi_on(),
             lock=found.locks.sign,  # called only by the frame, so only pages look again
         )
     return {"shell": values}

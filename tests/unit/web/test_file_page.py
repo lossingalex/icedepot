@@ -22,12 +22,13 @@ from icedepot.web import shown
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import ServerSettings
 from tests.browse_fixtures import BUCKET, COLLECTION, OTHER_BUCKET, add
+from tests.unit.web.test_shell import own
 
 PART = {"HX-Request": "true"}
 
 
 def words(html: str) -> str:
-    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html))).strip()
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", own(html)))).strip()
 
 
 def object_id(rel_path: str) -> int:
@@ -130,7 +131,7 @@ def test_add_to_the_basket_from_the_viewer(
     added = authed.post("/restore/add", data=data, headers=PART)
     assert added.status_code == 200
     assert words(added.text) == "In the restore basket. See the basket"
-    text = authed.get(f"/file?id={photo}").text
+    text = own(authed.get(f"/file?id={photo}").text)
     assert "In the restore basket." in text
     assert "Add to restore basket" not in text
     # Without the script, the form brings back to the page of the file.

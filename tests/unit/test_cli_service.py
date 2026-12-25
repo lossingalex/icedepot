@@ -26,7 +26,7 @@ def test_background_serve_saves_the_link_and_prints_no_token(
 ) -> None:
     seen: list[str | None] = []
 
-    def fake_run(server, sock: socket.socket) -> None:
+    def fake_run(server, socks: list[socket.socket]) -> None:
         seen.append(service.saved_link())
 
     monkeypatch.setattr(cli, "run_server", fake_run)
@@ -105,7 +105,7 @@ def test_background_serve_takes_the_data_folder(
 ) -> None:
     seen: list[str | None] = []
 
-    def fake_run(server, sock: socket.socket) -> None:
+    def fake_run(server, socks: list[socket.socket]) -> None:
         seen.append(service.saved_link())
 
     monkeypatch.setattr(cli, "run_server", fake_run)

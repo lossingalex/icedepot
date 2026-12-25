@@ -159,7 +159,7 @@ def move_command(
         typer.Option(
             "--to",
             help="The folder to show them in, such as family/2019. It is made if it does not "
-            "exist. / puts a folder at the top, as a collection.",
+            "exist. / puts a folder at the top.",
         ),
     ] = None,
     back: Annotated[

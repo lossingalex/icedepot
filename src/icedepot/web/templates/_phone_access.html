@@ -1,0 +1,37 @@
+{# The access of a phone over Wi-Fi, on the Settings page (specs/phone-access). Expects `phone` (web.wifi.View), `password_lengths`, `csrf`, `csrf_field`. #}
+    <section class="card" id="phone" aria-labelledby="phone-title">
+      <h2 id="phone-title">Your phone over Wi-Fi {% if phone.on %}<span class="state verified">On</span>{% else %}<span class="state">Off</span>{% endif %}</h2>
+      <p>Add photos from your phone to the archive, and look at what is archived. A phone can do nothing else.</p>
+      {% if phone.problem %}<p class="banner problem" role="alert">{{ phone.problem }}</p>{% endif %}
+      {% if phone.moved %}<p class="banner" role="alert">This computer has another address on your network now, so your phone cannot find it. Turn the access off, then on again.</p>{% endif %}
+      {% if phone.on %}
+      <ol class="steps">
+        <li>Connect your phone to the same Wi-Fi as this computer.</li>
+        <li>In Safari, or the browser you use, open <strong class="mono phone-link">{{ phone.links[0] }}</strong>{% if phone.links|length > 1 %} or <strong class="mono phone-link">{{ phone.links[1] }}</strong>{% endif %}</li>
+        <li>Type the password <strong class="mono phone-link">{{ phone.password }}</strong></li>
+      </ol>
+      {% if phone.devices %}
+      <p>{{ phone.devices|length|plural("sign-in") }} so far:</p>
+      <ul>{% for device in phone.devices %}<li><span class="mono">{{ device.address }}</span> <span class="hint">since {{ device.since.astimezone().strftime("%H:%M") }}</span></li>{% endfor %}</ul>
+      {% else %}<p class="hint">No device has signed in yet.</p>{% endif %}
+      {% if phone.wrong %}<p class="hint">{{ phone.wrong|plural("wrong password") }} so far.</p>{% endif %}
+      {% endif %}
+      <p class="banner">Use this at home only. The connection is not encrypted: others on the same Wi-Fi could read the password and the pictures.</p>
+      <form method="post" action="/settings/phone">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        {% if phone.on %}
+        <button class="button secondary">Turn off</button>
+        {% else %}
+        <input type="hidden" name="switch" value="on">
+        <label for="phone-password">Password for the phone</label>
+        <div class="actions limit">
+          <input type="text" id="phone-password" name="password" class="mono" required minlength="{{ password_lengths.start }}" maxlength="{{ password_lengths.stop - 1 }}" value="{{ phone.password }}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="phone-hint">
+          {% if phone.addresses|length > 1 %}
+          <label>Address <select name="address">{% for address in phone.addresses %}<option{% if address == phone.address %} selected{% endif %}>{{ address }}</option>{% endfor %}</select></label>
+          {% endif %}
+          <button class="button">{{ icon("wifi") }} Turn on</button>
+        </div>
+        <p class="hint" id="phone-hint">From {{ password_lengths.start }} to {{ password_lengths.stop - 1 }} characters. IceDepot proposes a new one each time it starts. Do not use a password you use elsewhere. The password and this switch are forgotten when IceDepot stops.</p>
+        {% endif %}
+      </form>
+    </section>

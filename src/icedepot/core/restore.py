@@ -813,7 +813,7 @@ def basket_name(basket: Basket) -> str:
         return f"{text} from {found[0]}"
     if len(found) == 2:
         return f"{text} from {found[0]} and {found[1]}"
-    return f"{text} from {found[0]} and {len(found) - 1} other collections"
+    return f"{text} from {found[0]} and {len(found) - 1} other folders"
 
 
 @dataclass(frozen=True)

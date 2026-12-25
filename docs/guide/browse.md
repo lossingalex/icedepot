@@ -14,7 +14,7 @@ Files are grouped by the month the photo was taken. The years on the right take 
 
 **To find something,** type in the search box: a name, a folder, a year such as `2019`, or a camera. The first letters of a word are enough, and you can combine words: `samui 2019`.
 
-Press **More filters and order** to choose dates, sizes, a camera or a collection, or to sort by size or name.
+Press **More filters and order** to choose dates, sizes, a camera or a folder, or to sort by size or name.
 
 **To choose files,** tick them. **Select month** ticks a whole month. To tick a row of files, tick the first one, hold Shift and tick the last one. A bar then shows what you can do with them.
 
@@ -38,7 +38,7 @@ A file without a preview, such as a Word document, shows an icon of its type.
 
 ![The Folders page as a tree, with the folders on the left and what is in one folder on the right, sorted by name](images/folders.webp)
 
-**Folders** shows your collections and the folders inside them, as they were on your computer. The switch at the top changes how they look:
+**Folders** shows the folders of your archive, as you archived them or sorted them since. The switch at the top changes how they look:
 
 - **Thumbnails:** folders first, each with a picture of its files in it, then the files as large pictures. Press the title **Folders** or **Files** to close that part, and again to open it.
 - **Tree:** all your folders on the left, and what is in one folder on the right, as in the Finder or Windows Explorer. Press **Name**, **Type**, **Date** or **Size** to sort the list, and press it again to turn the order round. Folders always come first.
@@ -65,7 +65,7 @@ Changed your mind? Press **Undo**. For an older move, open the Move page of the 
 Three things that may surprise you:
 
 - If the new folder already has a file with that name, the one you move gets a number, such as `IMG_1 (2).jpg`.
-- Files you archive later appear in the folder they have on your computer, even if you moved that folder in IceDepot.
+- Files you archive later appear in the folder you archive them into, even if you moved that folder in IceDepot.
 - A folder you made stays when you move its last file away. A folder that came with your files goes with its last file.
 
 If you use IceDepot on several computers, [update it on all of them](look-after.md#update-icedepot): an older version cannot show the moves and the new folders.

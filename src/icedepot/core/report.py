@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from icedepot.core.catalog import Catalog, PathRecord
+from icedepot.core.destination import place
 from icedepot.core.plan import DATA_PREFIX
 from icedepot.core.rules import name_matches
 from icedepot.core.scanner import HashedFile, ScannedFile, ScanResult
@@ -75,7 +76,7 @@ class NotSafe:
 @dataclass
 class Report:
     root: Path
-    collection: str
+    into: str  # the folder of the archive its files are looked for in
     # The bucket checked; None when no bucket is known, and then no file is safe.
     bucket: str | None = None
     safe: list[SafeFile] = field(default_factory=list)
@@ -108,8 +109,15 @@ class Report:
 
     @property
     def key_prefixes(self) -> list[str]:
-        """``data/<collection>/`` of every listed key (a copy may sit in another collection)."""
-        return sorted({"/".join(item.key.split("/", 2)[:2]) + "/" for item in self.safe})
+        """The folders of the listed keys: the one the files were saved in, and for a copy that is
+        stored elsewhere the first folder of its key."""
+        own = f"{DATA_PREFIX}{self.into}/"
+        return sorted(
+            {
+                own if item.key.startswith(own) else "/".join(item.key.split("/", 2)[:2]) + "/"
+                for item in self.safe
+            }
+        )
 
     @property
     def files_not_safe(self) -> int:
@@ -182,9 +190,9 @@ def _decide(item: ScannedFile, records: list[PathRecord], hashed: HashedFile | N
     return NotSafe(item.rel_path, Reason.CHANGED), None
 
 
-def _elsewhere(catalog: Catalog, collection: str, rel_path: str, bucket: str | None) -> NotSafe:
+def _elsewhere(catalog: Catalog, into: str, rel_path: str, bucket: str | None) -> NotSafe:
     """Not archived in ``bucket``: say so, naming the other buckets that hold it, if any."""
-    others = catalog.other_buckets_at_path(collection, rel_path, bucket)
+    others = catalog.other_buckets_at_path(*place(into, rel_path), bucket)
     if not others:
         return NotSafe(rel_path, Reason.NOT_ARCHIVED)
     names = ", ".join(NOT_RECORDED if name is None else name for name in others)
@@ -193,12 +201,13 @@ def _elsewhere(catalog: Catalog, collection: str, rel_path: str, bucket: str | N
 
 def build(
     scan: ScanResult,
-    collection: str,
+    into: str,
     catalog: Catalog,
     bucket: str | None,
     hashed: Mapping[str, HashedFile] | None = None,
 ) -> Report:
     """The report for a scanned folder, against ``bucket`` (None: no bucket known, none safe).
+    ``into`` is the folder of the archive that its files were saved in.
 
     Only objects in ``bucket`` count. Without ``hashed``, each file is matched to the catalog
     by size and modified time. With ``hashed`` (an archive run's hashes by relative path), a
@@ -209,7 +218,7 @@ def build(
     others. With it, every safe file was read by a run, and a file left out was not: it is
     never safe then.
     """
-    report = Report(root=scan.root, collection=collection, bucket=bucket)
+    report = Report(root=scan.root, into=into, bucket=bucket)
     folders: set[str] = set()
     blocked: set[str] = set()
     has_safe: set[str] = set()
@@ -220,7 +229,7 @@ def build(
     ruled_out = {item.file.rel_path: item.why for item in scan.ruled_out}
     for item in [*scan.files, *(item.file for item in scan.ruled_out)]:
         folders.update(_parents(item.rel_path))
-        records = catalog.records_at_path(collection, item.rel_path, bucket)
+        records = catalog.records_at_path(*place(into, item.rel_path), bucket)
         decided: SafeFile | NotSafe
         confirm = None
         if item.rel_path in ruled_out and hashed is not None:
@@ -228,7 +237,7 @@ def build(
         elif records:
             decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
         else:
-            decided = _elsewhere(catalog, collection, item.rel_path, bucket)
+            decided = _elsewhere(catalog, into, item.rel_path, bucket)
         if item.rel_path in ruled_out and isinstance(decided, NotSafe):
             decided = NotSafe(item.rel_path, Reason.LEFT_OUT, ruled_out[item.rel_path])
         if confirm is not None:
@@ -300,7 +309,7 @@ def note_text(
         bucket = "the IceDepot bucket of your AWS account (icedepot-<account-id>-<region>)"
     size = report.safe_bytes
     prefixes = ", ".join(printable(p) for p in report.key_prefixes) or printable(
-        f"{DATA_PREFIX}{report.collection}/"
+        f"{DATA_PREFIX}{report.into}/"
     )
     lines = [
         "IceDepot: where did my files go",
@@ -316,7 +325,7 @@ def note_text(
         *(["", *textwrap.wrap(printable(old_catalog), 88)] if old_catalog else []),
         "",
         f"Folder on this computer: {printable(str(report.root))}",
-        f"Collection: {printable(report.collection)}",
+        f"Folder in the archive: {printable(report.into)}",
         f"Bucket: {bucket}",
         f"Key prefix: {prefixes}",
         f"Files listed: {len(report.safe)} ({size:,} bytes)",

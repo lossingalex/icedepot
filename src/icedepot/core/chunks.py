@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import archive, catalog, media, pacing, plan, scanner, storage
+from icedepot.core import archive, catalog, destination, media, pacing, plan, scanner, storage
 
 GB = 10**9
 DEFAULT_CHUNK_GB = 5.0
@@ -91,7 +91,7 @@ class Split:
 
 
 def is_known(
-    item: scanner.ScannedFile, collection: str, archive_catalog: catalog.Catalog, bucket: str | None
+    item: scanner.ScannedFile, into: str, archive_catalog: catalog.Catalog, bucket: str | None
 ) -> bool:
     """The catalog holds a verified object in ``bucket`` at this path, with the file's size
     and a modified time recorded for that path. No bucket known: nothing is known."""
@@ -99,7 +99,9 @@ def is_known(
         return False
     return any(
         record.size == item.size and item.mtime_ns in record.recorded_times()
-        for record in archive_catalog.records_at_path(collection, item.rel_path, bucket)
+        for record in archive_catalog.records_at_path(
+            *destination.place(into, item.rel_path), bucket
+        )
     )
 
 
@@ -107,7 +109,7 @@ def split(
     files: Sequence[scanner.ScannedFile],
     size: int,
     *,
-    collection: str = "",
+    into: str = "",
     archive_catalog: catalog.Catalog | None = None,
     bucket: str | None = None,
 ) -> Split:
@@ -122,7 +124,7 @@ def split(
     current: list[scanner.ScannedFile] = []
     cloud = 0
     for item in files:
-        if archive_catalog is not None and is_known(item, collection, archive_catalog, bucket):
+        if archive_catalog is not None and is_known(item, into, archive_catalog, bucket):
             result.known.append(item)
             continue
         adds = item.size if item.cloud_only else 0
@@ -196,7 +198,7 @@ def wait_for_space(
 
 
 def unread_plan(
-    files: Sequence[scanner.ScannedFile], collection: str, bucket: str | None
+    files: Sequence[scanner.ScannedFile], into: str, bucket: str | None
 ) -> plan.ArchivePlan:
     """A plan that uploads every file, made without reading them, for an upper-bound cost.
 
@@ -204,11 +206,11 @@ def unread_plan(
     Duplicates and files already archived are found once each chunk is read, so the real
     cost can only be lower.
     """
-    upper = plan.ArchivePlan(collection=collection, bucket=bucket)
+    upper = plan.ArchivePlan(into=into, bucket=bucket)
     for item in files:
         hashed = scanner.HashedFile(item, "", item.size, item.mtime_ns)
         upper.entries.append(
-            plan.PlanEntry(hashed, plan.Action.UPLOAD, plan.key_for(collection, item.rel_path))
+            plan.PlanEntry(hashed, plan.Action.UPLOAD, plan.key_for(into, item.rel_path))
         )
     return upper
 
@@ -267,7 +269,7 @@ def carry_out_in_chunks(
     chunks: Sequence[Chunk],
     *,
     root: Path,
-    collection: str,
+    into: str,
     s3: Any,
     bucket: str,
     source: Path,
@@ -306,7 +308,7 @@ def carry_out_in_chunks(
                 run.interrupted = True
                 break
             with open_catalog() as archive_catalog:
-                chunk_plan = plan.build_plan(hashes, collection, archive_catalog, bucket)
+                chunk_plan = plan.build_plan(hashes, into, archive_catalog, bucket)
                 if planned is not None:
                     planned(chunk, hashes, chunk_plan)
                 # Ctrl+C during the uploads is handled by carry_out itself.

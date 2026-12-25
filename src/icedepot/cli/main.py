@@ -2,6 +2,7 @@
 """The `icedepot` command."""
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -37,6 +38,7 @@ from icedepot.core import (
     chunks,
     config,
     cost,
+    destination,
     health,
     marker,
     media,
@@ -60,7 +62,14 @@ from icedepot.core import (
 )
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.runner import ArchiveRunner
-from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
+from icedepot.web.settings import (
+    DEFAULT_PORT,
+    FRIENDLY_HOST,
+    LOOPBACK_HOST,
+    LOOPBACK_IPV6,
+    ServerSettings,
+    every_browser_knows_the_name,
+)
 
 app = typer.Typer(
     name="icedepot",
@@ -96,12 +105,14 @@ class ClipLength(StrEnum):
     LONG = "10"
 
 
-def bind_socket(port: int) -> socket.socket:
-    """Open a listening socket on 127.0.0.1 only. Port 0 picks a free port.
+def bind_socket(port: int, host: str = LOOPBACK_HOST) -> socket.socket:
+    """Open a listening socket on 127.0.0.1, or on the other loopback address. Port 0 picks a
+    free port.
 
     Raises OSError if the port is taken.
     """
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
     try:
         if sys.platform == "win32":
             # Refuse to share the port with another program (Windows only).
@@ -109,13 +120,24 @@ def bind_socket(port: int) -> socket.socket:
         else:
             # Allow a quick restart on the same port; a port in active use is still refused.
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((LOOPBACK_HOST, port))
+        sock.bind((host, port))
         sock.listen(128)
     except OSError:
         sock.close()
         raise
     sock.set_inheritable(True)
     return sock
+
+
+def bind_ipv6(port: int) -> tuple[list[socket.socket], bool]:
+    """The same port on ::1, which browsers try too for a ``localhost`` name. Then whether the
+    name is safe to use: not when another program has that port, since it would get the token."""
+    try:
+        return [bind_socket(port, LOOPBACK_IPV6)], True
+    except OSError as error:
+        # Anything else means that this computer has no ::1, so browsers use 127.0.0.1.
+        taken = (errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEADDRINUSE", None))
+        return [], error.errno not in taken
 
 
 def make_runner(overview: OverviewProvider = status.overview) -> ArchiveRunner:
@@ -161,9 +183,9 @@ def open_browser_when_started(server: uvicorn.Server, url: str) -> threading.Thr
     return thread
 
 
-def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
+def run_server(server: uvicorn.Server, socks: list[socket.socket]) -> None:
     """Run until Ctrl+C. Kept separate so tests can replace it."""
-    server.run(sockets=[sock])
+    server.run(sockets=socks)
 
 
 class Terminated(KeyboardInterrupt):
@@ -269,7 +291,7 @@ def main(
 ) -> None:
     """Start IceDepot. With no command, does the same as `icedepot serve`."""
     if ctx.invoked_subcommand is None:
-        serve(no_browser=False, port=0, background=False)
+        serve(no_browser=False, port=None, background=False)
 
 
 @app.command()
@@ -278,11 +300,15 @@ def serve(
         bool, typer.Option("--no-browser", help="Print the link but do not open a browser.")
     ] = False,
     port: Annotated[
-        int,
+        int | None,
         typer.Option(
-            "--port", min=0, max=65535, help="Port on 127.0.0.1 (default: a random free port)."
+            "--port",
+            min=0,
+            max=65535,
+            help=f"Port on 127.0.0.1 (default: {DEFAULT_PORT}, or a random free one when that is "
+            "taken; 0: a random free one).",
         ),
-    ] = 0,
+    ] = None,
     background: Annotated[
         bool,
         typer.Option(
@@ -309,7 +335,13 @@ def serve(
         with suppress(OSError):
             sys.stdout = sys.stderr = service.background_output()
     try:
-        sock = bind_socket(port)
+        try:
+            sock = bind_socket(DEFAULT_PORT if port is None else port)
+        except OSError:
+            if port is not None:
+                raise
+            typer.echo(f"Port {DEFAULT_PORT} is in use, so this run has another one.")
+            sock = bind_socket(port := 0)
     except OSError as error:
         typer.echo(
             f"Error: cannot listen on 127.0.0.1 port {port}: {error.strerror or error}", err=True
@@ -324,7 +356,10 @@ def serve(
 
 def _serve(sock: socket.socket, *, no_browser: bool, background: bool) -> None:
     """Run the server on ``sock`` until it is stopped, then end its work."""
-    settings = ServerSettings(port=sock.getsockname()[1])
+    port = sock.getsockname()[1]
+    ipv6, name_is_safe = bind_ipv6(port)
+    socks = [sock, *ipv6]
+    settings = ServerSettings(port=port, friendly=name_is_safe and every_browser_knows_the_name())
     runner = make_runner()
     server = make_server(settings, runner=runner)
     limit: float | None = None
@@ -340,16 +375,24 @@ def _serve(sock: socket.socket, *, no_browser: bool, background: bool) -> None:
                 f"IceDepot {version('icedepot')} is running. Open this link in your browser:"
             )
             typer.echo(f"  {settings.launch_url}")
+            if settings.friendly:
+                typer.echo(
+                    f"If your browser cannot find it, put {LOOPBACK_HOST} in place of "
+                    f"{FRIENDLY_HOST}."
+                )
+            elif name_is_safe:
+                typer.echo(f"Or, in Chrome or Firefox: {settings.friendly_url}")
             typer.echo("The link works only for this run. Press Ctrl+C to stop.")
             if not no_browser:
                 open_browser_when_started(server, settings.launch_url)
-        run_server(server, sock)
+        run_server(server, socks)
     except Terminated:
         limit = service.STOP_SECONDS
     except KeyboardInterrupt:
         pass  # Ctrl+C is how the server is stopped; Uvicorn raises it again once stopped
     finally:
-        sock.close()
+        for one in socks:
+            one.close()
         if background:
             _save_link("")
     end_page_run(runner, limit)
@@ -519,7 +562,7 @@ def _archived_line(bucket: str | None) -> str:
     price = "" if found.per_month is None else f", {cost.format_money(found.per_month)} a month"
     return (
         f"Archived: {plural(found.files, 'file')}, {format_size(found.bytes)}, in "
-        f"{plural(found.collections, 'collection')}{price}."
+        f"{plural(found.collections, 'main folder')}{price}."
     )
 
 
@@ -753,7 +796,7 @@ def scan_command(
 def _print_plan(archive_plan: plan.ArchivePlan) -> None:
     upload = plan.Action.UPLOAD
     typer.echo("")
-    typer.echo(f"Archive plan for the collection {archive_plan.collection!r}:")
+    typer.echo(f"Archive plan for the folder {report.printable(archive_plan.into)} of the archive:")
     if archive_plan.bucket:
         typer.echo(f"  Bucket: {archive_plan.bucket}.")
     else:
@@ -1484,9 +1527,58 @@ def run_rebuild(
     return 0 if result.clean else 1
 
 
+def _into(folder: Path, given: str | None) -> str:
+    """The folder of the archive for the files of ``folder``: the one ``given``, else the one they
+    went to last, else the folder's own name. Raises PlanError and CatalogError."""
+    if given is not None:
+        return destination.exact(folder, given)
+    with catalog.open_read_only() as archive_catalog:
+        before = destination.last_place(archive_catalog, archive_catalog.last_bucket(), folder)
+    if before is None:
+        return destination.own_name(folder)
+    if before != Path(os.path.abspath(folder)).name:
+        typer.echo(
+            f"This folder went to {report.printable(before)} in the archive before, so that one "
+            "is used. Choose another with --folder."
+        )
+    return before
+
+
+def _asked_into(
+    folder: Path, typed: str | None, keep_name: bool, collection: str | None
+) -> str | None:
+    """The folder of the archive the options ask for, None when they ask for none. Raises
+    typer.Exit."""
+    problem = ""
+    if collection is not None:
+        if typed is None and keep_name:
+            return collection
+        problem = "--collection is the older name of --folder: use --folder only."
+    elif typed is None and keep_name:
+        return None
+    try:
+        if not problem:
+            return destination.whole(typed or "", folder, keep_name=keep_name)
+    except destination.PlanError as error:
+        problem = str(error)
+    typer.echo(f"Error: {problem}", err=True)
+    raise typer.Exit(code=1)
+
+
+_FOLDER_HELP = (
+    "The folder in the archive, such as photo/mobile. The name of the folder you archive is "
+    "added at its end. Default: where it went last time, or a folder of its own name."
+)
+_KEEP_NAME_HELP = "Whether --folder gets the name of the folder you archive at its end."
+IntoOption = Annotated[str | None, typer.Option("--folder", metavar="PATH", help=_FOLDER_HELP)]
+KeepNameOption = Annotated[bool, typer.Option("--keep-name/--no-keep-name", help=_KEEP_NAME_HELP)]
+# Means what it did when the archive had one level of names: the whole folder, nothing added.
+CollectionOption = Annotated[str | None, typer.Option("--collection", hidden=True)]
+
+
 def run_report(
     folder: Path,
-    collection: str | None,
+    into: str | None,
     ignore: list[str],
     note: Path | None = None,
     *,
@@ -1498,7 +1590,7 @@ def run_report(
     if not _note_path_ok(note, folder):
         return 1
     try:
-        name = plan.collection_name(folder, collection)
+        name = _into(folder, into)
         listing = scanner.scan(folder, _leave_out(ignore))
     except (plan.PlanError, config.ConfigError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -1563,20 +1655,20 @@ def _print_stale(reason: str, bucket: str | None) -> str:
     return line
 
 
-def _finish_unfinished(s3: object, bucket: str, folder: Path, collection: str) -> None:
+def _finish_unfinished(s3: object, bucket: str, folder: Path, into: str) -> None:
     """Finish the batches an earlier run left unfinished, at an archive run of ``folder``.
     Never raises."""
     try:
         with catalog.open_catalog() as archive_catalog:
             source = os.path.abspath(folder)
-            recovered = archive.go_on(s3, bucket, archive_catalog, source, collection)
+            recovered = archive.go_on(s3, bucket, archive_catalog, source, into)
     except catalog.CatalogError as error:
         typer.echo(f"Earlier unfinished runs were not checked: {error}")
         return
     _print_recovered(recovered)
 
 
-def _save_under_lock(s3: object, bucket: str, region: str, folder: Path, collection: str) -> None:
+def _save_under_lock(s3: object, bucket: str, region: str, folder: Path, into: str) -> None:
     """Take the lock, make sure of the README, save a snapshot, release. Never raises."""
     typer.echo("")
     held = _take_lock(s3, bucket, "No catalog snapshot was saved; run `icedepot snapshot` later.")
@@ -1587,7 +1679,7 @@ def _save_under_lock(s3: object, bucket: str, region: str, folder: Path, collect
     try:
         with held.keep_alive():
             _ensure_readme(s3, bucket, region)
-            _finish_unfinished(s3, bucket, folder, collection)
+            _finish_unfinished(s3, bucket, folder, into)
             saved = _save_snapshot(s3, bucket, held)
     finally:
         _release(held, saved, bucket)
@@ -1734,7 +1826,7 @@ def _run_chunked(
             parts = chunks.split(
                 listing.files,
                 size,
-                collection=name,
+                into=name,
                 archive_catalog=archive_catalog,
                 bucket=expected,
             )
@@ -1758,7 +1850,7 @@ def _run_chunked(
     _print_scan(listing)
     with catalog.open_read_only() as archive_catalog:
         parts = chunks.split(
-            listing.files, size, collection=name, archive_catalog=archive_catalog, bucket=bucket
+            listing.files, size, into=name, archive_catalog=archive_catalog, bucket=bucket
         )
     _print_chunks(parts, size)
     if not parts.chunks:
@@ -1852,7 +1944,7 @@ def _run_chunked(
             run = chunks.carry_out_in_chunks(
                 parts.chunks,
                 root=listing.root,
-                collection=name,
+                into=name,
                 s3=s3,
                 bucket=bucket,
                 source=Path(os.path.abspath(folder)),
@@ -1884,7 +1976,7 @@ def _run_chunked(
 def run_archive(
     folder: Path,
     dry_run: bool,
-    collection: str | None,
+    into: str | None,
     ignore: list[str],
     disk_usage: Callable[[Path], int] | None = None,
     yes: bool = False,
@@ -1922,7 +2014,7 @@ def run_archive(
     if not _note_path_ok(note, folder):
         return 1
     try:
-        name = plan.collection_name(folder, collection)
+        name = _into(folder, into)
         leave_out = (
             _leave_out(ignore, names) if use_settings_rules else rules.NO_RULES.adding(ignore)
         )
@@ -2052,13 +2144,9 @@ def archive_command(
             "Downloads cloud-only files to hash them.",
         ),
     ] = False,
-    collection: Annotated[
-        str | None,
-        typer.Option(
-            "--collection",
-            help="Collection name. Default: the name of the folder (the files' folder).",
-        ),
-    ] = None,
+    into: IntoOption = None,
+    keep_name: KeepNameOption = True,
+    collection: CollectionOption = None,
     ignore: Annotated[
         list[str] | None,
         typer.Option(
@@ -2148,7 +2236,7 @@ def archive_command(
     code = run_archive(
         target.folder,
         dry_run,
-        collection,
+        _asked_into(target.folder, into, keep_name, collection),
         ignore or [],
         yes=yes,
         overview=status.overview,
@@ -2172,10 +2260,9 @@ def archive_command(
 @app.command("report")
 def report_command(
     folder: Annotated[Path, typer.Argument(help="The archived folder to check.")],
-    collection: Annotated[
-        str | None,
-        typer.Option("--collection", help="Collection name. Default: the folder's name."),
-    ] = None,
+    into: IntoOption = None,
+    keep_name: KeepNameOption = True,
+    collection: CollectionOption = None,
     ignore: Annotated[
         list[str] | None,
         typer.Option(
@@ -2204,9 +2291,8 @@ def report_command(
     unchanged since (same size and modified time). Syncs the catalog with the bucket first
     when signed in, so files deleted from the archive elsewhere are not called safe. Reads no
     file content. Never deletes local files."""
-    code = run_report(
-        folder, collection, ignore or [], note, offline=offline, overview=status.overview
-    )
+    asked = _asked_into(folder, into, keep_name, collection)
+    code = run_report(folder, asked, ignore or [], note, offline=offline, overview=status.overview)
     if code:
         raise typer.Exit(code=code)
 
@@ -2271,8 +2357,13 @@ def search_command(
     camera: Annotated[
         str | None, typer.Option("--camera", help="Part of the camera name, such as iphone.")
     ] = None,
-    collection: Annotated[
-        str | None, typer.Option("--collection", help="Only this collection.")
+    folder: Annotated[
+        str | None,
+        typer.Option(
+            "--folder",
+            "--collection",
+            help="Only this folder of the archive, such as photo/mobile, and those in it.",
+        ),
     ] = None,
     status_option: Annotated[
         list[str] | None,
@@ -2299,7 +2390,7 @@ def search_command(
     as_json: Annotated[bool, typer.Option("--json", help="Print the results as JSON.")] = False,
 ) -> None:
     """Find archived files by words in their names and paths, and by type, date, size, camera
-    and collection. Reads the local catalog only: no AWS call, no sign-in."""
+    and folder. Reads the local catalog only: no AWS call, no sign-in."""
     try:
         query = search.make_query(
             words=" ".join(words or []),
@@ -2309,7 +2400,7 @@ def search_command(
             min_size=min_size,
             max_size=max_size,
             camera=camera,
-            collection=collection,
+            folder=folder,
             statuses=status_option or [],
             sort=sort,
             limit=limit,
@@ -2724,10 +2815,12 @@ def _held(folder: browse.Folder) -> str:
     return f"{plural(folder.files, 'file')}, {format_size(folder.size)}"
 
 
-def run_folders(collection: str | None, path: str) -> int:
-    """Print the collections, or one folder's subfolders and files. Returns the exit code."""
+def run_folders(folder: str | None, path: str) -> int:
+    """Print the folders at the top, or one folder's subfolders and files. Returns the exit
+    code."""
     if os.name == "nt":  # there a path may be typed with backslashes; elsewhere one is a name's
-        path = path.replace("\\", "/")
+        folder, path = (folder or "").replace("\\", "/"), path.replace("\\", "/")
+    collection, _, path = f"{(folder or '').strip('/')}/{path}".partition("/")
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
@@ -2737,7 +2830,7 @@ def run_folders(collection: str | None, path: str) -> int:
                     typer.echo("Nothing is archived yet.")
                     return 0
                 _print_list(
-                    f"Collections in {bucket}",
+                    f"Folders in {bucket}",
                     [f"{c.name}  {_held(c)}" for c in found],
                 )
                 return 0
@@ -2820,14 +2913,15 @@ def run_timeline(month: str | None) -> int:
 
 @app.command("folders")
 def folders_command(
-    collection: Annotated[
-        str | None, typer.Argument(help="A collection. Default: list the collections.")
+    folder: Annotated[
+        str | None,
+        typer.Argument(help="A folder, such as photo/mobile. Default: list those at the top."),
     ] = None,
-    path: Annotated[str, typer.Argument(help="A folder inside the collection.")] = "",
+    path: Annotated[str, typer.Argument(help="A folder inside it.")] = "",
 ) -> None:
-    """List the archive by folder: the collections, or one folder's subfolders and files.
+    """List the archive by folder: those at the top, or one folder's subfolders and files.
     Reads the local catalog only: no AWS call."""
-    code = run_folders(collection, path)
+    code = run_folders(folder, path)
     if code:
         raise typer.Exit(code=code)
 

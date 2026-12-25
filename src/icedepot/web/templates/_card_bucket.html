@@ -1,6 +1,6 @@
 {# The bucket checks. Expects `seen`, `connection`, `overview`; `oob` when htmx swaps it into the page. #}
 <section class="card" id="bucket" aria-labelledby="bucket-title"{% if oob %} hx-swap-oob="true"{% endif %}>
-  <h2 id="bucket-title">Bucket</h2>
+  <h2 id="bucket-title">Bucket {{ ask("bucket") }}</h2>
   {% if seen.signed_in %}<p class="mono">{{ connection.bucket }}</p>{% endif %}
   {% if seen.error and not (overview and overview.results) %}
   <p class="problem">The bucket could not be checked.</p>

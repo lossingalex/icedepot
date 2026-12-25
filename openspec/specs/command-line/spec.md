@@ -11,10 +11,10 @@ Running `icedepot` with no subcommand SHALL do the same as `icedepot serve`: sta
 
 #### Scenario: Plain start
 - **WHEN** the user runs `icedepot`
-- **THEN** the server starts on 127.0.0.1, the launch URL is printed, and the default browser opens it
+- **THEN** the server starts on loopback only, the launch URL is printed, and the default browser opens it
 
 ### Requirement: Serve options
-`icedepot serve` SHALL accept `--no-browser`, which prints the launch URL without opening a browser, and `--port <number>`, which listens on that port instead of a random free one. It SHALL refuse to listen on any address other than 127.0.0.1.
+`icedepot serve` SHALL accept `--no-browser`, which prints the launch URL without opening a browser, and `--port <number>`, which listens on that port instead of 4233 (0 picks a random free one). It SHALL refuse to listen on any address other than loopback.
 
 #### Scenario: No browser
 - **WHEN** the user runs `icedepot serve --no-browser`
@@ -90,11 +90,11 @@ Running `icedepot` with no subcommand SHALL do the same as `icedepot serve`: sta
 - **THEN** it exits with a non-zero status before reading any file, and prints the space needed and free
 
 ### Requirement: Archive options
-`--collection NAME` SHALL set the collection, which defaults to the folder's name. `--ignore PATTERN` (repeatable) SHALL leave out more names, on top of the rules in the settings. An invalid collection name, a missing folder, a settings file that cannot be read when the rules are needed, or a catalog that cannot be used SHALL end the command with a non-zero status and a message, before any file is read.
+`--folder PATH` SHALL set the folder of the archive ("Folder options"). `--ignore PATTERN` (repeatable) SHALL leave out more names, on top of the rules in the settings. A path that cannot be a folder of the archive, a missing folder, a settings file that cannot be read when the rules are needed, or a catalog that cannot be used SHALL end the command with a non-zero status and a message, before any file is read.
 
 #### Scenario: Invalid collection
-- **WHEN** the user runs `icedepot archive FOLDER --dry-run --collection "a/b"`
-- **THEN** it exits with a non-zero status and a message that a collection name cannot hold `/`
+- **WHEN** the user runs `icedepot archive FOLDER --dry-run --folder "a/../b"`
+- **THEN** it exits with a non-zero status and a message that says why
 
 ### Requirement: Archive command
 `icedepot archive FOLDER` without `--dry-run` SHALL scan, hash and print the plan as the dry run does, then archive it with one line per file. It SHALL print a summary (files and bytes uploaded and verified, aliases recorded, files already archived, every file not archived with the reason), then the safe-to-delete report for the folder, and end with a line saying local files were not changed. It SHALL exit with a non-zero status when any file was not archived.
@@ -164,7 +164,7 @@ When the safe-to-delete report cannot be made after the uploads (for example the
 - **THEN** the summary is printed, the command says the report could not be made and to run `icedepot report` later, and exits with a non-zero status
 
 ### Requirement: Report command
-`icedepot report FOLDER` SHALL print the safe-to-delete report from the catalog, with `--collection NAME` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the collection name, the settings or the catalog cannot be used, or the note cannot be written.
+`icedepot report FOLDER` SHALL print the safe-to-delete report from the catalog, with `--folder PATH`, `--no-keep-name` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the folder of the archive, the settings or the catalog cannot be used, or the note cannot be written.
 
 #### Scenario: Report after an archive
 - **WHEN** the user runs `icedepot report ~/Pictures/2019 --offline` after archiving that folder
@@ -381,10 +381,10 @@ The printed cost estimate SHALL say how many previews it includes when there are
 - **THEN** the command exits with a non-zero status and the file is unchanged
 
 ### Requirement: Folders command
-`icedepot folders` SHALL print the collections of the archive with their number of files and total size. `icedepot folders COLLECTION [PATH]` SHALL print that folder's subfolders and then its files, with sizes and dates, reading only the local catalog. A folder with no file in it SHALL be marked as empty. An unknown collection or folder SHALL end with a non-zero status and a message.
+`icedepot folders` SHALL print the folders at the top of the archive with their number of files and total size. `icedepot folders FOLDER [PATH]` SHALL take a path such as `photo/mobile` too, and SHALL print that folder's subfolders and then its files, with sizes and dates, reading only the local catalog. A folder with no file in it SHALL be marked as empty. An unknown folder SHALL end with a non-zero status and a message.
 
 #### Scenario: Collections
-- **WHEN** the user runs `icedepot folders` after archiving the collection `photos-2019`
+- **WHEN** the user runs `icedepot folders` after archiving the folder `photos-2019`
 - **THEN** it prints `photos-2019` with its number of files and total size
 
 #### Scenario: Unknown folder
@@ -396,7 +396,7 @@ The printed cost estimate SHALL say how many previews it includes when there are
 
 #### Scenario: One month
 - **WHEN** the user runs `icedepot timeline 2019-07`
-- **THEN** it prints the files dated July 2019 with their collection, path, size and date
+- **THEN** it prints the files dated July 2019 with their folder, path, size and date
 
 ### Requirement: Share command
 `icedepot share KEY [--hours N] [--preview]` SHALL make a share link to the archived file at that bucket key (specs/share-links): the file itself by default, its preview with `--preview`, lasting `--hours` (1 to 12, default 12). It SHALL print the link once, when it ends in the computer's local time, why it ends sooner than asked when it does, and the download cost reminder, and SHALL exit 1 with the reason when no link can be made. It SHALL never request a restore.
@@ -468,7 +468,7 @@ While a chunked run waits for space, the command SHALL print the space needed an
 - **THEN** the command prints `Nothing was deleted.` and exits with a non-zero status
 
 ### Requirement: Archive chosen files
-`icedepot archive` SHALL take one folder, or one or more files of the same folder. For files, the collection SHALL be the name of their folder unless `--collection` is given, and each file SHALL get the key it has when the whole folder is archived. `--chunked` with files SHALL be refused.
+`icedepot archive` SHALL take one folder, or one or more files of the same folder. For files, the name of the chosen folder SHALL be the name of the folder they are in, and each file SHALL get the key it has when the whole folder is archived. `--chunked` with files SHALL be refused.
 
 #### Scenario: Files, then their folder
 - **WHEN** the user archives `2019/a.jpg`, then the folder `2019`
@@ -552,3 +552,18 @@ When `icedepot serve` stops while the page syncs the catalog or runs an audit, i
 #### Scenario: Take back a rule that is not there
 - **WHEN** the user runs `icedepot settings --keep '*.old'` and that name is not left out
 - **THEN** the command says so, exits with status 1, and changes nothing
+
+### Requirement: Folder options
+`--folder PATH` SHALL set the folder of the archive for `archive` and `report`, with the name of the chosen folder added unless `--no-keep-name` is given (specs/archive-folders). `--collection PATH`, from earlier versions, SHALL mean exactly that folder, and SHALL be refused together with `--folder`.
+
+#### Scenario: Folder and name
+- **WHEN** the user runs `icedepot archive ~/Pictures/2016 --folder photo --dry-run`
+- **THEN** it says the files go to `photo/2016`, and with `--no-keep-name` to `photo`
+
+#### Scenario: A script from before
+- **WHEN** a script runs `icedepot archive ~/Pictures/2016 --collection Trips`
+- **THEN** the files go to `Trips`, as before
+
+#### Scenario: Archived before
+- **WHEN** `~/Pictures/2016` was archived to `photo/2016` and the user runs `icedepot archive ~/Pictures/2016`
+- **THEN** its new files go to `photo/2016`, and the command says so

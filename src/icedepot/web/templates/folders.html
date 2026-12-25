@@ -14,7 +14,8 @@
       <div class="empty">
         {{ icon("folder") }}
         <h2>This folder is empty</h2>
-        <p>To fill it, drag files or folders onto it. Or tick files in another folder, choose <strong>Move to…</strong> and pick this one.</p>
+        <p>Drag files or folders onto it. Or tick files somewhere else, press <strong>Move to…</strong> and pick this folder.</p>
+        <p class="actions"><a class="button secondary" href="/browse">{{ icon("folder") }} See all folders</a></p>
       </div>
 {% endmacro %}
 {% macro view_switch() %}
@@ -72,7 +73,7 @@
       <div class="head-row">
         <div>
           <h1>Folders</h1>
-          <p class="lede">Your archived files, sorted your way.</p>
+          <p class="lede"><span class="with-mouse">Drag files or folders to sort them.</span><span class="with-finger">Tick files and press Move to… to sort them.</span> Your files in Deep Archive don’t change.</p>
         </div>
         <div class="actions">
           {{ new_folder() }}
@@ -83,12 +84,6 @@
       {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
       {% include "_moved.html" %}
       <p class="notice" role="status" data-moving hidden>Moving…</p>
-      <details class="more how"{% if not view %} open{% endif %}>
-        <summary>{{ icon("info") }} How moving works</summary>
-        <p>To move something, drag it onto another folder. You can also tick files and choose <strong>Move to…</strong>, or open a folder and choose <strong>Move this folder</strong>. <strong>New folder</strong> makes an empty one to sort things into.</p>
-        {% include "_move_note.html" %}
-        <p>Files you archive later show in the folders they have on your computer, also when you moved that folder here. You can move them too.</p>
-      </details>
       <form method="post" action="/move/run" data-move hidden>
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
         <input type="hidden" name="back" value="{{ back }}">

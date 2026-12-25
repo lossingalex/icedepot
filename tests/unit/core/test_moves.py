@@ -286,7 +286,7 @@ def test_the_new_place_shows_in_folders_search_and_restores(cat: catalog.Catalog
         "Family/Thailand/Samui/beach/IMG_3.jpg",
     ]
     assert len(paths(words="trips samui")) == 3  # still found by its first place
-    assert len(paths(collection="Family")) == 3 and paths(collection="trips") == ["trips/a.txt"]
+    assert len(paths(folder="Family")) == 3 and paths(folder="trips") == ["trips/a.txt"]
 
     assert len(restore.folder_ids(cat, BUCKET, "Family", "Thailand")) == 3
     with restore.open_store() as store:

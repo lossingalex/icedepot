@@ -86,14 +86,26 @@ def test_garbled_cookie_header_is_refused(client: TestClient) -> None:
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("host", [f"evil.example:{PORT}", "127.0.0.1:1", "localhost", "127.0.0.1"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        f"evil.example:{PORT}",
+        "127.0.0.1:1",
+        "localhost",
+        "127.0.0.1",
+        f"other.localhost:{PORT}",
+        "icedepot.localhost",
+    ],
+)
 def test_bad_host_is_refused(authed: TestClient, host: str) -> None:
     response = authed.get("/", headers={"host": host})
     assert response.status_code == 400
     assert_security_headers(response)
 
 
-@pytest.mark.parametrize("host", [f"127.0.0.1:{PORT}", f"localhost:{PORT}"])
+@pytest.mark.parametrize(
+    "host", [f"127.0.0.1:{PORT}", f"localhost:{PORT}", f"icedepot.localhost:{PORT}"]
+)
 def test_good_hosts_are_accepted(authed: TestClient, host: str) -> None:
     assert authed.get("/healthz", headers={"host": host}).status_code == 200
 
@@ -105,7 +117,10 @@ def test_cross_site_post_is_refused(authed: TestClient, origin: str) -> None:
     assert_security_headers(response)
 
 
-@pytest.mark.parametrize("origin", [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"])
+@pytest.mark.parametrize(
+    "origin",
+    [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}", f"http://icedepot.localhost:{PORT}"],
+)
 def test_same_origin_post_passes_the_origin_check(authed: TestClient, origin: str) -> None:
     # No POST routes exist yet: getting past the middleware means a 405 from the router.
     assert authed.post("/healthz", headers={"origin": origin}).status_code == 405

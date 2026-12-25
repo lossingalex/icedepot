@@ -183,14 +183,26 @@ def test_type_and_date_without_media(cat: catalog.Catalog) -> None:
     ]
 
 
-def test_filter_by_camera_and_collection(cat: catalog.Catalog) -> None:
+def test_filter_by_camera_and_folder(cat: catalog.Catalog) -> None:
     add(cat, "photos/a.jpg", kind="photo", camera="Apple iPhone 12")
     add(cat, "photos/b.jpg", kind="photo", camera="Canon 100%_x")
     add(cat, "family/c.jpg", kind="photo", camera="Apple iPhone 15")
     assert paths(cat, camera="iphone", sort="path") == ["family/c.jpg", "photos/a.jpg"]
-    assert paths(cat, camera="iphone", collection="photos") == ["photos/a.jpg"]
+    assert paths(cat, camera="iphone", folder="photos") == ["photos/a.jpg"]
     assert paths(cat, camera="100%_") == ["photos/b.jpg"]
     assert paths(cat, camera="0%x") == []
+
+
+def test_filter_by_a_folder_further_down(cat: catalog.Catalog) -> None:
+    add(cat, "photo/mobile/a.jpg")
+    add(cat, "photo/mobile/2016/b.jpg")
+    add(cat, "photo/mobile2/c.jpg")
+    add(cat, "photo/d.jpg")
+    below = ["photo/mobile/2016/b.jpg", "photo/mobile/a.jpg"]
+    assert paths(cat, folder="photo/mobile", sort="path") == below
+    assert paths(cat, folder="/photo/mobile/", sort="path") == below
+    assert len(paths(cat, folder="photo")) == 4
+    assert paths(cat, folder="photo/mob") == []
 
 
 def test_status_filter(cat: catalog.Catalog) -> None:

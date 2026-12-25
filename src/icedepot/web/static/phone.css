@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The pages for a phone (specs/phone-access). They use icedepot.css; here is only what the
+   phone's own frame and forms need. */
+.phone { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.phone main { --pad: 16px; max-width: 640px; margin: 0 auto; }
+.phone-top { display: flex; align-items: center; justify-content: center; min-height: 52px; padding: env(safe-area-inset-top) 14px 0; background: var(--abyss); color: #ffffff; }
+.phone-brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; }
+.phone-nav { position: fixed; inset: auto 0 0; z-index: 20; display: grid; grid-template-columns: 1fr 1fr; padding: 6px 6px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
+.phone-nav a { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 48px; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.phone-nav a[aria-current] { color: var(--glacier); font-weight: 600; }
+.phone-nav .icon { width: 21px; height: 21px; }
+.phone .button { min-height: 48px; }
+.phone .full { width: 100%; }
+/* Below 16 px, Safari on an iPhone zooms in when a field is tapped. */
+.phone input[type="text"] { width: 100%; min-height: 48px; font-size: 17px; }
+.phone-form { display: grid; gap: 10px; margin: 20px 0; }
+.phone-form > div { display: grid; gap: 10px; }
+.phone-form p { margin: 0; }
+.phone-form .banner .paths { margin: 8px 0 0; }
+#files:focus-visible + label { outline: 3px solid var(--glacier); outline-offset: 2px; }
+.phone-steps { margin: 0 0 12px; padding-left: 22px; }
+.phone-steps li { margin-bottom: 6px; }
+.phone-rows { list-style: none; margin: 0; padding: 0; }
+.phone-rows a { display: grid; padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.phone-state form { margin: 14px 0; }
+.photo-name { margin: 16px 0 8px; font-size: 19px; }

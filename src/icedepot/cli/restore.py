@@ -155,7 +155,11 @@ def add_command(
     ] = None,
     folder: Annotated[
         str | None,
-        typer.Option("--folder", help="Every file under COLLECTION or COLLECTION/PATH."),
+        typer.Option(
+            "--folder",
+            help="Every file in a folder of the archive, such as photo/mobile, and below it. "
+            "With --search: only in this folder.",
+        ),
     ] = None,
     month: Annotated[
         str | None, typer.Option("--month", help="Every file dated in a month, YYYY-MM.")
@@ -174,13 +178,16 @@ def add_command(
     date_to: Annotated[
         str | None, typer.Option("--to", help="With --search: last day, YYYY-MM-DD.")
     ] = None,
-    collection: Annotated[
-        str | None, typer.Option("--collection", help="With --search: only this collection.")
-    ] = None,
+    collection: Annotated[str | None, typer.Option("--collection", hidden=True)] = None,
     bucket: BucketOption = None,
 ) -> None:
     """Add archived files to the restore basket. Reads the local catalog only: no AWS call."""
-    chosen = [bool(keys), folder is not None, month is not None, words is not None]
+    chosen = [
+        bool(keys),
+        folder is not None and words is None,  # with a search, it is one of its filters
+        month is not None,
+        words is not None,
+    ]
     if sum(chosen) != 1:
         raise _fail("Give keys, or one of --folder, --month and --search.")
     try:
@@ -189,7 +196,7 @@ def add_command(
             if keys:
                 result = store.add_keys(cat, name, keys)
             else:
-                if folder is not None:
+                if folder is not None and words is None:
                     collection_name, _, path = folder.strip().strip("/").partition("/")
                     ids = restore.folder_ids(cat, name, collection_name, path)
                 elif month is not None:
@@ -201,7 +208,7 @@ def add_command(
                         kinds=kind or [],
                         date_from=date_from,
                         date_to=date_to,
-                        collection=collection,
+                        folder=folder or collection,
                     )
                     ids = restore.search_ids(cat, name, query)
                 if not ids:

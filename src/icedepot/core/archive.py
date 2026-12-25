@@ -222,14 +222,14 @@ def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = 
     return Recovered(tuple(batches), tuple(manifests), tuple(errors))
 
 
-def go_on(s3: Any, bucket: str, catalog: Catalog, source: str, collection: str) -> Recovered:
+def go_on(s3: Any, bucket: str, catalog: Catalog, source: str, into: str) -> Recovered:
     """Finish the runs that were cut off, as a new run of the folder ``source`` begins. The
     reminder that an upload ended early stays for the other folders. The Photos import exports
-    to a new folder each time, so it goes on with its earlier ones of the same collection."""
+    to a new folder each time, so it goes on with its earlier ones to the same folder."""
     recovered = finish_unfinished(s3, bucket, catalog, remind=True)
     imports = photos_import.is_chunk_folder
     for batch in catalog.ended_early(bucket):
-        again = batch.collection == collection and imports(batch.source) and imports(source)
+        again = batch.collection == into and imports(batch.source) and imports(source)
         if batch.report and (batch.source == source or again):
             catalog.went_on(batch.id)
     return recovered
@@ -351,7 +351,7 @@ class _Run:
         self.prepared: media.Prepared = media.Prepared(media=None)
         # Keys a renamed file must avoid: every key of this batch, natural or planned.
         self.taken: set[str] = {entry.key for entry in plan.entries} | {
-            key_for(plan.collection, entry.rel_path) for entry in plan.entries
+            key_for(plan.into, entry.rel_path) for entry in plan.entries
         }
         # SHA-256 of each file verified in this batch -> its object id and key.
         self.verified: dict[str, tuple[int, str]] = {}
@@ -361,7 +361,7 @@ class _Run:
 
     def upload(self, entry: PlanEntry) -> FileResult:
         item = entry.file
-        natural = key_for(self.plan.collection, entry.rel_path)
+        natural = key_for(self.plan.into, entry.rel_path)
         key = entry.key
         try:
             self.prepared = self.prepare(
@@ -453,6 +453,7 @@ class _Run:
     ) -> FileResult:
         """Record the object S3 holds as ``uploading``, check it, then mark it verified."""
         item = entry.file
+        collection, rel_path = self.plan.place(entry)
         reuse = self.catalog.object_by_key(entry.key, self.bucket)
         if reuse is not None and (reuse.sha256 != item.sha256 or reuse.status == STATUS_VERIFIED):
             reuse = None
@@ -470,8 +471,8 @@ class _Run:
             object_id = self.catalog.add_object(
                 bucket=self.bucket,
                 key=key,
-                collection=self.plan.collection,
-                rel_path=entry.rel_path,
+                collection=collection,
+                rel_path=rel_path,
                 size=item.size,
                 sha256=item.sha256,
                 mtime_ns=item.mtime_ns,
@@ -480,7 +481,7 @@ class _Run:
                 version_id=version_id,
                 mime=mimetypes.guess_type(entry.rel_path)[0],
             ).id
-        renamed = key != key_for(self.plan.collection, entry.rel_path)
+        renamed = key != key_for(self.plan.into, entry.rel_path)
         stored = self._head(entry, key)
         if isinstance(stored, FileResult):
             return self._result(
@@ -504,8 +505,8 @@ class _Run:
         line: dict[str, object] = {
             "type": "object",
             "key": key,
-            "collection": self.plan.collection,
-            "rel_path": entry.rel_path,
+            "collection": collection,
+            "rel_path": rel_path,
             "size": item.size,
             "sha256": item.sha256,
             "mtime_ns": item.mtime_ns,
@@ -583,17 +584,17 @@ class _Run:
                 f"same content as {entry.key}, which was not archived; archive again later",
             )
         object_id, key = target
-        collection = self.plan.collection
-        if not self.catalog.has_alias(object_id, collection, entry.rel_path):
+        collection, rel_path = self.plan.place(entry)
+        if not self.catalog.has_alias(object_id, collection, rel_path):
             self.catalog.add_alias(
-                object_id, collection, entry.rel_path, self.batch_id, entry.file.mtime_ns
+                object_id, collection, rel_path, self.batch_id, entry.file.mtime_ns
             )
             self.lines.append(
                 {
                     "type": "alias",
                     "key": key,
                     "collection": collection,
-                    "rel_path": entry.rel_path,
+                    "rel_path": rel_path,
                     "sha256": entry.file.sha256,
                     "mtime_ns": entry.file.mtime_ns,
                     "batch_id": self.batch_id,
@@ -663,12 +664,12 @@ def carry_out(
     """
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
-    recovered = go_on(s3, bucket, catalog, str(source), plan.collection)
+    recovered = go_on(s3, bucket, catalog, str(source), plan.into)
     if not needs_work(plan):
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()
     with _at_work(batch_id):
-        catalog.start_batch(batch_id, str(source), plan.collection, bucket)
+        catalog.start_batch(batch_id, str(source), plan.into, bucket)
         run = _Run(plan, s3, bucket, catalog, batch_id, part_size, prepare, previews, pacer)
         result = ArchiveResult(batch_id=batch_id, recovered=recovered)
         try:

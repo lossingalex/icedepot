@@ -98,7 +98,7 @@ def csrf_token(token: str) -> str:
     return hmac.new(token.encode(), _CSRF_LABEL, hashlib.sha256).hexdigest()
 
 
-def _same(given: str, token: str) -> bool:
+def same_secret(given: str, token: str) -> bool:
     """``given`` is ``token``, compared in constant time. Compared as bytes: a text with
     characters outside ASCII (any value a browser may send) is then just a wrong token."""
     return secrets.compare_digest(given.encode("utf-8", "replace"), token.encode("utf-8"))
@@ -119,35 +119,35 @@ class SecurityMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = _headers(scope)
+        headers = request_headers(scope)
         if headers.get("host") not in self.settings.allowed_hosts:
-            await _plain(send, 400, "Bad Host header.\n")
+            await plain_answer(send, 400, "Bad Host header.\n")
             return
 
         method = scope["method"]
         if scope["path"] == "/" and method == "GET":
             url_token = parse_qs(scope.get("query_string", b"").decode()).get("token", [""])[0]
             if url_token:
-                if _same(url_token, self.settings.token):
+                if same_secret(url_token, self.settings.token):
                     await _launch_redirect(send, self.settings.token)
                 else:
                     await _forbidden(send, headers)
                 return
 
-        cookie_token = _cookie(headers.get("cookie", ""), TOKEN_COOKIE)
-        if not cookie_token or not _same(cookie_token, self.settings.token):
+        cookie_token = cookie_of(headers.get("cookie", ""), TOKEN_COOKIE)
+        if not cookie_token or not same_secret(cookie_token, self.settings.token):
             await _forbidden(send, headers)
             return
 
         if method not in SAFE_METHODS:
             origin = headers.get("origin")
             if origin is not None and origin not in self.settings.allowed_origins:
-                await _plain(send, 403, "Cross-origin request refused.\n")
+                await plain_answer(send, 403, "Cross-origin request refused.\n")
                 return
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = _secure(
+                message["headers"] = with_security(
                     message.get("headers", []), scope["path"], message["status"]
                 )
             await send(message)
@@ -155,13 +155,13 @@ class SecurityMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
-def _headers(scope: Scope) -> dict[str, str]:
+def request_headers(scope: Scope) -> dict[str, str]:
     return {
         name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope["headers"]
     }
 
 
-def _cookie(header: str, name: str) -> str | None:
+def cookie_of(header: str, name: str) -> str | None:
     cookie: SimpleCookie = SimpleCookie()
     try:
         cookie.load(header)
@@ -171,7 +171,7 @@ def _cookie(header: str, name: str) -> str | None:
     return morsel.value if morsel else None
 
 
-def _secure(
+def with_security(
     headers: list[tuple[bytes, bytes]], path: str = "", status: int = 200
 ) -> list[tuple[bytes, bytes]]:
     """The answer's headers with the security headers. Only a static file that was found may be
@@ -193,7 +193,7 @@ def _secure(
 async def _forbidden(send: Send, headers: dict[str, str]) -> None:
     """403 without any IceDepot content: a page for a browser, plain text for anything else."""
     if "text/html" not in headers.get("accept", ""):
-        await _plain(send, 403, FORBIDDEN_TEXT)
+        await plain_answer(send, 403, FORBIDDEN_TEXT)
         return
     body = FORBIDDEN_PAGE.encode()
     sent = [
@@ -206,13 +206,13 @@ async def _forbidden(send: Send, headers: dict[str, str]) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
-async def _plain(send: Send, status: int, text: str) -> None:
+async def plain_answer(send: Send, status: int, text: str) -> None:
     body = text.encode()
     await send(
         {
             "type": "http.response.start",
             "status": status,
-            "headers": _secure(
+            "headers": with_security(
                 [
                     (b"content-type", b"text/plain; charset=utf-8"),
                     (b"content-length", str(len(body)).encode()),
@@ -229,7 +229,7 @@ async def _launch_redirect(send: Send, token: str) -> None:
         {
             "type": "http.response.start",
             "status": 303,
-            "headers": _secure(
+            "headers": with_security(
                 [(b"location", b"/"), (b"set-cookie", cookie.encode()), (b"content-length", b"0")]
             ),
         }

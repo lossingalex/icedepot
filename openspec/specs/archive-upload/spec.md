@@ -10,7 +10,7 @@ Defines how IceDepot carries out an archive plan: it uploads each planned file t
 Each file planned for upload SHALL be stored at its planned key under `data/` with the storage class `DEEP_ARCHIVE`, and with the object metadata `icedepot-sha256` (lowercase hex), `icedepot-mtime` (modified time in nanoseconds since 1970, UTC), `icedepot-batch` (the batch ID) and `icedepot-schema` (`1`). When the file is a photo or video with a capture date of its own (from EXIF or the video's metadata), the metadata SHALL also hold `icedepot-captured`, the capture date as ISO 8601 text.
 
 #### Scenario: Photo uploaded
-- **WHEN** `Koh Samui/IMG_4821.HEIC` is archived in the collection `photos-2019`
+- **WHEN** `Koh Samui/IMG_4821.HEIC` is archived into the folder `photos-2019`
 - **THEN** the bucket holds `data/photos-2019/Koh Samui/IMG_4821.HEIC` in `DEEP_ARCHIVE` with its SHA-256, modified time, batch ID and schema `1` in the metadata
 
 #### Scenario: Capture date in the metadata

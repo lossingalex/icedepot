@@ -87,7 +87,7 @@ def test_prepare_plans_and_estimates_without_writing(folder: Path, session: boto
     job.prepare(ready(session))
     state = job.view()
     assert state.phase is Phase.PLANNED, state.error
-    assert state.collection == "2019"
+    assert state.into == "2019"
     assert (state.to_hash, state.hashed) == (3, 3)
     assert state.to_do == 3  # two uploads and one alias
     assert state.to_do_bytes == 13

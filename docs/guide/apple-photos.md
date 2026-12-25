@@ -4,6 +4,8 @@
 
 The photos in the Photos app on a Mac are not in normal folders, so you cannot choose them on the Archive page. There is a separate import for them. It works only in the terminal, and only on a Mac.
 
+Photos that are only on your phone can also come [over your home Wi-Fi](phone.md), but the iPhone leaves things out on that way. The import here keeps the originals.
+
 > [!NOTE]
 > This part is new and has had little testing with real photo libraries. Start with one small album.
 
@@ -61,7 +63,7 @@ The first line takes everything older than 5 years.
 - **Live Photos** keep their short video. They count as archived only when both parts are.
 - **Edited photos:** the original and your edits are kept. To also keep the edited picture as you see it, add `--edited`.
 - **Bursts** with hidden pictures are left out, and stay in Photos.
-- In your archive, the photos are in a collection called `apple-photos`, in folders by year and day.
+- In your archive, the photos are in a folder called `apple-photos`, with folders by year and day.
 
 <details>
 <summary><b>For technical users:</b> what happens behind</summary>
@@ -70,7 +72,7 @@ The first line takes everything older than 5 years.
 - Each run exports to a new folder under `photos-staging` in the [app data folder](how-it-works.md#on-your-computer), as `YYYY/YYYY-MM-DD/<name>`: the original, an XMP file with the title, keywords, people and place, the video of a Live Photo, the RAW file of a RAW+JPEG pair, and an `.AAE` file with the edits.
 - An item goes into the album only when every one of its files is verified. IceDepot reads the album back to be sure.
 - At the end IceDepot removes the copies *it exported itself* in that run, once each is verified. `--keep-staging` keeps them. This is the only case where IceDepot removes a local file, and it never touches anything else.
-- Other options: `--chunk-gb` (size of a run), `--staging FOLDER`, `--collection NAME`, `--yes`. Items that fail are tried again after the others.
+- Other options: `--chunk-gb` (size of a run), `--staging FOLDER`, `--folder PATH` (another folder of the archive), `--yes`. Items that fail are tried again after the others.
 
 </details>
 

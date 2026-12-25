@@ -9,27 +9,18 @@ file, writes nothing and makes no network call. The upload piece carries out the
 from __future__ import annotations
 
 import enum
-import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from icedepot.core.catalog import STATUS_VERIFIED, ArchivedObject, Catalog
+from icedepot.core.destination import PlanError as PlanError
+from icedepot.core.destination import place
 from icedepot.core.scanner import HashedFile, HashResult
 
 DATA_PREFIX = "data/"
 MAX_KEY_BYTES = 1024
-# Same as the longest file name on common file systems, so the collection can be restored
-# as a folder.
-MAX_COLLECTION_BYTES = 255
-# Unicode categories refused in collection names: control, format (invisible, such as
-# zero-width or direction marks), line and paragraph separators.
-_INVISIBLE = frozenset({"Cc", "Cf", "Zl", "Zp"})
-
-
-class PlanError(Exception):
-    """The plan cannot be built, for example because of an invalid collection name."""
 
 
 class Action(enum.Enum):
@@ -62,9 +53,10 @@ class PlanEntry:
 
 @dataclass
 class ArchivePlan:
-    """``bucket`` is the bucket the plan was made for; None when no bucket was known."""
+    """``into`` is the folder of the archive the files go to, and ``bucket`` the bucket the plan
+    was made for; None when no bucket was known."""
 
-    collection: str
+    into: str
     entries: list[PlanEntry] = field(default_factory=list)
     bucket: str | None = None
 
@@ -77,41 +69,18 @@ class ArchivePlan:
     def bytes(self, action: Action) -> int:
         return sum(entry.file.size for entry in self.with_action(action))
 
+    def place(self, entry: PlanEntry) -> tuple[str, str]:
+        """The collection of a file, and its path in it."""
+        return place(self.into, entry.rel_path)
+
     @property
     def renamed(self) -> list[PlanEntry]:
         return [entry for entry in self.entries if entry.renamed]
 
 
-def collection_name(folder: Path, given: str | None = None) -> str:
-    """The collection name: ``given``, or the folder's name. Raises PlanError if invalid.
-
-    The folder's own name is used, not the name of a folder a link points to.
-    """
-    name = given if given is not None else Path(os.path.abspath(folder)).name
-    name = unicodedata.normalize("NFC", name)
-    if not name:
-        raise PlanError("The collection name is empty. Choose one with --collection.")
-    if name in (".", ".."):
-        raise PlanError(f"{name!r} cannot be a collection name.")
-    for char in ("/", "\\"):
-        if char in name:
-            raise PlanError(f"A collection name cannot hold {char!r}: {name!r}.")
-    if any(unicodedata.category(char) in _INVISIBLE for char in name):
-        raise PlanError(
-            "A collection name cannot hold control characters, invisible characters or line breaks."
-        )
-    if name != name.strip():
-        raise PlanError(f"A collection name cannot start or end with a space: {name!r}.")
-    if len(name.encode("utf-8")) > MAX_COLLECTION_BYTES:
-        raise PlanError(
-            f"A collection name can be at most {MAX_COLLECTION_BYTES} bytes long "
-            "(about 255 letters, fewer with accents or other scripts)."
-        )
-    return name
-
-
-def key_for(collection: str, rel_path: str) -> str:
-    return unicodedata.normalize("NFC", f"{DATA_PREFIX}{collection}/{rel_path}")
+def key_for(into: str, rel_path: str) -> str:
+    """The key of the file ``rel_path`` saved in the folder ``into`` of the archive."""
+    return unicodedata.normalize("NFC", f"{DATA_PREFIX}{into}/{rel_path}")
 
 
 def too_long(key: str) -> bool:
@@ -130,9 +99,9 @@ def numbered_key(key: str, number: int) -> str:
     return f"{stem} ({number}){suffix}"
 
 
-def is_key_of(key: str, collection: str, rel_path: str) -> bool:
+def is_key_of(key: str, into: str, rel_path: str) -> bool:
     """Whether the archive stores the file at this path under ``key``, maybe with a number."""
-    natural = key_for(collection, rel_path)
+    natural = key_for(into, rel_path)
     if key == natural:
         return True
     stem, suffix = _split(natural)
@@ -150,17 +119,13 @@ def free_key(key: str, taken: set[str], catalog: Catalog, bucket: str | None) ->
         number += 1
 
 
-def build_plan(
-    hashes: HashResult, collection: str, catalog: Catalog, bucket: str | None
-) -> ArchivePlan:
+def build_plan(hashes: HashResult, into: str, catalog: Catalog, bucket: str | None) -> ArchivePlan:
     """Decide, for each hashed file in scan order, what an archive to ``bucket`` will do.
 
     With no bucket known (None), nothing counts as archived: every file is planned for upload.
     """
-    plan = ArchivePlan(collection=collection, bucket=bucket)
-    natural = {
-        item.file.rel_path: key_for(collection, item.file.rel_path) for item in hashes.hashed
-    }
+    plan = ArchivePlan(into=into, bucket=bucket)
+    natural = {item.file.rel_path: key_for(into, item.file.rel_path) for item in hashes.hashed}
     # Keys a renamed file must avoid: every natural key of this batch, and keys given out.
     taken: set[str] = set(natural.values())
     first_in_batch: dict[str, str] = {}
@@ -192,11 +157,12 @@ def _plan_one(
     if too_long(key):
         return PlanEntry(item, Action.KEY_TOO_LONG, key)
     bucket = plan.bucket
-    at_path = catalog.objects_at_path(plan.collection, item.file.rel_path, bucket)
+    here = place(plan.into, item.file.rel_path)
+    at_path = catalog.objects_at_path(*here, bucket)
     for found in at_path:
         if found.sha256 == item.sha256 and found.status == STATUS_VERIFIED:
             action = Action.ALREADY_ARCHIVED
-            if _taken_out(found, (plan.collection, item.file.rel_path), catalog):
+            if _taken_out(found, here, catalog):
                 action = Action.DUPLICATE_OF_ARCHIVE  # so its path is recorded again
             return PlanEntry(item, action, found.key, object_id=found.id)
     if item.size:

@@ -21,6 +21,7 @@ Read the first two pages to begin. Come back for the others when you need them.
 |---|---|
 | [1. Get started](get-started.md) | Install IceDepot, set up your space at Amazon, sign in |
 | [2. Archive your files](archive.md) | Choose a folder, check the price, upload, free up space |
+| [Add photos from your phone](phone.md) | Send photos over your home Wi-Fi and archive them |
 | [3. Look through your archive](browse.md) | Library, search, folders, sorting files, sharing a photo |
 | [4. Get files back](restore.md) | Ask for files, wait, download them |
 | [5. Look after your archive](look-after.md) | Health, several computers, updates, deleting from the archive |
@@ -44,6 +45,16 @@ These parts say what happens behind a page: the AWS features used, the files Ice
 
 </details>
 
+## Help inside IceDepot
+
+You do not have to read all this first. Each page of IceDepot has a **Help** button: below the menu, or at the top of a narrow window. It says in three steps what the page is for, and leads to the matching part of this guide.
+
+![The Help panel beside the archive page: a small picture, three steps and a link to this guide](images/help.webp)
+
+- **Getting started**, on the first page, takes you from the setup to your first archived folder. It ticks itself off. **Hide this list** takes it away.
+- A small **?** next to a word tells you what the word means.
+- **Guide**, at the bottom of the menu, brings you back here.
+
 ## Words used in this guide
 
 | Word | What it means |
@@ -52,7 +63,6 @@ These parts say what happens behind a page: the AWS features used, the files Ice
 | **Bucket** | Your private storage space at AWS. IceDepot uses one |
 | **Region** | The place in the world where your bucket is, such as Ireland or Sydney |
 | **Archive** | All the files IceDepot has stored in your bucket |
-| **Collection** | A folder at the top of your archive. Usually it has the name of the folder you archived |
 | **Catalog** | IceDepot's list of what is in the archive. It is kept on your computer, with a copy in the bucket |
 | **Preview** | A small version of a photo, or a few seconds of a video, that you can see at any time |
 | **Restore** | Asking AWS to "thaw" a file so that it can be downloaded for a few days |

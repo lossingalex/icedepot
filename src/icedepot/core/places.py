@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where an archived file is shown (specs/move-files).
 
+The person sees one path of folders. The catalog, the manifests and the move records hold it in
+two parts: its first name, which they call the collection, and the rest, the path in it.
+
 A file has the path it was archived from, which never changes, and a place in the Folders page:
 a collection and a path in it. The two are the same until the file is moved. Places can come
 from the bucket (move records, catalog snapshots), so each one is checked before it is used.

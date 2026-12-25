@@ -24,7 +24,7 @@ from icedepot.core import media
 from icedepot.core.catalog import ArchivedObject, Catalog
 
 ARCHIVED_ALBUM = "IceDepot: archived"
-DEFAULT_COLLECTION = "apple-photos"
+DEFAULT_FOLDER = "apple-photos"
 DEFAULT_CHUNK_GB = 5.0
 GB = 1_000_000_000
 # Room kept free on the staging disk beyond the chunk itself.
@@ -331,12 +331,12 @@ def imported(cat: Catalog, bucket: str, objects: Iterable[ArchivedObject]) -> se
             "JOIN objects o ON o.id = a.object_id WHERE o.bucket = ?",
             (bucket,),
         )
-        if batch in chunks or collection == DEFAULT_COLLECTION
+        if batch in chunks or collection == DEFAULT_FOLDER
     }
     return {
         obj.id
         for obj in objects
-        if obj.id in found or obj.batch_id in chunks or obj.collection == DEFAULT_COLLECTION
+        if obj.id in found or obj.batch_id in chunks or obj.collection == DEFAULT_FOLDER
     }
 
 

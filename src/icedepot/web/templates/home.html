@@ -7,18 +7,19 @@
     <div class="head-row">
       <div>
         <h1>Your archive</h1>
-        <p class="lede">{% if archive.bucket %}Bucket <span class="mono">{{ archive.bucket }}</span>{% else %}Photos and files in Amazon S3 Glacier Deep Archive{% endif %}</p>
+        <p class="lede">Your photos and files, kept in your own account at Amazon.</p>
       </div>
       {% if totals.files or seen.signed_in %}<a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a>{% endif %}
     </div>
     {% include "_aws_note.html" %}
     {% if archive.error %}<p class="banner problem" role="alert">{{ archive.error }}</p>{% endif %}
 
+    {% if not archive.error %}{% include "_first_start.html" %}{% endif %}
     {% if totals.files %}
     <section class="card total" aria-labelledby="total-title">
-      <h2 id="total-title">In Deep Archive</h2>
+      <h2 id="total-title">In Deep Archive {{ ask("deep-archive") }}</h2>
       <p class="big">{{ totals.files|plural("file") }} <span class="of">{{ totals.bytes|size }}</span></p>
-      <p class="hint">{% if totals.per_month is not none %}{{ totals.per_month|money }} a month, {% endif %}{{ totals.collections|plural("collection") }}{% if totals.since %}, since {{ totals.since|day }}{% endif %}</p>
+      <p class="hint">{% if totals.per_month is not none %}{{ totals.per_month|money }} a month, {% endif %}{{ totals.collections|plural("main folder") }}{% if totals.since %}, since {{ totals.since|day }}{% endif %}</p>
       {% if years %}
       <ul class="year-bars" aria-label="Files per year">
         {% for bar in years %}
@@ -28,12 +29,6 @@
         {% endfor %}
       </ul>
       {% endif %}
-    </section>
-    {% elif not archive.error %}
-    <section class="empty">
-      {{ icon("snowflake") }}
-      <h2>Nothing archived yet</h2>
-      {% include "_first_start.html" %}
     </section>
     {% endif %}
 
@@ -71,7 +66,7 @@
       </section>
       {% endif %}
     </div>
-    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It copies them to the archive, verifies them, and tells you which local copies are safe to delete.</span></p>
+    <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes files on your computer. It copies them, checks the copies, and tells you which files are safe to delete.</span></p>
     <p class="hint">Pre-alpha: not ready for real data yet. Version {{ shell.version }}, without warranty. <a href="/about">About IceDepot</a></p>
     {% if archive.recent %}{% include "_viewer.html" %}{% endif %}
     {% with following = sync.running %}{% include "_follow.html" %}{% endwith %}

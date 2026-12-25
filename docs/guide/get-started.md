@@ -52,7 +52,9 @@ uv tool install "icedepot[video] @ https://github.com/lossingalex/icedepot/archi
 - The install line above takes the latest code of the `main` branch. IceDepot is not on PyPI yet; once it is, `uvx icedepot` will run it.
 - From a clone: `git clone https://github.com/lossingalex/icedepot.git`, then `uv sync` and `uv run icedepot`. Put `uv run` before every `icedepot` command of this guide. `uv sync --extra video` adds ffmpeg.
 - A system-wide ffmpeg works as well (`winget install ffmpeg`, `sudo apt install ffmpeg`) and is used first. See [Limitations](../../README.md#limitations).
-- IceDepot listens on 127.0.0.1 only, on a random free port. The link it prints works for that run only. `icedepot serve --no-browser` prints the link without opening a browser, and `--port` picks the port.
+- IceDepot listens on this computer only (127.0.0.1 and ::1), on port 4233, which spells ICED on the keys of a phone. When another program has that port, it takes a random free one. `--port` picks another.
+- The address is `http://icedepot.localhost:4233`. `http://127.0.0.1:4233` is the same page. Safari finds the name from macOS 26 on, so an older Mac opens the number.
+- The link it prints works for that run only. A bookmark of the address works once you opened that link. `icedepot serve --no-browser` prints the link without opening a browser.
 
 </details>
 

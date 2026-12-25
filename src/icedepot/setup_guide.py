@@ -30,19 +30,18 @@ MFA_CHANGE_MAX_AGE_MINUTES = 15  # the everyday user's limit for changing its MF
 AWS_PLANS = "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html"
 FREE_PLAN_TITLE = "Do not archive in an account on AWS's free plan"
 FREE_PLAN = (
-    "AWS closes a free plan account after 6 months, or sooner when its credits are used up, and "
-    "deletes everything in it 90 days later, your archive too. To check yours, sign in to AWS "
-    "with your account email (the root user), not as your IceDepot user, who cannot see it: the "
-    "first page shows the days left of a free plan. If you see them, upgrade the account to the "
-    "paid plan before you archive anything: you then pay only for what you use. Accounts created "
-    "before 15 July 2025 have no free plan. IceDepot cannot see which plan yours is on."
+    "AWS closes such an account after 6 months, or sooner when its credits are used up, and "
+    "deletes everything in it 90 days later, your archive too. IceDepot cannot see which plan "
+    "you have. To check, sign in to AWS with your account email (the root user, not your "
+    "IceDepot user): the first page shows the days left of a free plan. If you see them, upgrade "
+    "to the paid plan before you archive anything: you then pay only for what you use. Accounts "
+    "created before 15 July 2025 have no free plan."
 )
 AWS_SIGN_UP = "https://docs.aws.amazon.com/accounts/latest/reference/getting-started.html"
 NEW_ACCOUNT_TITLE = "No AWS account yet?"
 NEW_ACCOUNT = (
     'Create it with the sign-up that AWS calls "Sign up for AWS (advanced)", and choose the paid '
-    "plan there. The setup below does not work in an account made with AWS's newer, shorter "
-    "sign-up: AWS does not allow the everyday user that IceDepot needs there."
+    "plan. The setup does not work in an account made with AWS's newer, shorter sign-up."
 )
 
 

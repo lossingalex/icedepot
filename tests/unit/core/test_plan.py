@@ -2,16 +2,15 @@
 """The archive plan: specs/archive-plan. Temporary folders only, no AWS call."""
 
 import hashlib
-import re
 import unicodedata
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from icedepot.core import catalog, plan, scanner
+from icedepot.core import catalog, destination, plan, scanner
 from icedepot.core.catalog import STATUS_UPLOADING, STATUS_VERIFIED
-from icedepot.core.plan import Action, PlanError
+from icedepot.core.plan import Action
 from tests.s3_checksums import BUCKET
 
 COLLECTION = "photos"
@@ -79,38 +78,6 @@ def test_key_is_nfc_and_keeps_windows_characters() -> None:
     key = plan.key_for(nfd, 'what?: "a" <b>|c*.jpg')
     assert key == 'data/Café/what?: "a" <b>|c*.jpg'
     assert unicodedata.is_normalized("NFC", key)
-
-
-def test_default_collection_is_the_folder_name(tmp_path: Path) -> None:
-    folder = tmp_path / unicodedata.normalize("NFD", "photos-2019-é")
-    folder.mkdir()
-    assert plan.collection_name(folder) == unicodedata.normalize("NFC", "photos-2019-é")
-    assert plan.collection_name(folder, "Trips") == "Trips"
-
-
-@pytest.mark.parametrize(
-    ("name", "message"),
-    [
-        ("2019/trips", re.escape("'/'")),
-        ("a\\b", re.escape(repr("\\"))),
-        ("", "empty"),
-        (".", "cannot be a collection name"),
-        ("..", "cannot be a collection name"),
-        ("a\tb", "control"),
-        ("a\nb", "control"),
-        (" photos", "space"),
-        ("photos ", "space"),
-    ],
-)
-def test_invalid_collection_names(tmp_path: Path, name: str, message: str) -> None:
-    with pytest.raises(PlanError, match=message):
-        plan.collection_name(tmp_path, name)
-
-
-def test_root_folder_needs_a_collection_name() -> None:
-    root = Path(Path.cwd().anchor)
-    with pytest.raises(PlanError, match="--collection"):
-        plan.collection_name(root)
 
 
 # Already archived and duplicates
@@ -356,7 +323,7 @@ def test_planning_changes_nothing(tmp_path: Path) -> None:
     before = snapshot()
     hashes = scanner.hash_files(scanner.scan(folder))
     with catalog.open_read_only(tmp_path / "data") as read_only:
-        result = plan.build_plan(hashes, plan.collection_name(folder), read_only, bucket=BUCKET)
+        result = plan.build_plan(hashes, destination.own_name(folder), read_only, bucket=BUCKET)
     assert result.count(Action.UPLOAD) == 1
     assert result.count(Action.DUPLICATE_IN_BATCH) == 1
     assert snapshot() == before
@@ -387,40 +354,39 @@ def test_interrupted_upload_prefers_an_archived_copy(cat: catalog.Catalog) -> No
     assert entry.key == "data/old/copy.jpg"
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "a\u200bb",  # zero-width space (Cf)
-        "a\u202eb",  # right-to-left override (Cf)
-        "a\u2028b",  # line separator (Zl)
-        "a\u2029b",  # paragraph separator (Zp)
-    ],
-)
-def test_invisible_characters_in_collection_names(tmp_path: Path, name: str) -> None:
-    with pytest.raises(PlanError, match="invisible"):
-        plan.collection_name(tmp_path, name)
+# Folders of the archive with several names
 
 
-@pytest.mark.parametrize("name", ["photos\u2003", "photos\u00a0", "\u3000photos"])
-def test_other_whitespace_around_collection_names(tmp_path: Path, name: str) -> None:
-    with pytest.raises(PlanError, match="space"):
-        plan.collection_name(tmp_path, name)
+def test_a_folder_path_is_part_of_the_key(cat: catalog.Catalog) -> None:
+    result = plan.build_plan(hashed(("beach/a.jpg", b"x")), "photo/mobile/2016", cat, bucket=BUCKET)
+    entry = only(result, "beach/a.jpg")
+    assert (entry.action, entry.key) == (Action.UPLOAD, "data/photo/mobile/2016/beach/a.jpg")
+    assert result.place(entry) == ("photo", "mobile/2016/beach/a.jpg")
 
 
-def test_collection_name_length(tmp_path: Path) -> None:
-    assert plan.collection_name(tmp_path, "a" * 255) == "a" * 255
-    with pytest.raises(PlanError, match="at most 255 bytes"):
-        plan.collection_name(tmp_path, "a" * 256)
-    with pytest.raises(PlanError, match="at most 255 bytes"):
-        plan.collection_name(tmp_path, "é" * 128)  # 256 bytes
+@pytest.mark.parametrize("into", ["photo", "photo/2016"])
+def test_the_same_files_from_another_folder_of_the_computer(
+    cat: catalog.Catalog, into: str
+) -> None:
+    """``photo`` archived whole, or its folder ``2016`` into ``photo``: the same keys."""
+    archive(cat, "data/photo/2016/a.jpg", b"x")
+    inside = "2016/a.jpg" if into == "photo" else "a.jpg"
+    entry = only(plan.build_plan(hashed((inside, b"x")), into, cat, bucket=BUCKET), inside)
+    assert (entry.action, entry.key) == (Action.ALREADY_ARCHIVED, "data/photo/2016/a.jpg")
 
 
-def test_default_collection_keeps_the_name_of_a_linked_folder(tmp_path: Path) -> None:
-    target = tmp_path / "real-name"
-    target.mkdir()
-    link = tmp_path / "Trips 2019"
-    try:
-        link.symlink_to(target, target_is_directory=True)
-    except OSError:
-        pytest.skip("symbolic links are not allowed here (Windows without developer mode)")
-    assert plan.collection_name(link) == "Trips 2019"
+def test_another_file_with_that_name_in_the_folder(cat: catalog.Catalog) -> None:
+    archive(cat, "data/photo/mobile/IMG_1.jpg", b"one phone")
+    result = plan.build_plan(
+        hashed(("IMG_1.jpg", b"other phone")), "photo/mobile", cat, bucket=BUCKET
+    )
+    assert only(result, "IMG_1.jpg").key == "data/photo/mobile/IMG_1 (2).jpg"
+    assert [entry.rel_path for entry in result.renamed] == ["IMG_1.jpg"]
+
+
+def test_archived_before_in_another_folder(cat: catalog.Catalog) -> None:
+    archive(cat, "data/2016/a.jpg", b"x")
+    entry = only(
+        plan.build_plan(hashed(("a.jpg", b"x")), "photo/2016", cat, bucket=BUCKET), "a.jpg"
+    )
+    assert (entry.action, entry.key) == (Action.DUPLICATE_OF_ARCHIVE, "data/2016/a.jpg")

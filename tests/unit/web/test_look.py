@@ -18,6 +18,7 @@ from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 READY = fakes.overview(auth.SignIn.READY, fakes.all_ok())()
 SIGNED_OUT = fakes.overview()()
@@ -99,7 +100,7 @@ def no_sync(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_health_opens_at_once_and_fills_in() -> None:
     aws = Aws(*STEPS)
     page = Page(aws)
-    html = page.get("/health").text
+    html = own(page.get("/health").text)
     assert "Checking your AWS sign-in" in html and "Checking the bucket" in html
     assert "Sync now" not in html
     assert '<noscript><meta http-equiv="refresh" content="0;url=/health?wait=1"></noscript>' in html
@@ -121,7 +122,7 @@ def test_health_opens_at_once_and_fills_in() -> None:
 
     aws.answer()  # its duration and MFA
     html = page.get(poll_of(html)).text
-    assert "<dt>MFA</dt><dd>On</dd>" in html
+    assert "<dt>MFA </dt><dd>On</dd>" in own(html)
     assert poll_of(html) == ""
     assert {"health-side", "health-top", "health-lede"} <= swapped(html)
     assert "Archive healthy" in html
@@ -132,14 +133,14 @@ def test_overview_opens_at_once_and_fills_in() -> None:
     aws = Aws(*STEPS)
     page = Page(aws)
     html = page.get("/").text
-    assert "Checking the bucket…" in html and "Nothing archived yet" in html
+    assert "Checking the bucket…" in html and "Getting started" in html
     assert "IceDepot checks your AWS sign-in" in html
     assert "Set up your archive" not in html
     aws.answer()
     # The sign-in leads to a bucket whose records the page does not show yet.
     assert page.get(poll_of(html)).headers["HX-Refresh"] == "true"
     html = page.get("/").text
-    assert "Checking the bucket…" in html and "Choose a folder of photos or files" in html
+    assert "Checking the bucket…" in html and "Take a few photos to try it" in html
     aws.answer(2)
     html = page.get(poll_of(html)).text
     assert "2 of 2 bucket checks pass" in html

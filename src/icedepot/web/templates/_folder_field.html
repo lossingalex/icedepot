@@ -1,0 +1,22 @@
+{# The field for a folder of the archive (specs/archive-folders). folder-field.js suggests folders and keeps the line below it up to date. Expects `field`: `typed`, `line` (web/folder_field.py) and `source`, the address the script asks; `keep` and `name` only where a folder of the computer is chosen; `filled`, where it was archived before. #}
+<div class="folder-field" data-folder-field="{{ field.source }}">
+  <label for="into">{{ field.label }}{% if field.hint %} <span class="hint">{{ field.hint }}</span>{% endif %}</label>
+  <div class="suggesting">
+    <input id="into" name="into" type="text" value="{{ field.typed }}" placeholder="photo/mobile" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="into-line"{% if field.filled %} data-of-folder{% endif %}>
+    <div class="suggestions" data-suggestions hidden>
+      <ul id="into-folders" role="listbox" aria-label="Folders of your archive"></ul>
+      <p class="hint" data-more hidden></p>
+    </div>
+  </div>
+  {% if field.keep is defined %}
+  <label class="option"><input type="checkbox" autocomplete="off" name="keep_name" value="1"{% if field.keep %} checked{% endif %}> <span>Keep the folder’s name<span data-name>{% if field.name %} “{{ field.name }}”{% endif %}</span> at the end</span></label>
+  {% endif %}
+  <div class="saved-in" id="into-line" role="status">
+    {% set line = field.line %}
+    <p data-path{% if line.problem %} hidden{% endif %}>{{ icon("folder") }} <span>Saved in <strong>{{ line.path }}</strong> <span class="new" data-new{% if not line.new %} hidden{% endif %}>New folder</span></span></p>
+    <p class="problem-text" data-problem{% if not line.problem %} hidden{% endif %}>{{ line.problem }}</p>
+    <p class="hint" data-note{% if not line.note %} hidden{% endif %}>{{ line.note }}</p>
+  </div>
+  <div class="offer" data-offer hidden><p></p><button type="button" class="button secondary"></button></div>
+  {% if field.keep is defined %}<p class="hint" data-filled{% if not field.filled %} hidden{% endif %}>{{ field.filled }}</p>{% endif %}
+</div>
