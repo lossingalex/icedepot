@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
@@ -24,7 +25,7 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
+def fakes(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, list]]:
     calls: dict[str, list] = {"run": [], "browser": [], "ipv6": []}
 
     def fake_run(server, socks: list[socket.socket]) -> None:
@@ -35,7 +36,8 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
     monkeypatch.setattr(cli, "run_server", fake_run)
     monkeypatch.setattr(cli, "every_browser_knows_the_name", lambda: True)
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: calls["browser"].append(url))
-    return calls
+    yield calls
+    wait_for_browser_thread()  # or it opens the browser of the next test
 
 
 def wait_for_browser_thread() -> None:

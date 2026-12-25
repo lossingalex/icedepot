@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import config, phone
+from icedepot.web import wifi
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -202,6 +203,12 @@ def test_one_of_several_addresses(computer: Computer) -> None:
 def test_an_address_that_is_not_ours_is_not_taken(computer: Computer) -> None:
     computer.switch(switch="on", password="my-own-password", address="0.0.0.0")  # noqa: S104
     assert computer.access.view().address == LOOPBACK
+
+
+@pytest.mark.parametrize("address", ["", "0.0.0.0", "::", "localhost"])  # noqa: S104 (refused)
+def test_it_never_listens_on_every_address(address: str) -> None:
+    with pytest.raises(OSError, match="address"):
+        wifi._listen(address, 0)
 
 
 def test_another_network(computer: Computer) -> None:

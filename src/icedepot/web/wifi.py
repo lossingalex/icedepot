@@ -9,6 +9,7 @@ are kept in memory only.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import secrets
 import socket
@@ -78,13 +79,20 @@ class View:
 
 
 def _listen(address: str, port: int) -> socket.socket:
+    """Listen on ``address`` only. Raises OSError, also for what would mean every address."""
+    try:
+        one = ipaddress.IPv4Address(address)
+    except ValueError:
+        raise OSError("not an address") from None
+    if one.is_unspecified:
+        raise OSError("not one address")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         if sys.platform == "win32":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         else:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((address, port))
+        sock.bind((str(one), port))
         sock.listen(128)
     except OSError:
         sock.close()
@@ -201,7 +209,7 @@ class WifiAccess:
         found = self._find_addresses()
         if not found:
             return NOT_AT_HOME
-        chosen = address if address in found else found[0]
+        chosen = next((one for one in found if one == address), found[0])
         names = (chosen, name) if (name := self._find_mac_name()) else (chosen,)
         with self._guard:
             self._password = checked

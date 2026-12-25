@@ -9,6 +9,7 @@ moved or deleted (safety rule 2). The archive then reads that folder like any ot
 
 from __future__ import annotations
 
+import enum
 import ipaddress
 import os
 import re
@@ -193,15 +194,23 @@ MOST_NAME_BYTES = 200
 OLDEST_MS = 631_152_000_000  # 1990
 UNNAMED = "photo"
 
-NOT_A_PHOTO = "Only photos and videos can be sent."
-EMPTY = "This file is empty."
-DISK_FULL = "There is not enough free space on the computer."
-NOT_WHOLE = "This file did not arrive whole."
-NOT_WRITTEN = "The computer could not save this file."
+
+class Refusal(enum.Enum):
+    """Why a file is not taken, in words for the person with the phone."""
+
+    NOT_A_PHOTO = "Only photos and videos can be sent."
+    EMPTY = "This file is empty."
+    DISK_FULL = "There is not enough free space on the computer."
+    NOT_WHOLE = "This file did not arrive whole."
+    NOT_WRITTEN = "The computer could not save this file."
 
 
 class PhoneError(Exception):
-    """A file cannot be taken. The message is for the person with the phone."""
+    """A file cannot be taken."""
+
+    def __init__(self, why: Refusal) -> None:
+        super().__init__(why.value)
+        self.why = why
 
 
 def pictures_folder() -> Path:
@@ -222,7 +231,7 @@ def file_name(given: str) -> str:
     name = "".join(char for char in name if unicodedata.category(char)[0] != "C")
     name = local_paths.windows_name(name).strip().lstrip(".")
     if file_icons.icon_for(name) not in ("photo", "video"):
-        raise PhoneError(NOT_A_PHOTO)
+        raise PhoneError(Refusal.NOT_A_PHOTO)
     stem, suffix = Path(name).stem, Path(name).suffix
     while len((stem + suffix).encode()) > MOST_NAME_BYTES:
         stem = stem[:-1]
@@ -258,23 +267,23 @@ class Arriving:
 
     def write(self, data: bytes) -> None:
         if self._written + len(data) > self._size:
-            raise PhoneError(NOT_WHOLE)
+            raise PhoneError(Refusal.NOT_WHOLE)
         try:
             self._handle.write(data)
         except OSError:
-            raise PhoneError(NOT_WRITTEN) from None
+            raise PhoneError(Refusal.NOT_WRITTEN) from None
         self._written += len(data)
 
     def done(self, modified_ms: int = 0) -> Arrived:
         """The file is whole and on the disk. Raises PhoneError when it is not."""
         if self._written != self._size:
-            raise PhoneError(NOT_WHOLE)
+            raise PhoneError(Refusal.NOT_WHOLE)
         try:
             self._handle.flush()
             os.fsync(self._handle.fileno())
             self._handle.close()
         except OSError:
-            raise PhoneError(NOT_WRITTEN) from None
+            raise PhoneError(Refusal.NOT_WRITTEN) from None
         if OLDEST_MS <= modified_ms <= time.time() * 1000:
             with suppress(OSError):  # the date of a file is no reason to refuse it
                 os.utime(self.path, ns=(modified_ms * 10**6, modified_ms * 10**6))
@@ -359,16 +368,16 @@ class Sending:
         """Begin to take a file of ``size`` bytes. Raises PhoneError."""
         name = file_name(given)
         if size <= 0:
-            raise PhoneError(EMPTY)
+            raise PhoneError(Refusal.EMPTY)
         with self._guard:
             try:
                 if self._free(self._root) - size < KEPT_FREE:
-                    raise PhoneError(DISK_FULL)
+                    raise PhoneError(Refusal.DISK_FULL)
                 if self._folder is None:
                     self._folder = self._make_folder()
                 path, handle = self._open(self._folder, name)
             except OSError:
-                raise PhoneError(NOT_WRITTEN) from None
+                raise PhoneError(Refusal.NOT_WRITTEN) from None
         return Arriving(self, path, handle, size)
 
     def keep(self, arrived: Arrived) -> None:

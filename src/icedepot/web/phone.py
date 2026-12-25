@@ -60,6 +60,7 @@ WRONG = "That is not the password. It is in Settings, in IceDepot on your comput
 WAIT = "Too many wrong passwords. Wait half a minute, then try again."
 REFUSED = {"error": "This page is too old. Open it again."}
 NO_COLLECTION = "Phone"
+REASONS = {why: why.value for why in phone.Refusal}
 
 
 class Access(Protocol):
@@ -158,7 +159,7 @@ async def _take(
         await run_in_threadpool(arriving.write, bytes(buffer))
         return await run_in_threadpool(arriving.done, modified)
     except ClientDisconnect:
-        raise phone.PhoneError(phone.NOT_WHOLE) from None
+        raise phone.PhoneError(phone.Refusal.NOT_WHOLE) from None
     finally:
         arriving.cut()
 
@@ -272,7 +273,7 @@ def create_phone_app(
             modified = _whole(params.get("modified"))
             arrived = await _take(request, arriving, modified, stay_awake)
         except phone.PhoneError as error:
-            return JSONResponse({"error": str(error)}, 422)
+            return JSONResponse({"error": REASONS[error.why]}, 422)
         if sent.review is not None:  # the computer looks at the others already
             return JSONResponse(REFUSED, 409)
         return JSONResponse({"name": arrived.name})
@@ -292,7 +293,7 @@ def create_phone_app(
         except (plan.PlanError, UnicodeError):
             return page(request, "sent", {**about(number, sent), "bad": archive.BAD_COLLECTION})
         await run_in_threadpool(read, sent, collection)
-        return RedirectResponse(f"/send/{number}", 303)
+        return RedirectResponse(f"/send/{sent.sending.id}", 303)
 
     def read(sent: Sent, collection: str) -> None:
         with sent.guard:  # a second press finds the first
@@ -364,7 +365,7 @@ def create_phone_app(
             await run_in_threadpool(runner.upload, sent.review, fields["shown"])
         else:
             await run_in_threadpool(runner.again, sent.review)
-        return RedirectResponse(f"/send/{number}", 303)
+        return RedirectResponse(f"/send/{sent.sending.id}", 303)
 
     # Looking.
 
