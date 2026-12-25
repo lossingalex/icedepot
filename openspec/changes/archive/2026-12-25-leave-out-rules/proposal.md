@@ -14,7 +14,7 @@ The plan lists "ignore rules and size or type filters, editable in settings" as 
 
 ## Decisions
 
-- **A file left out is never called safe because of it.** After an archive run, every file called safe was read and compared by its content. A file left out was not read, so it is never called safe then, nor is its folder, even when an earlier copy is in the archive. `icedepot report` reads no file at all and compares size and date: there, a file left out is looked up like any other.
+- **A file left out is never called safe because of it.** An archive run reads the files it calls safe and compares their content (chunked mode compares size and date for files archived before). A file left out was not read, so it is never called safe then, nor is its folder, even when an earlier copy is in the archive. `icedepot report` reads no file at all and compares size and date: there, a file left out is looked up like any other.
 - **The built-in list stays, and cannot be edited.** `.DS_Store` and the like are of no use in an archive, and the report relies on that list to call a folder safe. The page shows it.
 - **File names only, not folder names.** Leaving out whole folders was not asked, and choosing a folder deeper down already does it.
 - **Files chosen one by one do not follow the settings.** Who picks a file wants that file. `--ignore` still counts for them, since it is given with them.

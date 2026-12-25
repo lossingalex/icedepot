@@ -791,6 +791,8 @@ def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
     folders: list[Path], session: boto3.Session, monkeypatch: pytest.MonkeyPatch, all_fail: bool
 ) -> None:
     write(folders[0] / "other.jpg", b"other")
+    write(folders[0] / "film.mov", b"film")
+    config.save(config.Settings(leave_out=rules.checked([], ["video"])))
     page = Page(ready(session))
     add(page, *folders[:2])
     held = Held()
@@ -807,6 +809,7 @@ def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
     monkeypatch.setattr(storage, "upload", refused)
     held.run()
     text = page.text("/archive")
+    assert "not archived, left in place. 1 file left out by your rules." in text
     if all_fail:
         assert "Not archived one 2 files not archived, left in place" in text
         assert "The upload of one failed, so the next ones wait" in text

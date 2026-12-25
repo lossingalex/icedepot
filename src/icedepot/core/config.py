@@ -128,7 +128,8 @@ def _leave_out(raw: dict[str, object]) -> rules.Rules:
     def text(key: str) -> str:
         value = raw.get(f"leave_out_{key}", "")
         if not isinstance(value, str):
-            raise rules.RuleError(f'leave_out_{key} must be one text, such as "*.bak/*.old".')
+            example = {"names": '"*.bak/*.old"', "types": '"video,pdf"'}.get(key, '"4 GB"')
+            raise rules.RuleError(f"leave_out_{key} must be a text in quotes, such as {example}.")
         return value
 
     return rules.checked(

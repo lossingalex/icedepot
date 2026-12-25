@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the Settings page: what this computer keeps to itself and the user can change, for now the room the saved previews may take.
+Defines the Settings page: what this computer keeps to itself and the user can change: the room the saved previews may take, and the files to leave out of the archive.
 
 ## Requirements
 
@@ -27,3 +27,18 @@ The page SHALL let the user choose the limit in whole GB, from 1 to 1,000. Savin
 #### Scenario: Not a possible limit
 - **WHEN** the user sends 0 or a text as the limit
 - **THEN** the page says to choose from 1 to 1,000 GB, and the limit is unchanged
+
+### Requirement: Choose the files to leave out
+The page SHALL show the files the user leaves out of the archive (specs/leave-out-rules) in a form with the names, one on each line, the types, and the two sizes, and SHALL save them for the next runs, leaving the other settings as they are. Rules that make no sense SHALL be refused with the reason, with the form as the user filled it in, and nothing SHALL change.
+
+#### Scenario: Leave out backups and videos
+- **WHEN** the user writes `*.bak`, ticks Videos and saves
+- **THEN** the page shows both rules, and the next review of a folder leaves these files out
+
+#### Scenario: What is always left out
+- **WHEN** the user opens the page
+- **THEN** it names the built-in list of system and temporary files, and says that files left out stay on the computer and that the archive is not changed
+
+#### Scenario: A size that is no size
+- **WHEN** the user writes "big" as the size
+- **THEN** the page says what a size looks like, still shows the names and types the user had filled in, and the saved rules are unchanged
