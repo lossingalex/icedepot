@@ -1773,6 +1773,9 @@ def _run_chunked(
         typer.echo(f"Upload speed limited to {pacing.format_mbit(speed_limit)}.")
 
     def waiting(chunk: chunks.Chunk, needed: int, free: int) -> None:
+        nonlocal saved
+        if not done:  # after a chunk it was saved already
+            saved = _save_snapshot(s3, bucket, held) or saved
         typer.echo("")
         typer.echo(
             f"Waiting for free space: chunk {chunk.number} of {total} needs "

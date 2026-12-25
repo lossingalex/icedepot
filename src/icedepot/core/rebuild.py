@@ -24,7 +24,13 @@ from typing import Any
 from botocore.exceptions import BotoCoreError, ClientError
 
 from icedepot.core import catalog, deletions, media, moves, snapshot, storage
-from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED, ArchivedObject, Catalog
+from icedepot.core.catalog import (
+    STATUS_MISSING,
+    STATUS_UPLOADING,
+    STATUS_VERIFIED,
+    ArchivedObject,
+    Catalog,
+)
 
 DATA_PREFIX = "data/"
 REBUILT_SOURCE = "(rebuilt from the bucket)"
@@ -298,7 +304,7 @@ class _Builder:
         if found is None:
             self._add(line, batch_id)
         elif found.sha256 == line["sha256"] and (
-            found.batch_id in self.unread or found.status != STATUS_VERIFIED
+            found.batch_id in self.unread or found.status == STATUS_UPLOADING
         ):
             self._complete(found, line, batch_id)
         else:

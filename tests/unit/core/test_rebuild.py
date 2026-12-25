@@ -565,7 +565,7 @@ def test_pdf_recovered_from_object_metadata_keeps_its_record(tmp_path: Path, s3:
 
 
 @pytest.mark.parametrize("content", [b"old", b"new"])
-@pytest.mark.parametrize("start", ["bucket", "copy"])
+@pytest.mark.parametrize("start", ["bucket", "copy", "missing"])
 def test_archived_again_after_a_delete(
     tmp_path: Path, s3: Any, content: bytes, start: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -590,7 +590,10 @@ def test_archived_again_after_a_delete(
         later(5)
         archive_folder(write(tmp_path / "4" / "b.txt", content).parent, s3, cat, "phone")
         wanted, batches = rows(cat), [obj.batch_id for obj in cat.all_objects()]
-    base = before if start == "copy" else None
+    if start == "missing":  # the answer to the delete was lost, so its paths are still recorded
+        [gone] = before.all_objects()
+        before.set_status(gone.id, STATUS_MISSING)
+    base = before if start != "bucket" else None
     with rebuild.rebuild(s3, BUCKET, use_snapshots=False, base=base).catalog as again:
         assert rows(again) == wanted
         assert [obj.batch_id for obj in again.all_objects()] == batches
@@ -822,11 +825,10 @@ def test_a_merge_stops_when_s3_does_not_hand_over_its_records(
     assert rebuild.rebuild(s3, BUCKET, base=catalog.open_in_memory()).problems == []
 
 
-@pytest.mark.parametrize("status", [STATUS_UPLOADING, STATUS_MISSING])
-def test_a_later_manifest_completes_a_file_not_verified_here(
-    tmp_path: Path, s3: Any, status: str
-) -> None:
-    """Another computer took over a catalog in which the upload of the file was not checked yet."""
+def test_a_later_manifest_completes_a_file_not_checked_here(tmp_path: Path, s3: Any) -> None:
+    """Another computer took over a catalog in which the upload of the file was not checked yet.
+    A file recorded missing is left to ``_start_again`` and to the next sync: its old paths may
+    be deleted ones."""
     with catalog.open_catalog(tmp_path / "one") as cat:
         archive_folder(write(tmp_path / "1" / "a.txt", b"a").parent, s3, cat)
         [listed] = cat.all_objects()
@@ -834,7 +836,13 @@ def test_a_later_manifest_completes_a_file_not_verified_here(
     base.start_batch("20260101T000000Z-abcdef", "x", "photos", BUCKET)
     sha256 = listed.sha256
     row: dict[str, Any] = {"bucket": BUCKET, "key": KEY, "collection": "photos"}
-    row |= {"rel_path": "a.txt", "size": 1, "sha256": sha256, "mtime_ns": 1, "status": status}
+    row |= {
+        "rel_path": "a.txt",
+        "size": 1,
+        "sha256": sha256,
+        "mtime_ns": 1,
+        "status": STATUS_UPLOADING,
+    }
     base.add_object(**row, batch_id="20260101T000000Z-abcdef")
     with rebuild.rebuild(s3, BUCKET, base=base).catalog as merged:
         [found] = merged.all_objects()
