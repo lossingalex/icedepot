@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from icedepot.core import config
+from icedepot.core import config, rules
 
 
 def test_data_dir_is_isolated_in_tests(tmp_path: Path) -> None:
@@ -108,4 +108,30 @@ def test_bad_preview_limit_in_the_file(tmp_path: Path) -> None:
 def test_a_file_that_is_not_utf8_is_a_config_error(tmp_path: Path) -> None:
     (tmp_path / config.CONFIG_FILE).write_bytes(b'region = "\xff"\n')
     with pytest.raises(config.ConfigError, match="not valid TOML"):
+        config.load(tmp_path)
+
+
+def test_files_to_leave_out_are_kept(tmp_path: Path) -> None:
+    chosen = rules.checked(["*.bak", "été #1 = [x]*", "a, b"], ["video", "pdf"], "1.5 KB", "4 GB")
+    config.save(config.Settings(region="eu-west-3", leave_out=chosen), tmp_path)
+    assert config.load(tmp_path) == config.Settings(region="eu-west-3", leave_out=chosen)
+
+
+def test_no_rules_leave_no_line(tmp_path: Path) -> None:
+    text = config.save(config.Settings(region="eu-west-3"), tmp_path).read_text(encoding="utf-8")
+    assert "leave_out" not in text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'leave_out_types = "film"',
+        'leave_out_larger_than = "big"',
+        'leave_out_names = "*"',
+        'leave_out_names = ["*.bak"]',
+    ],
+)
+def test_rules_that_cannot_be_read(tmp_path: Path, line: str) -> None:
+    (tmp_path / config.CONFIG_FILE).write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError, match=r"What to leave out.*begin with leave_out"):
         config.load(tmp_path)

@@ -16,7 +16,17 @@ from moto import mock_aws
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import archive_delete, auth, catalog, chunks, marker, scanner, status, sync
+from icedepot.core import (
+    archive_delete,
+    auth,
+    catalog,
+    chunks,
+    marker,
+    rules,
+    scanner,
+    status,
+    sync,
+)
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -277,3 +287,12 @@ def test_the_list_before_the_first_chunk_knows_what_another_computer_deleted(
     waited = capsys.readouterr().out.split("Waiting for free space")[1].split("Chunk 1 of")[0]
     assert "a.jpg" not in waited
     assert "Safe to delete so far" not in waited
+
+
+def test_the_list_so_far_goes_by_the_rules(folder: Path, session: boto3.Session) -> None:
+    """It says what to delete now: a file left out was not read, so it is not on it."""
+    assert run(folder, session) == 0
+    leave_out = rules.checked(["a.*"])
+    found = cli._safe_so_far(folder, folder.name, leave_out, [], BUCKET)
+    assert found is not None and not found.whole_folder
+    assert [item.rel_path for item in found.safe] == ["b.jpg", "trip/c.jpg", "trip/notes.txt"]

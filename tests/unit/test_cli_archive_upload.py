@@ -23,11 +23,13 @@ from icedepot.core import (
     archive_delete,
     auth,
     catalog,
+    config,
     cost,
     health,
     marker,
     pacing,
     preview_cache,
+    rules,
     scanner,
     status,
     storage,
@@ -820,3 +822,22 @@ def test_archive_files_refusals(tmp_path: Path) -> None:
     result = runner.invoke(cli.app, ["archive", apart[0], "--chunked"])
     assert result.exit_code == 1
     assert "works on a folder" in result.output
+
+
+def test_the_report_goes_by_the_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "a.bak", b"01234")
+    assert archive(folder, "--yes").exit_code == 0
+    config.save(config.Settings(leave_out=rules.checked(["*.bak"])))
+    result = archive(folder, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "The whole folder" not in result.output
+    assert "a.bak: left out by your rules" in result.output
+    # The catalog alone compares size and date, for every file.
+    result = runner.invoke(cli.app, ["report", str(folder), "--offline"])
+    assert "Checked 2 files" in result.output
+    assert "The whole folder" in result.output

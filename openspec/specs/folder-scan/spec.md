@@ -41,15 +41,15 @@ The scan SHALL NOT follow symbolic links or Windows junctions. Each one SHALL be
 - **THEN** no file from the other folder is listed, and the link is listed as skipped
 
 ### Requirement: Ignore rules
-The scan SHALL skip files whose names match the ignore rules, case-insensitively, comparing the NFC form of names and patterns. The default rules are `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`, `.~lock.*#` and `*.tmp`. The caller MAY add patterns. Ignored files SHALL be counted and listed.
+The scan SHALL skip files whose names match the ignore rules, case-insensitively, comparing the NFC form of names and patterns. The default rules are `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`, `.~lock.*#` and `*.tmp`. They SHALL always apply. Ignored files SHALL be counted and listed. The caller MAY give rules of the user on top (specs/leave-out-rules); the files these leave out SHALL be listed apart, each with the reason and its size.
 
 #### Scenario: System files
 - **WHEN** the folder holds `.DS_Store`, `._IMG_1.jpg` and `IMG_1.jpg`
 - **THEN** only `IMG_1.jpg` is listed as a file to archive, and the other two are listed as ignored
 
 #### Scenario: Extra pattern
-- **WHEN** the caller adds the pattern `*.lrcat-wal`
-- **THEN** files matching it are ignored too
+- **WHEN** the caller leaves out the name `*.lrcat-wal`
+- **THEN** files matching it are not listed as files to archive, and are listed as left out with that reason
 
 ### Requirement: Cloud-only files are flagged
 The scan SHALL flag cloud-only files (placeholders of iCloud Drive, Google Drive for desktop, OneDrive and similar) without reading their content: on macOS by the dataless flag, on Windows by the recall-on-data-access, recall-on-open or offline attributes. The result SHALL give the number and total size of cloud-only files, which is how much reading them will download.

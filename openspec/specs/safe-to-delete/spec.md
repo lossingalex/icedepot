@@ -96,6 +96,10 @@ A folder SHALL be safe to delete only when every file in it, at any depth, is sa
 - **WHEN** a folder holds `notes.tmp`, ignored by the default `*.tmp` pattern
 - **THEN** that folder is not safe, because deleting it would also delete `notes.tmp`
 
+#### Scenario: File left out by the user's rules
+- **WHEN** every file under `trip/` is archived except `trip/film.mov`, which the rules of the user leave out
+- **THEN** `trip/` is not safe, and the report names `trip/film.mov` with the rule as the reason
+
 ### Requirement: Report contents
 The report SHALL list the topmost safe folders, the safe files that are not inside a safe folder, and every file and entry that is not safe with its reason. It SHALL give the number and total size of safe files, and say that IceDepot did not delete anything and that the user removes the files outside the app.
 
@@ -160,3 +164,18 @@ A report made from a scan of chosen files SHALL list the safe files one by one a
 #### Scenario: One file of a folder archived
 - **WHEN** a folder holds `a.jpg` and `b.jpg` and the user archives only `a.jpg`
 - **THEN** the report lists `a.jpg` as safe to delete and does not say that the folder is safe
+
+### Requirement: Files left out by the user's rules
+The report of an archive run SHALL list every file that the user's rules leave out as not safe, with the rule that matched, since the run did not read it. The report from the catalog alone (`icedepot report`) SHALL look such a file up like any other: safe when it was archived and its size and modified time did not change, otherwise not safe, left out by the rules.
+
+#### Scenario: Archived before the rule was made
+- **WHEN** `film.mov` was archived and is unchanged, the user then leaves out videos and runs `icedepot report`
+- **THEN** it lists `film.mov` as safe to delete
+
+#### Scenario: Changed with its size and date kept
+- **WHEN** `vault.hc` was archived, its content changed with the same size and modified time, `*.hc` is left out, and the folder is archived again
+- **THEN** the report of that run lists `vault.hc` as not safe, and its folder is not safe
+
+#### Scenario: Edited after the rule was made
+- **WHEN** `film.mov` was archived, videos are left out, and `film.mov` is edited
+- **THEN** `icedepot report` lists it as not safe, left out by the rules

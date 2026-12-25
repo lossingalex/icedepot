@@ -67,6 +67,12 @@ def left_out_text(state: archive_job.State, count: int) -> str:
     return "1 file or folder" if count == 1 else f"{count:,} files or folders"
 
 
+def by_rules_text(state: archive_job.State) -> str:
+    """The files the person's rules leave out, as the end of a text. "" when there are none."""
+    count = len(state.scan.ruled_out) if state.scan is not None else 0
+    return f" {files_text(count)} left out by your rules." if count else ""
+
+
 def _planned(state: archive_job.State) -> tuple[str, str]:
     """(what the review found, the label of the button that archives it)"""
     if state.plan is None:  # never in this phase
@@ -76,6 +82,7 @@ def _planned(state: archive_job.State) -> tuple[str, str]:
     unread = len(state.left_out)
     total = read - state.plan.count(plan.Action.KEY_TOO_LONG) + unread
     missing = f" {left_out_text(state, unread)} could not be read or used." if unread else ""
+    missing += by_rules_text(state)
     if not new:
         label = "Record the duplicates" if state.needs_work else "Make the report"
         return f"{files_text(total)}, nothing new to upload.{missing}", label
@@ -141,6 +148,8 @@ def row(review: Review, uploading: bool = False) -> Row:
         return made("archived", "Reviewed", text, upload=label)
     if phase is Phase.DONE and state.not_archived:
         text = f"{left_out_text(state, state.not_archived)} not archived, left in place"
+        if rules := by_rules_text(state):
+            text += f".{rules}"
         some = (state.result and state.result.archived) or (state.report and state.report.safe)
         word = "Not all archived" if some else "Not archived"
         return made("failed", word, text, again="Try again")
@@ -148,6 +157,10 @@ def row(review: Review, uploading: bool = False) -> Row:
         # What was safe to delete then may not be now: the page of the folder looks again.
         safe = state.report is not None and state.report.safe
         text = "Open it to see what is safe to delete here" if safe else "Open it for the details"
+        if rules := by_rules_text(state):
+            text = f"{rules.strip()} {text}"
+            if state.plan is not None and not state.plan.entries:
+                return made("", "Nothing archived", text)
         return made("archived", "Archived", text)
     if phase is Phase.STOPPED:
         return made("", "Stopped", "What was done is kept", again="Go on")

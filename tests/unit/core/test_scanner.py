@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from icedepot.core import scanner
+from icedepot.core.rules import Rules
 
 ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -106,9 +107,9 @@ def test_default_ignore_rules(tmp_path: Path) -> None:
 def test_extra_ignore_pattern(tmp_path: Path) -> None:
     write(tmp_path / "cat.lrcat-wal")
     write(tmp_path / "a.jpg")
-    result = scanner.scan(tmp_path, extra_ignore=["*.lrcat-wal"])
+    result = scanner.scan(tmp_path, Rules(("*.lrcat-wal",)))
     assert rel_paths(result) == ["a.jpg"]
-    assert result.ignored == ["cat.lrcat-wal"]
+    assert [item.file.rel_path for item in result.ruled_out] == ["cat.lrcat-wal"]
 
 
 def test_google_pointer_files_are_skipped(tmp_path: Path) -> None:
@@ -320,7 +321,7 @@ def test_names_that_clash_after_nfc(tmp_path: Path) -> None:
 
 def test_ignore_rules_compare_nfc(tmp_path: Path) -> None:
     write(tmp_path / unicodedata.normalize("NFD", "Brouillé.tmp2"))
-    result = scanner.scan(tmp_path, extra_ignore=[unicodedata.normalize("NFC", "brouillé.*")])
+    result = scanner.scan(tmp_path, Rules((unicodedata.normalize("NFC", "brouillé.*"),)))
     assert result.files == []
 
 
@@ -849,3 +850,22 @@ def test_a_link_to_itself_is_not_a_folder(tmp_path: Path) -> None:
     loop.symlink_to(loop)
     with pytest.raises(scanner.ScanError, match="is not a folder, or does not exist"):
         scanner.scan(loop)
+
+
+def test_rules_of_the_user(tmp_path: Path) -> None:
+    write(tmp_path / "a.jpg", b"0123456789")
+    write(tmp_path / "trip" / "film.mov", b"01234")
+    write(tmp_path / "trip" / "Notes.BAK", b"01234567")
+    write(tmp_path / "tiny.txt", b"1")
+    write(tmp_path / ".DS_Store", b"1")
+    rules = Rules(("*.bak",), ("video",), smaller_than=2)
+    result = scanner.scan(tmp_path, rules)
+    assert [item.rel_path for item in result.files] == ["a.jpg"]
+    assert result.ignored == [".DS_Store"]
+    assert {item.file.rel_path: item.why for item in result.ruled_out} == {
+        "tiny.txt": "smaller than 2 bytes",
+        "trip/film.mov": "a video",
+        "trip/Notes.BAK": "its name matches *.bak",
+    }
+    assert result.ruled_out_bytes == 14
+    assert result.rules == rules

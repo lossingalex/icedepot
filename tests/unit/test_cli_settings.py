@@ -10,7 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from icedepot.cli.main import app
-from icedepot.core import config, preview_cache
+from icedepot.core import config, preview_cache, rules
 
 runner = CliRunner()
 
@@ -68,3 +68,38 @@ def test_settings_that_cannot_be_saved(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(app, ["settings", "--preview-limit", "2"])
     assert result.exit_code == 1
     assert "cannot be saved: disk full" in result.output
+
+
+def test_changes_what_is_left_out() -> None:
+    config.save(config.Settings(region="eu-west-3"))
+    result = runner.invoke(app, ["settings"])
+    assert "Left out of the archive: only system and temporary files." in result.output
+    options = ["--leave-out", "*.bak", "--leave-out", "draft*", "--leave-out-type", "video"]
+    result = runner.invoke(app, ["settings", *options, "--larger-than", "4GB"])
+    assert result.exit_code == 0, result.output
+    for part in ("*.bak", "draft*", "Videos", "4 GB"):
+        assert part in result.output.split("besides system")[1]
+    chosen = rules.checked(["*.bak", "draft*"], ["video"], larger_than="4GB")
+    assert config.load() == config.Settings(region="eu-west-3", leave_out=chosen)
+    options = ["--keep", "*.bak", "--keep-type", "video", "--larger-than", "none"]
+    result = runner.invoke(app, ["settings", *options])
+    assert result.exit_code == 0, result.output
+    assert config.load().leave_out == rules.checked(["draft*"])
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--leave-out", "*"],
+        ["--keep", "*.old"],
+        ["--leave-out-type", "film"],
+        ["--keep-type", "video"],
+        ["--smaller-than", "tiny"],
+    ],
+)
+def test_refuses_rules_that_make_no_sense(options: list[str]) -> None:
+    before = config.Settings(leave_out=rules.checked(["*.bak"]))
+    config.save(before)
+    result = runner.invoke(app, ["settings", "--preview-limit", "9", *options])
+    assert result.exit_code == 1 and "Error: " in result.output
+    assert config.load() == before

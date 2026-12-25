@@ -57,7 +57,7 @@ Running `icedepot` with no subcommand SHALL do the same as `icedepot serve`: sta
 - **THEN** it first prints the 74 files, their size and what they cost a month
 
 ### Requirement: Scan command
-`icedepot scan FOLDER` SHALL scan the folder read-only and print the number and total size of files to archive, then the ignored, skipped (links, Google pointer files, library bundles), cloud-only and unreadable entries. `--ignore PATTERN` (repeatable) SHALL add ignore patterns. The command SHALL make no AWS call. Without `--hash`, it SHALL NOT read file contents, so cloud-only files are not downloaded.
+`icedepot scan FOLDER` SHALL scan the folder read-only and print the number and total size of files to archive, then the ignored, left out (with the rule), skipped (links, Google pointer files, library bundles), cloud-only and unreadable entries. `--ignore PATTERN` (repeatable) SHALL leave out more names, on top of the rules in the settings. The command SHALL make no AWS call. Without `--hash`, it SHALL NOT read file contents, so cloud-only files are not downloaded.
 
 #### Scenario: List only
 - **WHEN** the user runs `icedepot scan ~/Pictures/2019`
@@ -90,7 +90,7 @@ Running `icedepot` with no subcommand SHALL do the same as `icedepot serve`: sta
 - **THEN** it exits with a non-zero status before reading any file, and prints the space needed and free
 
 ### Requirement: Archive options
-`--collection NAME` SHALL set the collection, which defaults to the folder's name. `--ignore PATTERN` (repeatable) SHALL add ignore patterns. An invalid collection name, a missing folder or a catalog that cannot be used SHALL end the command with a non-zero status and a message, before any file is read.
+`--collection NAME` SHALL set the collection, which defaults to the folder's name. `--ignore PATTERN` (repeatable) SHALL leave out more names, on top of the rules in the settings. An invalid collection name, a missing folder, a settings file that cannot be read when the rules are needed, or a catalog that cannot be used SHALL end the command with a non-zero status and a message, before any file is read.
 
 #### Scenario: Invalid collection
 - **WHEN** the user runs `icedepot archive FOLDER --dry-run --collection "a/b"`
@@ -164,7 +164,7 @@ When the safe-to-delete report cannot be made after the uploads (for example the
 - **THEN** the summary is printed, the command says the report could not be made and to run `icedepot report` later, and exits with a non-zero status
 
 ### Requirement: Report command
-`icedepot report FOLDER` SHALL print the safe-to-delete report from the catalog, with `--collection NAME` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the collection name or the catalog cannot be used, or the note cannot be written.
+`icedepot report FOLDER` SHALL print the safe-to-delete report from the catalog, with `--collection NAME` and `--ignore PATTERN` as for `archive`, and `--note PATH` to write the note. It SHALL NOT hash files. It SHALL exit with status 0 once the report is printed, and with a non-zero status when the folder, the collection name, the settings or the catalog cannot be used, or the note cannot be written.
 
 #### Scenario: Report after an archive
 - **WHEN** the user runs `icedepot report ~/Pictures/2019 --offline` after archiving that folder
@@ -514,7 +514,7 @@ When `icedepot serve` stops while the page syncs the catalog or runs an audit, i
 - **THEN** the terminal says that a catalog sync or an audit is still going, and does not speak of an archive run
 
 ### Requirement: Settings command
-`icedepot settings` SHALL print how much room the saved previews take, their limit and their folder. `--preview-limit GB` SHALL save a new limit, a whole number from 1 to 1,000, and make room at once when the saved previews take more. Another value SHALL be refused with status 1 and change nothing. The command SHALL make no AWS call.
+`icedepot settings` SHALL print how much room the saved previews take, their limit and their folder, and the files left out of the archive. `--preview-limit GB` SHALL save a new limit, a whole number from 1 to 1,000, and make room at once when the saved previews take more. Another value SHALL be refused with status 1 and change nothing. The command SHALL make no AWS call.
 
 #### Scenario: Change the limit
 - **WHEN** the user runs `icedepot settings --preview-limit 10`
@@ -541,3 +541,14 @@ When `icedepot serve` stops while the page syncs the catalog or runs an audit, i
 #### Scenario: Deleted on another computer meanwhile
 - **WHEN** the archive holds the photos of `work` in `family`, `icedepot archive work` waits for the answer to its question, and another computer deletes `family`
 - **THEN** the report does not call the photos of `work` safe to delete
+
+### Requirement: Files to leave out on the command line
+`icedepot settings` SHALL change the files left out of the archive (specs/leave-out-rules). `--leave-out NAME` and `--leave-out-type TYPE` SHALL add a rule, `--keep NAME` and `--keep-type TYPE` SHALL take one back, all four repeatable, and `--smaller-than SIZE` and `--larger-than SIZE` SHALL set a size, or none with `none`. A value that cannot be used SHALL be refused with status 1 and change nothing.
+
+#### Scenario: Leave out a name
+- **WHEN** the user runs `icedepot settings --leave-out '*.bak' --larger-than 4GB`
+- **THEN** the command prints both rules, and they count from now on, also for the web app that is already running
+
+#### Scenario: Take back a rule that is not there
+- **WHEN** the user runs `icedepot settings --keep '*.old'` and that name is not left out
+- **THEN** the command says so, exits with status 1, and changes nothing

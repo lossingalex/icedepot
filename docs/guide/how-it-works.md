@@ -37,7 +37,7 @@ The app data folder holds IceDepot's own files, never yours:
 | `restores.sqlite` | Restore baskets, requests and downloads |
 | `catalog-sync.json` | Which catalog of the bucket this computer last matched |
 | `previews/` | Previews already fetched, 5 GB at most unless you choose another limit |
-| `config.toml` | Your settings: the region, the setup steps you marked as done, the limit on the previews. No secrets |
+| `config.toml` | Your settings: the region, the setup steps you marked as done, the limit on the previews, the files to leave out. No secrets |
 | `logs/` | Messages of the background service |
 
 Set `ICEDEPOT_DATA_DIR` to use another folder.

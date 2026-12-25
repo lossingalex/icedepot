@@ -10,7 +10,6 @@ cloud-only file waits for its download, so several of them are read at the same 
 from __future__ import annotations
 
 import enum
-import fnmatch
 import hashlib
 import os
 import queue
@@ -21,13 +20,14 @@ import threading
 import time
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
 from icedepot.core import local_paths
+from icedepot.core.rules import NO_RULES, Rules, name_matches
 
 DEFAULT_IGNORE = (
     ".DS_Store",
@@ -147,6 +147,14 @@ class Skipped:
 
 
 @dataclass(frozen=True)
+class RuledOut:
+    """A file the person's rules leave out, and the rule in words."""
+
+    file: ScannedFile
+    why: str
+
+
+@dataclass(frozen=True)
 class Problem:
     """An entry that could not be read, with the reason."""
 
@@ -160,6 +168,9 @@ class ScanResult:
     root: Path
     files: list[ScannedFile] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
+    # Files the person's ``rules`` leave out. They are not read, so not downloaded either.
+    ruled_out: list[RuledOut] = field(default_factory=list)
+    rules: Rules = NO_RULES
     skipped: list[Skipped] = field(default_factory=list)
     unreadable: list[Problem] = field(default_factory=list)
     # True when only chosen files of ``root`` were listed: nothing is known of its other files.
@@ -168,6 +179,10 @@ class ScanResult:
     @property
     def total_bytes(self) -> int:
         return sum(f.size for f in self.files)
+
+    @property
+    def ruled_out_bytes(self) -> int:
+        return sum(item.file.size for item in self.ruled_out)
 
     @property
     def cloud_only(self) -> list[ScannedFile]:
@@ -232,12 +247,6 @@ def _is_junction(st: object) -> bool:
 
 def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
-
-
-def name_matches(name: str, patterns: Iterable[str]) -> bool:
-    """Case-insensitive match on the NFC form of the name and of each pattern."""
-    lowered = _nfc(name).lower()
-    return any(fnmatch.fnmatchcase(lowered, _nfc(pattern).lower()) for pattern in patterns)
 
 
 def _is_bundle(name: str) -> bool:
@@ -323,10 +332,10 @@ def choose(paths: Sequence[Path]) -> Target:
     return Target(folder, tuple(names))
 
 
-def scan(
-    folder: Path, extra_ignore: Sequence[str] = (), names: Sequence[str] | None = None
-) -> ScanResult:
+def scan(folder: Path, rules: Rules = NO_RULES, names: Sequence[str] | None = None) -> ScanResult:
     """List the files under ``folder``. Reads names and stat values only, never content.
+
+    Files the ``rules`` leave out are listed apart, with the reason.
 
     With ``names``, only those files directly inside the folder are listed, by the same rules.
     """
@@ -340,13 +349,12 @@ def scan(
             f"{root} is inside a library bundle, which IceDepot never scans. "
             "Photo libraries go through the Apple Photos import."
         )
-    patterns = (*DEFAULT_IGNORE, *extra_ignore)
-    result = ScanResult(root=root, chosen_only=names is not None)
+    result = ScanResult(root=root, rules=rules, chosen_only=names is not None)
     wanted = None if names is None else frozenset(_nfc(name) for name in names)
     pending: list[tuple[Path, str]] = []
     seen: set[str] = set()
     try:
-        _scan_folder(root, "", patterns, result, pending, seen, wanted)
+        _scan_folder(root, "", result, pending, seen, wanted)
     except OSError as error:
         raise ScanError(f"{root} cannot be read: {_reason(error)}.") from None
     if wanted is not None:
@@ -357,7 +365,7 @@ def scan(
     while pending:
         folder_path, rel = pending.pop()
         try:
-            _scan_folder(folder_path, rel + "/", patterns, result, pending, seen)
+            _scan_folder(folder_path, rel + "/", result, pending, seen)
         except OSError as error:
             result.unreadable.append(Problem(rel, _reason(error), folder=True))
     return result
@@ -367,6 +375,7 @@ def _check_chosen(result: ScanResult, wanted: frozenset[str]) -> None:
     """List every chosen name the scan did not find as a file, so none goes unnoticed."""
     found = {item.rel_path for item in result.files}
     found.update(result.ignored)
+    found.update(item.file.rel_path for item in result.ruled_out)
     found.update(item.rel_path for item in result.skipped)
     found.update(item.rel_path for item in result.unreadable)
     for name in sorted(wanted - found):
@@ -376,7 +385,6 @@ def _check_chosen(result: ScanResult, wanted: frozenset[str]) -> None:
 def _scan_folder(
     folder: Path,
     prefix: str,
-    patterns: Sequence[str],
     result: ScanResult,
     pending: list[tuple[Path, str]],
     seen_names: set[str],
@@ -418,7 +426,7 @@ def _scan_folder(
                 subfolders.append((folder / entry.name, rel))
         elif not is_file:
             result.skipped.append(Skipped(rel, SkipReason.NOT_A_FILE))
-        elif name_matches(entry.name, patterns):
+        elif name_matches(entry.name, DEFAULT_IGNORE):
             result.ignored.append(rel)
         elif Path(entry.name).suffix.lower() in GOOGLE_POINTER_SUFFIXES:
             result.skipped.append(Skipped(rel, SkipReason.GOOGLE_POINTER))
@@ -432,16 +440,18 @@ def _scan_folder(
             )
         else:
             seen_names.add(rel)
-            result.files.append(
-                ScannedFile(
-                    rel_path=rel,
-                    path=folder / entry.name,
-                    size=st.st_size,
-                    mtime_ns=st.st_mtime_ns,
-                    cloud_only=is_cloud_only(st),
-                    ctime_ns=_ctime_ns(st),
-                )
+            found = ScannedFile(
+                rel_path=rel,
+                path=folder / entry.name,
+                size=st.st_size,
+                mtime_ns=st.st_mtime_ns,
+                cloud_only=is_cloud_only(st),
+                ctime_ns=_ctime_ns(st),
             )
+            if why := result.rules.why(entry.name, st.st_size):
+                result.ruled_out.append(RuledOut(found, why))
+            else:
+                result.files.append(found)
     pending.extend(reversed(subfolders))
 
 

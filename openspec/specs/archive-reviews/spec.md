@@ -115,6 +115,14 @@ Just before it uploads a folder, IceDepot SHALL list its files again, read those
 - **WHEN** a folder was reviewed before the sign-in at the prices of one region, and the user signs in to an archive in another one and presses the upload button
 - **THEN** nothing is uploaded, and the page names both regions and shows the new price
 
+#### Scenario: The rules changed
+- **WHEN** the user changes what to leave out in Settings after the review, and files of the folder are left out or taken in because of it
+- **THEN** nothing is uploaded, and the new review says that what to leave out was changed
+
+#### Scenario: Rules that change nothing in the folder
+- **WHEN** a rule that matches no file of the folder is added, and one new file appears in it
+- **THEN** the new review says that 1 file was changed, added or removed, and does not name the rules
+
 ### Requirement: The list is saved on this computer
 IceDepot SHALL save the folders of the list, and the hash of each file as it is read, in a file of its own in the app data folder, `reviews.sqlite`. When it starts it SHALL bring the list back and review each folder, without reading again a file that did not change. A folder that was archived whole SHALL be forgotten.
 
@@ -178,3 +186,10 @@ The folders at work SHALL share the 8 downloads at a time that one folder may ha
 #### Scenario: Two online-only folders
 - **WHEN** two folders with online-only files are read at once
 - **THEN** each downloads 4 files at a time, and the second one 8 when the first is done
+
+### Requirement: Files left out by the rules are said in the list
+A folder of the list SHALL say how many of its files the user's rules leave out, when there are any, both after its review and after its upload. A folder whose files are all left out SHALL NOT be called archived.
+
+#### Scenario: Most files left out
+- **WHEN** 5 of the 6 files of a folder are left out
+- **THEN** its row says "1 file to upload" and "5 files left out by your rules"

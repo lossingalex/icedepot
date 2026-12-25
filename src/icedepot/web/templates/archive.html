@@ -66,6 +66,9 @@
           <p class="hint">Previews let you look at photos and play videos without a restore. They stay in S3 Standard and are counted in the cost estimate.</p>
         </div>
       </details>
+      {% if leave_out and not files %}
+      <p class="hint">Your rules leave out some files of a folder. {{ leave_out|join(". ") }}. <a href="/settings#leave-out">Change the rules</a></p>
+      {% endif %}
       <div class="actions">
         <button type="submit" class="button{% if not folder %} secondary{% endif %}">Review what will be archived</button>
         {% if folder %}<a class="button quiet" href="/archive">Choose something else</a>{% endif %}

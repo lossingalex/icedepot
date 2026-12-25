@@ -43,6 +43,7 @@ from icedepot.core import (
     readme,
     report,
     reviews,
+    rules,
     scanner,
     snapshot,
     status,
@@ -106,6 +107,12 @@ def local_bucket(last_bucket: str | None) -> str | None:
     """
     account = catalog.bucket_account(last_bucket)
     return auth.bucket_name(account, local_region()) if account else None
+
+
+def saved_rules(names: tuple[str, ...] | None) -> rules.Rules:
+    """What to leave out, from the settings, when a folder is scanned: nothing when the person
+    chose the files ``names`` one by one. Raises ConfigError."""
+    return rules.NO_RULES if names is not None else config.load().leave_out
 
 
 # Kept here for callers that use it from this module.
@@ -289,6 +296,15 @@ def fingerprint(archive_plan: plan.ArchivePlan, region: str) -> str:
     return digest.hexdigest()[:32]
 
 
+def _moved_by_rules(old: scanner.ScanResult | None, new: scanner.ScanResult | None) -> set[str]:
+    """The files that other rules took in, or left out, since the scan ``old``."""
+    if old is None or new is None or old.rules == new.rules:
+        return set()
+    out_before = {item.file.rel_path for item in old.ruled_out}
+    out_after = {item.file.rel_path for item in new.ruled_out}
+    return out_before ^ out_after
+
+
 def _same_folder(old: State, new: State) -> str:
     """ "" when ``new``, planned just before the upload, asks for nothing beyond ``old``, which
     the person agreed to. Otherwise what changed.
@@ -299,10 +315,17 @@ def _same_folder(old: State, new: State) -> str:
         return "The folder could not be compared with its review."
     before = {item.file.rel_path: item.sha256 for item in old.hashes.hashed}
     after = {item.file.rel_path: item.sha256 for item in new.hashes.hashed}
-    count = sum(1 for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    differ = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    by_rules = differ & _moved_by_rules(old.scan, new.scan)
+    count = len(differ - by_rules)
+    said = []
+    if by_rules:
+        said.append("What to leave out was changed in Settings since the review.")
     if count:
         files = "1 file was" if count == 1 else f"{count:,} files were"
-        return f"{files} changed, added or removed since the review."
+        said.append(f"{files} changed, added or removed since the review.")
+    if said:
+        return " ".join(said)
     if old.plan.bucket is not None and old.plan.bucket != new.plan.bucket:
         return "The review was made for another bucket."
     if old.region != new.region:
@@ -337,13 +360,13 @@ class ArchiveJob:
         self,
         folder: Path,
         collection: str | None = None,
-        ignore: list[str] | None = None,
         *,
         disk_usage: DiskUsage | None = None,
         part_size: int = storage.PART_SIZE,
         keep_awake: Callable[[], Any] = awake.keep_awake,
         previews: media.Previews = media.ALL_PREVIEWS,
         names: tuple[str, ...] | None = None,
+        rules_for: Callable[[tuple[str, ...] | None], rules.Rules] = saved_rules,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._lock = threading.Lock()
@@ -361,7 +384,8 @@ class ArchiveJob:
         self._stop = threading.Event()
         self._held: marker.Held | None = None  # the archive lock, while an upload has it
         self.pacer = pacing.Pacer()
-        self._ignore = list(ignore or [])
+        self._rules_for = rules_for
+        self._rules = rules.NO_RULES  # those of the last look at the folder
         self._disk_usage = disk_usage
         # Cloud-only files this job still has to read, with their size, and what the other jobs
         # at work still download to the disk of a folder: the free space is shared.
@@ -516,7 +540,12 @@ class ArchiveJob:
             self._set(phase=Phase.STOPPED)
         except scanner.NotEnoughSpace as error:
             self._fail(_no_space(error, "Nothing was read.", self._others))
-        except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
+        except (
+            plan.PlanError,
+            catalog.CatalogError,
+            config.ConfigError,
+            scanner.ScanError,
+        ) as error:
             self._fail(str(error))
 
     def check_again(self, overview: OverviewProvider) -> bool:
@@ -627,6 +656,7 @@ class ArchiveJob:
     ) -> None:
         folder = self._state.folder
         name = plan.collection_name(folder, self._given_collection)
+        self._rules = self._rules_for(self.names)
         with self._lock:
             self._state.warnings.clear()
             self._state.catalog_notes.clear()
@@ -640,7 +670,7 @@ class ArchiveJob:
             lock_device="",
             lock_left=False,
         )
-        listing = scanner.scan(folder, extra_ignore=self._ignore, names=self.names)
+        listing = scanner.scan(folder, rules=self._rules, names=self.names)
         self._set(
             scan=listing,
             to_hash=len(listing.files),
@@ -878,7 +908,7 @@ class ArchiveJob:
         state = self._state
         hashed = {item.file.rel_path: item for item in hashes.hashed}
         try:
-            listing = scanner.scan(state.folder, extra_ignore=self._ignore, names=self.names)
+            listing = scanner.scan(state.folder, self._rules, names=self.names)
             with catalog.open_catalog() as archive_catalog:
                 result = report.build(
                     listing, state.collection, archive_catalog, bucket, hashed=hashed
@@ -899,7 +929,7 @@ class ArchiveJob:
         state = self.view()
         if state.report is None:
             return None
-        listing = scanner.scan(state.folder, extra_ignore=self._ignore, names=self.names)
+        listing = scanner.scan(state.folder, self._rules, names=self.names)
         # What the run read of a file counts as long as its size and date are the same: a file
         # edited with its date kept, and not archived since, is not the archived one. The files
         # changed after that are matched to the catalog alone.

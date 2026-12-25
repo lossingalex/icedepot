@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from typing import Any
 
-from icedepot.core import media
+from icedepot.core import media, sizes
 from icedepot.core.catalog import STATUS_VERIFIED, STATUSES, Catalog
 
 KINDS = (media.PHOTO, media.VIDEO, media.OTHER)
@@ -26,8 +26,6 @@ MAX_WORDS = 20
 
 # A word as the index splits it: letters and digits; `_`, `-`, `.`, `/` and spaces separate.
 _WORD = re.compile(r"[^\W_]+")
-_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?b?|bytes?)?\s*$", re.IGNORECASE)
-_UNITS = {"": 1, "b": 1, "byte": 1, "bytes": 1, "k": 10**3, "m": 10**6, "g": 10**9, "t": 10**12}
 
 
 class SearchError(ValueError):
@@ -144,12 +142,10 @@ def match_expression(words: str) -> str | None:
 
 def parse_size(text: str) -> int:
     """Bytes from text such as ``2000``, ``500KB``, ``10 MB`` or ``1.5GB`` (1 KB = 1,000 bytes)."""
-    found = _SIZE.match(text)
-    if not found:
-        raise SearchError(f"{text!r} is not a size: use a number of bytes, or 500KB, 10MB, 1.5GB.")
-    unit = (found.group(2) or "").lower()
-    factor = _UNITS[unit if unit in _UNITS else unit[:1]]
-    return round(float(found.group(1)) * factor)
+    try:
+        return sizes.parse(text)
+    except sizes.SizeError as error:
+        raise SearchError(str(error)) from None
 
 
 def parse_day(text: str) -> date:
