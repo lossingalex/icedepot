@@ -47,7 +47,7 @@ class Reason(enum.Enum):
         "the folder to archive it in the current bucket)"
     )
     IGNORED = "ignored by a pattern, not archived"
-    LEFT_OUT = "left out by your rules, so not archived as it is now"
+    LEFT_OUT = "left out by your rules, and not known to be in the archive as it is now"
     SKIPPED = "skipped"
     UNREADABLE = "cannot be read"
 
@@ -204,7 +204,9 @@ def build(
     file hashed in that run is matched by SHA-256 and size, and must still have the size and
     modified time read when it was hashed. When the scan listed chosen files only, no folder is
     ever called safe: its other files were not checked. A file that the person's rules leave
-    out is looked up like the others: it can have been archived before the rule.
+    out can have been archived before the rule: without ``hashed`` it is looked up like the
+    others. With it, every safe file was read by a run, and a file left out was not: it is
+    never safe then.
     """
     report = Report(root=scan.root, collection=collection, bucket=bucket)
     folders: set[str] = set()
@@ -218,10 +220,14 @@ def build(
     for item in [*scan.files, *(item.file for item in scan.ruled_out)]:
         folders.update(_parents(item.rel_path))
         records = catalog.records_at_path(collection, item.rel_path, bucket)
-        if records:
+        decided: SafeFile | NotSafe
+        confirm = None
+        if item.rel_path in ruled_out and hashed is not None:
+            decided = NotSafe(item.rel_path, Reason.LEFT_OUT)
+        elif records:
             decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
         else:
-            decided, confirm = _elsewhere(catalog, collection, item.rel_path, bucket), None
+            decided = _elsewhere(catalog, collection, item.rel_path, bucket)
         if item.rel_path in ruled_out and isinstance(decided, NotSafe):
             decided = NotSafe(item.rel_path, Reason.LEFT_OUT, ruled_out[item.rel_path])
         if confirm is not None:

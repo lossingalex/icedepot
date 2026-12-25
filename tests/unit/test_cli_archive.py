@@ -294,3 +294,13 @@ def test_files_left_out_in_the_settings(tmp_path: Path) -> None:
     chosen = [str(folder / "film.mov"), str(folder / "a.bak")]
     result = runner.invoke(cli.app, ["archive", *chosen, "--dry-run", "--ignore", "*.bak"])
     assert "1 file to archive, 1.0 KB" in result.output
+
+
+def test_chosen_files_left_out_with_ignore_are_said(tmp_path: Path) -> None:
+    write(tmp_path / "2019" / "a.jpg", b"0123456789")
+    write(tmp_path / "2019" / "a.bak", b"01234")
+    chosen = [str(tmp_path / "2019" / name) for name in ("a.jpg", "a.bak")]
+    result = runner.invoke(cli.app, ["archive", *chosen, "--dry-run", "--ignore", "*.bak"])
+    assert result.exit_code == 0, result.output
+    assert "a.bak: its name matches *.bak" in result.output
+    assert "Cannot be read" not in result.output

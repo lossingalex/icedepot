@@ -202,7 +202,11 @@ def run_import(
         _print_staging(folder)
         return 1
     typer.echo("")
-    code = cli.run_archive(folder, False, collection, [], yes=yes, overview=status.overview)
+    # Leaving out a sidecar or the video of a Live Photo would break the item, so the person's
+    # rules for folders do not count here.
+    code = cli.run_archive(
+        folder, False, collection, [], yes=yes, overview=status.overview, use_settings_rules=False
+    )
     decision = _decide(folder, collection, bucket, exported)
     if decision is None:
         _print_staging(folder)

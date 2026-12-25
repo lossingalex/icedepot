@@ -26,6 +26,10 @@ def test_no_rules_leave_nothing_out() -> None:
         ("img_?.jpg", "IMG_1.jpg", True),
         ("img_?.jpg", "IMG_12.jpg", False),
         ("a.b", "aXb", False),
+        ("photo [1].jpg", "Photo [1].jpg", True),
+        ("photo [1].jpg", "photo 1.jpg", False),
+        ("[draft]*", "[draft] a.txt", True),
+        ("[draft]*", "taxes.pdf", False),
         (unicodedata.normalize("NFD", "été*"), unicodedata.normalize("NFC", "Été 1.jpg"), True),
     ],
 )
@@ -101,3 +105,16 @@ def test_changes() -> None:
 
 def test_more_names_for_one_run() -> None:
     assert Rules(("*.bak",)).adding(["*.old", "*.bak"]).names == ("*.bak", "*.old")
+
+
+@pytest.mark.parametrize(
+    "name", ["*.bak, *.old", "*.bak,*.old", "*.bak; *.old", "draft*, old*", "*.bak *.old"]
+)
+def test_several_names_in_one(name: str) -> None:
+    with pytest.raises(RuleError, match="several names"):
+        checked([name])
+
+
+@pytest.mark.parametrize("name", ["scan *.pdf", "a, b.txt", "* copy.*", "* final *.doc"])
+def test_spaces_and_commas_of_one_name(name: str) -> None:
+    assert checked([name]).names == (name,)

@@ -634,6 +634,7 @@ def test_rules_of_the_settings(folder: Path, session: boto3.Session) -> None:
     assert "data/2019/a.jpg" in keys(session) and "data/2019/c.txt" not in keys(session)
     assert state.report is not None and not state.report.whole_folder
     assert [item.rel_path for item in state.report.safe] == ["a.jpg"]
+    assert {item.reason for item in state.report.not_safe} == {Reason.LEFT_OUT}
     # The report goes by the rules of the run, also when it is looked at later.
     config.save(config.Settings())
     again = job.report_now()

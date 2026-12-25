@@ -14,11 +14,12 @@ The plan lists "ignore rules and size or type filters, editable in settings" as 
 
 ## Decisions
 
-- **A file left out is never called safe because of it.** The report looks it up in the archive like any other. It is safe only when it was archived before and did not change. A folder that holds a left out file which is not in the archive is never safe to delete.
+- **A file left out is never called safe because of it.** After an archive run, every file called safe was read and compared by its content. A file left out was not read, so it is never called safe then, nor is its folder, even when an earlier copy is in the archive. `icedepot report` reads no file at all and compares size and date: there, a file left out is looked up like any other.
 - **The built-in list stays, and cannot be edited.** `.DS_Store` and the like are of no use in an archive, and the report relies on that list to call a folder safe. The page shows it.
 - **File names only, not folder names.** Leaving out whole folders was not asked, and choosing a folder deeper down already does it.
 - **Files chosen one by one do not follow the settings.** Who picks a file wants that file. `--ignore` still counts for them, since it is given with them.
 - **The Apple Photos import does not follow them either.** It pairs stills, videos and sidecar files; leaving one out would break the pair, and it has its own choices.
+- **Only `*` and `?` are special in a name.** `[` stands for itself, since names like `photo [1].jpg` are common. This counts for `--ignore` too.
 - **A change of the rules asks again.** The rules are read when a folder is reviewed and again just before its upload. When the files differ because of it, nothing is uploaded and the new review is shown.
 - **Settings that cannot be read stop the run.** Going on without the rules would upload, and charge for, files the user wanted to leave out.
 - **The type comes from the end of the name,** with the groups of the file icons, so no file has to be opened. The video of a Live Photo is a video.
@@ -31,5 +32,5 @@ The plan lists "ignore rules and size or type filters, editable in settings" as 
 
 ## Impact
 
-- New: `core/rules.py`, `core/sizes.py`. Changed: `core/scanner.py`, `core/report.py`, `core/config.py`, `core/archive_job.py`, `core/search.py` (sizes), `cli/main.py`, `web/settings_page.py`, `web/archive.py`, three templates, `icedepot.css`. No new dependency, no change to the setup template, no new AWS call.
+- New: `core/rules.py`, `core/sizes.py`. Changed: `core/scanner.py`, `core/report.py`, `core/config.py`, `core/archive_job.py`, `core/search.py` (sizes), `cli/main.py`, `cli/photos.py`, `web/settings_page.py`, `web/archive.py`, `web/review_list.py`, three templates, `icedepot.css`. No new dependency, no change to the setup template, no new AWS call.
 - `config.toml` gets four keys, written only when a rule is set. A version from before this change ignores the rules, and removes them when it saves its own settings.

@@ -593,3 +593,16 @@ def test_left_out_by_the_rules(folder: Path, cat: catalog.Catalog) -> None:
     assert not result.whole_folder
     assert reasons(result) == {"new/new.mov": Reason.LEFT_OUT, "edited/c.mov": Reason.LEFT_OUT}
     assert all("a video" in item.detail for item in result.not_safe)
+
+
+def test_left_out_is_never_safe_after_a_run(folder: Path, cat: catalog.Catalog) -> None:
+    """The run did not read it, and its content can differ behind the same size and date."""
+    path = write(folder / "vault.hc", b"one")
+    record(cat, folder, "vault.hc")
+    before = path.stat()
+    path.write_bytes(b"two")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    listing = scanner.scan(folder, Rules(names=("*.hc",)))
+    result = report.build(listing, COLLECTION, cat, bucket=BUCKET, hashed={})
+    assert result.safe == [] and result.safe_folders == []
+    assert reasons(result) == {"vault.hc": Reason.LEFT_OUT}

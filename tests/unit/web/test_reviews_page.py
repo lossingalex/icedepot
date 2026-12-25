@@ -1403,3 +1403,40 @@ def test_the_form_says_what_is_left_out(folders: list[Path]) -> None:
     config.save(config.Settings(leave_out=rules.checked(["*.bak"])))
     text = page.text("/archive")
     assert "Your rules leave out some files of a folder." in text and "*.bak" in text
+
+
+def test_the_list_says_what_the_rules_leave_out(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    write(folders[0] / "film.mov", b"film")
+    config.save(config.Settings(leave_out=rules.checked(["two*"], ["video"])))
+    page = Page(ready(session))
+    add(page, *folders[:2])
+    text = page.text("/archive")
+    assert "1 file to upload" in text and "0 files, nothing new to upload." in text
+    assert text.count("1 file left out by your rules.") == 2
+    page.post("/archive/upload", **about(page, "one"))
+    page.post("/archive/upload", **about(page, "two"))
+    text = page.text("/archive")
+    assert text.count("1 file left out by your rules.") == 2
+    assert "Nothing archived" in text
+
+
+def test_a_new_file_is_not_blamed_on_the_rules(folders: list[Path], session: boto3.Session) -> None:
+    write(folders[0] / "film.mov", b"film")
+    page = Page(ready(session))
+    add(page, folders[0])
+    old = about(page, "one")
+    write(folders[0] / "new.jpg", b"new")
+    config.save(config.Settings(leave_out=rules.checked(["*.old"])))
+    page.post("/archive/upload", **old)
+    text = page.text("/archive")
+    assert "1 file was changed, added or removed since the review." in text
+    assert "What to leave out was changed" not in text
+    old = about(page, "one")
+    write(folders[0] / "newer.jpg", b"newer")
+    config.save(config.Settings(leave_out=rules.checked([], ["video"])))
+    page.post("/archive/upload", **old)
+    text = page.text("/archive")
+    assert "What to leave out was changed in Settings since the review. 1 file was changed" in text
+    assert data_keys(session) == []

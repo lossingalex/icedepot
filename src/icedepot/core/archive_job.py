@@ -296,6 +296,15 @@ def fingerprint(archive_plan: plan.ArchivePlan, region: str) -> str:
     return digest.hexdigest()[:32]
 
 
+def _moved_by_rules(old: scanner.ScanResult | None, new: scanner.ScanResult | None) -> set[str]:
+    """The files that other rules took in, or left out, since the scan ``old``."""
+    if old is None or new is None or old.rules == new.rules:
+        return set()
+    out_before = {item.file.rel_path for item in old.ruled_out}
+    out_after = {item.file.rel_path for item in new.ruled_out}
+    return out_before ^ out_after
+
+
 def _same_folder(old: State, new: State) -> str:
     """ "" when ``new``, planned just before the upload, asks for nothing beyond ``old``, which
     the person agreed to. Otherwise what changed.
@@ -306,12 +315,17 @@ def _same_folder(old: State, new: State) -> str:
         return "The folder could not be compared with its review."
     before = {item.file.rel_path: item.sha256 for item in old.hashes.hashed}
     after = {item.file.rel_path: item.sha256 for item in new.hashes.hashed}
-    count = sum(1 for name in before.keys() | after.keys() if before.get(name) != after.get(name))
-    if count and old.scan is not None and new.scan is not None and old.scan.rules != new.scan.rules:
-        return "What to leave out was changed in Settings since the review."
+    differ = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    by_rules = differ & _moved_by_rules(old.scan, new.scan)
+    count = len(differ - by_rules)
+    said = []
+    if by_rules:
+        said.append("What to leave out was changed in Settings since the review.")
     if count:
         files = "1 file was" if count == 1 else f"{count:,} files were"
-        return f"{files} changed, added or removed since the review."
+        said.append(f"{files} changed, added or removed since the review.")
+    if said:
+        return " ".join(said)
     if old.plan.bucket is not None and old.plan.bucket != new.plan.bucket:
         return "The review was made for another bucket."
     if old.region != new.region:

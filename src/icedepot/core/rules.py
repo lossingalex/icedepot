@@ -49,6 +49,11 @@ _REASONS = {
 }
 
 
+# Several patterns written as one: "*.bak, *.old", "draft*; old*", "*.bak *.old". A comma or a
+# space alone can be part of a name.
+_SEVERAL = re.compile(r"[,;]\s*\*|\*\s*[,;]|^\*\.\w+\s+\*")
+
+
 class RuleError(ValueError):
     """A rule that cannot be used. The message says why, for the person who wrote it."""
 
@@ -58,8 +63,10 @@ def _comparable(text: str) -> str:
 
 
 def _pattern(names: Iterable[str]) -> re.Pattern[str]:
-    """One expression that matches the names of any of these patterns."""
-    return re.compile("|".join(fnmatch.translate(_comparable(name)) for name in names) or r"(?!)")
+    """One expression that matches the names of any of these patterns. Only ``*`` and ``?`` are
+    special: a bracket stands for itself, as in ``photo [1].jpg``."""
+    plain = (_comparable(name).replace("[", "[[]") for name in names)
+    return re.compile("|".join(map(fnmatch.translate, plain)) or r"(?!)")
 
 
 def name_matches(name: str, patterns: Iterable[str]) -> bool:
@@ -161,7 +168,7 @@ def _clean_name(name: str) -> str:
         raise RuleError(f"{name} has a slash. Write the name of a file, without its folder.")
     if '"' in name or any(unicodedata.category(char) in ("Cc", "Cs") for char in name):
         raise RuleError(f"{name!a} has a character that cannot be used here.")
-    if re.search(r",\s*\*", name):
+    if _SEVERAL.search(name):
         raise RuleError(f"{name} looks like several names. Write each one on its own.")
     if len(name.encode("utf-8")) > MAX_NAME_BYTES:
         raise RuleError(f"{name[:40]}... is longer than the name of a file can be.")
@@ -178,7 +185,7 @@ def _clean_size(text: str) -> int | None:
     except sizes.SizeError as error:
         raise RuleError(str(error)) from None
     if not size:
-        raise RuleError("The size must be more than 0. Leave it empty for no limit.")
+        raise RuleError("The size must be more than 0.")
     return size
 
 

@@ -123,9 +123,15 @@ def test_no_rules_leave_no_line(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "line", ['leave_out_types = "film"', 'leave_out_larger_than = "big"', 'leave_out_names = "*"']
+    "line",
+    [
+        'leave_out_types = "film"',
+        'leave_out_larger_than = "big"',
+        'leave_out_names = "*"',
+        'leave_out_names = ["*.bak"]',
+    ],
 )
 def test_rules_that_cannot_be_read(tmp_path: Path, line: str) -> None:
     (tmp_path / config.CONFIG_FILE).write_text(line + "\n", encoding="utf-8")
-    with pytest.raises(config.ConfigError, match="What to leave out"):
+    with pytest.raises(config.ConfigError, match=r"What to leave out.*begin with leave_out"):
         config.load(tmp_path)

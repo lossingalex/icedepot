@@ -797,5 +797,5 @@ The last open feature of the plan is built, and the backlog is closed.
 | Area | Change |
 |---|---|
 | Files to leave out | By name, type and size, in Settings and with `icedepot settings`, on top of the built-in list, which always applies (4.1). They count for folders, not for files chosen one by one nor for the Apple Photos import |
-| Safe to delete | A file left out is safe only when it was archived before and did not change |
+| Safe to delete | After an archive run, a file left out is never called safe: the run did not read it. `icedepot report`, which compares size and date only, calls it safe when it was archived before and did not change |
 | Dropped until there is a real need | RAW thumbnails; tags, notes, favorites and saved searches; iCloud for Windows as a source; Glacier Instant Retrieval as a choice. They stay written down, and come back only when the maintainer asks for one of them (4.2, 4.3, 4.5, 14) |

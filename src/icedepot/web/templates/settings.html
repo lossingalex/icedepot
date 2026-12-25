@@ -29,7 +29,7 @@
 
     <section class="card" id="leave-out" aria-labelledby="leave-out-title">
       <h2 id="leave-out-title">Files to leave out of the archive</h2>
-      <p>When you archive a folder, IceDepot does not read or upload the files you leave out here. The review lists them, and they are never called safe to delete just because they were left out.</p>
+      <p>When you archive a folder, IceDepot does not read or upload the files you leave out here. The review lists them. After an upload, IceDepot does not call them, or a folder that holds one, safe to delete.</p>
       {% if rules_saved %}<p class="notice" role="status">Saved.</p>{% endif %}
       {% if rules_problem %}<p class="banner problem" role="alert">{{ rules_problem }}</p>{% endif %}
       {% if limit %}

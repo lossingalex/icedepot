@@ -1,15 +1,19 @@
 ## ADDED Requirements
 
 ### Requirement: Files left out by the user's rules
-The report SHALL look up a file that the user's rules leave out like any other file. It SHALL list it as safe only when it was archived and did not change since; otherwise it SHALL list it as not safe, left out by the rules, with the rule that matched.
+The report of an archive run SHALL list every file that the user's rules leave out as not safe, with the rule that matched, since the run did not read it. The report from the catalog alone (`icedepot report`) SHALL look such a file up like any other: safe when it was archived and its size and modified time did not change, otherwise not safe, left out by the rules.
 
 #### Scenario: Archived before the rule was made
-- **WHEN** `film.mov` was archived and is unchanged, and the user then leaves out videos
-- **THEN** the report lists `film.mov` as safe to delete
+- **WHEN** `film.mov` was archived and is unchanged, the user then leaves out videos and runs `icedepot report`
+- **THEN** it lists `film.mov` as safe to delete
+
+#### Scenario: Changed with its size and date kept
+- **WHEN** `vault.hc` was archived, its content changed with the same size and modified time, `*.hc` is left out, and the folder is archived again
+- **THEN** the report of that run lists `vault.hc` as not safe, and its folder is not safe
 
 #### Scenario: Edited after the rule was made
 - **WHEN** `film.mov` was archived, videos are left out, and `film.mov` is edited
-- **THEN** the report lists it as not safe, left out by the rules
+- **THEN** `icedepot report` lists it as not safe, left out by the rules
 
 ## MODIFIED Requirements
 

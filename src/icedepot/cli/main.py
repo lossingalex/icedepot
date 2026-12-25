@@ -1510,9 +1510,8 @@ def run_report(
     except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
-    typer.echo(
-        f"Checked {plural(len(listing.files), 'file')} in {listing.root} against the catalog."
-    )
+    checked = len(listing.files) + len(listing.ruled_out)
+    typer.echo(f"Checked {plural(checked, 'file')} in {listing.root} against the catalog.")
     if bucket:
         typer.echo(f"Bucket checked: {bucket}, the last bucket archived to on this computer.")
     else:
@@ -1897,10 +1896,12 @@ def run_archive(
     chunk_gb: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     names: tuple[str, ...] | None = None,
+    use_settings_rules: bool = True,
 ) -> int:
     """Plan an archive of the folder, and carry it out unless ``dry_run``.
 
-    ``names`` archives only those files directly inside the folder.
+    ``names`` archives only those files directly inside the folder. Without
+    ``use_settings_rules``, only ``ignore`` leaves files out, not the settings.
 
     ``speed_limit`` is in Mbit/s. ``pause_keys`` are the lines that pause and resume the
     uploads; by default the terminal's, when there is one. ``chunk_gb`` turns on chunked
@@ -1921,7 +1922,9 @@ def run_archive(
         return 1
     try:
         name = plan.collection_name(folder, collection)
-        leave_out = _leave_out(ignore, names)
+        leave_out = (
+            _leave_out(ignore, names) if use_settings_rules else rules.NO_RULES.adding(ignore)
+        )
         if chunk_gb is not None:
             return _run_chunked(
                 folder,

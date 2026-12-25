@@ -110,7 +110,10 @@ def load(folder: Path | None = None) -> Settings:
     try:
         leave_out = _leave_out(raw)
     except rules.RuleError as error:
-        raise ConfigError(f"What to leave out, in {path}: {error}") from None
+        raise ConfigError(
+            f"What to leave out, in {path}: {error} "
+            "Correct or delete the lines of that file that begin with leave_out."
+        ) from None
     done = raw.get("setup_done", "")
     return Settings(
         region=region,
@@ -123,7 +126,10 @@ def load(folder: Path | None = None) -> Settings:
 
 def _leave_out(raw: dict[str, object]) -> rules.Rules:
     def text(key: str) -> str:
-        return str(raw.get(f"leave_out_{key}", ""))
+        value = raw.get(f"leave_out_{key}", "")
+        if not isinstance(value, str):
+            raise rules.RuleError(f'leave_out_{key} must be one text, such as "*.bak/*.old".')
+        return value
 
     return rules.checked(
         text("names").split("/"),  # no name of a file holds a slash

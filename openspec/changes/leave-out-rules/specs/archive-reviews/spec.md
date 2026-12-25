@@ -1,3 +1,12 @@
+## ADDED Requirements
+
+### Requirement: Files left out by the rules are said in the list
+A folder of the list SHALL say how many of its files the user's rules leave out, when there are any, both after its review and after its upload. A folder whose files are all left out SHALL NOT be called archived.
+
+#### Scenario: Most files left out
+- **WHEN** 5 of the 6 files of a folder are left out
+- **THEN** its row says "1 file to upload" and "5 files left out by your rules"
+
 ## MODIFIED Requirements
 
 ### Requirement: Check before the upload
@@ -22,3 +31,7 @@ Just before it uploads a folder, IceDepot SHALL list its files again, read those
 #### Scenario: The rules changed
 - **WHEN** the user changes what to leave out in Settings after the review, and files of the folder are left out or taken in because of it
 - **THEN** nothing is uploaded, and the new review says that what to leave out was changed
+
+#### Scenario: Rules that change nothing in the folder
+- **WHEN** a rule that matches no file of the folder is added, and one new file appears in it
+- **THEN** the new review says that 1 file was changed, added or removed, and does not name the rules

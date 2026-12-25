@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
 from icedepot.cli import photos
-from icedepot.core import auth, catalog, config, health, photos_import, status, storage
+from icedepot.core import auth, catalog, config, health, photos_import, rules, status, storage
 from icedepot.core.photos_import import ARCHIVED_ALBUM, GB, Album
 from icedepot.integrations import apple_photos
 from tests import fakes
@@ -449,3 +449,16 @@ def test_edits_are_named_and_kept(monkeypatch: pytest.MonkeyPatch, session: boto
     with catalog.open_read_only() as archived:
         keys = {row.key for row in archived.all_objects()}
     assert "data/apple-photos/2019/2019-07-14/IMG_0001.AAE" in keys
+
+
+def test_the_rules_for_folders_do_not_count(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    """No sidecar and no video of a Live Photo is left behind."""
+    ready(monkeypatch, session)
+    library = use(monkeypatch, library_sample())
+    config.save(config.Settings(leave_out=rules.checked(["*.xmp"], ["video"], "10 KB")))
+    result = run("import", "--yes")
+    assert result.exit_code == 0, result.output
+    assert library.added == {ARCHIVED_ALBUM: ["live", "plain", "cloud"]}
+    assert "Left out by your rules" not in result.output
