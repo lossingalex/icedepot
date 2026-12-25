@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import config, preview_cache, status
+from icedepot.core import config, preview_cache, rules, status
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE
 from tests.unit.web.test_shell import browser, words
@@ -137,3 +138,66 @@ def test_the_form_needs_its_token(page: TestClient) -> None:
 def test_a_phone_reaches_the_page_from_the_top_bar(page: TestClient) -> None:
     html = page.get("/settings").text
     assert re.search(r'<a class="top-settings" href="/settings" aria-current="page">', html)
+
+
+def send_rules(page: TestClient, csrf: str | None = None, **fields: object) -> tuple[int, str]:
+    data = {"csrf": csrf or csrf_token(page.cookies[TOKEN_COOKIE]), **fields}
+    answer = page.post("/settings/leave-out", data=data)
+    return answer.status_code, answer.text
+
+
+def test_no_rules_yet(page: TestClient) -> None:
+    html = page.get("/settings").text
+    assert re.search(r"<textarea[^>]*>\s*</textarea>", html)
+    assert 'name="type"' in html and '" checked>' not in html
+    assert "<code>.DS_Store</code>" in html
+    assert "These files stay on your computer." in words(html)
+
+
+def test_rules_are_kept_with_the_other_settings(page: TestClient) -> None:
+    before = config.Settings("eu-west-3", None, ("email",), 20)
+    config.save(before)
+    names = "*.bak\r\n\r\n<b>*\r\n"
+    code, html = send_rules(
+        page, names=names, type=["video", "pdf"], smaller_than="10 kb", larger_than=""
+    )
+    assert code == 200 and "Saved." in words(html)
+    chosen = rules.checked(["*.bak", "<b>*"], ["video", "pdf"], "10KB")
+    assert config.load() == replace(before, leave_out=chosen)
+    assert "*.bak\n&lt;b&gt;*</textarea>" in html
+    assert re.findall(r'name="type" value="(\w+)" checked', html) == ["video", "pdf"]
+    assert 'name="smaller_than" size="10" value="10 KB"' in html
+    # The limit on the previews leaves them alone, and an empty form takes them away.
+    assert send(page, "30")[0] == 200
+    assert config.load().leave_out == chosen
+    assert send_rules(page)[0] == 200
+    assert config.load() == replace(before, preview_limit_gb=30)
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"larger_than": "big"}, {"names": "a/b"}, {"names": "*"}, {"type": ["film"]}]
+)
+def test_rules_that_make_no_sense(page: TestClient, wrong: dict[str, object]) -> None:
+    before = config.Settings(leave_out=rules.checked(["*.old"]))
+    config.save(before)
+    fields = {"names": "*.bak", "type": ["video"], "larger_than": "4 GB", **wrong}
+    code, html = send_rules(page, **fields)
+    assert code == 400 and 'role="alert"' in html and "Saved." not in words(html)
+    assert f"{fields['names']}</textarea>" in html  # still as it was written
+    assert f'value="{fields["larger_than"]}"' in html
+    assert config.load() == before
+
+
+def test_rules_that_cannot_be_written(page: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(settings: config.Settings) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", full)
+    code, html = send_rules(page, names="*.bak")
+    assert code == 500 and "nothing was changed" in html and "disk full" not in html
+    assert "*.bak</textarea>" in html
+
+
+def test_the_rules_need_their_token(page: TestClient) -> None:
+    assert send_rules(page, csrf="wrong", names="*.bak")[0] == 403
+    assert not config.load().leave_out

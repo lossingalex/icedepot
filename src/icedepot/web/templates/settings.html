@@ -26,4 +26,35 @@
       <p>When the space is full, the pictures you looked at longest ago are removed from this computer. IceDepot downloads them again when you open them. Your own files and your archive are never touched.</p>
       <p class="hint">Folder: <code>{{ folder }}</code></p>
     </section>
+
+    <section class="card" id="leave-out" aria-labelledby="leave-out-title">
+      <h2 id="leave-out-title">Files to leave out of the archive</h2>
+      <p>When you archive a folder, IceDepot does not read or upload the files you leave out here. The review lists them, and they are never called safe to delete just because they were left out.</p>
+      {% if rules_saved %}<p class="notice" role="status">Saved.</p>{% endif %}
+      {% if rules_problem %}<p class="banner problem" role="alert">{{ rules_problem }}</p>{% endif %}
+      {% if limit %}
+      <form method="post" action="/settings/leave-out#leave-out">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <label for="names">Names, one on each line</label>
+        <textarea id="names" name="names" rows="4" class="mono" spellcheck="false" autocapitalize="off" aria-describedby="names-hint">
+{{ rules.names }}</textarea>
+        <p class="hint" id="names-hint">* stands for any text. <code>*.bak</code> leaves out every file that ends in .bak, <code>draft*</code> every file that starts with draft. Capital letters make no difference.</p>
+        <fieldset class="types">
+          <legend>Types</legend>
+          {% for kind, label in types.items() %}<label class="option"><input type="checkbox" name="type" value="{{ kind }}"{% if kind in rules.types %} checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </fieldset>
+        <p class="hint">The moving part of a Live Photo is a video too.</p>
+        <fieldset class="types">
+          <legend>Sizes</legend>
+          <label for="smaller">Smaller than <input type="text" id="smaller" name="smaller_than" size="10" value="{{ rules.smaller_than }}" placeholder="10 KB" aria-describedby="sizes-hint"></label>
+          <label for="larger">Larger than <input type="text" id="larger" name="larger_than" size="10" value="{{ rules.larger_than }}" placeholder="4 GB" aria-describedby="sizes-hint"></label>
+        </fieldset>
+        <p class="hint" id="sizes-hint">A number with KB, MB, GB or TB. Empty for no limit.</p>
+        <div class="actions"><button class="button">Save</button></div>
+      </form>
+      {% endif %}
+      <p>These files stay on your computer. What is in the archive already stays there. A folder you reviewed before a change here is looked at again before its upload.</p>
+      <p class="hint">System and temporary files are always left out: {% for name in always %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Files you choose one by one, and the Apple Photos import, do not follow these rules.</p>
+    </section>
 {% endblock %}

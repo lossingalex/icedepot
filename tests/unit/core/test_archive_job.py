@@ -19,13 +19,16 @@ from icedepot.core import (
     awake,
     bucket_files,
     catalog,
+    config,
     health,
     marker,
+    rules,
     scanner,
     sync,
 )
 from icedepot.core import status as core_status
 from icedepot.core.archive_job import ArchiveJob, Phase
+from icedepot.core.report import Reason
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -616,3 +619,41 @@ def test_the_lock_is_given_back_in_the_middle_of_an_upload(
     assert seen[0] is not None and seen[1] is None
     job.give_lock_back()  # and after the end
     assert marker.load(s3, BUCKET).marker.lock is None
+
+
+def test_rules_of_the_settings(folder: Path, session: boto3.Session) -> None:
+    config.save(config.Settings(leave_out=rules.checked(["b*"], ["text"])))
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.scan is not None
+    assert [item.file.rel_path for item in state.scan.ruled_out] == ["c.txt", "trip/b.jpg"]
+    job.upload(ready(session))
+    state = job.view()
+    assert state.phase is Phase.DONE, state.error
+    assert "data/2019/a.jpg" in keys(session) and "data/2019/c.txt" not in keys(session)
+    assert state.report is not None and not state.report.whole_folder
+    assert [item.rel_path for item in state.report.safe] == ["a.jpg"]
+    # The report goes by the rules of the run, also when it is looked at later.
+    config.save(config.Settings())
+    again = job.report_now()
+    assert again is not None and {item.reason for item in again.not_safe} == {Reason.LEFT_OUT}
+
+
+def test_chosen_files_do_not_follow_the_settings(folder: Path, session: boto3.Session) -> None:
+    config.save(config.Settings(leave_out=rules.checked(["*.jpg"])))
+    job = ArchiveJob(folder, keep_awake=AwakeCounter(), names=("a.jpg",))
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.scan is not None
+    assert [item.rel_path for item in state.scan.files] == ["a.jpg"]
+
+
+def test_rules_that_cannot_be_read_stop_the_review(folder: Path, session: boto3.Session) -> None:
+    path = config.save(config.Settings())
+    path.write_text('leave_out_types = "film"\n', encoding="utf-8")
+    job = ArchiveJob(folder, keep_awake=AwakeCounter())
+    job.prepare(ready(session))
+    state = job.view()
+    assert state.phase is Phase.FAILED and "What to leave out" in (state.error or "")
+    assert not state.can_upload

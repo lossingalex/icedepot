@@ -47,6 +47,7 @@ from icedepot.core import (
     readme,
     rebuild,
     report,
+    rules,
     scanner,
     search,
     service,
@@ -615,6 +616,10 @@ def _print_scan(result: scanner.ScanResult) -> None:
             f"{format_size(result.cloud_only_bytes)}."
         )
     _print_list("Ignored", result.ignored)
+    _print_list(
+        f"Left out by your rules, {format_size(result.ruled_out_bytes)}",
+        [f"{item.file.rel_path}: {item.why}" for item in result.ruled_out],
+    )
     _print_list("Skipped", [f"{item.rel_path}: {item.reason.value}" for item in result.skipped])
     _print_list("Cloud-only", [f"{item.rel_path} ({format_size(item.size)})" for item in cloud])
     _print_list("Cannot be read", [f"{item.rel_path}: {item.reason}" for item in result.unreadable])
@@ -640,6 +645,11 @@ def _print_hashes(hashes: scanner.HashResult) -> None:
                 typer.echo(f"    {item.file.rel_path}")
 
 
+def _leave_out(ignore: list[str], names: tuple[str, ...] | None = None) -> rules.Rules:
+    """What the settings leave out, and the patterns of ``--ignore``. Raises ConfigError."""
+    return archive_job.saved_rules(names).adding(ignore)
+
+
 def run_scan(
     folder: Path,
     hash_files: bool,
@@ -648,8 +658,8 @@ def run_scan(
 ) -> int:
     """Scan, and hash if asked. Returns the exit code. Kept separate for tests."""
     try:
-        result = scanner.scan(folder, extra_ignore=ignore)
-    except scanner.ScanError as error:
+        result = scanner.scan(folder, _leave_out(ignore))
+    except (config.ConfigError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
     _print_scan(result)
@@ -727,7 +737,11 @@ def scan_command(
     ] = False,
     ignore: Annotated[
         list[str] | None,
-        typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
+        typer.Option(
+            "--ignore",
+            help="Also leave out the files with this name, such as '*.bak', besides what the "
+            "settings leave out. Can be repeated.",
+        ),
     ] = None,
 ) -> None:
     """List the files IceDepot would archive from a folder. Only reads; no AWS call."""
@@ -775,14 +789,14 @@ def _print_plan(archive_plan: plan.ArchivePlan) -> None:
 def _hash_and_plan(
     folder: Path,
     name: str,
-    ignore: list[str],
+    leave_out: rules.Rules,
     archive_catalog: catalog.Catalog,
     disk_usage: Callable[[Path], int] | None,
     bucket: str | None,
     names: tuple[str, ...] | None = None,
 ) -> tuple[scanner.HashResult, plan.ArchivePlan] | None:
     """Scan, hash and plan, printing each step. None when hashing could not start."""
-    result = scanner.scan(folder, extra_ignore=ignore, names=names)
+    result = scanner.scan(folder, leave_out, names=names)
     _print_scan(result)
     hashes = _hash_or_report(result, disk_usage, chunk_hint=names is None)
     if hashes is None:
@@ -1048,7 +1062,7 @@ def _write_note(result: report.Report, note: Path) -> bool:
 def _report(
     folder: Path,
     name: str,
-    ignore: list[str],
+    leave_out: rules.Rules,
     note: Path | None,
     hashes: scanner.HashResult,
     bucket: str,
@@ -1063,7 +1077,7 @@ def _report(
     """
     hashed = {item.file.rel_path: item for item in hashes.hashed}
     try:
-        listing = scanner.scan(folder, extra_ignore=ignore, names=names)
+        listing = scanner.scan(folder, leave_out, names=names)
         with catalog.open_catalog() as archive_catalog:
             result = report.build(listing, name, archive_catalog, bucket, hashed=hashed)
             report.record_confirmations(result, archive_catalog)
@@ -1484,8 +1498,8 @@ def run_report(
         return 1
     try:
         name = plan.collection_name(folder, collection)
-        listing = scanner.scan(folder, extra_ignore=ignore)
-    except (plan.PlanError, scanner.ScanError) as error:
+        listing = scanner.scan(folder, _leave_out(ignore))
+    except (plan.PlanError, config.ConfigError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
     _sync_before_report(offline, overview)
@@ -1666,12 +1680,12 @@ def _confirm_chunked(parts: chunks.Split, bucket: str, estimate: cost.Estimate |
 
 
 def _safe_so_far(
-    folder: Path, name: str, ignore: list[str], done: list[chunks.ChunkDone], bucket: str
+    folder: Path, name: str, leave_out: rules.Rules, done: list[chunks.ChunkDone], bucket: str
 ) -> report.Report | None:
     """The safe-to-delete report of the whole folder now, or None when it cannot be made."""
     hashed = {item.file.rel_path: item for part in done for item in part.hashes.hashed}
     try:
-        listing = scanner.scan(folder, extra_ignore=ignore)
+        listing = scanner.scan(folder, leave_out)
         with catalog.open_read_only() as archive_catalog:
             return report.build(listing, name, archive_catalog, bucket, hashed=hashed)
     except (catalog.CatalogError, scanner.ScanError):
@@ -1699,7 +1713,7 @@ def _run_chunked(
     folder: Path,
     dry_run: bool,
     name: str,
-    ignore: list[str],
+    leave_out: rules.Rules,
     size: int,
     disk_usage: Callable[[Path], int] | None,
     yes: bool,
@@ -1713,7 +1727,7 @@ def _run_chunked(
 ) -> int:
     """``icedepot archive --chunked``: archive the folder one chunk at a time."""
     if dry_run:
-        listing = scanner.scan(folder, extra_ignore=ignore)
+        listing = scanner.scan(folder, leave_out)
         _print_scan(listing)
         with catalog.open_read_only() as archive_catalog:
             expected = archive_job.local_bucket(archive_catalog.last_bucket())
@@ -1740,7 +1754,7 @@ def _run_chunked(
     if not _check_marker(s3, bucket):
         return 1
     _sync_before_archive(s3, bucket)
-    listing = scanner.scan(folder, extra_ignore=ignore)
+    listing = scanner.scan(folder, leave_out)
     _print_scan(listing)
     with catalog.open_read_only() as archive_catalog:
         parts = chunks.split(
@@ -1751,7 +1765,7 @@ def _run_chunked(
         typer.echo("")
         typer.echo("Nothing to read: every file is already archived or listed above.")
         _save_under_lock(s3, bucket, region)
-        written = _report(folder, name, ignore, note, scanner.HashResult(), bucket)
+        written = _report(folder, name, leave_out, note, scanner.HashResult(), bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return 0 if written else 1
@@ -1782,7 +1796,7 @@ def _run_chunked(
             f"{format_size(needed)} free to download its cloud-only files (including 1 GB to "
             f"spare), and the disk has {format_size(free)} free."
         )
-        found = _safe_so_far(folder, name, ignore, done, bucket)
+        found = _safe_so_far(folder, name, leave_out, done, bucket)
         if found is not None and found.safe:
             _print_safe(found, "Safe to delete so far")
         typer.echo(
@@ -1823,7 +1837,7 @@ def _run_chunked(
             return
         # First: it takes in what another computer deleted meanwhile.
         saved = _save_snapshot(s3, bucket, held) or saved
-        found = _safe_so_far(folder, name, ignore, done, bucket)
+        found = _safe_so_far(folder, name, leave_out, done, bucket)
         if found is not None:
             typer.echo("")
             typer.echo(
@@ -1856,7 +1870,7 @@ def _run_chunked(
             listening.set()
             _print_chunked_totals(run)
             saved = _save_snapshot(s3, bucket, held) or saved
-            written = _report(folder, name, ignore, note, run.hashes, bucket)
+            written = _report(folder, name, leave_out, note, run.hashes, bucket)
     finally:
         listening.set()
         _release(held, saved, bucket)
@@ -1907,12 +1921,13 @@ def run_archive(
         return 1
     try:
         name = plan.collection_name(folder, collection)
+        leave_out = _leave_out(ignore, names)
         if chunk_gb is not None:
             return _run_chunked(
                 folder,
                 dry_run,
                 name,
-                ignore,
+                leave_out,
                 chunks.chunk_bytes(chunk_gb),
                 disk_usage,
                 yes,
@@ -1928,7 +1943,7 @@ def run_archive(
             with catalog.open_read_only() as archive_catalog:
                 expected = archive_job.local_bucket(archive_catalog.last_bucket())
                 planned = _hash_and_plan(
-                    folder, name, ignore, archive_catalog, disk_usage, expected, names
+                    folder, name, leave_out, archive_catalog, disk_usage, expected, names
                 )
                 if planned is None:
                     return 1
@@ -1947,7 +1962,7 @@ def run_archive(
         _sync_before_archive(s3, bucket)
         with catalog.open_read_only() as archive_catalog:
             planned = _hash_and_plan(
-                folder, name, ignore, archive_catalog, disk_usage, bucket, names
+                folder, name, leave_out, archive_catalog, disk_usage, bucket, names
             )
         if planned is None:
             return 1
@@ -1957,7 +1972,7 @@ def run_archive(
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
             _save_under_lock(s3, bucket, region)
-            written = _report(folder, name, ignore, note, hashes, bucket, names)
+            written = _report(folder, name, leave_out, note, hashes, bucket, names)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
@@ -1999,14 +2014,19 @@ def run_archive(
                 if result.interrupted and held.lost:
                     code = _print_lost_lock()
                 saved = _save_snapshot(s3, bucket, held)
-                written = _report(folder, name, ignore, note, hashes, bucket, names)
+                written = _report(folder, name, leave_out, note, hashes, bucket, names)
         finally:
             listening.set()
             _release(held, saved, bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return code or (0 if written else 1)
-    except (plan.PlanError, catalog.CatalogError, scanner.ScanError) as error:
+    except (
+        plan.PlanError,
+        catalog.CatalogError,
+        config.ConfigError,
+        scanner.ScanError,
+    ) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
 
@@ -2037,7 +2057,11 @@ def archive_command(
     ] = None,
     ignore: Annotated[
         list[str] | None,
-        typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
+        typer.Option(
+            "--ignore",
+            help="Also leave out the files with this name, such as '*.bak', besides what the "
+            "settings leave out. Can be repeated.",
+        ),
     ] = None,
     yes: Annotated[
         bool, typer.Option("--yes", help="Upload without asking for confirmation.")
@@ -2150,7 +2174,11 @@ def report_command(
     ] = None,
     ignore: Annotated[
         list[str] | None,
-        typer.Option("--ignore", help="Extra file name pattern to ignore, such as '*.bak'."),
+        typer.Option(
+            "--ignore",
+            help="Also leave out the files with this name, such as '*.bak', besides what the "
+            "settings leave out. Can be repeated.",
+        ),
     ] = None,
     note: Annotated[
         Path | None,
@@ -2381,19 +2409,77 @@ def settings_command(
             f"{config.MIN_PREVIEW_LIMIT:,} to {config.MAX_PREVIEW_LIMIT:,} GB.",
         ),
     ] = None,
+    leave_out: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--leave-out",
+            metavar="NAME",
+            help="Do not archive the files with this name, such as '*.bak'. Can be repeated.",
+        ),
+    ] = None,
+    keep: Annotated[
+        list[str] | None,
+        typer.Option("--keep", metavar="NAME", help="Take back a --leave-out."),
+    ] = None,
+    leave_out_type: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--leave-out-type",
+            metavar="TYPE",
+            help=f"Do not archive the files of this type: {', '.join(rules.TYPES)}. "
+            "Can be repeated.",
+        ),
+    ] = None,
+    keep_type: Annotated[
+        list[str] | None,
+        typer.Option("--keep-type", metavar="TYPE", help="Take back a --leave-out-type."),
+    ] = None,
+    smaller_than: Annotated[
+        str | None,
+        typer.Option(
+            "--smaller-than",
+            metavar="SIZE",
+            help="Do not archive files smaller than this, such as 100KB. 'none' for no limit.",
+        ),
+    ] = None,
+    larger_than: Annotated[
+        str | None,
+        typer.Option(
+            "--larger-than",
+            metavar="SIZE",
+            help="Do not archive files larger than this, such as 4GB. 'none' for no limit.",
+        ),
+    ] = None,
 ) -> None:
     """Show or change the settings of IceDepot on this computer. Makes no AWS call.
 
     Previews you have looked at are saved on this computer. When they take more than the limit,
     the ones you looked at longest ago are removed. They are downloaded again when needed.
+
+    Files you leave out are not read and not archived when you archive a folder. What is in the
+    archive already stays there.
     """
     keeper = preview_cache.Keeper()
+    changes = (leave_out, keep, leave_out_type, keep_type, smaller_than, larger_than)
     try:
-        saved = config.load()
+        saved = before = config.load()
         if preview_limit is not None:
             saved = replace(saved, preview_limit_gb=config.validate_preview_limit(preview_limit))
+        if any(change is not None for change in changes):
+            saved = replace(
+                saved,
+                leave_out=saved.leave_out.changed(
+                    add=leave_out or [],
+                    remove=keep or [],
+                    add_types=leave_out_type or [],
+                    remove_types=keep_type or [],
+                    smaller_than=smaller_than,
+                    larger_than=larger_than,
+                ),
+            )
+        if saved != before:
             config.save(saved)
-    except config.ConfigError as error:
+    except (config.ConfigError, rules.RuleError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from None
     except OSError as error:
@@ -2413,6 +2499,12 @@ def settings_command(
         f"Saved previews: {archive_job.format_size(used)} of {saved.preview_limit:,} GB used, "
         f"in {keeper.root}"
     )
+    if not saved.leave_out:
+        typer.echo("Left out of the archive: only system and temporary files.")
+        return
+    typer.echo("Left out of the archive, besides system and temporary files:")
+    for line in saved.leave_out.lines():
+        typer.echo(f"  {report.printable(line)}")
 
 
 def run_share(

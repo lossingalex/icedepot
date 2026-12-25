@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Settings page (specs/settings-page): ``/settings``. The room the previews saved on this
-computer may take. Reads and writes this computer's own files only: no AWS call.
+computer may take, and the files to leave out of the archive (specs/leave-out-rules). Reads and
+writes this computer's own files only: no AWS call.
 
 (``web/settings.py`` holds something else: the port and the token of one run of the server.)
 """
@@ -15,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import config, preview_cache
+from icedepot.core import config, preview_cache, rules, scanner, sizes
 from icedepot.web import archive
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -30,6 +31,16 @@ NOT_SAVED = (
 WAIT_SECONDS = 3.0
 
 
+def as_written(found: rules.Rules) -> dict[str, object]:
+    """The rules as the form shows them."""
+    return {
+        "names": "\n".join(found.names),
+        "types": found.types,
+        "smaller_than": "" if found.smaller_than is None else sizes.exact(found.smaller_than),
+        "larger_than": "" if found.larger_than is None else sizes.exact(found.larger_than),
+    }
+
+
 def add_settings_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -38,13 +49,24 @@ def add_settings_routes(
 ) -> None:
     csrf = csrf_token(settings.token)
 
-    def page(request: Request, problem: str = "", typed: str = "", code: int = 200) -> HTMLResponse:
-        limit = None
+    def page(
+        request: Request,
+        problem: str = "",
+        typed: str = "",
+        code: int = 200,
+        written: dict[str, object] | None = None,
+        rules_problem: str = "",
+    ) -> HTMLResponse:
+        """The page. ``typed`` is a refused limit; ``written`` are refused rules, as they were
+        written, and ``rules_problem`` says why."""
+        saved = None
         try:
-            limit = config.load().preview_limit
+            saved = config.load()
         except (config.ConfigError, OSError) as error:
             log.warning("Settings page: the settings cannot be read: %s", error)
             problem, code = NOT_SAVED, 500
+        limit = None if saved is None else saved.preview_limit
+        done = request.query_params.get("saved")
         return templates.TemplateResponse(
             request,
             "settings.html",
@@ -55,9 +77,15 @@ def add_settings_routes(
                 "folder": keeper.root,
                 "typed": typed,
                 "problem": problem,
-                "saved": request.query_params.get("saved") in ("1", "more"),
-                "more": request.query_params.get("saved") == "more",
+                "saved": done in ("1", "more"),
+                "rules_saved": done == "rules",
+                "more": done == "more",
                 "range": config,
+                "rules": written
+                or as_written(rules.NO_RULES if saved is None else saved.leave_out),
+                "rules_problem": rules_problem,
+                "types": rules.TYPES,
+                "always": scanner.DEFAULT_IGNORE,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
             },
@@ -78,6 +106,26 @@ def add_settings_routes(
         done = keeper.make_room_soon(preview_cache.limit_bytes(chosen), WAIT_SECONDS)
         return RedirectResponse(f"/settings?saved={'1' if done else 'more'}", status_code=303)
 
+    def save_rules(request: Request, lists: dict[str, list[str]]) -> Response:
+        names, types = lists.get("names", [""])[0], lists.get("type", [])
+        smaller, larger = (lists.get(name, [""])[0] for name in ("smaller_than", "larger_than"))
+        written: dict[str, object] = {
+            "names": names,
+            "types": types,
+            "smaller_than": smaller,
+            "larger_than": larger,
+        }
+        try:
+            chosen = rules.checked(names.splitlines(), types, smaller, larger)
+        except rules.RuleError as error:
+            return page(request, code=400, written=written, rules_problem=str(error))
+        try:
+            config.save(replace(config.load(), leave_out=chosen))
+        except (config.ConfigError, OSError) as error:
+            log.warning("Settings page: the settings cannot be saved: %s", error)
+            return page(request, code=500, written=written, rules_problem=NOT_SAVED)
+        return RedirectResponse("/settings?saved=rules", status_code=303)
+
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request) -> HTMLResponse:
         return page(request)
@@ -89,3 +137,10 @@ def add_settings_routes(
             return archive.REFUSED
         # In a thread: making room may take a few seconds.
         return await run_in_threadpool(save, request, fields.get("limit", ""))
+
+    @app.post("/settings/leave-out")
+    async def save_leave_out(request: Request) -> Response:
+        lists = await archive.form_lists(request, settings.token)
+        if lists is None:
+            return archive.REFUSED
+        return await run_in_threadpool(save_rules, request, lists)

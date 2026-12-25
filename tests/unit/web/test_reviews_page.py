@@ -19,7 +19,7 @@ from typing import Any
 import boto3
 import pytest
 
-from icedepot.core import archive_job, auth, awake, catalog, config, marker, reviews, storage
+from icedepot.core import archive_job, auth, awake, catalog, config, marker, reviews, rules, storage
 from icedepot.web import review_list
 from icedepot.web import runner as web_runner
 from tests import fakes
@@ -1376,3 +1376,30 @@ def test_progress_is_by_size() -> None:
     assert review_list.progress(state) is None
     state.checking_again, state.phase = False, Phase.PLANNED
     assert review_list.progress(state) is None
+
+
+def test_rules_changed_since_the_review_ask_again(
+    folders: list[Path], session: boto3.Session
+) -> None:
+    write(folders[0] / "film.mov", b"film")
+    page = Page(ready(session))
+    add(page, folders[0])
+    old = about(page, "one")
+    config.save(config.Settings(leave_out=rules.checked(["*.txt"])))  # no such file here
+    config.save(config.Settings(leave_out=rules.checked([], ["video"])))
+    page.post("/archive/upload", **old)
+    assert data_keys(session) == []
+    assert "What to leave out was changed in Settings since the review." in page.text("/archive")
+    text = page.text("/archive/run?id=1")
+    assert "1 more file, 4 bytes, is left out by your rules" in text
+    assert "film.mov: a video" in text
+    page.post("/archive/upload", **about(page, "one"))
+    assert data_keys(session) == ["data/one/one.jpg"]
+
+
+def test_the_form_says_what_is_left_out(folders: list[Path]) -> None:
+    page = Page(fakes.overview())
+    assert "Your rules leave out" not in page.text("/archive")
+    config.save(config.Settings(leave_out=rules.checked(["*.bak"])))
+    text = page.text("/archive")
+    assert "Your rules leave out some files of a folder." in text and "*.bak" in text

@@ -13,7 +13,7 @@ A *key* is the name of a file in the bucket, such as `data/trips/Samui/IMG_1.jpg
 | `icedepot` or `icedepot serve` | Start the local pages. `--no-browser` only prints the link, `--port N` picks the port |
 | `icedepot status` | What is archived, who is signed in, and the bucket checks. Exits with 1 on a problem |
 | `icedepot setup aws` | Save the setup template and print the setup steps. `--region` saves the region of your archive |
-| `icedepot settings` | The room the saved previews take, and their limit. `--preview-limit 10` sets it to 10 GB (from 1 to 1,000) |
+| `icedepot settings` | The room the saved previews take, and their limit. `--preview-limit 10` sets it to 10 GB (from 1 to 1,000). Also the [files to leave out](#archive) |
 | `icedepot --version` | The installed version |
 
 ## Archive
@@ -31,7 +31,7 @@ Useful options of `archive`:
 | Option | What it does |
 |---|---|
 | `--collection NAME` | The collection to use, instead of the folder's name |
-| `--ignore '*.bak'` | Leave out more files. Can be repeated |
+| `--ignore '*.bak'` | Leave out the files with this name too, for this run. Can be repeated |
 | `--yes` | Do not ask before the upload |
 | `--note FILE` | Save the "where did my files go" note. Never replaces a file |
 | `--no-previews`, `--preview-size 1024` | No photo and PDF previews, or larger ones (default 512 px) |
@@ -40,6 +40,16 @@ Useful options of `archive`:
 | `--chunked`, `--chunk-size 20` | For folders larger than the free disk space, a few GB at a time (default 5). Only in a terminal |
 
 `scan --hash` also reads every file and lists copies inside the folder. `report` syncs the catalog first when you are signed in; `--offline` skips that. A file whose modified time changed is reported as changed: archive the folder again, and it is checked by its content.
+
+To leave files out of every run, use `icedepot settings`. The options can be combined and repeated:
+
+```sh
+icedepot settings --leave-out '*.bak' --leave-out-type video   # by name, by type
+icedepot settings --larger-than 4GB --smaller-than 10KB        # by size; 'none' for no limit
+icedepot settings --keep '*.bak' --keep-type video             # take them back
+```
+
+The types are `photo`, `video`, `audio`, `pdf`, `document`, `spreadsheet`, `presentation`, `text`, `archive` (compressed files) and `unknown` (every other type). `scan`, `archive` and `report` follow these rules for a folder, not for files you name one by one.
 
 If the computer went to sleep or the connection was lost, run the same command again.
 

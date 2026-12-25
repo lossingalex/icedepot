@@ -23,7 +23,8 @@ from pathlib import Path
 
 from icedepot.core.catalog import Catalog, PathRecord
 from icedepot.core.plan import DATA_PREFIX
-from icedepot.core.scanner import HashedFile, ScannedFile, ScanResult, name_matches
+from icedepot.core.rules import name_matches
+from icedepot.core.scanner import HashedFile, ScannedFile, ScanResult
 
 # System clutter a folder may hold and still be safe to delete: these are ignored by the scan
 # and carry nothing of the user's. Any other ignored file keeps its folder off the list.
@@ -46,6 +47,7 @@ class Reason(enum.Enum):
         "the folder to archive it in the current bucket)"
     )
     IGNORED = "ignored by a pattern, not archived"
+    LEFT_OUT = "left out by your rules, so not archived as it is now"
     SKIPPED = "skipped"
     UNREADABLE = "cannot be read"
 
@@ -116,6 +118,7 @@ class Report:
 FILE_REASONS = frozenset(
     {
         Reason.NOT_ARCHIVED,
+        Reason.LEFT_OUT,
         Reason.OTHER_BUCKET,
         Reason.CHANGED,
         Reason.CHANGED_SINCE_HASHED,
@@ -200,7 +203,8 @@ def build(
     by size and modified time. With ``hashed`` (an archive run's hashes by relative path), a
     file hashed in that run is matched by SHA-256 and size, and must still have the size and
     modified time read when it was hashed. When the scan listed chosen files only, no folder is
-    ever called safe: its other files were not checked.
+    ever called safe: its other files were not checked. A file that the person's rules leave
+    out is looked up like the others: it can have been archived before the rule.
     """
     report = Report(root=scan.root, collection=collection, bucket=bucket)
     folders: set[str] = set()
@@ -210,13 +214,16 @@ def build(
     def block(rel_path: str) -> None:
         blocked.update(_parents(rel_path))
 
-    for item in scan.files:
+    ruled_out = {item.file.rel_path: item.why for item in scan.ruled_out}
+    for item in [*scan.files, *(item.file for item in scan.ruled_out)]:
         folders.update(_parents(item.rel_path))
         records = catalog.records_at_path(collection, item.rel_path, bucket)
         if records:
             decided, confirm = _decide(item, records, (hashed or {}).get(item.rel_path))
         else:
             decided, confirm = _elsewhere(catalog, collection, item.rel_path, bucket), None
+        if item.rel_path in ruled_out and isinstance(decided, NotSafe):
+            decided = NotSafe(item.rel_path, Reason.LEFT_OUT, ruled_out[item.rel_path])
         if confirm is not None:
             report.confirmations.append(confirm)
         if isinstance(decided, SafeFile):
@@ -246,6 +253,8 @@ def build(
             folder for folder in safe if not folder or folder.rpartition("/")[0] not in safe
         )
     report.not_safe.sort(key=lambda item: item.rel_path)
+    if ruled_out:
+        report.safe.sort(key=lambda item: item.rel_path)
     return report
 
 

@@ -15,6 +15,7 @@ import pytest
 from icedepot.core import catalog, report, scanner
 from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED
 from icedepot.core.report import Reason
+from icedepot.core.rules import Rules
 
 COLLECTION = "photos"
 BUCKET = "icedepot-123456789012-us-east-1"
@@ -576,3 +577,19 @@ def test_note_check_survives_unreadable_parents(
 
     monkeypatch.setattr(report.os.path, "samefile", refuse)
     report.check_note_path(tmp_path / "where.txt", folder)
+
+
+def test_left_out_by_the_rules(folder: Path, cat: catalog.Catalog) -> None:
+    """Archived before the rule and unchanged: safe. Otherwise never, and its folder neither."""
+    for name in ("kept/a.jpg", "kept/old.mov", "new/b.jpg", "new/new.mov", "edited/c.mov"):
+        write(folder / name)
+    for name in ("kept/a.jpg", "kept/old.mov", "new/b.jpg", "edited/c.mov"):
+        record(cat, folder, name)
+    touch(folder / "edited" / "c.mov")
+    listing = scanner.scan(folder, Rules(types=("video",)))
+    result = report.build(listing, COLLECTION, cat, bucket=BUCKET)
+    assert [item.rel_path for item in result.safe] == ["kept/a.jpg", "kept/old.mov", "new/b.jpg"]
+    assert result.safe_folders == ["kept"]
+    assert not result.whole_folder
+    assert reasons(result) == {"new/new.mov": Reason.LEFT_OUT, "edited/c.mov": Reason.LEFT_OUT}
+    assert all("a video" in item.detail for item in result.not_safe)

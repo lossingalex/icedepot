@@ -40,7 +40,9 @@ def test_list_only_reads_no_content(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     assert result.exit_code == 0, result.output
     assert "2 files to archive, 8 bytes" in result.output
-    assert "Ignored (2):" in result.output
+    assert "Ignored (1):" in result.output
+    assert "Left out by your rules, 1 byte (1):" in result.output
+    assert "notes.bak: its name matches *.bak" in result.output
     assert "Budget.gsheet: Google pointer file" in result.output
     assert "hashed" not in result.output
 

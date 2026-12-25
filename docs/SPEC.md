@@ -95,7 +95,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Duplicate detection by SHA-256 before upload | Must | A file already in the archive is not uploaded again. Its path is recorded in the catalog and manifest as an alias of the existing object, so it can be found under both paths. Duplicates inside the batch are reported. |
 | Upload cost and size preview before starting | Must | Includes request fees and the 180-day minimum warning. |
 | Small-file packs: files under 1 MB in a folder bundled into ZIP packs | Could | Deferred to after 1.0 on 2026-12-10. The saving is small: 100,000 small files cost about $5 once in upload requests and about $0.02 a month in overhead. Packs add complexity to the riskiest part of the app and make files less plain. The `_packs/` prefix stays reserved. |
-| Ignore rules (.DS_Store, ._*, Thumbs.db, desktop.ini, temp files) and size or type filters | Must | Editable in settings. |
+| Ignore rules (.DS_Store, ._*, Thumbs.db, desktop.ini, temp files) and size or type filters | Must | The built-in list always applies. The user adds names, types and sizes in Settings (26). |
 | Resumable uploads (multipart, persistent job queue) | Must | Survives app restart and network drops. |
 | Never overwrite an archived object | Must | Same key and same SHA-256: skip. Same key with different content: store it with a ` (2)` suffix and report it. |
 | Dry run (`--dry-run` and a button in the interface) | Must | Full scan, duplicate check and cost estimate. Nothing uploaded, nothing moved. |
@@ -112,7 +112,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Photo preview (512 px WebP, or 1024 px when chosen) for the viewer | Must | Configurable per archive: thumbnails only, or thumbnails plus previews of either size (512 px by default). Archives from before 2026-12-19 hold 1600 px previews, still shown. |
 | Video poster frame (WebP) for MP4, MOV (including iPhone HEVC) | Must | macOS Quick Look on macOS; on Windows and Linux an ffmpeg the user installed (or the opt-in `video` extra), run as a separate process. |
 | Video preview clip (480p, H.264 MP4, the first 5 s, or 10 s when chosen) playable without restore | Should | About 1 MB per video (2 MB for 10 s). Off or on per batch. |
-| RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Backlog (14). |
+| RAW photos (DNG, CR2, NEF, ARW) | Should | rawpy (optional extra) or the embedded JPEG preview. Dropped until there is a real need (26). |
 | Live Photos and bursts kept together | Should | Via Apple Photos import metadata. |
 | PDFs: first-page thumbnail, and a preview at the photo preview size | Should | Drawn by pypdfium2 (PDFium) in a separate process. Done 2026-12-19 (25). |
 | Icons by file type for files with no thumbnail, one for unknown types | Should | IceDepot's own SVGs. Done 2026-12-19 (25). |
@@ -126,8 +126,8 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
 | Full-text search on name, path, tags, notes (SQLite FTS5) | Must | |
 | Filters: date range, type, size, camera, collection, restore status | Must | |
-| Tags, notes, favorites | Should | Stored in the catalog, backed up to S3. |
-| Saved searches / smart albums | Should | |
+| Tags, notes, favorites | Should | Stored in the catalog, backed up to S3. Dropped until there is a real need (26). |
+| Saved searches / smart albums | Should | Dropped until there is a real need (26). |
 | Map view from GPS and offline place names | Could | Offline reverse geocoding (no data leaves the Mac). |
 | Duplicate finder across the archive | Could | After 1.0. |
 | AI search ("beach photos 2019", "birthday cake") from captions or image embeddings | Could | Opt-in. Local model by default; cloud model only with explicit consent. |
@@ -153,7 +153,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 | Cloud-synced folders (iCloud Drive, Google Drive for desktop): detect cloud-only files and Google pointer files | Must | See 5.5. v0.1 detects, warns and estimates the disk space needed. |
 | Chunked mode for cloud-synced folders: download, archive and verify a few GB at a time | Should | v0.5. Needed when the folder is larger than the free disk space. Between chunks the app pauses while the user frees space; it never removes local files itself. |
 | Apple Photos import on Mac via osxphotos | Should | Export originals with metadata, `--download-missing` from iCloud, then add archived items to a Photos album for manual deletion. |
-| iCloud for Windows photos folder as a source | Should | Backlog (14). |
+| iCloud for Windows photos folder as a source | Should | Dropped until there is a real need (26). |
 | Second copy to another provider (for example pCloud via rclone) and per-file copy status | Could | |
 
 ### 4.6 Operations, safety and trust
@@ -179,7 +179,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 
 ### 5.1 Archive
 1. **Select:** pick folders through the app's own folder browser or a native picker (macOS `choose folder` dialog, Windows folder dialog).
-2. **Scan:** list files, apply ignore rules, read size and dates. Flag cloud-only files and skip Google pointer files (see 5.5).
+2. **Scan:** list files, apply the built-in ignore rules and the user's own (names, types, sizes), read size and dates. Flag cloud-only files and skip Google pointer files (see 5.5).
 3. **Hash:** SHA-256 for every file; mark duplicates already in the catalog.
 4. **Estimate:** show file count, size, upload request fees, monthly storage cost and the 180-day minimum reminder. User confirms.
 5. **Thumbnail:** generate thumbnails, previews and media metadata (capture date, size, camera, GPS, duration).
@@ -490,7 +490,8 @@ Effort is a rough estimate for part-time weekends with Claude Code.
 | **M4 UX/UI review (v0.4)** | A review pass over the user experience and interface of the main screens: archive, browse, search and restore. Done after M3 | Each main screen reviewed with the maintainer, and the agreed fixes merged | 0.5 weekend |
 | **M5 Mac power features (v0.5)** | Apple Photos import (Live Photos kept together), chunked mode for cloud-synced folders, background service, pause, resume and bandwidth limit | Several years of iPhone photos archived from an Apple Photos library with metadata intact | 1.5-2 weekends |
 | **M6 Windows parity and 1.0** | Windows path handling, delete from the archive, integrity audit report, launch | Same test plan passes on Windows; public launch | 1-1.5 weekends |
-| **Backlog** | RAW thumbnails, tags and saved searches, iCloud for Windows source, optional storage class choice: S3 Glacier Instant Retrieval for rarely opened files that must come back at once, beside the default Deep Archive | No milestone yet: scheduled when there is time or demand | Open |
+| **Backlog** | No feature is waiting (2026-12-25). Two ideas are still to decide: the access key (10.1) and a "Launch stack" link (9.1) | New items go here | Open |
+| **Dropped until there is a real need** | RAW thumbnails; tags, notes, favorites and saved searches; iCloud for Windows source; optional storage class choice: S3 Glacier Instant Retrieval for rarely opened files that must come back at once, beside the default Deep Archive | Kept here so they are not forgotten. Not part of "the remaining backlog": each comes back only when the maintainer asks for it by name (26) | None |
 | **After 1.0** | AI search, map and places, duplicate finder, restore drill scheduler, cost dashboard, second copy via rclone, watch folder, small-file packs, optional encryption, EN/FR | Driven by user feedback | Open |
 
 Total to 1.0: about 7-9 weekends.
@@ -786,3 +787,15 @@ Previews stay, smaller by default. The user picks the larger size per archive. E
 | PDFs | First page as `s256` and, with photo previews on, `p512` or `p1024`; drawn by pypdfium2 in a separate process; new dependency pypdfium2 (Apache-2.0 or BSD-3-Clause) (4.2, 6) |
 | Icons | Files with no thumbnail show an icon of their type, or the "unknown" icon (4.3) |
 | Cost | Previews example updated: about 2 GB and $0.05 a month for 20,000 photos and 1,000 videos with the defaults (11) |
+
+---
+
+## 26. Files to leave out, and four features dropped (2026-12-25)
+
+The last open feature of the plan is built, and the backlog is closed.
+
+| Area | Change |
+|---|---|
+| Files to leave out | By name, type and size, in Settings and with `icedepot settings`, on top of the built-in list, which always applies (4.1). They count for folders, not for files chosen one by one nor for the Apple Photos import |
+| Safe to delete | A file left out is safe only when it was archived before and did not change |
+| Dropped until there is a real need | RAW thumbnails; tags, notes, favorites and saved searches; iCloud for Windows as a source; Glacier Instant Retrieval as a choice. They stay written down, and come back only when the maintainer asks for one of them (4.2, 4.3, 4.5, 14) |

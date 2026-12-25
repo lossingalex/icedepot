@@ -2,8 +2,8 @@
 """Local settings in `config.toml`, in the app data folder.
 
 Only plain, non-secret settings live here (the AWS region, the account ID, the setup steps
-marked as done and the limit on the saved previews). AWS credentials are
-never written to disk by IceDepot (safety rule 4).
+marked as done, the limit on the saved previews and what to leave out of the archive). AWS
+credentials are never written to disk by IceDepot (safety rule 4).
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from platformdirs import user_data_dir
+
+from icedepot.core import rules, sizes
 
 APP_NAME = "IceDepot"
 CONFIG_FILE = "config.toml"
@@ -71,6 +73,8 @@ class Settings:
     setup_done: tuple[str, ...] = ()
     # The most room the saved previews may take, in GB. None: the default.
     preview_limit_gb: int | None = None
+    # The files the person does not want to archive.
+    leave_out: rules.Rules = rules.NO_RULES
 
     @property
     def preview_limit(self) -> int:
@@ -103,13 +107,34 @@ def load(folder: Path | None = None) -> Settings:
             limit = validate_preview_limit(limit)
         except ConfigError as error:
             raise ConfigError(f"preview_limit_gb in {path}: {error}") from None
+    try:
+        leave_out = _leave_out(raw)
+    except rules.RuleError as error:
+        raise ConfigError(f"What to leave out, in {path}: {error}") from None
     done = raw.get("setup_done", "")
     return Settings(
         region=region,
         account_id=None if account_id is None else str(account_id),
         setup_done=tuple(name for name in str(done).split(",") if name),
         preview_limit_gb=limit,
+        leave_out=leave_out,
     )
+
+
+def _leave_out(raw: dict[str, object]) -> rules.Rules:
+    def text(key: str) -> str:
+        return str(raw.get(f"leave_out_{key}", ""))
+
+    return rules.checked(
+        text("names").split("/"),  # no name of a file holds a slash
+        [kind for kind in text("types").split(",") if kind],
+        text("smaller_than"),
+        text("larger_than"),
+    )
+
+
+def _size(size: int | None) -> str | None:
+    return None if size is None else sizes.exact(size)
 
 
 def save(settings: Settings, folder: Path | None = None) -> Path:
@@ -125,6 +150,10 @@ def save(settings: Settings, folder: Path | None = None) -> Path:
             "preview_limit_gb",
             None if settings.preview_limit_gb is None else str(settings.preview_limit_gb),
         ),
+        ("leave_out_names", "/".join(settings.leave_out.names) or None),
+        ("leave_out_types", ",".join(settings.leave_out.types) or None),
+        ("leave_out_smaller_than", _size(settings.leave_out.smaller_than)),
+        ("leave_out_larger_than", _size(settings.leave_out.larger_than)),
     )
     for key, value in values:
         if value is None:

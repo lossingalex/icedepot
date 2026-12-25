@@ -111,7 +111,21 @@ From then on, open IceDepot with `icedepot service open`. To undo it: `icedepot 
 - Apple Photos libraries. Use the [Apple Photos import](apple-photos.md) instead.
 - Files that cannot be read, for example because another program has them open. Close that program and archive the folder again.
 
+- The files you chose to leave out yourself.
+
 The review lists all of them, so you always know.
+
+### Choose files to leave out
+
+Open **Settings** and go to **Files to leave out of the archive**. You can leave out files:
+
+- **by name.** `*.bak` is every file that ends in .bak, and `draft*` every file that starts with draft.
+- **by type,** such as videos or music.
+- **by size,** such as everything larger than 4 GB.
+
+This counts for every folder you archive from then on. IceDepot does not read or upload these files, and you do not pay for them. They stay on your computer, and IceDepot does not call a folder safe to delete while it holds one that is not in the archive.
+
+Files that are in the archive already stay there. If you choose single files to archive, they are archived even when a rule would leave them out. The moving part of a Live Photo is a video, so leaving out videos leaves it out too.
 
 <details>
 <summary><b>For technical users:</b> what happens behind</summary>

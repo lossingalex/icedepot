@@ -46,6 +46,7 @@
       {{ listing("Cloud-only, downloaded to be read", plan_lists.cloud_only) }}
       {{ listing("Cannot be read", plan_lists.unreadable) }}
       {{ listing("Changed while reading, not included: try again later", plan_lists.changed) }}
+      {{ listing("Left out by your rules", plan_lists.ruled_out) }}
       {{ listing("Ignored", plan_lists.ignored) }}
 {% endmacro %}
 {% block width %} roomy{% endblock %}
@@ -140,6 +141,7 @@
       {{ plan_listings() }}
       {% else %}
       <p>IceDepot found {{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}. Nothing has been uploaded yet.</p>
+      {% if s.scan.ruled_out %}<p class="notice">{{ s.scan.ruled_out|length|plural("more file" if s.scan.files else "file") }}, {{ s.scan.ruled_out_bytes|size }}, {{ "is" if s.scan.ruled_out|length == 1 else "are" }} left out by <a href="/settings#leave-out">your rules</a>. The list below names {{ "it" if s.scan.ruled_out|length == 1 else "them" }}.</p>{% endif %}
       {% if s.left_out %}<div class="banner"><p>{{ words.left_out }} could not be read or used. IceDepot archives the others only. The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}
       <div class="review">
         <div>

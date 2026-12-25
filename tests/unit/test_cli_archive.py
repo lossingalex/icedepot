@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from icedepot.cli import main as cli
-from icedepot.core import auth, catalog, config, plan, scanner
+from icedepot.core import auth, catalog, config, plan, rules, scanner
 from tests.s3_checksums import BUCKET
 
 runner = CliRunner()
@@ -254,12 +254,15 @@ def test_no_estimate_for_a_region_without_prices(tmp_path: Path) -> None:
     assert "$" not in result.output.split("Cost estimate not available")[1]
 
 
-def test_estimate_with_unreadable_settings(tmp_path: Path) -> None:
+def test_unreadable_settings_stop_a_folder_but_not_chosen_files(tmp_path: Path) -> None:
+    """What to leave out is not known, so nothing of the folder is read."""
     data_dir(tmp_path).mkdir(parents=True)
     (data_dir(tmp_path) / config.CONFIG_FILE).write_text("region = [", encoding="utf-8")
     folder = tmp_path / "2019"
     write(folder / "a.jpg", b"0123456789")
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
+    assert result.exit_code == 1 and config.CONFIG_FILE in result.output
+    result = runner.invoke(cli.app, ["archive", str(folder / "a.jpg"), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "Cost estimate (US East (N. Virginia), us-east-1;" in result.output
 
@@ -273,3 +276,21 @@ def test_estimate_with_unreadable_aws_settings(
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "Cost estimate (US East (N. Virginia), us-east-1;" in result.output
+
+
+def test_files_left_out_in_the_settings(tmp_path: Path) -> None:
+    config.save(config.Settings(leave_out=rules.checked(["*.bak"], larger_than="1KB")))
+    folder = tmp_path / "2019"
+    write(folder / "a.jpg", b"0123456789")
+    write(folder / "a.bak", b"01234")
+    write(folder / "film.mov", bytes(1001))
+    for extra in ([], ["--chunked"]):
+        result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run", *extra])
+        assert result.exit_code == 0, result.output
+        assert "1 file to archive, 10 bytes" in result.output
+        assert "Left out by your rules, 1.0 KB (2):" in result.output
+        assert "a.bak: its name matches *.bak" in result.output
+        assert "film.mov: larger than 1 KB" in result.output
+    chosen = [str(folder / "film.mov"), str(folder / "a.bak")]
+    result = runner.invoke(cli.app, ["archive", *chosen, "--dry-run", "--ignore", "*.bak"])
+    assert "1 file to archive, 1.0 KB" in result.output

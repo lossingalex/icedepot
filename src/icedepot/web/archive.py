@@ -35,6 +35,7 @@ from icedepot.core import (
     archive,
     archive_job,
     catalog,
+    config,
     dropped,
     media,
     pacing,
@@ -532,6 +533,7 @@ def details(
                 for item in listing.cloud_only
             ],
             ignored=list(listing.ignored),
+            ruled_out=[f"{item.file.rel_path}: {item.why}" for item in listing.ruled_out],
         )
     unreadable = [f"{i.rel_path}: {i.reason}" for i in listing.unreadable] if listing else []
     if hashes is not None:
@@ -563,6 +565,15 @@ def details(
             "keep": [f"{item.rel_path}: {item.text}" for item in safe_now.not_safe],
         }
     return out
+
+
+def rules_in_words() -> list[str]:
+    """What the settings leave out of the archive. Nothing when they cannot be read: the review
+    of a folder then says so."""
+    try:
+        return config.load().leave_out.lines()
+    except (config.ConfigError, OSError):
+        return []
 
 
 def is_gone(folder: Path) -> bool:
@@ -712,6 +723,7 @@ def add_archive_routes(
                 "previews": previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
                 "clip_lengths": tuple(media.CLIP_LENGTHS),
+                "leave_out": rules_in_words(),
                 "error": error,
                 "pick_label": pick_label,
                 "pick_files_label": pick_files_label,
