@@ -140,10 +140,10 @@ def test_the_first_steps_tick_themselves_off() -> None:
     assert "Take a few photos to try it." in client.get("/").text
     # Looking at empty pages is not a step.
     client.get("/browse")
+    client.get("/restore")
     assert done(client) == "1 of 4"
     with catalog.open_catalog() as cat:
         sample(cat)
-    client.cookies.delete(getting_started.COOKIE)
     assert done(client) == "2 of 4"
     client.get("/browse")
     assert done(client) == "3 of 4"

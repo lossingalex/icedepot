@@ -359,7 +359,7 @@ def add_restore_routes(
     @app.get("/restore", response_class=HTMLResponse)
     def restore_page(request: Request) -> Any:
         answer: Response = basket_page(request)
-        getting_started.looked_at(request, answer, getting_started.RESTORE)
+        getting_started.looked_at(request, answer, getting_started.RESTORE, open_catalog)
         return answer
 
     @app.post("/restore/add")

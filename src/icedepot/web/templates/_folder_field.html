@@ -9,7 +9,7 @@
     </div>
   </div>
   {% if field.keep is defined %}
-  <label class="option"><input type="checkbox" name="keep_name" value="1"{% if field.keep %} checked{% endif %}> <span>Keep the folder’s name<span data-name>{% if field.name %} “{{ field.name }}”{% endif %}</span> at the end</span></label>
+  <label class="option"><input type="checkbox" autocomplete="off" name="keep_name" value="1"{% if field.keep %} checked{% endif %}> <span>Keep the folder’s name<span data-name>{% if field.name %} “{{ field.name }}”{% endif %}</span> at the end</span></label>
   {% endif %}
   <div class="saved-in" id="into-line" role="status">
     {% set line = field.line %}

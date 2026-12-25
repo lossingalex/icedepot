@@ -1,3 +1,9 @@
+# phone-access Specification
+
+## Purpose
+
+Lets a phone on the home Wi-Fi add photos to the archive and look at what is archived, in its browser, only while a switch on the computer is on and after a password, and lets it do nothing else.
+
 ## ADDED Requirements
 
 ### Requirement: Off until turned on

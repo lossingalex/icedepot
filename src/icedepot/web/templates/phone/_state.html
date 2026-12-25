@@ -53,7 +53,7 @@
     </section>
     {% elif counts.archived %}
     {% if s.synced %}
-    <section class="success">{{ icon("shield-check") }}<div><h2>{{ counts.archived|plural("file") }} already in Deep Archive</h2><p>There is nothing to upload. They stay in the folder where they are.</p></div></section>
+    <section class="success">{{ icon("shield-check") }}<div><h2>{{ counts.archived|plural("file") }} already in Deep Archive</h2><p>There is nothing to upload. {{ "It stays in the folder where it is" if counts.archived == 1 else "They stay in the folder where they are" }}.</p></div></section>
     {% else %}{{ before(counts.archived) }}{% endif %}
     {{ twice(counts.twice) }}
     {% if s.needs_work %}{{ press("Finish", "secondary", s.shown) }}{% endif %}

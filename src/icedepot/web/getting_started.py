@@ -8,12 +8,17 @@ cookie of these pages, like their other choices on how the pages look.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, Response
 
+from icedepot.core import catalog, totals
 from icedepot.web import archive
+
+OpenCatalog = Callable[[], catalog.Catalog]
 
 COOKIE = "icedepot_start"
 KEPT_SECONDS = 10 * 365 * 24 * 3600
@@ -57,10 +62,14 @@ def _keep(request: Request, answer: Response, what: str) -> None:
         answer.set_cookie(COOKIE, value, max_age=KEPT_SECONDS, httponly=True, samesite="strict")
 
 
-def looked_at(request: Request, answer: Response, what: str) -> None:
-    """Remember with ``answer`` that the person saw this page of the archive."""
-    if answer.status_code == 200:
-        _keep(request, answer, what)
+def looked_at(request: Request, answer: Response, what: str, open_catalog: OpenCatalog) -> None:
+    """Remember with ``answer`` that the person saw this page, once the archive has files."""
+    if answer.status_code != 200 or what in _kept(request):
+        return
+    with suppress(catalog.CatalogError), open_catalog() as cat:
+        bucket = cat.last_bucket()
+        if bucket is not None and totals.archive_totals(cat, bucket).files:
+            _keep(request, answer, what)
 
 
 def first_steps(request: Request, *, connected: bool, files: int) -> FirstSteps | None:

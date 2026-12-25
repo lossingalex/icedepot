@@ -263,22 +263,27 @@ def create_phone_app(
         gone = [into_of(review) for review in found if review is not None]
         return gone[-1] if gone else ""
 
+    def line_for(typed: str, there: dict[str, int]) -> dict[str, object]:
+        """What the field says of ``typed``. A phone's photos are in no folder there, so there is
+        no name to keep: with nothing typed they go to ``PHONE_FOLDER``."""
+        choice = destination.Choice(typed if typed.strip() else PHONE_FOLDER, keep_name=False)
+        return folder_field.line(there, choice, None)
+
     def field_for(typed: str) -> dict[str, object]:
-        """The field for the folder of the archive. A phone's photos are in no folder there, so
-        there is no name to keep."""
-        choice = destination.Choice(typed, keep_name=False)
+        """The field for the folder of the archive."""
         return {
             "source": "/folders",
             "label": "Folder in the archive",
             "typed": typed,
-            "line": folder_field.line(folders_there(), choice, None),
+            "line": line_for(typed, folders_there()),
         }
 
     @app.get("/folders")
     def folders(typed: str = "") -> Response:
         """What the field for a folder of the archive suggests and says, for its script."""
-        choice = destination.Choice(typed[: folder_field.MAX_TYPED], keep_name=False)
-        return JSONResponse(folder_field.answer(folders_there(), choice, None))
+        typed, there = typed[: folder_field.MAX_TYPED], folders_there()
+        found = folder_field.answer(there, destination.Choice(typed, keep_name=False), None)
+        return JSONResponse({**found, "line": line_for(typed, there)})
 
     @app.get("/", response_class=HTMLResponse)
     def send_page(request: Request) -> Response:

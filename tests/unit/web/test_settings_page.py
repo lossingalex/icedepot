@@ -152,7 +152,7 @@ def test_no_rules_yet(page: TestClient) -> None:
     assert re.search(r"<textarea[^>]*>\s*</textarea>", html)
     assert 'name="type"' in html and '" checked>' not in html
     assert "<code>.DS_Store</code>" in html
-    assert "They are not in the archive, so they are never called safe to delete" in words(html)
+    assert "They are never called safe to delete, nor is a folder that holds one." in words(html)
 
 
 def test_rules_are_kept_with_the_other_settings(page: TestClient) -> None:

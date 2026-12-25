@@ -1,3 +1,9 @@
+# in-app-help Specification
+
+## Purpose
+
+Explains each page in place to somebody new to it, in a few words, leads to the guide for more, and keeps every warning where the user decides.
+
 ## ADDED Requirements
 
 ### Requirement: Help on every page

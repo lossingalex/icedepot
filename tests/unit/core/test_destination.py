@@ -190,7 +190,7 @@ def test_every_folder_of_the_archive_is_known(cat: catalog.Catalog) -> None:
 def test_suggestions_hold_the_text_anywhere() -> None:
     folders = ["2026/photo", "papers", "photo/phone", "photo", "my-photos", "Photos old"]
     assert destination.suggest(folders, "phot") == (
-        ["photo", "photo/phone", "Photos old", "2026/photo", "my-photos"],
+        ["photo", "Photos old", "2026/photo", "my-photos", "photo/phone"],
         0,
     )
     assert destination.suggest(folders, "PHOTO/")[0] == ["photo/phone"]
@@ -203,6 +203,13 @@ def test_suggestions_hold_the_text_anywhere() -> None:
         "photo",
         "Photos old",
     ]
+
+
+def test_the_folders_below_one_do_not_hide_the_others() -> None:
+    folders = ["photo", "2026/photo", *(f"photo/{year}" for year in range(2000, 2020))]
+    found, more = destination.suggest(folders, "phot")
+    assert found[:4] == ["photo", "2026/photo", "photo/2000", "photo/2001"] and more == 14
+    assert destination.suggest(folders, "photo/201")[0][:2] == ["photo/2010", "photo/2011"]
 
 
 def test_at_most_eight_are_suggested() -> None:

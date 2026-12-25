@@ -92,7 +92,8 @@
     });
     say(part("more"), answer.more);
     mark(-1);
-    open(wanted);
+    // A list with nothing but what is typed already would only cover the line below.
+    open(wanted && !(answer.folders.length === 1 && answer.folders[0].path === input.value));
   }
 
   function tell(answer) {
@@ -156,8 +157,9 @@
     if (touched || !folderTyped || (input.value === typed && keep.checked === kept)) {
       return;
     }
-    input.value = typed;
-    keep.checked = kept;
+    input.value = input.defaultValue = typed;
+    keep.checked = keep.defaultChecked = kept;
+    input.toggleAttribute("data-of-folder", !!before);
     say(filled, before ? before.text : "");
     ask();
   }
@@ -201,9 +203,11 @@
     } else if (event.key === "Enter" && active >= 0) {
       event.preventDefault();
       choose(list.children[active].getAttribute("data-path-of"));
-    } else if (event.key === "Escape" && !popup.hidden) {
-      event.preventDefault();
-      close();
+    } else if (event.key === "Escape") {
+      if (!popup.hidden) {
+        event.preventDefault();
+      }
+      close(); // also when the list is still on its way
     }
   });
   // Before the field loses the focus, which closes the list.
@@ -224,6 +228,13 @@
       folderTyped = true;
       later();
     });
+    // What was filled in for the folder typed here does not go along to another one chosen next.
+    input.form.addEventListener("submit", function (event) {
+      if (!touched && event.submitter && event.submitter.hasAttribute("formaction")) {
+        input.value = "";
+        keep.checked = true;
+      }
+    });
   }
   part("offer").querySelector("button").addEventListener("click", function () {
     if (offered) {
@@ -234,6 +245,19 @@
       changed();
     }
   });
-  // Also after the Back button, which can bring back what was typed.
-  window.addEventListener("pageshow", ask);
+  // Also after the Back button, which can bring back what was typed. Safari keeps the whole page and
+  // empties a field with autocomplete="off" right after this event: put the text back.
+  window.addEventListener("pageshow", function (event) {
+    var typed = input.value;
+    var kept = keep && keep.checked;
+    window.setTimeout(function () {
+      if (event.persisted) {
+        input.value = typed;
+        if (keep) {
+          keep.checked = kept;
+        }
+      }
+      ask();
+    }, 0);
+  });
 })();

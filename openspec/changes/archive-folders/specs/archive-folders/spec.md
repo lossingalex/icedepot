@@ -44,11 +44,15 @@ Below the field, the page SHALL show the path the files will be saved in as the 
 - **THEN** the line says that it is a new folder
 
 ### Requirement: Suggested folders
-The field SHALL suggest the folders of the last archived bucket, as the Folders page shows them, and those of the folders under review, whose path contains the typed text, ignoring case, at any depth, also those the user made that hold no file. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first.
+The field SHALL suggest the folders of the last archived bucket, as the Folders page shows them, empty ones included, and those of the folders under review, whose path contains the typed text, ignoring case. Folders with the text in their own name SHALL come before those only below such a folder; in each group, paths that start with it come first, then those where a name does. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first.
 
 #### Scenario: Text anywhere in the path
 - **WHEN** the archive has `photo`, `photo/phone`, `2026/photo` and `papers`, and the user types `phot`
-- **THEN** the field suggests `photo`, `photo/phone` and `2026/photo`, in this order
+- **THEN** the field suggests `photo`, `2026/photo` and `photo/phone`, in this order
+
+#### Scenario: Many folders in one
+- **WHEN** `photo` has a folder for each of 20 years, there is `2026/photo` too, and the user types `phot`
+- **THEN** `photo` and `2026/photo` are the first two
 
 #### Scenario: Many folders
 - **WHEN** 20 folders contain the typed text

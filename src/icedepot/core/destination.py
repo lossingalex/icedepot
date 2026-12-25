@@ -194,15 +194,18 @@ def _searched(text: str) -> str:
 
 def suggest(paths: Iterable[str], typed: str, limit: int = SUGGESTIONS) -> tuple[list[str], int]:
     """The folders of ``paths`` that hold the typed text, best first, and how many more there
-    are. Those that start with it come first, then those with a name that does, then the others.
-    With nothing typed, those at the top come first."""
+    are. Those with the text in their own name come before those that only are in such a folder:
+    there can be many of them. Then those that start with it, those with a name that does, and the
+    others. With nothing typed, those at the top come first."""
     text = _searched(typed).strip().lstrip("/")
 
-    def rank(path: str) -> tuple[int, str, str]:
+    def rank(path: str) -> tuple[int, int, str, str]:
         low = path.casefold()
         if not text:
-            return path.count("/"), low, path
-        return (0 if low.startswith(text) else 1 if f"/{text}" in low else 2), low, path
+            return path.count("/"), 0, low, path
+        own = low.rfind(text) + len(text) > low.rfind("/") + 1
+        starts = 0 if low.startswith(text) else 1 if f"/{text}" in low else 2
+        return (0 if own else 1), starts, low, path
 
     fits = [path for path in set(paths) if text in path.casefold() and _usable(path)]
     fits.sort(key=rank)

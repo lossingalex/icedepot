@@ -115,7 +115,7 @@ TOPICS = {
             "In <strong>Library</strong> or <strong>Folders</strong>, add files to the basket.",
             "Here, choose how fast you need them. You see the price before you ask.",
             "Come back when they are ready, and press <strong>Download</strong>. Amazon sends you "
-            "an e-mail.",
+            "an e-mail, if you confirmed that in the setup.",
         ),
         "restore.md#1-fill-the-basket",
         ("The archive keeps its files. You download a copy that is there for a few days.",),

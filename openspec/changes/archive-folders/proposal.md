@@ -9,7 +9,7 @@ The maintainer wants to choose where files go in the archive as a folder path, n
 - The page, the phone, the terminal and the guide say **folder** where they said collection. An archived collection is simply a folder at the top. Nothing stored changes.
 - The archive form takes a folder path of any depth (`photo/mobile`, with or without a slash at its ends).
 - **Keep the name of the folder**, ticked at first, adds the name of the chosen folder at the end. The line below the field shows the whole path at each key press, and whether that folder is new.
-- Suggestions: every folder of the archive whose path contains the typed text, 8 at most, those that start with it first, and how many more there are.
+- Suggestions: every folder of the archive whose path contains the typed text, 8 at most, those with the text in their own name first, and how many more there are.
 - A folder archived before gets the path it went to last time.
 - The review says which files get a number because another file has their name there, and which are already in the archive elsewhere.
 - `icedepot archive` and `icedepot report`: `--folder PATH` and `--no-keep-name`. `--collection NAME` still works and means what it meant.

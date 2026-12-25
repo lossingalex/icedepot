@@ -213,7 +213,7 @@ def add_browse_routes(
                 label = f"Add the whole folder ({found.total:,}) to the restore basket"
                 context["all_label"] = label
         answer: Response = render(request, "folders.html", context)
-        getting_started.looked_at(request, answer, getting_started.FOLDERS)
+        getting_started.looked_at(request, answer, getting_started.FOLDERS, open_catalog)
         return answer
 
     @app.get("/browse/tree", response_class=HTMLResponse)

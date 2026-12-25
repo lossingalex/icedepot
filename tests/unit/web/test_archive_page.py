@@ -967,7 +967,7 @@ def test_the_review_says_what_stays_elsewhere(
     page.post("/archive/upload")
     page.post("/archive/plan", folder=str(folder), into="photo")
     text = page.text("/archive/run")
-    assert "3 files are in your archive already, in another folder." in text
+    assert "3 files are in your archive already, in another place." in text
     assert "To show them in photo/2019, use Move in Folders" in text
 
 
