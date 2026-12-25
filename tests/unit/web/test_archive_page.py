@@ -169,7 +169,7 @@ def test_archive_form() -> None:
     assert "never deletes files on your computer" in html
     assert 'formaction="/archive/browse"' in html
     assert "Choose in Finder" not in html
-    scripts = re.findall(r"<script[^>]*>", html)
+    scripts = re.findall(r"(?i)<script[^>]*>", html)
     assert scripts == ['<script src="/static/folder-field.js" defer>']
 
 

@@ -373,9 +373,8 @@ def name_of(folder: str, chosen_files: bool = False) -> str | None:
         return None
     path = _full(folder.strip())
     if not chosen_files and is_local_path(str(path)):
-        real = str(path) if sys.platform == WINDOWS else without_links(str(path))
-        if real is not None and os.path.isfile(real):
-            path = path.parent
+        with suppress(scanner.ScanError):  # the review says what is wrong with it
+            path = scanner.choose([path]).folder
     return path.name
 
 

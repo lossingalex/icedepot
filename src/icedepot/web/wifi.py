@@ -268,7 +268,7 @@ class WifiAccess:
         try:
             running = _Running(self._make_app(self), _listen(chosen, self.port))
         except OSError as error:
-            log.warning("Phone access: cannot listen on %s port %s: %s", chosen, self.port, error)
+            log.warning("Phone access: cannot listen on port %s (error %s)", self.port, error.errno)
             return NOT_OPENED
         with self._guard:
             self._running = running
