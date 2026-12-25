@@ -32,7 +32,7 @@ from icedepot.core import (
     snapshot,
     storage,
 )
-from icedepot.core.catalog import STATUS_MISSING, STATUS_VERIFIED
+from icedepot.core.catalog import STATUS_MISSING, STATUS_UPLOADING, STATUS_VERIFIED
 from tests.media_fixtures import photo
 from tests.s3_checksums import BUCKET, REGION, emulate_checksums, make_bucket
 
@@ -820,3 +820,22 @@ def test_a_merge_stops_when_s3_does_not_hand_over_its_records(
         rebuild.rebuild(s3, BUCKET, base=catalog.open_in_memory())
     s3.meta.events.unregister(f"before-parameter-build.s3.{event}", refuse)
     assert rebuild.rebuild(s3, BUCKET, base=catalog.open_in_memory()).problems == []
+
+
+@pytest.mark.parametrize("status", [STATUS_UPLOADING, STATUS_MISSING])
+def test_a_later_manifest_completes_a_file_not_verified_here(
+    tmp_path: Path, s3: Any, status: str
+) -> None:
+    """Another computer took over a catalog in which the upload of the file was not checked yet."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        archive_folder(write(tmp_path / "1" / "a.txt", b"a").parent, s3, cat)
+        [listed] = cat.all_objects()
+    base = catalog.open_in_memory()
+    base.start_batch("20260101T000000Z-abcdef", "x", "photos", BUCKET)
+    sha256 = listed.sha256
+    row: dict[str, Any] = {"bucket": BUCKET, "key": KEY, "collection": "photos"}
+    row |= {"rel_path": "a.txt", "size": 1, "sha256": sha256, "mtime_ns": 1, "status": status}
+    base.add_object(**row, batch_id="20260101T000000Z-abcdef")
+    with rebuild.rebuild(s3, BUCKET, base=base).catalog as merged:
+        [found] = merged.all_objects()
+        assert (found.status, found.batch_id) == (STATUS_VERIFIED, listed.batch_id)

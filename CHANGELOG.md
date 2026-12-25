@@ -111,5 +111,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The message shown when the Apple Photos part is missing gives an install line that works while IceDepot is not on PyPI, the one of the user guide.
 - Times that were in UTC are local: the last sync on the delete page and the saved catalog on the overview and the health page, in words ("today, 21:35"), and the times of the catalog sync and of the archive lock in the messages of an archive run and in the terminal, as a date and time ("2026-12-23 21:35").
 - An upload cut off by a power cut or a crash, with several computers: the paths it recorded now always reach the others. Before, a computer that had already taken in some of its files could overlook them, and deleting another folder could then remove the only archived copy of a file. The next sync of the computer that was cut off now finishes the records of the run, not only its next archive run.
+- `icedepot archive` prints what is safe to delete after it took in what another computer changed meanwhile. Before, photos that another computer deleted from the archive while the command waited for an answer could be called safe to delete.
 
 [Unreleased]: https://github.com/lossingalex/icedepot/commits/main

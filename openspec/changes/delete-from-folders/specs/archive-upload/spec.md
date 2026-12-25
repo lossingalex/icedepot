@@ -27,3 +27,12 @@ An object line SHALL hold the key, collection, relative path, size, SHA-256, mod
 #### Scenario: Alias line
 - **WHEN** `copy/a.jpg` is recorded as an alias of `a.jpg` in batch `B`
 - **THEN** its manifest line holds the key of `a.jpg`, the collection, `copy/a.jpg`, its SHA-256, its modified time and `B`
+
+## ADDED Requirements
+
+### Requirement: A copy is recorded for the file that is there
+Before an archive run records a file as a copy of an archived one, it SHALL look that one up again by its key. When it is no longer verified in the catalog with the same SHA-256, the file SHALL be reported as not archived.
+
+#### Scenario: Sync between plan and upload
+- **WHEN** the catalog was replaced by a sync after the plan was made
+- **THEN** each copy is recorded for the archived file with its content

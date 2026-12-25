@@ -1103,17 +1103,18 @@ def _settle(s3: object, bucket: str, held: marker.Held) -> sync.Settled:
 
 
 def _save_snapshot(s3: object, bucket: str, held: marker.Held) -> snapshot.Saved | None:
-    """Save a catalog snapshot after a run that wrote to the catalog. Never raises."""
+    """Save a catalog snapshot after a run that wrote to the catalog. Never raises. A report on
+    what is safe to delete comes after it: saving takes in what another computer deleted."""
     typer.echo("")
     try:
         saved = _settle(s3, bucket, held).saved
     except sync.LockLost as error:
-        typer.echo(f"Warning: {error}.", err=True)
+        typer.echo(f"Warning: {error}. {sync.staleness_line(bucket)}", err=True)
         return None
     except sync.SyncError as error:
         typer.echo(
             f"Catalog snapshot not saved: {report.printable(sync.snapshot_problem(error))}. "
-            "Run `icedepot snapshot` to save one.",
+            f"Run `icedepot snapshot` to save one. {sync.staleness_line(bucket)}",
             err=True,
         )
         return None
@@ -1554,6 +1555,7 @@ def _finish_unfinished(s3: object, bucket: str) -> None:
     try:
         with catalog.open_catalog() as archive_catalog:
             recovered = archive.finish_unfinished(s3, bucket, archive_catalog)
+            archive_catalog.went_on(bucket)
     except catalog.CatalogError as error:
         typer.echo(f"Earlier unfinished runs were not checked: {error}")
         return
@@ -1565,6 +1567,7 @@ def _save_under_lock(s3: object, bucket: str, region: str) -> None:
     typer.echo("")
     held = _take_lock(s3, bucket, "No catalog snapshot was saved; run `icedepot snapshot` later.")
     if held is None:
+        typer.echo(sync.staleness_line(bucket), err=True)
         return
     saved: snapshot.Saved | None = None
     try:
@@ -1747,8 +1750,8 @@ def _run_chunked(
     if not parts.chunks:
         typer.echo("")
         typer.echo("Nothing to read: every file is already archived or listed above.")
-        written = _report(folder, name, ignore, note, scanner.HashResult(), bucket)
         _save_under_lock(s3, bucket, region)
+        written = _report(folder, name, ignore, note, scanner.HashResult(), bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
         return 0 if written else 1
@@ -1815,6 +1818,8 @@ def _run_chunked(
         codes.append(_print_summary(part.result, part.plan, part.hashes))
         if part.result.interrupted or part.chunk.number == total:
             return
+        # First: it takes in what another computer deleted meanwhile.
+        saved = _save_snapshot(s3, bucket, held) or saved
         found = _safe_so_far(folder, name, ignore, done, bucket)
         if found is not None:
             typer.echo("")
@@ -1822,7 +1827,6 @@ def _run_chunked(
                 f"Safe to delete so far: {plural(len(found.safe), 'file')}, "
                 f"{format_size(found.safe_bytes)}."
             )
-        saved = _save_snapshot(s3, bucket, held) or saved
 
     listening = _start_pause_keys(pacer, pause_keys)
     try:
@@ -1848,8 +1852,8 @@ def _run_chunked(
             )
             listening.set()
             _print_chunked_totals(run)
-            written = _report(folder, name, ignore, note, run.hashes, bucket)
             saved = _save_snapshot(s3, bucket, held) or saved
+            written = _report(folder, name, ignore, note, run.hashes, bucket)
     finally:
         listening.set()
         _release(held, saved, bucket)
@@ -1949,8 +1953,8 @@ def run_archive(
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
-            written = _report(folder, name, ignore, note, hashes, bucket, names)
             _save_under_lock(s3, bucket, region)
+            written = _report(folder, name, ignore, note, hashes, bucket, names)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
             return 1 if _left_out(hashes, archive_plan) or not written else 0
@@ -1991,8 +1995,8 @@ def run_archive(
                 code = _print_summary(result, archive_plan, hashes)
                 if result.interrupted and held.lost:
                     code = _print_lost_lock()
-                written = _report(folder, name, ignore, note, hashes, bucket, names)
                 saved = _save_snapshot(s3, bucket, held)
+                written = _report(folder, name, ignore, note, hashes, bucket, names)
         finally:
             listening.set()
             _release(held, saved, bucket)

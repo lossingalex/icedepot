@@ -343,3 +343,39 @@ def test_a_sync_finishes_a_closed_run(
         assert [batch.id for batch in cat.ended_early(BUCKET)] == [batch_id]
         run(tmp_path / "in", s3, cat)
         assert cat.ended_early(BUCKET) == []
+
+
+def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksums: Any) -> None:
+    """A sync between the plan and the upload can give the files other numbers."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        write(tmp_path / "in" / "a.txt", b"a")
+        write(tmp_path / "in" / "b.txt", b"b")
+        run(tmp_path / "in", s3, cat)
+        write(tmp_path / "work" / "copy.txt", b"b")
+        hashed = scanner.hash_files(scanner.scan(tmp_path / "work"))
+        made = plan.build_plan(hashed, "work", cat, bucket=BUCKET)
+        with cat.bucket_copy(BUCKET) as old, catalog.open_in_memory() as synced:
+            # The same files, recorded in the other order.
+            for batch_id in old.batch_ids():
+                synced.start_batch(batch_id, "x", "photos", BUCKET)
+            for item in reversed(old.all_objects()):
+                synced.add_object(
+                    bucket=BUCKET,
+                    key=item.key,
+                    collection=item.collection,
+                    rel_path=item.rel_path,
+                    size=item.size,
+                    sha256=item.sha256,
+                    mtime_ns=item.mtime_ns,
+                    status=item.status,
+                    batch_id=item.batch_id,
+                )
+            cat.replace_bucket(synced, BUCKET)
+        archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
+        found = {item.rel_path: cat.alias_paths(item.id) for item in cat.all_objects()}
+        assert found == {"a.txt": [], "b.txt": ["work/copy.txt"]}
+        # A file deleted meanwhile has no copy any more.
+        [b] = [item for item in cat.all_objects() if item.rel_path == "b.txt"]
+        cat.remove_object(b.id)
+        result = archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
+        assert [one.outcome for one in result.results] == [Outcome.FAILED]

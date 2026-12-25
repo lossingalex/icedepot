@@ -297,7 +297,9 @@ class _Builder:
         found = self.cat.object_by_key(line["key"], self.bucket)
         if found is None:
             self._add(line, batch_id)
-        elif found.batch_id in self.unread and found.sha256 == line["sha256"]:
+        elif found.sha256 == line["sha256"] and (
+            found.batch_id in self.unread or found.status != STATUS_VERIFIED
+        ):
             self._complete(found, line, batch_id)
         else:
             self.again.setdefault(line["key"], []).append((line, batch_id))

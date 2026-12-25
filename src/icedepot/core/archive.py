@@ -538,8 +538,15 @@ class _Run:
     # Aliases
 
     def alias(self, entry: PlanEntry) -> FileResult:
-        if entry.action is Action.DUPLICATE_OF_ARCHIVE and entry.object_id is not None:
-            target: tuple[int, str] | None = (entry.object_id, entry.key)
+        target: tuple[int, str] | None = None
+        if entry.action is Action.DUPLICATE_OF_ARCHIVE:
+            found = self.catalog.object_by_key(entry.key, self.bucket)
+            if (
+                found is not None
+                and found.status == STATUS_VERIFIED
+                and found.sha256 == entry.file.sha256
+            ):
+                target = (found.id, found.key)
         else:
             target = self.verified.get(entry.file.sha256)
         if target is None:
