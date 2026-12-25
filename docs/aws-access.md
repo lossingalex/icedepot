@@ -86,7 +86,7 @@ If AWS refuses the switch to IceDepotAdmin, first check the account ID and the r
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
-To delete archived files, open the file in IceDepot and choose **More**, **Delete from the archive**, or use `icedepot delete <key>`: IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of the file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
+To delete archived files, use IceDepot: open a file and choose **More**, **Delete from the archive**; open a folder in Folders and press **Delete this folder**; tick files in Folders or the Library and press **Delete…**; or use `icedepot delete <key>` or `icedepot delete --place <folder>`. Each way, IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of each file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
 
 ## What the setup creates, and why
 

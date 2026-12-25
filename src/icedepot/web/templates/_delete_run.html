@@ -35,6 +35,8 @@
     {% if done.moved %}<p>{{ done.moved|plural("file") }} {{ "was" if done.moved == 1 else "were" }} moved to another folder while the delete ran, and {{ "stays" if done.moved == 1 else "stay" }} in the archive.</p>{% endif %}
     {% if not done.complete %}<p>{% if left %}{{ left|plural("file") }} {{ "was" if left == 1 else "were" }} not deleted. {% endif %}Delete the rest again to go on.</p>{% endif %}
   </div>
+  {% set photos_text = run.wanted.leaving.photos_text(done.result.gone) if done.result else "" %}
+  {% if photos_text %}<p class="banner">{{ photos_text }}</p>{% endif %}
   {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
   <p class="actions">{% if not done.complete and run.again %}<a class="button" href="{{ run.again }}">Delete the rest</a>{% endif %} <a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back to the {{ "library" if back.startswith("/library") else "folders" }}</a></p>
 {% endif %}

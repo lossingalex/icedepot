@@ -95,7 +95,9 @@ IceDepot tells you how many files are **safe to delete**. That means the file is
 1. Press **Download the note**. It is a text file that lists where each file went and how to get it back. Keep it.
 2. Press **Show in Finder** (on Windows, **Show in File Explorer**) and delete the files yourself, if you want the space.
 
-IceDepot checks again each time you open this page. **Open it again just before you delete**, and keep the files listed under **Not safe to delete: keep these**.
+IceDepot checks again each time you open this page. It also looks at the archive, so files you deleted from another computer count. If it cannot reach the archive, it says how old its list is: then try again later before you delete anything.
+
+**Open it again just before you delete**, and keep the files listed under **Not safe to delete: keep these**.
 
 > [!WARNING]
 > Once you delete a file from your computer, the archive may hold your only copy. For photos you could never replace, keep a second copy somewhere, for example on an external disk.

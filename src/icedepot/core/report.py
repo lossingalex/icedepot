@@ -15,6 +15,7 @@ import enum
 import os
 import stat
 import sys
+import textwrap
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -294,8 +295,11 @@ def printable(text: str) -> str:
     )
 
 
-def note_text(report: Report, version: str, now: datetime | None = None) -> str:
-    """The plain-text "where did my files go" note, listing only safe files."""
+def note_text(
+    report: Report, version: str, now: datetime | None = None, *, old_catalog: str = ""
+) -> str:
+    """The plain-text "where did my files go" note, listing only safe files. ``old_catalog``
+    says how old the catalog is, when it was not synced with the bucket first."""
     moment = (now or datetime.now().astimezone()).astimezone()
     looked = report.checked.astimezone()
     buckets = [report.bucket] if report.bucket else report.buckets
@@ -318,6 +322,7 @@ def note_text(report: Report, version: str, now: datetime | None = None) -> str:
         f"modified time when last looked at, on {looked:%Y-%m-%d %H:%M} (UTC{looked:%z}).",
         "IceDepot did not delete them: if they are gone from this computer, you removed them",
         "yourself. A file changed after that time is not in the archive as it is now.",
+        *(["", *textwrap.wrap(printable(old_catalog), 88)] if old_catalog else []),
         "",
         f"Folder on this computer: {printable(str(report.root))}",
         f"Folder in the archive: {printable(report.into)}",

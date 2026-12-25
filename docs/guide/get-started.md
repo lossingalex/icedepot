@@ -48,7 +48,7 @@ uv tool install "icedepot[video] @ https://github.com/lossingalex/icedepot/archi
 <details>
 <summary><b>For technical users:</b> other ways to install</summary>
 
-- uv also installs the Python that IceDepot needs (3.11 or newer). `brew install uv` and `winget install --id=astral-sh.uv -e` work too. If `icedepot` is not found, run `uv tool update-shell` and open a new terminal.
+- uv also installs the Python that IceDepot needs (3.11.5 or newer). `brew install uv` and `winget install --id=astral-sh.uv -e` work too. If `icedepot` is not found, run `uv tool update-shell` and open a new terminal.
 - The install line above takes the latest code of the `main` branch. IceDepot is not on PyPI yet; once it is, `uvx icedepot` will run it.
 - From a clone: `git clone https://github.com/lossingalex/icedepot.git`, then `uv sync` and `uv run icedepot`. Put `uv run` before every `icedepot` command of this guide. `uv sync --extra video` adds ffmpeg.
 - A system-wide ffmpeg works as well (`winget install ffmpeg`, `sudo apt install ffmpeg`) and is used first. See [Limitations](../../README.md#limitations).

@@ -50,9 +50,10 @@ from icedepot.core import (
     report,
     reveal,
     scanner,
+    sync,
 )
 from icedepot.core.processes import NO_WINDOW
-from icedepot.web import folder_field
+from icedepot.web import folder_field, human
 from icedepot.web.review_list import (
     bar,
     fingerprint,
@@ -252,8 +253,9 @@ def browse(path: Path) -> tuple[list[str], list[str], str]:
                         files.append(entry.name)
                 except OSError:
                     continue
-    except OSError as error:
-        return [], [], f"This folder cannot be opened: {error.strerror or error}."
+    except (OSError, ValueError) as error:  # ValueError: a path with a null character
+        reason = getattr(error, "strerror", None) or error
+        return [], [], f"This folder cannot be opened: {reason}."
     return sorted(folders, key=str.casefold), sorted(files, key=str.casefold), ""
 
 
@@ -605,21 +607,31 @@ def is_gone(folder: Path) -> bool:
         return False
 
 
-def report_now(review: Review) -> tuple[report.Report | None, str]:
-    """Which files are safe to delete now, or why that is not known."""
+def report_now(
+    review: Review, up_to_date: Callable[[str], bool]
+) -> tuple[report.Report | None, str, bool]:
+    """Which files are safe to delete now, or why that is not known, and whether the catalog was
+    synced with ``up_to_date`` first: another computer may have deleted files from the archive."""
     folder = review.request.folder
+    made = review.job.view().report
+    if made is None:
+        return None, "", True
+    synced = made.bucket is not None and up_to_date(made.bucket)
     try:
-        return review.job.report_now(), ""
+        return review.job.report_now(), "", synced
     except (scanner.ScanError, catalog.CatalogError) as error:
         if is_gone(folder):
-            return None, f"{folder} is not on this computer any more, so there is nothing to check."
+            gone = f"{folder} is not on this computer any more, so there is nothing to check."
+            return None, gone, synced
         log.warning("Safe to delete: %s", error)
         # The reason in words of our own: the text of an error stays in the server's log.
         what = "the folder" if isinstance(error, scanner.ScanError) else "the catalog"
-        return None, (
+        return (
+            None,
             f"IceDepot could not check what is safe to delete now: {what} cannot be read. "
             "Open this page again in a moment. The details are in the terminal window where "
-            "IceDepot runs."
+            "IceDepot runs.",
+            synced,
         )
 
 
@@ -657,6 +669,7 @@ def add_archive_routes(
     drive_mask: Callable[[], int] | None = None,
     open_catalog: OpenCatalog = catalog.open_read_only,
     show_folder: reveal.Run = reveal.show,
+    up_to_date: Callable[[str], bool] = lambda bucket: False,
 ) -> None:
     csrf = csrf_token(settings.token)
     picker = pick_folder if pick_folder is not None else system_picker(system)
@@ -958,13 +971,17 @@ def add_archive_routes(
             return to("/archive")
         state = review.job.view()
         # Looked at again each time the page opens: files change after an upload.
-        safe_now, not_checked = (None, "") if state.running else report_now(review)
+        safe_now, not_checked, synced = (
+            (None, "", True) if state.running else report_now(review, up_to_date)
+        )
+        bucket = safe_now.bucket if safe_now is not None else None
         return render(
             request,
             "archive_run.html",
             {
                 "rep": safe_now,
                 "not_checked": not_checked,
+                "old_catalog": "" if synced else sync.staleness_line(bucket, when=human.when),
                 **run_context(review, state),
                 "refresh": REFRESH_SECONDS if is_live(review, state) else None,
                 "page_mark": page_mark(review, state),
@@ -1107,11 +1124,14 @@ def add_archive_routes(
     @app.get("/archive/note")
     def note(id: str = "") -> Response:
         review = asked(id)
-        result, problem = report_now(review) if review is not None else (None, "")
+        result, problem, synced = (
+            report_now(review, up_to_date) if review is not None else (None, "", True)
+        )
         if result is None:
             return PlainTextResponse(f"{problem or 'No safe-to-delete report yet.'}\n", 404)
+        old = "" if synced else sync.staleness_line(result.bucket)
         return Response(
-            report.note_text(result, version("icedepot")),
+            report.note_text(result, version("icedepot"), old_catalog=old),
             media_type="text/plain; charset=utf-8",
             headers={"content-disposition": f'attachment; filename="{NOTE_NAME}"'},
         )

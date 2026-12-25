@@ -22,12 +22,14 @@ from botocore.credentials import RefreshableCredentials
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
+    HTTPClientError,
     LoginRefreshRequired,
     LoginTokenLoadError,
     NoCredentialsError,
     TokenRetrievalError,
 )
 from botocore.exceptions import ConnectionError as BotoConnectionError
+from botocore.parsers import ResponseParserError
 
 from icedepot.core import config
 
@@ -46,6 +48,9 @@ CLIENT_CONFIG = Config(
 _SIGNED_OUT_CODES = frozenset(
     {"ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException"}
 )
+# No answer (the line ended, or AWS was too slow), or one that is not from AWS, such as the page of
+# a hotel network.
+_NO_ANSWER = (BotoConnectionError, HTTPClientError, ResponseParserError)
 _NO_ROLE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchEntity"})
 
 
@@ -308,7 +313,7 @@ def _connect(
         caller = base.client("sts", region_name=region, config=CLIENT_CONFIG).get_caller_identity()
     except _SIGNED_OUT:
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
-    except BotoConnectionError:
+    except _NO_ANSWER:
         return Connection(SignIn.OFFLINE, region, detail="AWS cannot be reached.")
     except ClientError as error:
         if _error_code(error) in _SIGNED_OUT_CODES:
@@ -324,12 +329,14 @@ def _connect(
         session = _role_session(base, role_arn(identity.account_id), region)
     except _SIGNED_OUT:
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
-    except BotoConnectionError:
+    except _NO_ANSWER:
         return Connection(SignIn.OFFLINE, region, identity, detail="AWS cannot be reached.")
     except ClientError as error:
         if _error_code(error) in _NO_ROLE_CODES:
             return Connection(SignIn.SETUP_MISSING, region, identity)
         return Connection(SignIn.SETUP_MISSING, region, identity, detail=_error_code(error))
+    except BotoCoreError as error:
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=type(error).__name__)
     return Connection(SignIn.READY, region, identity, session=session, sign_in_session=base)
 
 
@@ -358,7 +365,7 @@ def admin_client(connection: Connection, service: str = "s3") -> Any:
         session = _role_session(connection.sign_in_session, arn, connection.region)
     except _SIGNED_OUT:
         raise AdminUnavailable(f"{ENDED} Sign in again with `aws login`.") from None
-    except BotoConnectionError:
+    except _NO_ANSWER:
         raise AdminUnavailable("AWS cannot be reached.") from None
     except ClientError as error:
         if _error_code(error) in _NO_ROLE_CODES:

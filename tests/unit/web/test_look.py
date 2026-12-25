@@ -94,7 +94,7 @@ def swapped(html: str) -> set[str]:
 
 @pytest.fixture(autouse=True)
 def no_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(CatalogSyncer, "start_once", lambda *_: None)
+    monkeypatch.setattr(CatalogSyncer, "start_when_old", lambda *_: None)
 
 
 def test_health_opens_at_once_and_fills_in() -> None:

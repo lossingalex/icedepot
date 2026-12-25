@@ -72,8 +72,12 @@
       {% if st.again %}
       <section class="card next">
         <h2>{% if st.ended %}{{ st.ended|plural("restored copy", "restored copies") }} ended{% if st.failed %}, {% endif %}{% endif %}{% if st.failed %}{{ st.failed|plural("file") }} could not be restored{% endif %}</h2>
-        <p>The archived originals are still there. Put these files back in the basket to see the price of a new restore.</p>
-        <form method="post" action="/restore/{{ basket.id }}/again">{{ hidden() }}<button type="submit" class="button{% if st.ready or st.restoring %} secondary{% endif %}">{{ icon("plus") }} Put {{ st.again|length|plural("file") }} back in the basket</button></form>
+        {% set lost = 0 if there is none else st.again|length - there %}
+        {% if lost %}<p>{{ lost|plural("file") }} {{ "is" if lost == 1 else "are" }} not in the archive any more, so {{ "it" if lost == 1 else "they" }} cannot be restored.</p>{% endif %}
+        {% if there != 0 %}
+        <p>{% if there %}The archived {{ "original is" if there == 1 else "originals are" }} still there. {% endif %}Put {{ "this file" if (there or st.again|length) == 1 else "these files" }} back in the basket to see the price of a new restore.</p>
+        <form method="post" action="/restore/{{ basket.id }}/again">{{ hidden() }}<button type="submit" class="button{% if st.ready or st.restoring %} secondary{% endif %}">{{ icon("plus") }} Put {{ (there or st.again|length)|plural("file") }} back in the basket</button></form>
+        {% endif %}
       </section>
       {% endif %}
       {% if show_label and st.downloaded %}

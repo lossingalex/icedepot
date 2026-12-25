@@ -30,6 +30,7 @@ from moto import mock_aws
 
 from icedepot.core import (
     archive,
+    archive_delete,
     archive_job,
     auth,
     awake,
@@ -38,16 +39,20 @@ from icedepot.core import (
     health,
     marker,
     media,
+    moves,
+    place_delete,
     plan,
     reveal,
     reviews,
     scanner,
     storage,
+    sync,
 )
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
 from icedepot.web import folder_field, review_list
 from icedepot.web.app import create_app
+from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.security import csrf_ok, csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
@@ -530,6 +535,7 @@ def test_folder_browser_starts_at_home(tmp_path: Path, monkeypatch: pytest.Monke
 
 def test_folder_browser_missing_folder(tmp_path: Path) -> None:
     text = Page(fakes.overview()).text(f"/archive/browse?path={tmp_path / 'missing'}")
+    assert Page(fakes.overview()).get("/archive/browse?path=%00").status_code == 200
     assert "This folder cannot be opened" in text
 
 
@@ -1043,6 +1049,121 @@ def test_upload_shows_result_report_and_note(folder: Path, session: boto3.Sessio
     assert page.post("/archive/upload").status_code == 409
 
 
+def delete_from_the_archive(session: boto3.Session, *folders: str) -> None:
+    """Delete folders of the archive for good, as the delete page does."""
+    s3 = session.client("s3")
+    with catalog.open_read_only() as cat:
+        wanted = place_delete.plan(cat, BUCKET, folders=[moves.parse(name) for name in folders])
+    done = place_delete.run(wanted, s3=s3, admin_s3=s3, confirmed=True)
+    assert done.result.deleted
+
+
+def on_another_computer(session: boto3.Session, folder: Path, *deleted: str) -> None:
+    """Another computer, with its data in ``folder``, deletes folders from the archive."""
+    folder.mkdir()
+    with pytest.MonkeyPatch.context() as other:
+        other.setenv("ICEDEPOT_DATA_DIR", str(folder))
+        assert sync.sync(session.client("s3"), BUCKET).action is sync.Action.DOWNLOADED
+        delete_from_the_archive(session, *deleted)
+
+
+def test_what_another_computer_deleted_is_not_called_safe(
+    folder: Path, session: boto3.Session, tmp_path: Path
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    page.get("/")
+    assert "The whole folder is safe to delete" in page.text("/archive/run")
+    on_another_computer(session, tmp_path / "other computer", "2019")
+    assert data_keys(session) == []
+    note = page.get("/archive/note").text  # the note looks too, also when it is opened first
+    assert "Files listed: 0 " in note and "Not checked" not in note
+    text = page.text("/archive/run")
+    assert "safe to delete</h2>" not in page.get("/archive/run").text
+    assert "Nothing in this folder is safe to delete now." in text
+    assert "a.jpg: not archived" in text and "Not checked against the archive" not in text
+
+
+@pytest.mark.parametrize("why", ["error", "busy", "signed out", "other account"])
+def test_a_catalog_that_could_not_be_synced_is_said_beside_safe_to_delete(
+    folder: Path, session: boto3.Session, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    seen = [ready(session)()]
+    page = Page(lambda: seen[0])
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert "Not checked against the archive just now." not in page.text("/archive/run")
+    if why == "error":
+
+        def fails(*_: object, **__: object) -> sync.SyncResult:
+            raise sync.SyncError("the bucket could not be read")
+
+        monkeypatch.setattr(sync, "look", fails)
+    elif why == "busy":  # something is new, and another folder is being uploaded
+        monkeypatch.setattr(sync, "look", lambda *_: False)
+        assert page.runner._claim()
+    elif why == "signed out":
+        seen[0] = fakes.overview()()
+        page.get("/")
+    else:
+        identity = auth.Identity("210987654321", "arn:aws:sts::210987654321:user/x")
+        other = auth.Connection(auth.SignIn.READY, REGION, identity, session=session)
+        seen[0] = core_status.Overview(other, fakes.all_ok())
+        page.runner.tell(lambda found: None)
+        monkeypatch.setattr(sync, "sync", lambda *_: pytest.fail("another account"))
+        with pytest.MonkeyPatch.context() as quiet:
+            quiet.setattr(CatalogSyncer, "start_when_old", lambda *_: None)
+            page.get("/")
+    text = page.text("/archive/run")
+    assert "The whole folder is safe to delete" in text
+    line = f"This computer's catalog last matched the bucket {BUCKET} today, "
+    assert f"Not checked against the archive just now. {line}" in unescape(text)
+    assert "on another computer since then may still be listed as safe to delete" in text
+    note = re.sub(r"\s+", " ", page.get("/archive/note").text)
+    assert f"This computer's catalog last matched the bucket {BUCKET} at 20" in note
+
+
+def test_a_folder_is_checked_while_another_one_uploads(
+    folder: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    assert page.runner._claim()
+    text = page.text("/archive/run")
+    assert "The whole folder is safe to delete" in text and "Not checked against" not in text
+
+
+def test_a_delete_cut_off_on_another_computer_counts(
+    folder: Path, session: boto3.Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files are gone, and no catalog says so yet: only the deletion record does."""
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+
+    def cut_off(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as killed, pytest.raises(KeyboardInterrupt):
+        killed.setattr(sync, "save_under_lock", cut_off)
+        killed.setattr(archive_delete, "release_lock", lambda *_: None)
+        on_another_computer(session, tmp_path / "other computer", "2019")
+    assert data_keys(session) == []
+    for held in marker._AT_WORK.held():  # it was another process
+        marker._AT_WORK.remove(held)
+    marker._OURS.clear()
+    text = page.text("/archive/run")  # its lock is still there
+    assert "Not checked against the archive just now." in text
+    found = marker.load(session.client("s3"), BUCKET).marker.lock
+    assert found is not None
+    marker.remove_lock(session.client("s3"), BUCKET, found.id, found.expires)
+    text = page.text("/archive/run")
+    assert "Nothing in this folder is safe to delete now." in text
+    assert "Not checked against the archive" not in text
+
+
 def test_safe_to_delete_is_looked_at_again(folder: Path, session: boto3.Session) -> None:
     page = Page(ready(session))
     page.post("/archive/plan", folder=str(folder))
@@ -1058,9 +1179,7 @@ def test_safe_to_delete_is_looked_at_again(folder: Path, session: boto3.Session)
     note = page.get("/archive/note").text
     assert "a.jpg -> " in note and "c.txt -> " not in note and "new.jpg" not in note
 
-    with catalog.open_catalog() as cat:  # the archived copies are deleted from the archive
-        for record in cat.all_objects():
-            cat.set_status(record.id, "missing")
+    delete_from_the_archive(session, "2019")
     text = page.text("/archive/run")
     assert "Nothing in this folder is safe to delete now." in text
     assert "2 files were archived and verified" in text  # what the upload did

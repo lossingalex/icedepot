@@ -42,3 +42,10 @@ The page SHALL show the files the user leaves out of the archive (specs/leave-ou
 #### Scenario: A size that is no size
 - **WHEN** the user writes "big" as the size
 - **THEN** the page says what a size looks like, still shows the names and types the user had filled in, and the saved rules are unchanged
+
+### Requirement: Two changes at the same moment
+When two settings are saved at the same moment, both SHALL be kept.
+
+#### Scenario: Two tabs
+- **WHEN** the limit on the previews is saved in one tab while the files to leave out are saved in another
+- **THEN** both are in the settings

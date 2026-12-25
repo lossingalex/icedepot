@@ -44,7 +44,7 @@ Below the field, the page SHALL show the path the files will be saved in as the 
 - **THEN** the line says that it is a new folder
 
 ### Requirement: Suggested folders
-The field SHALL suggest the folders of the last archived bucket and of the folders under review whose path contains the typed text, ignoring case, at any depth, also those the user made that hold no file. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first.
+The field SHALL suggest the folders of the last archived bucket, as the Folders page shows them, and those of the folders under review, whose path contains the typed text, ignoring case, at any depth, also those the user made that hold no file. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first.
 
 #### Scenario: Text anywhere in the path
 - **WHEN** the archive has `photo`, `photo/phone`, `2026/photo` and `papers`, and the user types `phot`

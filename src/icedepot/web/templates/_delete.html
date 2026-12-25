@@ -4,6 +4,7 @@
 {% if done %}
   <{{ head }} data-changed>Deleted from the archive</{{ head }}>
   <p class="notice" role="status"><strong>{{ name }}</strong> was deleted from the archive, with {% if with_video %}the video of its Live Photo and {% endif %}{{ removed }}.</p>
+  {% if photos_text %}<p class="banner">{{ photos_text }}</p>{% endif %}
   {% for warning in warnings %}<p class="banner">{{ warning }}</p>{% endfor %}
   <p><a class="button secondary" href="/library">Back to the library</a></p>
 {% else %}
@@ -49,6 +50,7 @@
       {% if deletion.items|length > 1 %}<li><strong>This is a Live Photo:</strong> its short video is deleted with it.</li>{% endif %}
       <li>Every version of {{ "these files and of their" if deletion.items|length > 1 else "this file and of its" }} thumbnails and previews is removed from the bucket, and {{ "their" if deletion.items|length > 1 else "its" }} catalog records too.</li>
       <li>{{ charge_text }}</li>
+      {% if photos_text %}<li>{{ photos_text }}</li>{% endif %}
     </ul>
   </div>
   {% if stale %}<p class="hint">{{ stale }} Use <a href="/health#catalog">Sync now on the health page</a> to bring in what other computers recorded before you delete.</p>{% endif %}

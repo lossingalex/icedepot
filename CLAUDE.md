@@ -6,7 +6,7 @@ One Python package, started with `uvx icedepot`. The plan, roadmap and decisions
 
 ## Requirements
 
-- [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ by itself).
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.11.5+ by itself).
 - Node.js 22.20+ for the OpenSpec CLI: `npm install -g @fission-ai/openspec@latest` (or `brew install openspec`).
 - On Windows, clone with `git config --global core.symlinks true`: `.claude/skills/openspec-*` are symlinks to `.agents/skills/`.
 

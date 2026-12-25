@@ -107,6 +107,8 @@ You need MFA, and a sign-in with your code in the last 12 hours. If yours is old
 
 If a folder you deleted is still on your computer and you archive it again, its files are archived again.
 
+**Did the photos come from Apple Photos?** They stay in the album **IceDepot: archived** in Photos. Take them out of that album yourself: it would look as if they were still archived, and they would not be imported again. The delete page reminds you.
+
 ## Update IceDepot
 
 IceDepot is still changing often. To get the latest version:

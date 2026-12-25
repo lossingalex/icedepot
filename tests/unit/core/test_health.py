@@ -10,7 +10,9 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.compat import XMLParseError
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.parsers import ResponseParserError
 from botocore.stub import Stubber
 from moto import mock_aws
 
@@ -472,3 +474,21 @@ def test_independent_checks_run_at_the_same_time(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(health, "_location", lambda *_: found)
     results = health.check_bucket(None, "icedepot-1", "eu-west-3", "1")
     assert [result.id for result in results] == ["bucket", *names]
+
+
+@pytest.mark.parametrize("error", [ResponseParserError("odd"), XMLParseError("mismatched tag")])
+def test_an_answer_that_is_not_from_aws_is_a_warning(error: Exception) -> None:
+    """A hotel network answers with its own page. boto3 lets both errors through."""
+
+    class Hotel:
+        def __getattr__(self, _name: str) -> Callable[..., Any]:
+            def answer(**_: object) -> None:
+                raise error
+
+            return answer
+
+    results = health.check_bucket(Hotel(), BUCKET, REGION, ACCOUNT)
+    assert len(results) == 8
+    assert {(r.status, r.advice) for r in results} == {
+        (Status.WARNING, "Could not check: the answer is not AWS's.")
+    }

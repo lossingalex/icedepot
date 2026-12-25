@@ -119,6 +119,10 @@ def test_report_with_a_note(
     result = run_report(folder, "--note", str(note))
     assert result.exit_code == 0, result.output
     assert "a.jpg -> data/2019/a.jpg" in note.read_text(encoding="utf-8")
+    assert "last matched the bucket" not in note.read_text(encoding="utf-8")
+    old = tmp_path / "old.txt"
+    assert run_report(folder, "--offline", "--note", str(old)).exit_code == 0
+    assert "This computer's catalog last matched the bucket" in old.read_text(encoding="utf-8")
     taken = run_report(folder, "--note", str(note))
     assert taken.exit_code == 1
     assert "already exists" in taken.output

@@ -120,7 +120,7 @@ def test_settings_that_cannot_be_read(page: TestClient) -> None:
 
 
 def test_settings_that_cannot_be_written(page: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(settings: config.Settings) -> Path:
+    def full(*_: object) -> Path:
         raise OSError("disk full")
 
     monkeypatch.setattr(config, "save", full)
@@ -190,7 +190,7 @@ def test_rules_that_make_no_sense(page: TestClient, wrong: dict[str, object]) ->
 
 
 def test_rules_that_cannot_be_written(page: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(settings: config.Settings) -> Path:
+    def full(*_: object) -> Path:
         raise OSError("disk full")
 
     monkeypatch.setattr(config, "save", full)

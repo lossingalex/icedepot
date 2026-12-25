@@ -11,6 +11,7 @@
     <h1>Restore</h1>
     <p class="lede">Get files back from Deep Archive. Ask for them, wait some hours, then download them.</p>
     {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket.</p>{% endif %}
+    {% if gone %}<p class="notice" role="status">{{ gone|plural("file") }} {{ "was" if gone == 1 else "were" }} taken out of the basket: {{ "it is" if gone == 1 else "they are" }} not in the archive any more.</p>{% endif %}
     {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
     {% for r in requested if r.standing.step == "ready" %}
     <section class="ready-panel">

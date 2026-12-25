@@ -115,11 +115,15 @@ def run(
                 obj = cat.object_by_key(removal.key, removal.bucket)
                 if obj is None:  # pragma: no cover - plan() just found it
                     raise RemovePathError(f"{removal.key} is no longer in the catalog.")
+                try:
+                    known = not sync.missed_delete(s3, removal.bucket, held)
+                except sync.SyncError:
+                    known = False  # then the save looks again, and merges
                 record = _write_record(s3, removal, clock(), device or marker.device_name())
                 cat.remove_alias(obj.id, removal.collection, removal.rel_path)
             outcome = Outcome(record)
             try:
-                settled = sync.save_under_lock(s3, removal.bucket, held)
+                settled = sync.save_under_lock(s3, removal.bucket, held, deleting=known)
                 outcome.saved, outcome.merged = settled.saved, settled.merged
             except sync.SyncError as error:
                 outcome.warnings.append(

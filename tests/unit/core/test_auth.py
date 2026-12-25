@@ -16,8 +16,16 @@ from typing import Any
 import boto3
 import pytest
 from botocore.credentials import RefreshableCredentials
-from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    ReadTimeoutError,
+)
 from botocore.hooks import HierarchicalEmitter
+from botocore.parsers import ResponseParserError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from moto import mock_aws
@@ -187,6 +195,39 @@ def test_offline_before_sign_in() -> None:
     connection = connect_with(FakeSts(caller=offline))
     assert connection.state is SignIn.OFFLINE
     assert "cannot be reached" in connection.detail
+
+
+NO_ANSWER = [
+    ConnectionClosedError(endpoint_url="https://sts.amazonaws.com"),
+    ReadTimeoutError(endpoint_url="https://sts.amazonaws.com"),
+    ResponseParserError("the page of a hotel network"),
+]
+
+
+@pytest.mark.parametrize("problem", NO_ANSWER)
+def test_no_answer_from_aws_is_offline(problem: Exception) -> None:
+    """The line ends, AWS is too slow, or something else than AWS answers."""
+    first = connect_with(FakeSts(caller=problem))
+    assert first.state is SignIn.OFFLINE and first.identity is None
+    then = connect_with(FakeSts(caller=USER, assume=problem))
+    assert then.state is SignIn.OFFLINE and then.identity is not None
+    assert then.detail == "AWS cannot be reached."
+    signed = auth.Connection(
+        SignIn.READY,
+        "us-east-1",
+        then.identity,
+        sign_in_session=FakeSession(FakeSts(caller=USER, assume=problem)),  # type: ignore[arg-type]
+    )
+    with pytest.raises(auth.AdminUnavailable, match=r"^AWS cannot be reached\.$"):
+        auth.admin_client(signed)
+
+
+def test_another_error_of_the_aws_library_never_escapes() -> None:
+    connection = connect_with(
+        FakeSts(caller=USER, assume=PartialCredentialsError(provider="x", cred_var="y"))
+    )
+    assert connection.state is SignIn.NOT_SIGNED_IN
+    assert connection.detail == "PartialCredentialsError"
 
 
 def test_offline_at_assume_role() -> None:

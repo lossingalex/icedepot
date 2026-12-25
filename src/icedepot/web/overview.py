@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import (
+    archive,
     archive_job,
     auth,
     browse,
@@ -201,6 +202,10 @@ def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
             text = f"{name} {'was not uploaded' if state.can_upload else 'could not be read'}"
         elif state.phase is archive_job.Phase.DONE and state.not_archived:
             text = f"{left_out_text(state, state.not_archived)} of {name} not archived"
+        elif state.phase is archive_job.Phase.STOPPED and state.result is not None:
+            text = f"The upload of {name} was stopped. Go on"
+            found.append(Todo("restoring", "Not finished", text, f"/archive/run?id={one.id}"))
+            continue
         else:
             continue
         found.append(Todo("failed", "Try again", text, f"/archive/run?id={one.id}"))
@@ -208,13 +213,15 @@ def held_up(reviews: list[Review], paused_by: str) -> list[Todo]:
 
 
 def clean_up(review: Review) -> list[Todo]:
-    """A folder archived since the server started, still here. Its page says which files are safe
-    to delete: it looks again, and what was safe then may not be now."""
+    """A folder whose upload finished since the server started, still here. Its page says which
+    files are safe to delete: it looks again, and what was safe then may not be now."""
     state = review.job.view()
     found: report.Report | None = state.report
-    if state.running or found is None or not found.safe or not on_this_computer(str(state.folder)):
+    done = state.phase is archive_job.Phase.DONE and not state.not_archived
+    if not done or found is None or not found.safe or not on_this_computer(str(state.folder)):
         return []
-    text = f"{state.folder.name or state.folder} is archived. See what is safe to delete here"
+    name = state.folder.name or state.folder
+    text = f"{name}: finished {human.when(found.checked)}. See what is safe to delete now"
     return [Todo("archived", "Clean up", text, f"/archive/run?id={review.id}")]
 
 
@@ -238,14 +245,25 @@ def unfinished(batches: list[catalog.Batch]) -> list[Todo]:
     ]
 
 
+def run_text(batch: catalog.Batch) -> str:
+    """What an archive run did: the files archived, those that were not, and whether it was
+    stopped."""
+    failed, stopped = archive.not_done(batch.report)
+    if batch.files:
+        text = f"{files_text(batch.files)}, {archive_job.format_size(batch.bytes)}"
+    else:
+        text = "Nothing archived" if failed or stopped else "Nothing new"
+    if failed:
+        text += f", {files_text(failed)} not archived"
+    return f"{text}, stopped before the end" if stopped else text
+
+
 def batch_runs(batches: list[catalog.Batch]) -> list[Run]:
     return [
         Run(
             "upload",
             batch.collection,
-            f"{files_text(batch.files)}, {archive_job.format_size(batch.bytes)}"
-            if batch.files
-            else "Nothing new",
+            run_text(batch),
             batch.started_at,
             "/library?" + urlencode({"collection": batch.collection}),
         )
@@ -368,7 +386,7 @@ def add_overview_routes(
         seen = aws.result() if wait else aws.open()
         connection = seen.connection
         if connection is not None:
-            syncer.start_once(connection)
+            syncer.start_when_old(connection)
         sync = syncer.view()
         found = read_archive(open_catalog, connection.bucket if connection else None)
         back = read_restores(found.bucket, datetime.now(UTC)) if found.bucket else Restores()

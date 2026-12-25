@@ -54,6 +54,13 @@ def _print_plan(deletion: archive_delete.DeletePlan) -> None:
         "Every version of these files and of their thumbnails and previews is removed, and "
         "their catalog records. This cannot be undone. Your local files are not touched."
     )
+    _print_photos(deletion)
+
+
+def _print_photos(deletion: archive_delete.DeletePlan, keys: set[str] | None = None) -> None:
+    text = deletion.photos_text(keys)
+    if text:
+        typer.echo(text)
 
 
 def _confirmed() -> bool:
@@ -77,7 +84,7 @@ def _print_progress(deletes: bool, done: int, total: int) -> None:
         typer.echo(f"{'Deleted' if deletes else 'Checked'} {done:,} of {total:,} files")
 
 
-def _print_outcome(outcome: archive_delete.Outcome) -> int:
+def _print_outcome(deletion: archive_delete.DeletePlan, outcome: archive_delete.Outcome) -> int:
     result = outcome.result
     for key in result.deleted:
         typer.echo(f"Deleted: {printable(key)}")
@@ -85,6 +92,7 @@ def _print_outcome(outcome: archive_delete.Outcome) -> int:
         f"Deleted {len(result.deleted)} file{'' if len(result.deleted) == 1 else 's'} and "
         f"{archive_delete.things(result.thumbs_removed)}.{_records(result)}"
     )
+    _print_photos(deletion, result.gone)
     if outcome.merged is not None:
         for line in sync.merge_lines(outcome.merged):
             typer.echo(printable(line))
@@ -168,7 +176,7 @@ def run_delete(
     except archive_delete.DeleteError as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
-    return _print_outcome(outcome)
+    return _print_outcome(deletion, outcome)
 
 
 def _print_places(wanted: place_delete.PlacePlan) -> None:
@@ -182,6 +190,7 @@ def _print_places(wanted: place_delete.PlacePlan) -> None:
         _print_lines(place_delete.leaving_lines(wanted))
         typer.echo(leaving.charge_text())
         typer.echo("This cannot be undone. Your local files are not touched.")
+        _print_photos(leaving)
     if staying:
         typer.echo(
             f"{plural(len(staying), 'file')} {'is' if len(staying) == 1 else 'are'} in another "
@@ -218,6 +227,7 @@ def _print_place_outcome(wanted: place_delete.PlacePlan, outcome: place_delete.O
             f"Deleted {plural(len(result.deleted), 'file')} and "
             f"{archive_delete.things(result.thumbs_removed)}.{_records(result)}"
         )
+        _print_photos(wanted.leaving, result.gone)
     if outcome.moved:
         typer.echo(
             f"Moved to another folder meanwhile, still archived: {plural(outcome.moved, 'file')}."

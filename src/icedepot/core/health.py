@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from botocore.compat import XMLParseError
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.parsers import ResponseParserError
 
 from icedepot.core import config
 
@@ -75,6 +77,8 @@ def _guard(check_id: str, title: str, run: Callable[[], Result]) -> Result:
         return Result(check_id, title, Status.WARNING, reason)
     except BotoCoreError as error:
         return Result(check_id, title, Status.WARNING, f"Could not check: {type(error).__name__}.")
+    except (ResponseParserError, XMLParseError):  # such as the page of a hotel network
+        return Result(check_id, title, Status.WARNING, "Could not check: the answer is not AWS's.")
 
 
 def other_regions(s3: Any, owner: str, region: str) -> list[str]:

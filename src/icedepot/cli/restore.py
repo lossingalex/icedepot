@@ -8,6 +8,7 @@ asks first.
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -262,9 +263,11 @@ def show_command(
     try:
         with catalog.open_read_only() as cat, restore.open_store() as store:
             name = _bucket(cat, bucket)
+            gone = store.tidy(cat, name)
             basket = store.open_basket(name)
             left = restore.free_left(store, datetime.now(UTC))
             found = restore.estimate(basket, catalog.bucket_region(name), tier, days, left)
+            _print_gone(gone)
             if not basket.items:
                 typer.echo("The restore basket is empty. Add files with `icedepot restore add`.")
                 _print_allowance(store)
@@ -278,6 +281,15 @@ def show_command(
     )
     _print_items(basket)
     _print_estimate(found, basket.files)
+
+
+def _print_gone(count: int) -> None:
+    if count:
+        verb = "was" if count == 1 else "were"
+        typer.echo(
+            f"{_cli().plural(count, 'file')} {verb} taken out of the restore basket: "
+            f"{'it is' if count == 1 else 'they are'} not in the archive any more."
+        )
 
 
 def run_request(
@@ -299,6 +311,8 @@ def run_request(
         cost.check_days(days)
         with restore.open_store() as store:
             if basket_id is None:
+                with contextlib.suppress(catalog.CatalogError), catalog.open_read_only() as cat:
+                    _print_gone(store.tidy(cat, bucket))
                 basket = store.open_basket(bucket)
             else:
                 found = store.basket(basket_id)
@@ -366,7 +380,7 @@ def run_request(
     if result.unmarked:
         files = main.plural(result.unmarked, "file")
         typer.echo(
-            f"IceDepot could not tell the restore email about {files} already restored, "
+            f"IceDepot could not tell the restore email about {files} already restored or refused, "
             "so this basket may get no email: follow it here instead."
         )
     typer.echo(

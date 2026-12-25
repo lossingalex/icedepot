@@ -61,7 +61,7 @@ def test_refuses_another_limit(limit: str) -> None:
 
 
 def test_settings_that_cannot_be_saved(monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(settings: config.Settings) -> Path:
+    def full(*_: object) -> Path:
         raise OSError("disk full")
 
     monkeypatch.setattr(config, "save", full)

@@ -60,7 +60,7 @@ def add_health_routes(
         seen = aws.result(bool(check)) if wait else aws.open(bool(check))
         connection = seen.connection
         if connection is not None:
-            syncer.start_once(connection)
+            syncer.start_when_old(connection)
         sync = syncer.view()
         return templates.TemplateResponse(
             request,

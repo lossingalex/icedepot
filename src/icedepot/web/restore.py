@@ -14,6 +14,7 @@ import string
 import sys
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
@@ -304,6 +305,7 @@ def add_restore_routes(
         now = datetime.now(UTC)
         context: dict[str, Any] = {
             "basket": None,
+            "gone": 0,
             "bucket": None,
             "requested": [],
             "speeds": [],
@@ -321,6 +323,7 @@ def add_restore_routes(
                 context["bucket"] = bucket
                 if bucket is not None:
                     with open_store() as store:
+                        context["gone"] = store.tidy(cat, bucket)
                         basket = store.open_basket(bucket)
                         context["requested"] = [
                             Requested(
@@ -444,6 +447,8 @@ def add_restore_routes(
             tier = cost.check_tier(_one(fields, "tier") or cost.BULK)
             days = _days(_one(fields, "days"))
             with open_store() as store:
+                with suppress(catalog.CatalogError), open_catalog() as cat:
+                    store.tidy(cat, str(connection.bucket))
                 # The button named a price: it holds for the files that price was for.
                 if fingerprint(store.open_basket(str(connection.bucket))) != _one(fields, "seen"):
                     return BASKET_CHANGED
@@ -488,9 +493,12 @@ def add_restore_routes(
             return render(request, "restore_basket.html", {"error": "No such basket."}, 404)
         items = basket.items[:SHOWN]
         files: dict[str, browse.Item] = {}
+        where = restore.standing(basket, records, now)
+        there: int | None = None  # how many of the files to ask for again are still archived
         try:
             with open_catalog() as cat:
                 files = browse.by_key(cat, basket.bucket, [item.key for item in items])
+                there = len(restore.still_archived(cat, basket.bucket, where.again))
         except catalog.CatalogError as problem:
             log.warning("Restore page: no pictures, the catalog cannot be read: %s", problem)
         return render(
@@ -500,7 +508,8 @@ def add_restore_routes(
                 "id": basket_id,
                 "basket": basket,
                 "name": restore.basket_name(basket),
-                "standing": restore.standing(basket, records, now),
+                "standing": where,
+                "there": there,
                 "steps": {i.key: restore.item_step(i, records.get(i.key), now) for i in items},
                 "items": items,
                 "shown": SHOWN,

@@ -106,8 +106,7 @@ def add_settings_routes(
         except config.ConfigError as error:
             return page(request, str(error), typed, 400)
         try:
-            chosen = replace(config.load(), preview_limit_gb=limit)
-            config.save(chosen)
+            chosen = config.change(lambda now: replace(now, preview_limit_gb=limit))
         except (config.ConfigError, OSError) as error:
             log.warning("Settings page: the settings cannot be saved: %s", error)
             return page(request, NOT_SAVED, typed, 500)
@@ -128,7 +127,7 @@ def add_settings_routes(
         except rules.RuleError as error:
             return page(request, code=400, written=written, rules_problem=str(error))
         try:
-            config.save(replace(config.load(), leave_out=chosen))
+            config.change(lambda now: replace(now, leave_out=chosen))
         except (config.ConfigError, OSError) as error:
             log.warning("Settings page: the settings cannot be saved: %s", error)
             return page(request, code=500, written=written, rules_problem=NOT_SAVED)

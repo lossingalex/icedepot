@@ -502,11 +502,10 @@ def setup_aws(
 
     Makes no AWS call and never asks for a password.
     """
-    saved = config.Settings()
     if region is not None:
         try:
             config.validate_region(region)
-            saved = config.load()
+            config.load()  # settings that cannot be read are said before anything is written
         except config.ConfigError as error:
             typer.echo(f"Error: {error}", err=True)
             raise typer.Exit(code=1) from None
@@ -525,8 +524,9 @@ def setup_aws(
         typer.echo(f"Error: cannot write {output}: {error.strerror or error}", err=True)
         raise typer.Exit(code=1) from None
     if region is not None:
-        path = config.save(replace(saved, region=region))
-        typer.echo(f"Region {region} saved in {path}.")
+        chosen = region
+        config.change(lambda now: replace(now, region=chosen))
+        typer.echo(f"Region {region} saved in {config.data_dir() / config.CONFIG_FILE}.")
     typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
     typer.echo("")
     typer.echo(f"Warning: {setup_guide.FREE_PLAN_TITLE}.")
@@ -1090,11 +1090,12 @@ def _note_path_ok(note: Path | None, folder: Path) -> bool:
     return True
 
 
-def _write_note(result: report.Report, note: Path) -> bool:
+def _write_note(result: report.Report, note: Path, old_catalog: str = "") -> bool:
     """Write the note, printing the outcome. False when it was not written."""
     typer.echo("")
     try:
-        report.write_note(report.note_text(result, version("icedepot")), note, result.root)
+        text = report.note_text(result, version("icedepot"), old_catalog=old_catalog)
+        report.write_note(text, note, result.root)
     except report.NoteError as error:
         typer.echo(f"Error: the note was not written. {error}", err=True)
         return False
@@ -1594,7 +1595,7 @@ def run_report(
     except (plan.PlanError, config.ConfigError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
-    _sync_before_report(offline, overview)
+    old_catalog = _sync_before_report(offline, overview)
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
@@ -1609,65 +1610,65 @@ def run_report(
     else:
         typer.echo("No bucket known yet on this computer: nothing was archived from it.")
     _print_report(result)
-    written = note is None or _write_note(result, note)
+    written = note is None or _write_note(result, note, old_catalog)
     typer.echo("")
     typer.echo(_LOCAL_FILES_UNCHANGED)
     return 0 if written else 1
 
 
-def _sync_before_report(offline: bool, overview: OverviewProvider) -> None:
+def _sync_before_report(offline: bool, overview: OverviewProvider) -> str:
     """Sync the catalog before the report when signed in (specs/command-line). Never raises:
-    when there is no sync, say how old the catalog is."""
+    when there is no sync, say how old the catalog is, and return that line."""
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
     except catalog.CatalogError:
         bucket = None
     if offline:
-        _print_stale("With --offline, the catalog was not synced.", bucket)
-        return
+        return _print_stale("With --offline, the catalog was not synced.", bucket)
     connection = overview().connection
     if connection.state is not auth.SignIn.READY or connection.bucket is None:
         reason = _SIGN_IN_TEXT.get(connection.state, "Not signed in.")
-        _print_stale(f"The catalog was not synced with the bucket. {reason}", bucket)
-        return
+        return _print_stale(f"The catalog was not synced with the bucket. {reason}", bucket)
     if bucket is not None and bucket != connection.bucket:
-        _print_stale(
+        return _print_stale(
             f"The catalog was not synced: you are signed in to {connection.bucket}, and the "
             f"report checks {bucket}.",
             bucket,
         )
-        return
     bucket = connection.bucket
     try:
         result = sync.sync(connection.client("s3"), bucket)
     except sync.SyncError as error:
-        _print_stale(f"The catalog was not synced: {error}.", bucket)
-        return
+        return _print_stale(f"The catalog was not synced: {error}.", bucket)
     _print_sync(result)
     if result.action is sync.Action.BUSY:
-        _print_stale("The catalog was not brought up to date.", bucket)
+        return _print_stale("The catalog was not brought up to date.", bucket)
     typer.echo("")
+    return ""
 
 
-def _print_stale(reason: str, bucket: str | None) -> None:
-    typer.echo(f"Warning: {report.printable(reason)} {sync.staleness_line(bucket)}", err=True)
+def _print_stale(reason: str, bucket: str | None) -> str:
+    line = sync.staleness_line(bucket)
+    typer.echo(f"Warning: {report.printable(reason)} {line}", err=True)
     typer.echo("")
+    return line
 
 
-def _finish_unfinished(s3: object, bucket: str) -> None:
-    """Finish the batches an earlier run left unfinished. Never raises."""
+def _finish_unfinished(s3: object, bucket: str, folder: Path, into: str) -> None:
+    """Finish the batches an earlier run left unfinished, at an archive run of ``folder``.
+    Never raises."""
     try:
         with catalog.open_catalog() as archive_catalog:
-            recovered = archive.finish_unfinished(s3, bucket, archive_catalog)
-            archive_catalog.went_on(bucket)
+            source = os.path.abspath(folder)
+            recovered = archive.go_on(s3, bucket, archive_catalog, source, into)
     except catalog.CatalogError as error:
         typer.echo(f"Earlier unfinished runs were not checked: {error}")
         return
     _print_recovered(recovered)
 
 
-def _save_under_lock(s3: object, bucket: str, region: str) -> None:
+def _save_under_lock(s3: object, bucket: str, region: str, folder: Path, into: str) -> None:
     """Take the lock, make sure of the README, save a snapshot, release. Never raises."""
     typer.echo("")
     held = _take_lock(s3, bucket, "No catalog snapshot was saved; run `icedepot snapshot` later.")
@@ -1678,7 +1679,7 @@ def _save_under_lock(s3: object, bucket: str, region: str) -> None:
     try:
         with held.keep_alive():
             _ensure_readme(s3, bucket, region)
-            _finish_unfinished(s3, bucket)
+            _finish_unfinished(s3, bucket, folder, into)
             saved = _save_snapshot(s3, bucket, held)
     finally:
         _release(held, saved, bucket)
@@ -1855,7 +1856,7 @@ def _run_chunked(
     if not parts.chunks:
         typer.echo("")
         typer.echo("Nothing to read: every file is already archived or listed above.")
-        _save_under_lock(s3, bucket, region)
+        _save_under_lock(s3, bucket, region, folder, name)
         written = _report(folder, name, leave_out, note, scanner.HashResult(), bucket)
         typer.echo("")
         typer.echo(_LOCAL_FILES_UNCHANGED)
@@ -2066,7 +2067,7 @@ def run_archive(
         if not archive.needs_work(archive_plan):
             typer.echo("")
             typer.echo("Nothing to upload: every file is already archived or listed above.")
-            _save_under_lock(s3, bucket, region)
+            _save_under_lock(s3, bucket, region, folder, name)
             written = _report(folder, name, leave_out, note, hashes, bucket, names)
             typer.echo("")
             typer.echo(_LOCAL_FILES_UNCHANGED)
@@ -2556,23 +2557,24 @@ def settings_command(
     keeper = preview_cache.Keeper()
     changes = (leave_out, keep, leave_out_type, keep_type, smaller_than, larger_than)
     try:
-        saved = before = config.load()
-        if preview_limit is not None:
-            saved = replace(saved, preview_limit_gb=config.validate_preview_limit(preview_limit))
-        if any(change is not None for change in changes):
-            saved = replace(
-                saved,
-                leave_out=saved.leave_out.changed(
+        limit = None if preview_limit is None else config.validate_preview_limit(preview_limit)
+
+        def changed(now: config.Settings) -> config.Settings:
+            if limit is not None:
+                now = replace(now, preview_limit_gb=limit)
+            if any(change is not None for change in changes):
+                chosen = now.leave_out.changed(
                     add=leave_out or [],
                     remove=keep or [],
                     add_types=leave_out_type or [],
                     remove_types=keep_type or [],
                     smaller_than=smaller_than,
                     larger_than=larger_than,
-                ),
-            )
-        if saved != before:
-            config.save(saved)
+                )
+                now = replace(now, leave_out=chosen)
+            return now
+
+        saved = config.change(changed)
     except (config.ConfigError, rules.RuleError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from None

@@ -1,5 +1,7 @@
 # IceDepot audit after M5 and M6 (merged code on main)
 
+> An old report, kept for the record. What it found in the code was fixed afterwards: see the [CHANGELOG](../CHANGELOG.md).
+
 **Pinned to main at `2e574ab`** (PR 60, Photos staging cleanup). This covers everything merged since the full audit at `825e4dd` (PR 46): its fixes (PRs 47 to 49), M5 (PRs 50 to 53) and M6 (PRs 55 to 60), about 5,400 changed source lines. main had not moved when this was written.
 Review only: this file is the only change. Nothing was commented or merged on GitHub, nothing ran against a real AWS account, nothing was published.
 
@@ -82,7 +84,7 @@ Full audit (825e4dd):
 
 M1 audit (8bd6fde):
 
-- **M3 the setup template in the project files is out of date: still open.** `/mnt/project-files/aws/icedepot-setup.yaml` (Dec 16) has no MFA conditions at all, so a stack made from it has an admin role without MFA and none of PR 47's fixes. Not a repository change: replace that copy with `src/icedepot/aws/icedepot-setup.yaml` from main.
+- **M3 an old copy of the setup template outside the repository: still open.** A copy of Dec 16 has no MFA conditions at all, so a stack made from it has an admin role without MFA and none of PR 47's fixes. Not a repository change: replace that copy with `src/icedepot/aws/icedepot-setup.yaml` from main.
 - **L1 a lost lock doesn't stop the upload: open**, see L8 above.
 - **L2 about 3 copies of memory below 89 MP: open** (`core/media.py:320`, `:373`).
 - **L3 the web note can land in the folder it describes: open.**

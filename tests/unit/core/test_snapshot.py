@@ -87,6 +87,7 @@ def test_snapshot_saved(s3: Any, cat: catalog.Catalog) -> None:
         "icedepot-catalog-version": str(catalog.SCHEMA_VERSION),
         "icedepot-objects": "2",
         "icedepot-generation": "1",
+        "icedepot-deletions": "0",
         "icedepot-schema": storage.LAYOUT_VERSION,
     }
     assert saved.generation == 1

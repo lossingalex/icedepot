@@ -892,13 +892,12 @@ class Catalog:
         )
         return [Batch(*row) for row in rows]
 
-    def went_on(self, bucket: str) -> None:
-        """An archive run began: no reminder of the earlier ones any more."""
-        if any(batch.report for batch in self.ended_early(bucket)):
-            self._write(
-                "UPDATE batches SET report = replace(report, ?, ?) WHERE bucket = ?",
-                (REMIND, REMINDED, bucket),
-            )
+    def went_on(self, batch_id: str) -> None:
+        """The user went on with a run that was cut off: no reminder of it any more."""
+        self._write(
+            "UPDATE batches SET report = replace(report, ?, ?) WHERE id = ?",
+            (REMIND, REMINDED, batch_id),
+        )
 
     def verified_in_batch(self, batch_id: str) -> list[VerifiedObject]:
         rows = self._rows(
