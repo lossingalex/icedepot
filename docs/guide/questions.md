@@ -40,14 +40,15 @@ Your files stay in your account as normal files, and `README.txt` in your bucket
 
 ## Can I use it on my phone?
 
-No. IceDepot runs on a computer, and its page opens only on that computer.
+To add photos and to look at your archive, yes, while IceDepot runs on your computer and both are on your home Wi-Fi. See [Add photos from your phone](phone.md). For everything else you need the computer. There is no app for phones.
 
 ## Something is not working
 
 | What you see | What to do |
 |---|---|
 | `icedepot` is not found in the terminal | Close the terminal and open it again. If that does not help, type `uv tool update-shell` and open it once more |
-| **This IceDepot session is not open in this browser tab** | The link of an earlier start does not work any more. Use the page that opened when you last started IceDepot. If it runs in the background, type `icedepot service open` |
+| **This IceDepot session is not open in this browser tab** | The address stays the same, but each start needs its own link once. Use the page that opened when you last started IceDepot. If it runs in the background, type `icedepot service open` |
+| The browser cannot find `icedepot.localhost` | Write `127.0.0.1` in its place in the address. Safari knows the name from macOS 26 on |
 | **Not signed in** | Press **Sign in to AWS**. Your sign-in lasts up to 90 days |
 | You want to sign out | Press **Sign out** at the bottom of the menu. [What it does](look-after.md#sign-out) |
 | You are signed in as the root user | You used your account email. Sign in with your everyday IceDepot user instead |

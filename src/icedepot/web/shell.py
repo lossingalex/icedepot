@@ -218,6 +218,7 @@ class Shell:
     open_catalog: Callable[[], catalog.Catalog]
     locks: LockWatch
     deleting: Callable[[], RunPill | None] = lambda: None
+    wifi_on: Callable[[], bool] = lambda: False
 
     def synced(self) -> str:
         """When the catalog last matched the bucket, such as ``5 min ago``."""
@@ -242,6 +243,7 @@ def context(request: Request) -> dict[str, Any]:
             run=found.deleting() or run_pill(found.review()),
             restore=restore_counts(found.open_catalog),
             synced=found.synced(),
+            wifi=found.wifi_on(),
             lock=found.locks.sign,  # called only by the frame, so only pages look again
         )
     return {"shell": values}

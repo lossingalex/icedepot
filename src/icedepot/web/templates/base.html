@@ -16,12 +16,13 @@
       <a class="brand" href="/">{{ icon("icedepot-mark", "mark") }} IceDepot</a>
       {% if shell.health %}
       {% with where = "top" %}{% include "_shell_health.html" %}{% endwith %}
-      <a class="top-settings" href="/settings"{% if shell.active == "settings" %} aria-current="page"{% endif %}>{{ icon("settings") }}<span class="sr-only">Settings</span></a>
+      <a class="top-settings" href="/settings"{% if shell.active == "settings" %} aria-current="page"{% endif %}>{{ icon("wifi" if shell.wifi else "settings") }}<span class="sr-only">Settings{% if shell.wifi %}, Wi-Fi access is on{% endif %}</span></a>
       {% endif %}
       <nav class="main-nav" aria-label="Main">
         <ul class="nav">
           {% for place in shell.places %}
           <li{% if place.only_wide %} class="only-wide"{% endif %}><a href="{{ place.href }}"{% if place.key == shell.active %} aria-current="{{ 'page' if place.href == request.url.path else 'true' }}"{% endif %}>{{ icon(place.icon) }} {{ place.label }}
+            {%- if place.key == "settings" and shell.wifi %} <span class="count">Wi-Fi on</span>{% endif %}
             {%- if place.key == "restore" and shell.restore %}
             {%- if shell.restore.ready %} <span class="count act">{{ shell.restore.ready|number }}<span class="sr-only"> ready to download</span></span>
             {%- elif shell.restore.basket %} <span class="count">{{ shell.restore.basket|number }}<span class="sr-only"> in the basket</span></span>

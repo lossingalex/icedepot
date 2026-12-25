@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Localhost only
-The server of the computer's own pages SHALL listen on the loopback addresses only (127.0.0.1, and ::1 where the computer has it), and SHALL never listen on other interfaces. Its port SHALL be the one the user chose, or else 4747, or else a random free one when 4747 is taken. Only the separate server for a phone (specs/phone-access) SHALL listen on an address of the home network, and only while the user has turned it on.
+The server of the computer's own pages SHALL listen on the loopback addresses only (127.0.0.1, and ::1 where the computer has it), and SHALL never listen on other interfaces. Its port SHALL be the one the user chose, or else 4233, or else a random free one when 4233 is taken. Only the separate server for a phone (specs/phone-access) SHALL listen on an address of the home network, and only while the user has turned it on.
 
 #### Scenario: Other machines
 - **WHEN** another machine on the same network tries to connect to the server's port on the computer's network address, and the access over Wi-Fi is off
@@ -12,7 +12,7 @@ The server of the computer's own pages SHALL listen on the loopback addresses on
 - **THEN** it gets no such page
 
 #### Scenario: The usual port is taken
-- **WHEN** another program, or another IceDepot, uses port 4747 and the user starts IceDepot without `--port`
+- **WHEN** another program, or another IceDepot, uses port 4233 and the user starts IceDepot without `--port`
 - **THEN** it starts on a random free port and the printed link names it
 
 ### Requirement: Host header check
@@ -48,11 +48,11 @@ For any request other than GET, HEAD or OPTIONS, the server SHALL reject with st
 ## ADDED Requirements
 
 ### Requirement: Friendly address
-The launch URL SHALL use the name `icedepot.localhost`, so the address in the browser reads `http://icedepot.localhost:4747`. It SHALL use 127.0.0.1 instead on macOS before version 26, where Safari cannot find such a name, and when another program listens on ::1 at the same port, so that the launch token is never sent to it. The address with 127.0.0.1 SHALL keep working everywhere. IceDepot SHALL ask no name server for this name.
+The launch URL SHALL use the name `icedepot.localhost`, so the address in the browser reads `http://icedepot.localhost:4233`. It SHALL use 127.0.0.1 instead on macOS before version 26, where Safari cannot find such a name, and when another program listens on ::1 at the same port, so that the launch token is never sent to it. The address with 127.0.0.1 SHALL keep working everywhere. IceDepot SHALL ask no name server for this name.
 
 #### Scenario: Usual start
 - **WHEN** the user starts IceDepot on Windows, Linux, or macOS 26 or newer
-- **THEN** the browser opens `http://icedepot.localhost:4747`
+- **THEN** the browser opens `http://icedepot.localhost:4233`
 
 #### Scenario: Older Mac
 - **WHEN** the user starts IceDepot on macOS 15

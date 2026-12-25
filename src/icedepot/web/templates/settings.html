@@ -1,4 +1,4 @@
-{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit). #}
+{# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit), and what `_phone_access.html` expects. #}
 {% extends "base.html" %}
 {% block title %}Settings: IceDepot{% endblock %}
 {% block content %}
@@ -26,6 +26,8 @@
       <p>When the space is full, the pictures you looked at longest ago are removed from this computer. IceDepot downloads them again when you open them. Your own files and your archive are never touched.</p>
       <p class="hint">Folder: <code>{{ folder }}</code></p>
     </section>
+
+    {% include "_phone_access.html" %}
 
     <section class="card" id="leave-out" aria-labelledby="leave-out-title">
       <h2 id="leave-out-title">Files to leave out of the archive</h2>

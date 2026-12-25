@@ -21,6 +21,8 @@ Below, under **Name and previews**, you can change two things. Most people can l
 
 Then press **Review what will be archived**.
 
+**Photos on your phone?** You can [send them over your home Wi-Fi](phone.md).
+
 **Adding new files later?** Folders you archived before are listed on the same page, under **Archived before**. Choose one again: only the new files are uploaded.
 
 ### Your list

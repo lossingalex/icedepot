@@ -23,6 +23,7 @@ from icedepot.core import (
     catalog,
     cost,
     health,
+    phone,
     reveal,
     search,
     status,
@@ -50,12 +51,14 @@ from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.health import add_health_routes
 from icedepot.web.lock import LockWatch, add_lock_routes
 from icedepot.web.overview import add_overview_routes
+from icedepot.web.phone import create_phone_app
 from icedepot.web.security import SecurityMiddleware, csrf_token
 from icedepot.web.settings import ServerSettings
 from icedepot.web.settings_page import add_settings_routes
 from icedepot.web.setup import add_setup_routes
 from icedepot.web.sign_in import SignInDesk, add_sign_in_routes
 from icedepot.web.sign_out import SignOutDesk, add_sign_out_routes
+from icedepot.web.wifi import WifiAccess, add_wifi_routes
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
@@ -157,6 +160,8 @@ def create_app(
     start_look: look.Start | None = None,
     desk: SignInDesk | None = None,
     find_cli: Callable[[], aws_login.Cli | None] = aws_login.installed,
+    home_addresses: Callable[[], list[str]] = phone.home_addresses,
+    phone_folder: Callable[[], Path] = phone.pictures_folder,
 ) -> FastAPI:
     """Build the app for one run of the server. No global state: tests make their own.
 
@@ -172,12 +177,14 @@ def create_app(
     step, for the pages that fill in as AWS answers (by default the steps of `overview`), and
     `start_look` runs that work; tests may run it at once. `desk` signs in with the AWS CLI;
     tests pass one with a stand-in for it. The server stops it when it ends. `find_cli` finds
-    the AWS CLI that signs out.
+    the AWS CLI that signs out. `home_addresses` gives this computer's addresses on the home
+    network, and `phone_folder` the folder for what a phone sends.
     """
 
     @asynccontextmanager
     async def until_stopped(app: FastAPI) -> AsyncIterator[None]:
         yield
+        await run_in_threadpool(app.state.wifi.turn_off)
         await run_in_threadpool(app.state.desk.close)
         await run_in_threadpool(app.state.sign_out_desk.close)
 
@@ -206,12 +213,20 @@ def create_app(
     app.state.moves = last_moves = move.Moves()
     archive_runner = runner
     deleter = delete_places.Deleter(runner)
+    app.state.wifi = wifi = WifiAccess(
+        settings.port,
+        lambda access: create_phone_app(
+            access, templates, HERE / "static", archive_runner, source, folder=phone_folder
+        ),
+        addresses=home_addresses,
+    )
     frame = shell.Shell(
         last_overview,
         lambda: archive_runner.current,
         source.open_catalog,
         locks,
         deleter.pill,
+        lambda: wifi.on,
     )
     app.state.shell = frame
     add_overview_routes(
@@ -303,7 +318,8 @@ def create_app(
         open_catalog=source.open_catalog,
     )
 
-    add_settings_routes(app, templates, settings, source.keeper)
+    add_settings_routes(app, templates, settings, source.keeper, wifi.view)
+    add_wifi_routes(app, settings, wifi)
     add_about_routes(app, templates)
 
     @app.get("/healthz")

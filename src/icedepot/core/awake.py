@@ -16,8 +16,9 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -179,3 +180,37 @@ def _turned_on(system: str, start: StartProcess, set_state: SetExecutionState) -
             yield awake
     else:
         yield Awake(State.NOT_AVAILABLE)
+
+
+class WhileUsed:
+    """Keep the computer awake while something comes in small pieces: from each call until
+    ``seconds`` after the last one. A call returns at once; a thread of its own holds the block."""
+
+    def __init__(
+        self,
+        seconds: float = 120.0,
+        keep: Callable[[], AbstractContextManager[Awake]] = keep_awake,
+    ) -> None:
+        self._seconds = seconds
+        self._keep = keep
+        self._guard = threading.Lock()
+        self._until = 0.0
+        self._held = False
+
+    def __call__(self) -> None:
+        with self._guard:
+            self._until = time.monotonic() + self._seconds
+            if self._held:
+                return
+            self._held = True
+        threading.Thread(target=self._hold, name="icedepot-awake", daemon=True).start()
+
+    def _hold(self) -> None:
+        with self._keep():
+            while True:
+                with self._guard:
+                    left = self._until - time.monotonic()
+                    if left <= 0:
+                        self._held = False
+                        return
+                time.sleep(left)

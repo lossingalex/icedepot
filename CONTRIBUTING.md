@@ -26,7 +26,7 @@ uv run icedepot serve --no-browser    # print the link only
 uv run icedepot --help                # all commands
 ```
 
-The server listens on 127.0.0.1 only. The printed link carries a one-time token; without it, every page answers 403.
+The server listens on 127.0.0.1 and ::1 only, port 4233 if it is free. The printed link carries a one-time token; without it, every page answers 403.
 
 ## Checks
 

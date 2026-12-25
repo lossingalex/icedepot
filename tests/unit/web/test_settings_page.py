@@ -113,7 +113,8 @@ def test_settings_that_cannot_be_read(page: TestClient) -> None:
     answer = page.get("/settings")
     assert answer.status_code == 500
     assert "cannot be read or written" in words(answer.text)
-    assert "<form" not in answer.text
+    # Only the switch for a phone is left: it is kept in memory, not in the settings.
+    assert re.findall(r'action="([^"]*)"', answer.text) == ["/settings/phone"]
     assert send(page, "20")[0] == 500
     assert file.read_text(encoding="utf-8") == "region = [broken"
 

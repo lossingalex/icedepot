@@ -5,7 +5,7 @@
 | Maintainer | Alex Lossing (@lossingalex) |
 | Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21). No local deletes from 2026-12-16 (section 22) |
 | What it is | Open-source app to copy files into AWS S3 Glacier Deep Archive, verify them, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
-| Platforms | macOS first, Windows compatible. No mobile for now |
+| Platforms | macOS first, Windows compatible. No mobile app; a phone on the home Wi-Fi can add and view photos in its browser (2026-12-25) |
 | Stack | Python 3.11+, packaged with uv (`uvx icedepot`), local web interface |
 | License (planned) | Apache-2.0 |
 
@@ -55,7 +55,7 @@
 
 **Non-goals (for now)**
 - Backup or sync of live folders, snapshots, versioned history of changing files.
-- Mobile apps.
+- Mobile apps. (A small page for a phone on the home Wi-Fi exists since 2026-12-25: `openspec/specs/phone-access`.)
 - Multi-user accounts, sharing workspaces, hosted storage.
 - Other storage providers (pCloud, Backblaze B2, Google Cloud). Possible later behind a small interface.
 - Client-side encryption of archived files in v1 (see open questions).
@@ -218,7 +218,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 ## 6. Architecture
 
 ```
-            Browser tab (http://127.0.0.1:<random port>)
+            Browser tab (http://icedepot.localhost:4233)
             Jinja2 pages + HTMX + small scripts of its own (no Node build)
                               │  cookie session, CSRF, Host/Origin checks
 ┌─────────────────────────────▼───────────────────────────────────────┐
@@ -403,9 +403,10 @@ Object Lock (governance mode) is not enabled by default: see open questions.
 **Least privilege in practice.** The everyday IAM user can do nothing on its own except assume the IceDepot roles. Other sessions (`aws login` as another IAM user, or an unsupported session from the boto3 chain) may carry that identity's full rights, often an administrator. In every case the app assumes the `IceDepotUser` role and works with that, and assumes `IceDepotAdmin` only for the delete and setup screens. If the signed-in identity is the account root user, which cannot assume a role, the app does not use the archive at all: it shows a banner asking the person to sign in as the everyday IAM user from the setup stack. If another identity cannot assume `IceDepotUser`, the app says the setup is missing and links to the setup page. The app never works with the session's own rights.
 
 ### 10.2 Local web server hardening
-- Listen on 127.0.0.1 only, random free port.
+- Listen on loopback only (127.0.0.1 and ::1), port 4233, or a random free one when it is taken.
+- A phone never reaches this server. While the user turns on the access over Wi-Fi, a second server with a small app of its own listens on one private address: add and view photos only, behind a password, off at each start (`openspec/specs/phone-access`). It is plain HTTP, and the app says so.
 - A random token generated at each launch is passed once in the opening URL, then kept in an HttpOnly, SameSite=Strict cookie. Requests without it are rejected.
-- Check the Host header (127.0.0.1 or localhost with the right port) to block DNS-rebinding attacks; check Origin on every state-changing request; CSRF tokens on forms; no CORS.
+- Check the Host header (127.0.0.1, localhost or icedepot.localhost with the right port) to block DNS-rebinding attacks; check Origin on every state-changing request; CSRF tokens on forms; no CORS.
 - AWS credentials live only in the server process, never in the browser or local storage. IceDepot keeps no refresh tokens: the AWS CLI keeps the `aws login` session.
 - Strict Content Security Policy; all assets vendored; no calls to third-party servers.
 - Least privilege: the everyday role cannot delete archived originals. Delete features appear only with the admin role.
@@ -591,7 +592,7 @@ None of these block the build: each has a build default to follow until decided 
 | Build an archive manager on Deep Archive | No existing open-source tool combines plain objects, thumbnail catalog, restore basket and a verified "archive, then safe to delete" flow |
 | Not a backup app like Arq | Arq copies what is on the drive; deleted files live only in old backup records; packed and encrypted format; names only, no previews |
 | Open source first (Apache-2.0); paid convenience app only if demand appears | Small, crowded paid market ($15-50 S3 apps); open format builds trust for archives |
-| Python + uv, Mac first, Windows compatible, no mobile | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
+| Python + uv, Mac first, Windows compatible, no mobile app | Weighted score 4.10 vs Tauri 3.52 vs Electron 3.45 for an open-source v1 for technical users; best libraries for HEIC, Apple Photos and AWS; no signing; easiest maintenance |
 | No long-term access keys in the app | Use `aws login`; short-lived credentials only. An optional access key for the everyday IAM user stays in the backlog, to decide later (10.1) |
 | Plain objects with original paths, content-addressed thumbnails | Readable without the app; previews survive renames and dedupe |
 | Name: IceDepot (renamed from Frostbox on 2026-12-10) | "Frostbox" is crowded: a social-media backup startup, a Windows media player, iOS and Android apps, and two US trademark filings. "IceDepot" is free on PyPI and npm with no GitHub repos (checked 2026-12-09), and no software product uses it. A polar depot is where supplies are left to be collected later, which matches archive then restore |

@@ -4,7 +4,7 @@
 
 ## In short
 
-IceDepot is a Python program that runs on your computer. It serves its pages on 127.0.0.1 and talks to Amazon S3 with your own short-lived sign-in. There is no IceDepot server. The state is in two places: your bucket, and an SQLite catalog on your computer that can be made again from the bucket.
+IceDepot is a Python program that runs on your computer. It serves its pages on your computer only (127.0.0.1) and talks to Amazon S3 with your own short-lived sign-in. There is no IceDepot server. The state is in two places: your bucket, and an SQLite catalog on your computer that can be made again from the bucket.
 
 ## In the bucket
 
@@ -84,7 +84,7 @@ The prices come with IceDepot, with the date they were checked, so an estimate m
 
 ## Security of the local pages
 
-- The server listens on 127.0.0.1 only. The link of each start carries a one-time token, kept in a cookie of your browser.
+- The server listens on loopback only (127.0.0.1 and ::1). A phone gets [a small server of its own](phone.md), and only while you turn it on. The link of each start carries a one-time token, kept in a cookie of your browser.
 - Host and Origin checks, a CSRF token on each form, and a strict Content Security Policy keep other sites out. The pages load nothing from the internet.
 - AWS credentials stay in the IceDepot process and in the AWS CLI's own files. The browser never gets them.
 - No telemetry. IceDepot itself connects only to AWS.

@@ -2,6 +2,7 @@
 """The `icedepot` command."""
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -60,7 +61,14 @@ from icedepot.core import (
 )
 from icedepot.web.app import OverviewProvider, create_app
 from icedepot.web.runner import ArchiveRunner
-from icedepot.web.settings import LOOPBACK_HOST, ServerSettings
+from icedepot.web.settings import (
+    DEFAULT_PORT,
+    FRIENDLY_HOST,
+    LOOPBACK_HOST,
+    LOOPBACK_IPV6,
+    ServerSettings,
+    every_browser_knows_the_name,
+)
 
 app = typer.Typer(
     name="icedepot",
@@ -96,12 +104,14 @@ class ClipLength(StrEnum):
     LONG = "10"
 
 
-def bind_socket(port: int) -> socket.socket:
-    """Open a listening socket on 127.0.0.1 only. Port 0 picks a free port.
+def bind_socket(port: int, host: str = LOOPBACK_HOST) -> socket.socket:
+    """Open a listening socket on 127.0.0.1, or on the other loopback address. Port 0 picks a
+    free port.
 
     Raises OSError if the port is taken.
     """
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
     try:
         if sys.platform == "win32":
             # Refuse to share the port with another program (Windows only).
@@ -109,13 +119,24 @@ def bind_socket(port: int) -> socket.socket:
         else:
             # Allow a quick restart on the same port; a port in active use is still refused.
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((LOOPBACK_HOST, port))
+        sock.bind((host, port))
         sock.listen(128)
     except OSError:
         sock.close()
         raise
     sock.set_inheritable(True)
     return sock
+
+
+def bind_ipv6(port: int) -> tuple[list[socket.socket], bool]:
+    """The same port on ::1, which browsers try too for a ``localhost`` name. Then whether the
+    name is safe to use: not when another program has that port, since it would get the token."""
+    try:
+        return [bind_socket(port, LOOPBACK_IPV6)], True
+    except OSError as error:
+        # Anything else means that this computer has no ::1, so browsers use 127.0.0.1.
+        taken = (errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEADDRINUSE", None))
+        return [], error.errno not in taken
 
 
 def make_runner(overview: OverviewProvider = status.overview) -> ArchiveRunner:
@@ -161,9 +182,9 @@ def open_browser_when_started(server: uvicorn.Server, url: str) -> threading.Thr
     return thread
 
 
-def run_server(server: uvicorn.Server, sock: socket.socket) -> None:
+def run_server(server: uvicorn.Server, socks: list[socket.socket]) -> None:
     """Run until Ctrl+C. Kept separate so tests can replace it."""
-    server.run(sockets=[sock])
+    server.run(sockets=socks)
 
 
 class Terminated(KeyboardInterrupt):
@@ -269,7 +290,7 @@ def main(
 ) -> None:
     """Start IceDepot. With no command, does the same as `icedepot serve`."""
     if ctx.invoked_subcommand is None:
-        serve(no_browser=False, port=0, background=False)
+        serve(no_browser=False, port=None, background=False)
 
 
 @app.command()
@@ -278,11 +299,15 @@ def serve(
         bool, typer.Option("--no-browser", help="Print the link but do not open a browser.")
     ] = False,
     port: Annotated[
-        int,
+        int | None,
         typer.Option(
-            "--port", min=0, max=65535, help="Port on 127.0.0.1 (default: a random free port)."
+            "--port",
+            min=0,
+            max=65535,
+            help=f"Port on 127.0.0.1 (default: {DEFAULT_PORT}, or a random free one when that is "
+            "taken; 0: a random free one).",
         ),
-    ] = 0,
+    ] = None,
     background: Annotated[
         bool,
         typer.Option(
@@ -309,7 +334,13 @@ def serve(
         with suppress(OSError):
             sys.stdout = sys.stderr = service.background_output()
     try:
-        sock = bind_socket(port)
+        try:
+            sock = bind_socket(DEFAULT_PORT if port is None else port)
+        except OSError:
+            if port is not None:
+                raise
+            typer.echo(f"Port {DEFAULT_PORT} is in use, so this run has another one.")
+            sock = bind_socket(port := 0)
     except OSError as error:
         typer.echo(
             f"Error: cannot listen on 127.0.0.1 port {port}: {error.strerror or error}", err=True
@@ -324,7 +355,10 @@ def serve(
 
 def _serve(sock: socket.socket, *, no_browser: bool, background: bool) -> None:
     """Run the server on ``sock`` until it is stopped, then end its work."""
-    settings = ServerSettings(port=sock.getsockname()[1])
+    port = sock.getsockname()[1]
+    ipv6, name_is_safe = bind_ipv6(port)
+    socks = [sock, *ipv6]
+    settings = ServerSettings(port=port, friendly=name_is_safe and every_browser_knows_the_name())
     runner = make_runner()
     server = make_server(settings, runner=runner)
     limit: float | None = None
@@ -340,16 +374,24 @@ def _serve(sock: socket.socket, *, no_browser: bool, background: bool) -> None:
                 f"IceDepot {version('icedepot')} is running. Open this link in your browser:"
             )
             typer.echo(f"  {settings.launch_url}")
+            if settings.friendly:
+                typer.echo(
+                    f"If your browser cannot find it, put {LOOPBACK_HOST} in place of "
+                    f"{FRIENDLY_HOST}."
+                )
+            elif name_is_safe:
+                typer.echo(f"Or, in Chrome or Firefox: {settings.friendly_url}")
             typer.echo("The link works only for this run. Press Ctrl+C to stop.")
             if not no_browser:
                 open_browser_when_started(server, settings.launch_url)
-        run_server(server, sock)
+        run_server(server, socks)
     except Terminated:
         limit = service.STOP_SECONDS
     except KeyboardInterrupt:
         pass  # Ctrl+C is how the server is stopped; Uvicorn raises it again once stopped
     finally:
-        sock.close()
+        for one in socks:
+            one.close()
         if background:
             _save_link("")
     end_page_run(runner, limit)

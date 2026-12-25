@@ -27,7 +27,11 @@ The access SHALL listen on one private IPv4 address of the computer, on the port
 - **THEN** nothing listens on its new address, and Settings says that the address changed and to turn the access off and on
 
 ### Requirement: Password
-Every page but the sign-in page and the vendored files SHALL need a sign-in with the password. The sign-in SHALL be a random session of its own in an HttpOnly, SameSite=Strict cookie, not the token of the computer. The computer's own pages SHALL need no password. IceDepot SHALL propose a random password for each run, and the user SHALL be able to choose another one of 8 to 64 characters.
+Every page but the sign-in page and the vendored files SHALL need a sign-in with the password. The sign-in SHALL be a random session of its own in an HttpOnly, SameSite=Strict cookie, not the token of the computer. The computer's own pages SHALL need no password. IceDepot SHALL propose `ice-` and 4 random letters or digits, new for each run, and the user SHALL be able to choose another one of 8 to 64 characters.
+
+#### Scenario: Proposed password
+- **WHEN** IceDepot starts
+- **THEN** Settings proposes a password such as `ice-7kf3`, another one than at the last start
 
 #### Scenario: Wrong password
 - **WHEN** a phone sends a wrong password

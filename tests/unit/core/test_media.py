@@ -235,6 +235,17 @@ def test_palette_png_keeps_its_transparency(tmp_path: Path) -> None:
     assert solid[3] == 255
 
 
+def test_whether_a_photo_says_where_it_was_taken(tmp_path: Path) -> None:
+    here = ((7.0, 53.0, 24.0), "N", (98.0, 23.0, 52.8), "E")
+    for ending in ("jpg", "HEIC"):  # the two that an iPhone sends
+        assert media.has_place(photo(tmp_path / f"a.{ending}", gps=here)) is True
+        assert media.has_place(photo(tmp_path / f"b.{ending}")) is False
+        broken = tmp_path / f"c.{ending}"
+        broken.write_bytes(b"no picture")
+        assert media.has_place(broken) is None
+    assert media.has_place(tmp_path / "video.mov") is None
+
+
 def test_heic_with_phone_orientation_has_its_shown_size(tmp_path: Path) -> None:
     # Like a phone's HEIC: stored landscape, turned by its orientation (6: 90 degrees).
     path = photo(tmp_path / "IMG_4.HEIC", (400, 300), orientation=6, camera=("Apple", "iPhone 12"))

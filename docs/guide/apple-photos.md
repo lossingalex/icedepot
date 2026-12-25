@@ -4,6 +4,8 @@
 
 The photos in the Photos app on a Mac are not in normal folders, so you cannot choose them on the Archive page. There is a separate import for them. It works only in the terminal, and only on a Mac.
 
+Photos that are only on your phone can also come [over your home Wi-Fi](phone.md), but the iPhone leaves things out on that way. The import here keeps the originals.
+
 > [!NOTE]
 > This part is new and has had little testing with real photo libraries. Start with one small album.
 

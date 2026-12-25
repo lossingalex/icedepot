@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Settings page (specs/settings-page): ``/settings``. The room the previews saved on this
-computer may take, and the files to leave out of the archive (specs/leave-out-rules). Reads and
-writes this computer's own files only: no AWS call.
+computer may take, the files to leave out of the archive (specs/leave-out-rules), and the access
+of a phone over Wi-Fi (specs/phone-access), which is kept in memory only. Reads and writes this
+computer's own files only: no AWS call.
 
 (``web/settings.py`` holds something else: the port and the token of one run of the server.)
 """
@@ -9,6 +10,7 @@ writes this computer's own files only: no AWS call.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 
 from fastapi import FastAPI, Request
@@ -16,10 +18,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from icedepot.core import config, preview_cache, rules, scanner, sizes
+from icedepot.core import config, phone, preview_cache, rules, scanner, sizes
 from icedepot.web import archive
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
+from icedepot.web.wifi import View
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +49,10 @@ def add_settings_routes(
     templates: Jinja2Templates,
     settings: ServerSettings,
     keeper: preview_cache.Keeper,
+    phone_access: Callable[[], View],
 ) -> None:
+    """``phone_access`` gives the state of the access over Wi-Fi, which has its own routes
+    (``web.wifi``)."""
     csrf = csrf_token(settings.token)
 
     def page(
@@ -86,6 +92,8 @@ def add_settings_routes(
                 "rules_problem": rules_problem,
                 "types": rules.TYPES,
                 "always": scanner.DEFAULT_IGNORE,
+                "phone": phone_access(),
+                "password_lengths": phone.PASSWORD_LENGTHS,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
             },

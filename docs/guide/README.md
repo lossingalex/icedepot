@@ -21,6 +21,7 @@ Read the first two pages to begin. Come back for the others when you need them.
 |---|---|
 | [1. Get started](get-started.md) | Install IceDepot, set up your space at Amazon, sign in |
 | [2. Archive your files](archive.md) | Choose a folder, check the price, upload, free up space |
+| [Add photos from your phone](phone.md) | Send photos over your home Wi-Fi and archive them |
 | [3. Look through your archive](browse.md) | Library, search, folders, sorting files, sharing a photo |
 | [4. Get files back](restore.md) | Ask for files, wait, download them |
 | [5. Look after your archive](look-after.md) | Health, several computers, updates, deleting from the archive |

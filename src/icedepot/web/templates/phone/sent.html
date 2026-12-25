@@ -1,0 +1,22 @@
+{# One sending: what arrived, the cost, the upload (specs/phone-access). Expects what `_state.html` expects, and `bad`, a problem with the collection. #}
+{% extends "phone/base.html" %}
+{% set active = "send" %}
+{% block title %}Your photos: IceDepot{% endblock %}
+{% block head %}{% if going_on %}<noscript><meta http-equiv="refresh" content="5"></noscript>
+  {% endif %}{% include "_htmx.html" %}{% endblock %}
+{% block content %}
+    <h1>{{ files|length|plural("file") }} on the computer</h1>
+    <p class="lede">{{ size|size }}: {% for type, count in types %}{{ count|number }} {{ type }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% if no_place %}<p class="banner">{{ no_place|plural("photo") }} came without the place where {{ "it was" if no_place == 1 else "they were" }} taken. To send the place too, turn on Location under Options when you choose photos. Some photos have none.</p>{% endif %}
+    {% if not read %}
+    {% if bad %}<p class="banner problem" role="alert">{{ bad }}</p>{% endif %}
+    <form method="post" action="/send/{{ id }}/done" class="phone-form">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <label for="collection">Collection in the archive</label>
+      <input type="text" id="collection" name="collection" value="{{ collection }}" maxlength="255" autocomplete="off">
+      <button type="submit" class="button full">Go on</button>
+    </form>
+    {% else %}
+    {% include "phone/_state.html" %}
+    {% endif %}
+{% endblock %}

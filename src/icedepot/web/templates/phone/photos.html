@@ -1,0 +1,33 @@
+{# The archived photos and videos (specs/phone-access). Expects `files` (browse.Page), `groups` and `number`, or `failed`. #}
+{% extends "phone/base.html" %}
+{% set active = "photos" %}
+{% block title %}Archive: IceDepot{% endblock %}
+{% block content %}
+    <h1>Archive</h1>
+    {% if failed %}
+    <p class="banner problem" role="alert">The archive cannot be shown right now. Open IceDepot on the computer to see why.</p>
+    {% elif not files.items %}
+    <div class="empty">{{ icon("images") }}<h2>No photos here yet</h2><p>Photos and videos show up here once they are archived.</p></div>
+    {% else %}
+    <p class="lede">{{ files.total|plural("photo or video", "photos and videos") }}</p>
+    {% for group in groups %}
+    <section class="month" aria-labelledby="m{{ group.key }}">
+      <div class="month-head"><h2 id="m{{ group.key }}">{{ group.title }}</h2></div>
+      <ul class="grid">
+        {% for item in group.items %}
+        <li class="tile"><a href="/photo?id={{ item.id }}">
+          {% if item.thumb %}<img src="/previews/{{ item.sha256 }}/{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" width="256" height="256">
+          {% else %}<span class="placeholder icon"><img src="/static/icons/{{ item.icon }}.svg" alt="{{ item.name }}" width="64" height="64"></span>{% endif %}
+          {% if item.kind == "video" %}<span class="badge">{{ icon("play") }}<span class="sr-only">Video</span></span>{% endif %}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+    {% if files.has_previous or files.has_next %}
+    <nav class="pages" aria-label="Pages">
+      {% if files.has_previous %}<a class="button secondary" href="/photos?page={{ number - 1 }}">Newer</a>{% endif %}
+      {% if files.has_next %}<a class="button secondary" href="/photos?page={{ number + 1 }}">Older</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% endif %}
+{% endblock %}

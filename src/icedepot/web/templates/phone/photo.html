@@ -1,0 +1,21 @@
+{# One archived photo or video (specs/phone-access). Expects `file` (browse.Details) and `item`. #}
+{% extends "phone/base.html" %}
+{% set active = "photos" %}
+{% block title %}{{ item.name }}: IceDepot{% endblock %}
+{% block content %}
+    <p><a class="button quiet" href="/photos">{{ icon("chevron-left") }} Archive</a></p>
+    <div class="file-media">
+      {% if item.clip %}<video controls playsinline preload="none" poster="/previews/{{ item.sha256 }}/{{ item.still }}" src="/previews/{{ item.sha256 }}/{{ item.clip }}"></video>
+      {% elif item.still %}<img src="/previews/{{ item.sha256 }}/{{ item.still }}" alt="{{ item.name }}">
+      {% else %}<p class="no-preview"><img src="/static/icons/{{ item.icon }}.svg" alt="" width="96" height="96"> No preview is stored for this file.</p>{% endif %}
+    </div>
+    <h1 class="photo-name">{{ item.name }}</h1>
+    {% set m = file.media %}
+    <dl class="facts">
+      {% if m and m.captured_at %}<div><dt>Taken</dt><dd>{{ m.captured_at|taken }}</dd></div>{% else %}<div><dt>Date</dt><dd>{{ item.day|local_day }}</dd></div>{% endif %}
+      {% if m and m.place %}<div><dt>Place</dt><dd>{{ m.place }}</dd></div>{% endif %}
+      <div><dt>Size</dt><dd>{{ item.size|size }}</dd></div>
+      <div><dt>Collection</dt><dd>{{ item.collection }}</dd></div>
+    </dl>
+    <p class="hint">This is a small preview. The full file is in Deep Archive. Restore it on the computer.</p>
+{% endblock %}

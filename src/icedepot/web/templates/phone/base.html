@@ -1,0 +1,28 @@
+{# The page around every page for a phone (specs/phone-access). It never names a folder, a bucket or an account. #}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}IceDepot{% endblock %}</title>
+  {% block head %}{% endblock %}
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/icedepot.css">
+  <link rel="stylesheet" href="/static/phone.css">
+</head>
+<body class="phone">
+  <header class="phone-top">
+    <span class="phone-brand">{{ icon("icedepot-mark", "mark") }} IceDepot</span>
+  </header>
+  <main id="content">
+    {% block content %}{% endblock %}
+  </main>
+  {% if csrf %}
+  <nav class="phone-nav" aria-label="Main">
+    <a href="/"{% if active == "send" %} aria-current="{{ 'page' if request.url.path == '/' else 'true' }}"{% endif %}>{{ icon("upload") }} Add photos</a>
+    <a href="/photos"{% if active == "photos" %} aria-current="{{ 'page' if request.url.path == '/photos' else 'true' }}"{% endif %}>{{ icon("images") }} Archive</a>
+  </nav>
+  {% endif %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -5,7 +5,7 @@ The page SHALL have a switch for the access over Wi-Fi (specs/phone-access) and 
 
 #### Scenario: Turn it on
 - **WHEN** the user turns the access on
-- **THEN** the page shows an address such as `http://192.168.1.20:4747` and the password to type on the phone
+- **THEN** the page shows an address such as `http://192.168.1.20:4233` and the password to type on the phone
 
 #### Scenario: A password that is too short
 - **WHEN** the user turns it on with the password "abc"
