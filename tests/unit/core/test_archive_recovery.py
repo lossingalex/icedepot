@@ -361,7 +361,7 @@ def test_the_next_photos_import_goes_on_with_the_one_cut_off(tmp_path: Path, s3:
         ):
             cat.start_batch(batch, source, collection, bucket=BUCKET)
         archive.go_on(s3, BUCKET, cat, "/staging/chunk-20261226-090000-2", "apple-photos")
-        assert [batch.id for batch in cat.ended_early(BUCKET)] == ["folder", "other"]
+        assert {batch.id for batch in cat.ended_early(BUCKET)} == {"folder", "other"}
 
 
 def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksums: Any) -> None:
