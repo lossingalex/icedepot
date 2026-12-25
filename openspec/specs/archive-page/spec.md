@@ -7,7 +7,7 @@ Defines the archive flow in the local web page: picking a folder, the plan with 
 ## Requirements
 
 ### Requirement: Archive page
-The local web app SHALL serve an archive page at `/archive` with a form that takes a folder path and an optional collection name. The page SHALL state that IceDepot never deletes, moves or trashes local files. Above the form it SHALL show the folders under review (specs/archive-reviews), when there are any.
+The local web app SHALL serve an archive page at `/archive` with a form that takes a folder of the computer and a folder of the archive (specs/archive-folders). The page SHALL state that IceDepot never deletes files on the computer. Above the form it SHALL show the folders under review (specs/archive-reviews), when there are any.
 
 #### Scenario: Open the archive page
 - **WHEN** the user opens `/archive` with an empty list
@@ -198,7 +198,7 @@ The archive form SHALL take a folder, the path of one file, or a folder with cho
 
 #### Scenario: One file
 - **WHEN** the user types the path of a file and asks for the plan
-- **THEN** the plan covers only that file, in the collection named after its folder
+- **THEN** the plan covers only that file, in the folder of the archive named after its folder
 
 #### Scenario: Every file unticked
 - **WHEN** the user unticks all the chosen files and asks for the plan
@@ -345,71 +345,16 @@ The report SHALL be made again, from the folder and the catalog as they are, aft
 - **WHEN** the archive cannot be reached when the page is opened
 - **THEN** the page says that the files were not checked against the archive just now, and how old its catalog is
 
-### Requirement: Collection name in sight
-The part of the archive form with the collection name and the preview choices SHALL be open when the page opens.
-
-#### Scenario: Open the archive page
-- **WHEN** the user opens `/archive`
-- **THEN** the collection name field is shown without a click
-
-### Requirement: Suggested collection names
-The collection name field SHALL suggest, sorted by name, the collections of the last archived bucket as the Folders page shows them, whether the user typed their name or it came from the folder, and the collections of the folders under review. The user SHALL be able to pick one or to type a new name. Names that cannot be a collection name SHALL be left out. The names SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still open.
-
-#### Scenario: Reuse a collection
-- **WHEN** the folder `2019` was archived with no name typed, another one was archived as `Family`, and the user opens the archive page
-- **THEN** the field suggests `2019` and `Family`, and a folder archived with `Family` picked goes to that collection
-
-#### Scenario: New collection
-- **WHEN** the user types a name that is not in the list
-- **THEN** the files go to a new collection of that name
-
-#### Scenario: Folder still under review
-- **WHEN** a folder under review is to go to the collection `Trips`, and nothing was uploaded yet
-- **THEN** the field suggests `Trips` for the next folder
-
-#### Scenario: Catalog that cannot be read
-- **WHEN** the local catalog cannot be opened
-- **THEN** the archive page opens, without the names of the archive
-
-#### Scenario: After sorting
-- **WHEN** every file of the collection `DCIM` was moved to `Family`
-- **THEN** the field suggests `Family` and not `DCIM`
-
-### Requirement: Only real collections are suggested
-The names a browser remembers from earlier forms SHALL NOT be mixed with the suggested collections.
-
-#### Scenario: A misspelled name
-- **WHEN** the user once sent the form with `Famly`, removed the folder from the list, and types `Fam` again
-- **THEN** the field suggests `Family` and not `Famly`
-
 ### Requirement: The form is kept while a folder is chosen
-Choosing a folder or files with the system's dialogs, by dropping them, or in the folder browser SHALL keep the collection name and the preview choices already in the form, also when the choice is refused. Cancelling a dialog SHALL leave the page as it is.
+Choosing a folder or files with the system's dialogs, by dropping them, or in the folder browser SHALL keep the folder of the archive, the box that keeps the name, and the preview choices already in the form, also when the choice is refused. Cancelling a dialog SHALL leave the page as it is.
 
 #### Scenario: Name first, folder next
-- **WHEN** the user types the collection name `Trips`, then chooses a folder in the Finder
+- **WHEN** the user types `Trips` as the folder of the archive, then chooses a folder in the Finder
 - **THEN** the form shows that folder and `Trips`
 
 #### Scenario: Dialog cancelled after typing
-- **WHEN** the user types a name, opens the folder dialog and cancels it
-- **THEN** the name is still in the form
-
-### Requirement: Collection names are checked in the form
-A typed name that cannot be a collection name SHALL show the form again with the rules for a name, and the folder SHALL NOT be added to the list.
-
-#### Scenario: Name with a slash
-- **WHEN** the user types `2019/summer` as the collection name
-- **THEN** the form says that the name cannot be used and why, and nothing is read
-
-### Requirement: A folder archived before keeps its collection
-The link of a folder archived before SHALL also fill in the collection that folder went to last. That name SHALL NOT follow when another folder is dropped on the page.
-
-#### Scenario: New files of a named folder
-- **WHEN** the folder `phone` was archived as `Family`, and the user follows its link under "Archived before"
-- **THEN** the form shows the folder and `Family`, and its new files go to `Family`
-
-#### Scenario: Another folder dropped after all
-- **WHEN** the user follows the link of `phone`, which fills in `Family`, and then drops the folder `Alps` on the page
-- **THEN** the form shows `Alps` with no collection name
+- **WHEN** the user types a folder of the archive, opens the folder dialog and cancels it
+- **THEN** it is still in the form
 
 ### Requirement: The folder's own name is no other choice
 A typed or picked name that is the folder's own name SHALL count as no name, so the folder is not listed or read a second time.
@@ -461,3 +406,24 @@ The archive form SHALL name the user's rules of files to leave out (specs/leave-
 #### Scenario: A rule made long ago
 - **WHEN** the user leaves out videos and opens the archive form
 - **THEN** the form says that videos are left out and links to the Settings page
+
+### Requirement: Folder of the archive in sight
+The field for the folder of the archive, the box that keeps the name of the chosen folder, and the line that shows where the files will be SHALL be in sight when the page opens.
+
+#### Scenario: Open the archive page
+- **WHEN** the user opens `/archive`
+- **THEN** the field, the box and the line are shown without a click
+
+### Requirement: A folder path is checked in the form
+A path that cannot be a folder of the archive SHALL show the form again with the reason, and the folder SHALL NOT be added to the list.
+
+#### Scenario: Two dots
+- **WHEN** the user types `2019/../summer` as the folder of the archive
+- **THEN** the form says why it cannot be used, and nothing is read
+
+### Requirement: Preview choices in short
+The preview choices of the archive form SHALL be closed when the page opens, under a line that says what is chosen, such as "Previews: photos 512 px, videos 5 seconds". Pressing it SHALL open them.
+
+#### Scenario: Open the archive page
+- **WHEN** the user opens `/archive`
+- **THEN** the line says what previews will be made, and the choices open when it is pressed

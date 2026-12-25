@@ -30,7 +30,7 @@ IceDepot SHALL search the files of one bucket in the catalog by the words typed.
 - **THEN** a search for `family` finds it, and so does a search for `samui`
 
 ### Requirement: Filters
-A search SHALL accept these filters, all optional and combined with each other and with the words: type (`photo`, `video`, `other`, one or more), date range (first and last day, inclusive), size range (smallest and largest, inclusive), camera (part of the camera name, any case), collection, and status (`verified`, `uploading`, `missing`; `verified` when not given).
+A search SHALL accept these filters, all optional and combined with each other and with the words: type (`photo`, `video`, `other`, one or more), date range (first and last day, inclusive), size range (smallest and largest, inclusive), camera (part of the camera name, any case), folder (its path, with the folders below it), and status (`verified`, `uploading`, `missing`; `verified` when not given).
 
 #### Scenario: Photos of one year
 - **WHEN** the user searches with the type `photo` and the dates 2019-01-01 to 2019-12-31
@@ -85,7 +85,7 @@ Opening a catalog of 100,000 archived files and running a search by words, a sea
 - **THEN** it fails with a message about the size and searches nothing
 
 ### Requirement: Search command options
-`icedepot search` SHALL take the filters as options (`--type`, `--from`, `--to`, `--min-size`, `--max-size`, `--camera`, `--collection`, `--status`), and `--sort`, `--limit`, `--offset`, `--bucket` and `--json` (the results as JSON). Sizes SHALL accept a number of bytes or units such as `500KB`, `10MB` or `1.5GB` (1 KB = 1,000 bytes).
+`icedepot search` SHALL take the filters as options (`--type`, `--from`, `--to`, `--min-size`, `--max-size`, `--camera`, `--folder`, `--status`), and `--sort`, `--limit`, `--offset`, `--bucket` and `--json` (the results as JSON). Sizes SHALL accept a number of bytes or units such as `500KB`, `10MB` or `1.5GB` (1 KB = 1,000 bytes).
 
 #### Scenario: JSON output
 - **WHEN** the user runs `icedepot search beach --json`

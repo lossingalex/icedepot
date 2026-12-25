@@ -22,10 +22,10 @@ IceDepot SHALL keep one open restore basket per bucket in `restores.sqlite` in t
 - **THEN** one is added and two are reported as left out
 
 ### Requirement: Fill the basket by folder, month or search
-IceDepot SHALL add in one step every verified file of the current bucket under a folder of a collection (subfolders included), every file of a month of the timeline, or every file a search with its words and filters finds.
+IceDepot SHALL add in one step every verified file of the current bucket under a folder of the archive (subfolders included), every file of a month of the timeline, or every file a search with its words and filters finds.
 
 #### Scenario: Whole folder
-- **WHEN** the user adds the folder `2019` of the collection `photos`, which holds 3 files and a subfolder with 2 files
+- **WHEN** the user adds the folder `photos/2019`, which holds 3 files and a subfolder with 2 files
 - **THEN** the basket holds those 5 files
 
 #### Scenario: Search results
@@ -87,7 +87,7 @@ A basket's status SHALL show the count of files in each state, the overall state
 - **THEN** the basket is shown as ready, with the earliest expiry
 
 ### Requirement: Restore commands
-`icedepot restore` SHALL offer: `add` (keys, `--folder COLLECTION[/PATH]`, `--month YYYY-MM`, or `--search WORDS` with the search filters), `remove` (keys), `clear`, `show` (the basket and its estimate, with `--tier` and `--days`), `request` (`--tier`, `--days`, `--yes`), `status` (one basket or every requested basket; `--offline` shows the recorded status) and `list` (requested baskets). Commands that only change or show the basket SHALL make no AWS call.
+`icedepot restore` SHALL offer: `add` (keys, `--folder PATH`, `--month YYYY-MM`, or `--search WORDS` with the search filters), `remove` (keys), `clear`, `show` (the basket and its estimate, with `--tier` and `--days`), `request` (`--tier`, `--days`, `--yes`), `status` (one basket or every requested basket; `--offline` shows the recorded status) and `list` (requested baskets). Commands that only change or show the basket SHALL make no AWS call.
 
 #### Scenario: Show without sign-in
 - **WHEN** the user runs `icedepot restore show` while not signed in
@@ -147,7 +147,7 @@ The request form of the Restore page SHALL say which files its price was worked 
 The pages SHALL call a requested basket by what it holds, such as "4 files from Family photos" or the name of its only file, and SHALL show its dates in words. The id and the basket file SHALL stay available on its page.
 
 #### Scenario: Files of one collection
-- **WHEN** a request holds 4 files of the collection Family photos
+- **WHEN** a request holds 4 files of the folder Family photos
 - **THEN** its page is titled "4 files from Family photos"
 
 ### Requirement: Page of a request

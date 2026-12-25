@@ -58,6 +58,10 @@ The field SHALL suggest the folders of the last archived bucket, as the Folders 
 - **WHEN** 20 folders contain the typed text
 - **THEN** 8 are shown, and a line says that there are 12 more and to keep typing
 
+#### Scenario: Only what is typed
+- **WHEN** the one folder that fits is exactly what is typed
+- **THEN** no list opens over the line below
+
 ### Requirement: Suggestions stay out of the way
 The user SHALL be able to pick a suggestion with the keyboard, the mouse or a finger, or to type a new folder. The suggestions SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still work. What a browser remembers from earlier forms SHALL NOT be mixed in.
 

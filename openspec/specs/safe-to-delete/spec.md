@@ -108,7 +108,7 @@ The report SHALL list the topmost safe folders, the safe files that are not insi
 - **THEN** only `trip/` is listed as a safe folder, and its files are counted but not listed one by one
 
 ### Requirement: Where did my files go note
-On request, IceDepot SHALL write a plain UTF-8 text note to a path the user chooses, holding the date and time, when the files were last looked at, the source folder, the collection, the bucket, the key prefixes of the listed keys, how to get the files back with and without IceDepot, the restore wait and cost reminder, and one line per safe file from its relative path to its key. It SHALL say how many files were left out as not safe.
+On request, IceDepot SHALL write a plain UTF-8 text note to a path the user chooses, holding the date and time, when the files were last looked at, the source folder, the folder of the archive, the bucket, the key prefixes of the listed keys, how to get the files back with and without IceDepot, the restore wait and cost reminder, and one line per safe file from its relative path to its key. It SHALL say how many files were left out as not safe.
 
 #### Scenario: Note saved
 - **WHEN** the user asks for the note at `~/Desktop/2019-where.txt` after archiving a folder
