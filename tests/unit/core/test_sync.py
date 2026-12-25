@@ -565,6 +565,51 @@ def test_a_delete_that_was_cut_off_is_taken_in(tmp_path: Path, s3: Any) -> None:
     assert sync.sync(s3, BUCKET, folder=tmp_path).action is UP_TO_DATE
 
 
+def test_a_record_that_changes_nothing_is_counted(tmp_path: Path, s3: Any) -> None:
+    """The delete was cut off before the first file went: one merge, not one at each sync."""
+    two_files(s3, tmp_path)
+    deletions.write(s3, BUCKET, datetime.now(UTC), "laptop", objects=[{"key": "data/p/a.jpg"}])
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is sync.Action.MERGED
+    assert keys(tmp_path) == ["data/p/a.jpg", "data/p/b.jpg"]
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is UP_TO_DATE
+
+
+def test_a_catalog_removed_by_hand_is_saved_again(tmp_path: Path, s3: Any) -> None:
+    two_files(s3, tmp_path)
+    record_of_a_delete(s3, "a.jpg")
+    sync.sync(s3, BUCKET, folder=tmp_path)
+    for snap in snapshot.list_snapshots(s3, BUCKET):
+        s3.delete_object(Bucket=BUCKET, Key=snap.key)
+    assert not sync.look(s3, BUCKET, folder=tmp_path)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is sync.Action.MERGED
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+
+
+@pytest.mark.parametrize("computer", ["new", "behind", "lost its catalog"])
+def test_a_cut_off_delete_is_merged_into_the_catalog_of_the_bucket(
+    tmp_path: Path, s3: Any, computer: str
+) -> None:
+    """Not into an older one: the manifests do not tell the folder and the result of a run."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    run, report = "20261225T100000Z-aaaaaa", '{"counts": {"failed": 1}}'
+    two_files(s3, one)
+    if computer == "behind":
+        sync.sync(s3, BUCKET, folder=two)
+    with catalog.open_catalog(one) as cat:
+        cat.start_batch(run, "/Users/me/Pictures", "p", bucket=BUCKET)
+        cat.finish_batch(run, files=1, size=3, report=report)
+    archive_on(s3, one, "c.jpg", "cd" * 32, run, "desktop")
+    if computer == "lost its catalog":
+        sync.sync(s3, BUCKET, folder=two)
+        catalog.catalog_path(two).unlink()
+    record_of_a_delete(s3, "a.jpg")
+    assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.MERGED
+    assert keys(two) == ["data/p/b.jpg", "data/p/c.jpg"]
+    with catalog.open_read_only(two) as cat:
+        assert cat.query("SELECT source, report FROM batches") == [("/Users/me/Pictures", report)]
+
+
 @pytest.mark.parametrize("deleting", [False, True])
 def test_a_run_here_takes_in_a_delete_that_was_cut_off(
     tmp_path: Path, s3: Any, deleting: bool

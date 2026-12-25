@@ -457,6 +457,8 @@ def _missed_delete(s3: Any, bucket: str, info: marker.CatalogInfo | None) -> boo
     try:
         stored = s3.head_object(Bucket=bucket, Key=info.snapshot)
     except (ClientError, BotoCoreError) as error:
+        if deletions.reason(error) in ("404", "NoSuchKey", "NotFound"):
+            return True  # removed by hand: nothing says what it took in. A merge saves a new one
         raise SyncError(f"the catalog could not be read ({deletions.reason(error)})") from None
     known = snapshot.taken_in(stored)
     if known is None:  # saved by an older IceDepot: only S3's times tell
@@ -518,9 +520,11 @@ def sync(
         if empty:
             return SyncResult(Action.NOTHING, bucket)
         return _under_lock(s3, bucket, None, record, folder, device, clock)
-    if interrupted or _missed_delete(s3, bucket, info):
+    level = not differs and _same(record, info)
+    missed = _missed_delete(s3, bucket, info)
+    if interrupted or (missed and (level or local_changed)):
         return _under_lock(s3, bucket, info, record, folder, device, clock)
-    if not differs and _same(record, info):
+    if level:
         followed = _follow_moves(s3, bucket, folder)
         if followed.changed:
             return _under_lock(s3, bucket, info, record, folder, device, clock, followed)
@@ -537,6 +541,9 @@ def sync(
         )
     if not local_changed:
         result = _download(s3, bucket, info, digest, folder, clock)
+        if missed:  # now merge: without that catalog, the details of the other runs would be lost
+            record = load_records(folder).get(bucket)
+            return _under_lock(s3, bucket, info, record, folder, device, clock)
         followed = _follow_moves(s3, bucket, folder)
         if not followed.changed:
             result.warnings += _move_warnings(followed)

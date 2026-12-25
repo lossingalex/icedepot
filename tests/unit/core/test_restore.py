@@ -366,6 +366,18 @@ def test_a_failed_file_does_not_hold_the_email_back(
     assert restore.request(store, fake, BUCKET, result.basket.id, clock=clock).requested == 1
 
 
+def test_a_file_there_at_the_second_request_brings_no_email(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    """S3 sends no event for it. Without ``.sent``, a file of another basket could bring the
+    email of this one once more, long after its copies ended."""
+    fake = FakeS3({}, {KEYS[2]: error("SlowDown")})
+    result = requested(cat, store, fake)
+    fake.restores = {KEYS[2]: 200}
+    assert restore.request(store, fake, BUCKET, result.basket.id, clock=clock).ready == 1
+    assert fake.deleted == [restore.ready_marker_key(result.basket.id, KEYS[2])]
+
+
 def test_no_marks_when_every_file_failed_or_aws_is_gone(
     cat: catalog.Catalog, store: restore.Store
 ) -> None:

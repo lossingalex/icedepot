@@ -1152,7 +1152,7 @@ def request(
         answers = list(pool.map(lambda key: _restore_one(s3, bucket, key, tier, days, stamp), todo))
         results = list(zip(todo, answers, strict=True))
         store._record(basket.id, results)
-        if basket.requested_at is not None and any(a.state in (REQUESTED, READY) for a in answers):
+        if basket.requested_at is not None and any(a.state == REQUESTED for a in answers):
             # Files asked for again: the email of the others may be sent already, and there is one
             # for each ``.sent``. Before the markers, which can make the function send it.
             _take_away(s3, bucket, [f"{BASKETS_PREFIX}{basket.id}.sent"])

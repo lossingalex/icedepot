@@ -203,7 +203,7 @@ def create_app(
         return JSONResponse(*find(request))
 
     def up_to_date(bucket: str) -> bool:
-        """Sync the catalog of ``bucket`` now. False when it may be older than the bucket."""
+        """Look at ``bucket``, and sync when something changed. False when that was not possible."""
         last = last_overview.last
         if last is None or last.connection.bucket != bucket:
             return False

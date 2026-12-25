@@ -56,6 +56,14 @@ A deletion record that the bucket's catalog does not take in SHALL count as a ch
 - **WHEN** the catalog does not say how many records it takes in
 - **THEN** a record that S3 received after that catalog, or in the same second, counts as not taken in
 
+#### Scenario: New computer
+- **WHEN** a delete was cut off on one computer, and another computer with no catalog, or an older one, syncs
+- **THEN** it downloads the bucket's catalog first and then takes the delete in, so the folder and the result of each upload stay known
+
+#### Scenario: Catalog removed by hand
+- **WHEN** the catalog file that the bucket names was deleted on the AWS page, and there is a deletion record
+- **THEN** the next sync of a computer with a catalog saves a new one, and uploads and deletes go on
+
 ## MODIFIED Requirements
 
 ### Requirement: Home page sync
