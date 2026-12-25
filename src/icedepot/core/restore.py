@@ -23,7 +23,7 @@ import logging
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -312,6 +312,24 @@ def ready_marker_key(basket_id: str, key: str) -> str:
     return f"{BASKETS_PREFIX}{basket_id}/ready/{digest}"
 
 
+def still_archived(cat: Catalog, bucket: str, keys: Iterable[str]) -> set[str]:
+    """Those of ``keys`` that the catalog holds as verified files of ``bucket``."""
+    found = ((key, cat.object_by_key(key, bucket)) for key in keys)
+    return {key for key, obj in found if obj is not None and obj.status == STATUS_VERIFIED}
+
+
+def forget_deleted(bucket: str, keys: Collection[str]) -> None:
+    """Take files just deleted from the archive out of the open basket. Never raises: the basket
+    is looked at again when it is shown and when it is requested."""
+    if not keys or not store_path().exists():
+        return
+    try:
+        with open_store() as store:
+            store.remove(bucket, keys)
+    except RestoreError as error:
+        log.warning("Deleted files not taken out of the restore basket: %s", error)
+
+
 def new_basket_id(clock: Clock = _utc_now) -> str:
     return f"{clock().astimezone(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
 
@@ -492,6 +510,20 @@ class Store:
             ]
         )
         return len(taken)
+
+    def tidy(self, cat: Catalog, bucket: str) -> int:
+        """Take the files out of the open basket that left the archive since they were added: the
+        number taken out."""
+        basket_id = self.open_id(bucket)
+        known = (
+            "SELECT 1 FROM batches WHERE bucket = ? UNION SELECT 1 FROM objects WHERE bucket = ?"
+        )
+        if basket_id is None or not cat.query(known, (bucket, bucket)):
+            return 0  # a lost catalog says nothing about the archive
+        rows = self._rows("SELECT key FROM items WHERE basket_id = ?", (basket_id,))
+        keys = [str(row[0]) for row in rows]
+        there = still_archived(cat, bucket, keys)
+        return self.remove(bucket, set(keys) - there) if len(there) < len(keys) else 0
 
     def clear(self, bucket: str) -> int:
         """Empty the open basket; the number of files taken out."""
@@ -976,6 +1008,30 @@ def _mark_ready(s3: Any, bucket: str, basket_id: str, key: str) -> bool:
     return True
 
 
+def _mark_failed(
+    s3: Any, bucket: str, basket_id: str, keys: list[str], pool: ThreadPoolExecutor
+) -> int:
+    """Mark the files that S3 refused, for the email: it waits for a marker of every file of the
+    basket, so one that failed would hold it back for all the others. The first one alone: with
+    no answer for it, the others are not tried. The number not marked."""
+    if not keys or not _mark_ready(s3, bucket, basket_id, keys[0]):
+        return len(keys)
+    marked = pool.map(lambda key: _mark_ready(s3, bucket, basket_id, key), keys[1:])
+    return sum(not done for done in marked)
+
+
+def _unmark(s3: Any, bucket: str, basket_id: str, keys: list[str]) -> None:
+    """Take the markers of failed files away before they are asked for again: the email waits for
+    them now. A marker that stays only means that the email may come too early."""
+    for start in range(0, len(keys), 1000):
+        markers = [{"Key": ready_marker_key(basket_id, key)} for key in keys[start : start + 1000]]
+        try:
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": markers, "Quiet": True})
+        except (ClientError, BotoCoreError) as error:
+            log.warning("Ready markers of basket %s not taken away: %s", basket_id, error)
+            return
+
+
 def _restore_one(s3: Any, bucket: str, key: str, tier: str, days: int, now: str) -> Answer:
     try:
         answer = s3.restore_object(
@@ -1085,13 +1141,17 @@ def request(
     if basket.requested_at is None:
         store._mark_requested(basket, tier, days, now, [item.key for item in later], next_id)
     todo = [item.key for item in basket.items if item.state in (IN_BASKET, FAILED)]
+    _unmark(s3, bucket, basket.id, [item.key for item in basket.items if item.state == FAILED])
     stamp = _text(now)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         answers = list(pool.map(lambda key: _restore_one(s3, bucket, key, tier, days, stamp), todo))
-    results = list(zip(todo, answers, strict=True))
-    store._record(basket.id, results)
-    ready_keys = [key for key, answer in results if answer.state == READY]
-    unmarked = sum(1 for key in ready_keys if not _mark_ready(s3, bucket, basket.id, key))
+        results = list(zip(todo, answers, strict=True))
+        store._record(basket.id, results)
+        ready_keys = [key for key, answer in results if answer.state == READY]
+        unmarked = sum(1 for key in ready_keys if not _mark_ready(s3, bucket, basket.id, key))
+        failed = [key for key, answer in results if answer.state == FAILED]
+        if len(failed) < len(basket.items):  # else there is nothing to wait for
+            unmarked += _mark_failed(s3, bucket, basket.id, failed, pool)
     updated = store.basket(basket.id)
     assert updated is not None  # noqa: S101
     return Requested(

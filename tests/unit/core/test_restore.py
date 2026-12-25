@@ -77,6 +77,9 @@ def store() -> Iterator[restore.Store]:
         yield found
 
 
+KEYS = ("data/trip/a.jpg", "data/trip/day 2/b.jpg", "data/trip/day 2/c.mov")
+
+
 def ids(cat: catalog.Catalog, *paths: str, bucket: str = BUCKET) -> list[int]:
     found = []
     for path in paths:
@@ -251,6 +254,8 @@ class FakeS3:
         self.restores = restores or {}
         self.puts: list[str] = []
         self.refuse_markers: Exception | None = None
+        self.refuse_deletes: Exception | None = None
+        self.deleted: list[str] = []
 
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         self.puts.append(kwargs["Key"])
@@ -259,6 +264,12 @@ class FakeS3:
             assert kwargs["Body"] == b""
             if self.refuse_markers:
                 raise self.refuse_markers
+        return {}
+
+    def delete_objects(self, **kwargs: Any) -> dict[str, Any]:
+        if self.refuse_deletes:
+            raise self.refuse_deletes
+        self.deleted += [one["Key"] for one in kwargs["Delete"]["Objects"]]
         return {}
 
     def restore_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -329,6 +340,59 @@ def test_a_marker_not_reached_is_counted(cat: catalog.Catalog, store: restore.St
     fake = FakeS3({}, {"data/trip/a.jpg": 200})
     fake.refuse_markers = EndpointConnectionError(endpoint_url="https://s3.example")
     assert requested(cat, store, fake).unmarked == 1
+
+
+def test_a_failed_file_does_not_hold_the_email_back(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    fake = FakeS3({}, {KEYS[1]: error("NoSuchKey"), KEYS[2]: error("AccessDenied")})
+    result = requested(cat, store, fake)
+    assert (result.requested, result.failed, result.unmarked) == (1, 2, 0)
+    marks = [restore.ready_marker_key(result.basket.id, key) for key in KEYS[1:]]
+    assert fake.puts[1:] == marks and fake.deleted == []
+    # Asked for again: the email waits for them now, so their markers go first.
+    fake.restores = {KEYS[2]: error("AccessDenied")}
+    again = restore.request(store, fake, BUCKET, result.basket.id, clock=clock)
+    assert (again.requested, again.failed) == (1, 1)
+    assert fake.deleted == marks
+    assert fake.puts[len(marks) + 1 :] == [result.basket.basket_key, marks[1]]
+    # A marker that stays only lets the email come too early.
+    fake.restores, fake.refuse_deletes = {}, error("AccessDenied")
+    assert restore.request(store, fake, BUCKET, result.basket.id, clock=clock).requested == 1
+
+
+def test_no_marks_when_every_file_failed_or_aws_is_gone(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    gone = EndpointConnectionError(endpoint_url="https://s3.example")
+    fake = FakeS3({}, dict.fromkeys(KEYS, gone))
+    result = requested(cat, store, fake)
+    assert result.failed == 3 and len(fake.puts) == 1  # nothing will come: no email to send
+    fake.restores = dict.fromkeys(KEYS[1:], gone)
+    fake.refuse_markers = gone
+    again = restore.request(store, fake, BUCKET, result.basket.id, clock=clock)
+    assert (again.failed, again.unmarked) == (2, 2)
+    assert len(fake.puts) == 3  # the basket file, and one marker: the other is not tried
+
+
+def test_files_that_left_the_archive_leave_the_basket(
+    cat: catalog.Catalog, store: restore.Store
+) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov"), clock)
+    assert store.tidy(cat, BUCKET) == 0
+    a, b = ids(cat, "a.jpg", "day 2/b.jpg")
+    cat.set_status(a, catalog.STATUS_MISSING)
+    cat.remove_objects([b])
+    assert store.tidy(cat, BUCKET) == 2 and store.tidy(cat, BUCKET) == 0
+    assert [item.key for item in store.open_basket(BUCKET).items] == [KEYS[2]]
+
+
+def test_a_lost_catalog_does_not_empty_the_basket(
+    cat: catalog.Catalog, store: restore.Store, tmp_path: Path
+) -> None:
+    store.add(cat, BUCKET, ids(cat, "a.jpg"), clock)
+    with catalog.open_catalog(tmp_path / "new") as empty:
+        assert store.tidy(empty, BUCKET) == 0
 
 
 def test_ready_marker_key_matches_the_email_function() -> None:

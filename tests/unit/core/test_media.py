@@ -14,7 +14,8 @@ from typing import Any
 
 import imageio_ffmpeg
 import pytest
-from PIL import Image
+from PIL import EpsImagePlugin, Image
+from PIL.JpegImagePlugin import JpegImageFile
 
 from icedepot.core import bmff, media
 from tests import box_fixtures as boxes
@@ -207,6 +208,53 @@ def test_large_jpeg_is_read_at_a_reduced_size(
     assert picture(prepared.thumbnails[media.GRID]).size == (50, 30)
 
 
+def test_a_photo_of_two_pictures_is_read_like_a_jpeg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many phones save a JPEG that holds a second, small picture (MPO)."""
+    path = tmp_path / "phone.jpg"
+    first = Image.new("RGB", (640, 480), "red")
+    first.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", (64, 48))])
+    with Image.open(path) as image:
+        assert image.format == "MPO"
+    sizes: list[Any] = []
+    draft = JpegImageFile.draft
+    monkeypatch.setattr(
+        JpegImageFile,
+        "draft",
+        lambda self, mode, size: sizes.append(size) or draft(self, mode, size),
+    )
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 200_000)
+    prepared = prepare(path)
+    monkeypatch.undo()
+    assert prepared.problem == "" and media.GRID in prepared.thumbnails
+    assert sizes
+
+
+@pytest.mark.parametrize("name", ["a.jpg", "a.png", "a.tif", "a.webp"])
+def test_a_file_that_is_not_the_picture_its_name_says_starts_no_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    path = tmp_path / name
+    path.write_bytes(
+        b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 9 9\n%%EndComments\nshowpage\n%%EOF\n"
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *_, **__: pytest.fail("started a program"))
+    monkeypatch.setattr(subprocess, "check_call", lambda *_, **__: pytest.fail("started one"))
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", "gs")
+    prepared = prepare(path, tools=NO_FFMPEG)
+    assert prepared.thumbnails == {} and prepared.problem
+
+
+@pytest.mark.parametrize("kind", ["GIF", "BMP", "AVIF", "PNG"])
+def test_a_picture_saved_under_a_wrong_ending_keeps_its_thumbnail(
+    tmp_path: Path, kind: str
+) -> None:
+    path = tmp_path / "a.jpg"
+    Image.new("RGB", (60, 40), "blue").save(path, kind)
+    assert media.GRID in prepare(path).thumbnails
+
+
 def test_16_bit_grey_png_keeps_its_tones(tmp_path: Path) -> None:
     path = tmp_path / "scan.png"
     image = Image.new("I;16", (64, 32))
@@ -392,6 +440,29 @@ def test_ffmpeg_command_allows_local_files_only(tmp_path: Path) -> None:
     assert command[command.index("-i") + 1] == f"file:{path.resolve()}"
     assert command[-1] == "pipe:1"
     assert seen[1][seen[1].index("-ss") + 1] == "0.000"
+
+
+@pytest.mark.parametrize(
+    "playlist",
+    [
+        "#EXTM3U\n#EXTINF:1,\nother.ts\n#EXT-X-ENDLIST\n",
+        "ffconcat version 1.0\nfile other.ts\n",
+    ],
+)
+def test_a_playlist_named_as_a_video_reads_no_other_file(tmp_path: Path, playlist: str) -> None:
+    other = video(tmp_path / "other.mp4")
+    subprocess.run(  # noqa: S603 - the test's own ffmpeg
+        [str(LINUX.ffmpeg), "-v", "error", "-i", other, "-c", "copy", tmp_path / "other.ts"],
+        check=True,
+    )
+    path = tmp_path / "clip.mp4"
+    path.write_text(playlist)
+    assert prepare(path).problem == "ffmpeg found no picture in the video"
+    clip, problem = media.make_clip(path, LINUX)
+    assert clip is None and problem
+    # A video saved under another ending is still read.
+    (tmp_path / "other.ts").replace(path)
+    assert media.GRID in prepare(path, tools=LINUX).thumbnails
 
 
 def test_long_video_is_not_tried_twice(tmp_path: Path) -> None:

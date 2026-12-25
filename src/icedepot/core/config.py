@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +30,8 @@ MIN_PREVIEW_LIMIT = 1
 MAX_PREVIEW_LIMIT = 1000
 
 _KEY = re.compile(r"^[a-z_]+$")
+# Two pages can save at the same moment: one after the other, so neither change is lost.
+_saving = threading.RLock()
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d+$")
 _ACCOUNT = re.compile(r"^\d{12}$")
 
@@ -144,8 +148,21 @@ def _size(size: int | None) -> str | None:
     return None if size is None else sizes.exact(size)
 
 
+def change(edit: Callable[[Settings], Settings], folder: Path | None = None) -> Settings:
+    """Save what ``edit`` makes of the settings as they are now, and return them. Nothing is
+    written when it changes nothing. Raises ConfigError or OSError."""
+    with _saving:
+        before = load(folder)
+        after = edit(before)
+        if after != before:
+            save(after, folder)
+        return after
+
+
 def save(settings: Settings, folder: Path | None = None) -> Path:
-    """Write the settings. Only flat string keys, so no TOML library is needed to write."""
+    """Write the settings. Only flat string keys, so no TOML library is needed to write.
+
+    To change one of them, use ``change``: it keeps what another page saved meanwhile."""
     target = folder or data_dir()
     target.mkdir(parents=True, exist_ok=True)
     lines = ["# IceDepot settings. No secrets are stored here.\n"]
@@ -169,7 +186,9 @@ def save(settings: Settings, folder: Path | None = None) -> Path:
             raise ConfigError(f"Cannot store {key}.")
         lines.append(f'{key} = "{value}"\n')
     path = target / CONFIG_FILE
-    temporary = path.with_suffix(".toml.tmp")
-    temporary.write_text("".join(lines), encoding="utf-8")
-    temporary.replace(path)
+    # A name of its own: the app and a command in the terminal can save at the same moment.
+    temporary = path.with_suffix(f".toml.{os.getpid()}.tmp")
+    with _saving:
+        temporary.write_text("".join(lines), encoding="utf-8")
+        temporary.replace(path)
     return path

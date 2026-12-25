@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from icedepot.core import archive_job, cost, plan
+from icedepot.web import human
 from icedepot.web.runner import Review, not_saved
 
 Phase = archive_job.Phase
@@ -157,11 +158,14 @@ def row(review: Review, uploading: bool = False) -> Row:
         # What was safe to delete then may not be now: the page of the folder looks again.
         safe = state.report is not None and state.report.safe
         text = "Open it to see what is safe to delete here" if safe else "Open it for the details"
+        if state.report is not None:
+            at = human.moment(state.report.checked)
+            text = f"{at[:1].upper()}{at[1:]}. {text}"
         if rules := by_rules_text(state):
             text = f"{rules.strip()} {text}"
             if state.plan is not None and not state.plan.entries:
                 return made("", "Nothing archived", text)
-        return made("archived", "Archived", text)
+        return made("archived", "Finished", text)
     if phase is Phase.STOPPED:
         return made("", "Stopped", "What was done is kept", again="Go on")
     if state.can_upload:

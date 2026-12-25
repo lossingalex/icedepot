@@ -310,6 +310,50 @@ def test_ended_and_failed_files_go_back_to_the_basket(session: boto3.Session) ->
     assert page.post("/restore/nope/again", {}).status_code == 404
 
 
+def forget(*keys: str) -> None:
+    """What a sync does with files that another computer deleted from the archive."""
+    with catalog.open_catalog() as cat:
+        cat.remove_objects([object_id(key) for key in keys])
+
+
+def test_files_deleted_from_the_archive_leave_the_basket(session: boto3.Session) -> None:
+    page = Page(signed_in(session))
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    price = seen(page)
+    forget(KEYS[1])
+    refused = page.post("/restore/request", {"tier": "Bulk", "days": "1", "seen": price})
+    assert refused.status_code == 409 and "Nothing was requested" in refused.text
+    assert basket_keys() == [KEYS[0], KEYS[2]]
+    forget(KEYS[0])
+    html = page.client.get("/restore").text
+    assert "1 file was taken out of the basket: it is not in the archive any more." in html
+    assert "taken out of the basket" not in page.client.get("/restore").text
+    assert basket_keys() == [KEYS[2]]
+
+
+@pytest.mark.parametrize("deleted", [1, 2])
+def test_only_files_still_archived_are_offered_again(session: boto3.Session, deleted: int) -> None:
+    page = Page(signed_in(session))
+    page.post("/restore/add", {"scope": "folder", "collection": "trip"})
+    where = page.post("/restore/request", {"tier": "Bulk", "days": "1", "seen": seen(page)})
+    location = where.headers["location"]
+    with sqlite3.connect(restore.store_path()) as db:
+        db.execute("UPDATE items SET state = 'failed' WHERE key IN (?, ?)", KEYS[:2])
+    html = page.client.get(location).text
+    assert "The archived originals are still there. Put these files back" in html
+    forget(*KEYS[:deleted])
+    html = page.client.get(location).text
+    assert "2 files could not be restored" in html
+    if deleted == 1:
+        assert "1 file is not in the archive any more, so it cannot be restored." in html
+        assert "The archived original is still there. Put this file back" in html
+        assert "Put 1 file back in the basket" in html
+        assert page.post(f"{location}/again", {}).headers["location"] == "/restore?added=1"
+    else:
+        assert "2 files are not in the archive any more, so they cannot be restored." in html
+        assert "still there" not in html and "back in the basket" not in html
+
+
 def test_free_meter() -> None:
     assert restore_pages.free_meter(100, 70, 20) == restore_pages.FreeMeter(30, 20)
     assert not restore_pages.free_meter(100, 70, 20).over

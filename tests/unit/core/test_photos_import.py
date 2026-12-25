@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from icedepot.core import photos_import
+from icedepot.core import archive_delete, catalog, photos_import
 from icedepot.core.photos_import import (
     ARCHIVED_ALBUM,
     GB,
@@ -314,3 +314,49 @@ def test_a_declined_chunk_blames_only_failed_exports() -> None:
     assert photos_import.failed_items([kept, failed], both) == ["failed"]
     alone = photos_import.album_decision([kept], set())
     assert photos_import.failed_items([kept], alone) == ["kept"]
+
+
+def test_the_photos_import_is_known_by_its_folder_or_its_collection() -> None:
+    bucket = "icedepot-123456789012-eu-west-3"
+    staging = "/Users/me/Library/Application Support/icedepot/photos-staging"
+    sources = {
+        "p1": f"{staging}/chunk-20261225-101500",
+        "p2": "D:\\staging\\chunk-20261225-101500-2",
+        "f1": "/photos/chunk-20261225",
+        "f2": f"{staging}/chunk-20261225-101500/inside",
+    }
+    with catalog.open_catalog() as cat:
+        for batch, source in sources.items():
+            cat.start_batch(batch, source, "Trips", bucket)
+
+        def add(name: str, batch: str | None = None, collection: str = "Trips") -> int:
+            return cat.add_object(
+                bucket=bucket,
+                key=f"data/{collection}/{name}",
+                collection=collection,
+                rel_path=name,
+                size=1,
+                sha256=name.ljust(64, "0"),
+                mtime_ns=0,
+                status=catalog.STATUS_VERIFIED,
+                batch_id=batch,
+            ).id
+
+        yes = {add("a1", "p1"), add("a2", "p2"), add("a3", None, "apple-photos")}
+        add("b1", "f1"), add("b2", "f2"), add("b3")
+        # Archived from a folder first, then found again by the import.
+        for name, batch, collection in (("a4", "p1", "Trips"), ("a5", None, "apple-photos")):
+            yes.add(again := add(name, "f1"))
+            cat.add_alias(again, collection, "IMG.JPG", batch)
+        cat.add_alias(add("b4", "f1"), "Trips", "again.jpg", "f2")
+        assert photos_import.imported(cat, bucket, cat.all_objects()) == yes
+        assert photos_import.imported(cat, bucket, cat.all_objects()[:1]) == {min(yes)}
+        deletion = archive_delete.plan(cat, bucket, ["data/Trips/a1", "data/Trips/b1"])
+        assert deletion.photos_text() == (
+            "1 file came from Apple Photos. If this photo is still in Photos, take it out of the "
+            'album "IceDepot: archived" there. A photo in that album looks archived and safe to '
+            "delete, and the import leaves it out."
+        )
+        assert deletion.photos_text({"data/Trips/b1"}) == ""
+        both = archive_delete.plan(cat, bucket, ["data/Trips/a1", "data/apple-photos/a3"])
+        assert both.photos_text().startswith("2 files came from Apple Photos. If these photos are")

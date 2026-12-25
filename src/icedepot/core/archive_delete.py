@@ -33,7 +33,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -50,7 +50,9 @@ from icedepot.core import (
     marker,
     media,
     moves,
+    photos_import,
     places,
+    restore,
     snapshot,
     storage,
     sync,
@@ -137,6 +139,7 @@ class Planned:
     live_of: str = ""  # the path of its photo, for the video of a Live Photo planned with it
     shown_at: str = ""  # where IceDepot shows it, when it was moved there
     video_kept: str = ""  # the key of its Live Photo video, when that one is not deleted
+    from_photos: bool = False  # the Apple Photos import archived it
 
     @property
     def place(self) -> str:
@@ -198,6 +201,19 @@ class DeletePlan:
             f"{_count(len(early), 'file')} {'was' if len(early) == 1 else 'were'} stored for less."
         )
 
+    def photos_text(self, keys: Collection[str] | None = None) -> str:
+        """What to do in Apple Photos about the files that came from there (only those of ``keys``
+        when given), or "" when there are none."""
+        count = sum(item.from_photos and (keys is None or item.key in keys) for item in self.items)
+        if not count:
+            return ""
+        photos, them = ("this photo is", "it") if count == 1 else ("these photos are", "them")
+        return (
+            f"{_count(count, 'file')} came from Apple Photos. If {photos} still in Photos, take "
+            f'{them} out of the album "{photos_import.ARCHIVED_ALBUM}" there. A photo in that '
+            "album looks archived and safe to delete, and the import leaves it out."
+        )
+
 
 @dataclass
 class DeleteResult:
@@ -211,6 +227,11 @@ class DeleteResult:
     changed: bool = False  # the catalog was written: a snapshot is due
     partly: list[str] = field(default_factory=list)  # may be partly deleted, recorded missing
     stopped: bool = False  # the person asked to stop, or the lock was lost
+
+    @property
+    def gone(self) -> set[str]:
+        """The files that are not whole in the archive any more."""
+        return {*self.deleted, *self.partly}
 
 
 def _count(number: int, word: str) -> str:
@@ -292,6 +313,7 @@ def plan_objects(
     minimum = int(prices.minimum_days) if prices else _minimum_days()
     live_of, kept_videos = live_of or {}, kept_videos or {}
     shared = cat.contents_kept(bucket, (obj.id for obj in found))
+    from_photos = photos_import.imported(cat, bucket, found)
     taken: set[str] = set()
     items = []
     for obj in found:
@@ -335,6 +357,7 @@ def plan_objects(
                 live_of=live_of.get(obj.id, ""),
                 shown_at="" if obj.shown_path is None else places.join(*obj.place),
                 video_kept=kept_videos.get(obj.id, ""),
+                from_photos=obj.id in from_photos,
             )
         )
     return DeletePlan(bucket, tuple(items), minimum, prices is not None)
@@ -614,6 +637,7 @@ def delete(
                 break
             together = GROUP
     result.not_done += [item.key for item in left]
+    restore.forget_deleted(deletion.bucket, result.gone)
     return result
 
 

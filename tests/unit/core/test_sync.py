@@ -7,6 +7,7 @@ import gzip
 import json
 import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from icedepot.core import bucket_files, catalog, marker, snapshot, storage, sync
 from tests.s3_checksums import BUCKET, REGION, make_bucket
 
 SHA = "ab" * 32
+UP_TO_DATE = sync.Action.UP_TO_DATE
 
 
 @pytest.fixture
@@ -102,6 +104,31 @@ def test_upload_then_up_to_date(tmp_path: Path, s3: Any) -> None:
     second = sync.sync(s3, BUCKET, folder=tmp_path, device="desktop")
     assert second.action is sync.Action.UP_TO_DATE
     assert second.summary() == "Catalog up to date with the bucket."
+
+
+def test_the_time_of_the_last_match_moves_on_when_nothing_is_new(tmp_path: Path, s3: Any) -> None:
+    add(tmp_path, "a.jpg")
+    morning, noon, evening = (datetime(2026, 12, 25, hour, tzinfo=UTC) for hour in (8, 12, 20))
+    sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: morning)
+    before = sync.load_records(tmp_path)[BUCKET]
+    assert before.synced_at == "2026-12-25T08:00:00Z"
+    assert sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: noon).action is UP_TO_DATE
+    assert sync.load_records(tmp_path)[BUCKET] == replace(before, synced_at="2026-12-25T12:00:00Z")
+    # Not when another IceDepot on this computer synced in the meantime.
+    newer = replace(before, generation=9)
+    sync.save_record(BUCKET, newer, tmp_path)
+    sync._matched_again(BUCKET, before, tmp_path, evening)
+    assert sync.load_records(tmp_path)[BUCKET] == newer
+    # And a record that cannot be written does not stop the sync.
+    sync.save_record(BUCKET, before, tmp_path)
+    with pytest.MonkeyPatch.context() as full:
+
+        def refused(*_: object) -> None:
+            raise sync.SyncError("cannot be written")
+
+        full.setattr(sync, "save_record", refused)
+        assert sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: evening).action is UP_TO_DATE
+    assert sync.load_records(tmp_path)[BUCKET] == before
 
 
 def test_local_newer_after_a_run_without_snapshot(tmp_path: Path, s3: Any) -> None:

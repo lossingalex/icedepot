@@ -817,11 +817,11 @@ def test_files_that_did_not_go_up_are_said_and_kept_for_a_new_try(
     else:
         assert "Not all archived one 1 file not archived, left in place" in text
         assert data_keys(session) == ["data/one/one.jpg", "data/two/two.jpg"]
+    page.runner._start = lambda work: work()
     assert "Try this folder again" in page.text(f"/archive/run?id={about(page, 'one')['id']}")
     assert "one" in saved()  # also there after a restart
 
     monkeypatch.setattr(storage, "upload", upload)
-    page.runner._start = lambda work: work()
     assert ("Uploads wait" if all_fail else "Try again 1 file of one not") in page.text("/")
     page.post("/archive/again", **about(page, "one"))
     assert "1 file to upload" in page.text("/archive") or all_fail

@@ -177,6 +177,27 @@ def test_request_needs_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
     assert code == 1
 
 
+def test_files_deleted_from_the_archive_leave_the_basket(
+    monkeypatch: pytest.MonkeyPatch, session: boto3.Session
+) -> None:
+    ready(monkeypatch, session)
+    run("add", "--folder", "trip")
+
+    def forget(key: str) -> None:
+        with catalog.open_catalog() as cat:
+            found = cat.object_by_key(key, BUCKET)
+            assert found is not None
+            cat.remove_objects([found.id])
+
+    said = "1 file was taken out of the restore basket: it is not in the archive any more."
+    forget(KEYS[0])
+    code, out = run("show")
+    assert code == 0 and said in out and "2 files" in out
+    forget(KEYS[1])
+    code, out = run("request", "--yes")
+    assert code == 0 and said in out and "1 file requested" in out
+
+
 def test_request_says_when_the_email_may_not_come(
     monkeypatch: pytest.MonkeyPatch, session: boto3.Session
 ) -> None:

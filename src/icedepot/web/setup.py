@@ -34,9 +34,12 @@ def marked() -> tuple[str, ...]:
 
 def mark(key: str, done: bool) -> None:
     """Keep or forget that a phase is done. Raises config.ConfigError or OSError."""
-    saved = config.load()
-    kept = [name for name in saved.setup_done if name != key and name in setup_guide.PHASE_KEYS]
-    config.save(replace(saved, setup_done=tuple([*kept, key] if done else kept)))
+
+    def marked_now(now: config.Settings) -> config.Settings:
+        kept = [name for name in now.setup_done if name != key and name in setup_guide.PHASE_KEYS]
+        return replace(now, setup_done=tuple([*kept, key] if done else kept))
+
+    config.change(marked_now)
 
 
 def add_setup_routes(

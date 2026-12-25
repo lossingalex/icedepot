@@ -428,6 +428,24 @@ def test_note_text(folder: Path, cat: catalog.Catalog) -> None:
     assert "new.jpg" not in text
 
 
+def test_note_says_how_old_the_catalog_is(folder: Path, cat: catalog.Catalog) -> None:
+    line = f"This computer's catalog last matched the bucket {BUCKET} at 2026-12-16 09:30. " * 2
+    text = report.note_text(build(folder, cat), "0.1.0", old_catalog=line)
+    before = text.partition("\n\nFolder on this computer")[0].splitlines()
+    assert (
+        " ".join(
+            before[
+                before.index(
+                    "yourself. A file changed after that time is not in the archive as it is now."
+                )
+                + 2 :
+            ]
+        )
+        == line.strip()
+    )
+    assert max(map(len, before)) <= 88
+
+
 def test_note_names_the_bucket_checked(folder: Path, cat: catalog.Catalog) -> None:
     path = write(folder / "a.jpg")
     cat.add_object(

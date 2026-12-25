@@ -90,16 +90,25 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      # Every package in the lock file, also those of the extras and of other systems, such as
+      # the Mac packages of the Apple Photos part: the condition after ";" is taken off, or
+      # pip-audit would leave them out on Linux. A package that is locked in several versions
+      # goes into several files, because pip-audit takes one version per file.
       - name: Export the locked dependencies
-        run: uv export --frozen --no-emit-project --format requirements-txt -o audit-requirements.txt
+        run: >-
+          uv export --frozen --all-extras --no-emit-project --format requirements-txt
+          | sed 's/ ;[^\\]*//'
+          | awk '/^[^ #]/ {split($1, part, "=="); file = "audit-" (++seen[part[1]]) ".txt"}
+          file {print > file}'
       # One exception, allowed by the maintainer on 2026-12-22: CVE-2026-137940
       # (GHSA-rr9w-vmjp-9cg9), a crash in Pillow's ImageMath, which IceDepot never uses. No
       # fixed Pillow exists yet. Remove --ignore-vuln as soon as a fixed version is out.
       - name: pip-audit
-        run: >-
-          uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes
-          --ignore-vuln CVE-2026-137940
-          -r audit-requirements.txt
+        run: |
+          for file in audit-*.txt; do
+            uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes \
+              --ignore-vuln CVE-2026-137940 -r "$file"
+          done
 
   licenses:
     name: license check

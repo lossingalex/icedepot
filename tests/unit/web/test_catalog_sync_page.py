@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from functools import partial
@@ -70,12 +72,91 @@ class Calls:
 
 
 @pytest.mark.parametrize("path", ["/", "/health"])
-def test_either_page_syncs_once_per_server_run(path: str) -> None:
+def test_either_page_syncs_once_at_the_start(path: str) -> None:
     calls = Calls()
     page = Page(fakes.overview(auth.SignIn.READY, fakes.all_ok()), calls)
     assert "Catalog up to date with the bucket." in page.text(path)
     page.text()
     assert calls.count == 1
+
+
+class Clock:
+    now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def connected() -> auth.Connection:
+    return fakes.overview(auth.SignIn.READY, fakes.all_ok())().connection
+
+
+def syncer_of(run: Any, start: Any = at_once, clock: Any = None) -> CatalogSyncer:
+    runner = web_archive.ArchiveRunner(fakes.overview(), start=start)
+    return CatalogSyncer(runner, run, clock or Clock())
+
+
+@pytest.mark.parametrize("result", [UP_TO_DATE, sync.SyncError("no answer")])
+def test_a_page_syncs_again_when_the_last_sync_is_old(result: Any) -> None:
+    clock, calls = Clock(), Calls(result)
+    syncer = syncer_of(calls, clock=clock)
+    for seconds, count in ((0, 1), (599, 1), (1, 2), (0, 2), (600, 3), (-7200, 4), (1, 4)):
+        clock.now += seconds
+        syncer.start_when_old(connected())
+        assert calls.count == count
+
+
+def test_refresh_says_whether_the_catalog_matches_the_bucket() -> None:
+    calls = Calls(sync.SyncResult(sync.Action.UP_TO_DATE, str(connected().bucket)))
+    syncer = syncer_of(calls)
+    assert syncer.refresh(connected()) and syncer.refresh(connected())
+    assert calls.count == 2
+    for not_synced in (
+        sync.SyncError("no answer"),
+        RuntimeError("boom"),
+        sync.SyncResult(sync.Action.BUSY, str(connected().bucket)),
+        sync.SyncResult(sync.Action.UP_TO_DATE, BUCKET),
+    ):
+        calls.result = not_synced
+        assert not syncer.refresh(connected())
+    assert not syncer.refresh(fakes.overview()().connection)  # signed out
+
+
+def test_refresh_does_not_wait_for_an_upload_or_a_slow_sync() -> None:
+    held: list[Any] = []
+    calls = Calls()
+    syncer = syncer_of(calls, start=held.append)
+    assert not syncer.refresh(connected(), 0.01)  # it goes on
+    held.pop()()
+    assert calls.count == 1 and syncer.view().line == "Catalog up to date with the bucket."
+    assert syncer._runner._claim()
+    assert not syncer.refresh(connected())
+    assert calls.count == 1
+
+
+def test_refresh_does_not_trust_a_sync_that_began_before() -> None:
+    """It may have looked at the bucket before the other computer deleted a file."""
+    looking, look_again, count = threading.Event(), threading.Event(), [0]
+
+    def run(connection: auth.Connection, bucket: str) -> sync.SyncResult:
+        count[0] += 1
+        looking.set()
+        assert look_again.wait(5)
+        return sync.SyncResult(sync.Action.UP_TO_DATE, bucket)
+
+    syncer = syncer_of(run, start=lambda work: threading.Thread(target=work).start())
+    connection = connected()
+    assert syncer.start(connection) and looking.wait(5)
+    answers: list[bool] = []
+    asked = threading.Thread(target=lambda: answers.append(syncer.refresh(connection)))
+    asked.start()
+    for _ in range(500):
+        if syncer._again:
+            break
+        time.sleep(0.01)
+    look_again.set()
+    asked.join(5)
+    assert answers == [True] and count == [2]
 
 
 def test_signed_out_page_does_not_sync() -> None:

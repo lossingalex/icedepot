@@ -253,6 +253,21 @@ def test_place_deletes_a_folder(s3: Any) -> None:
     assert not present(s3, "data/trips/Samui/a.jpg") and present(s3, "data/trips/Samui/b.jpg")
 
 
+def test_photos_of_the_photos_import_are_still_in_the_album(s3: Any) -> None:
+    line = (
+        "1 file came from Apple Photos. If this photo is still in Photos, take it out of the album"
+    )
+    add_file(s3, "data/apple-photos/2019/a.jpg")
+    add_file(s3, "data/apple-photos/2020/b.jpg")
+    result = delete("--place", "apple-photos/2019", answer="delete")
+    assert result.exit_code == 0 and result.output.count(line) == 2  # before and after
+    result = delete("data/apple-photos/2020/b.jpg", answer="no")
+    assert result.exit_code == 1 and result.output.count(line) == 1
+    result = delete("data/apple-photos/2020/b.jpg", answer="delete")
+    assert result.exit_code == 0 and result.output.count(line) == 2
+    assert "Apple Photos" not in delete(KEY, answer="delete").output
+
+
 def test_place_deletes_one_file(s3: Any) -> None:
     add_file(s3, "data/trips/IMG_2.jpg")
     result = delete("--place", "trips/IMG_1.jpg", answer="delete")

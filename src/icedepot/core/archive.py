@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from icedepot.core import media, pacing, storage
+from icedepot.core import media, pacing, photos_import, storage
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 from icedepot.core.plan import Action, ArchivePlan, PlanEntry, free_key, key_for, too_long
 
@@ -159,6 +159,18 @@ class ArchiveResult:
         )
 
 
+def not_done(report: str | None) -> tuple[int, bool]:
+    """How many files a finished run could not archive, and whether it was stopped, from the
+    summary kept with it (``ArchiveResult.report``). (0, False) when it does not say."""
+    try:
+        found = json.loads(report or "{}")
+        counts = found.get("counts") or {}
+        failed = sum(int(counts.get(outcome.name.lower(), 0)) for outcome in FAILURES)
+        return failed, found.get("interrupted") is True
+    except (AttributeError, TypeError, ValueError):  # not a summary of ours
+        return 0, False
+
+
 def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = False) -> Recovered:
     """Finish the batches of ``bucket`` that an earlier run started and never finished.
 
@@ -167,9 +179,9 @@ def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = 
     written from the catalog, unless the bucket already holds it, then the batch is finished
     and marked as stopped. A batch whose manifest cannot be written stays unfinished and is
     tried again next time, and so does one that a run of this process is still at work on.
-    ``remind`` keeps the reminder that the upload ended early, until the next archive run: the
-    user has not asked to go on with it yet. Call it while holding the archive lock. Never
-    raises for S3.
+    ``remind`` keeps the reminder that the upload ended early, until the folder is archived
+    again: the user has not asked to go on with it yet. Call it while holding the archive
+    lock. Never raises for S3.
     """
     batches: list[str] = []
     manifests: list[str] = []
@@ -207,6 +219,19 @@ def finish_unfinished(s3: Any, bucket: str, catalog: Catalog, *, remind: bool = 
         )
         batches.append(batch.id)
     return Recovered(tuple(batches), tuple(manifests), tuple(errors))
+
+
+def go_on(s3: Any, bucket: str, catalog: Catalog, source: str, collection: str) -> Recovered:
+    """Finish the runs that were cut off, as a new run of the folder ``source`` begins. The
+    reminder that an upload ended early stays for the other folders. The Photos import exports
+    to a new folder each time, so it goes on with its earlier ones of the same collection."""
+    recovered = finish_unfinished(s3, bucket, catalog, remind=True)
+    imports = photos_import.is_chunk_folder
+    for batch in catalog.ended_early(bucket):
+        again = batch.collection == collection and imports(batch.source) and imports(source)
+        if batch.report and (batch.source == source or again):
+            catalog.went_on(batch.id)
+    return recovered
 
 
 def recovered_lines(recovered: Recovered) -> list[str]:
@@ -637,8 +662,7 @@ def carry_out(
     """
     if not plan_fits(plan, bucket, catalog):
         raise WrongBucket(plan.bucket, bucket)
-    recovered = finish_unfinished(s3, bucket, catalog)
-    catalog.went_on(bucket)
+    recovered = go_on(s3, bucket, catalog, str(source), plan.collection)
     if not needs_work(plan):
         return ArchiveResult(batch_id=None, recovered=recovered)
     batch_id = batch_id or new_batch_id()

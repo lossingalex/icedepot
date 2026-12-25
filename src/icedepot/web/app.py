@@ -202,6 +202,13 @@ def create_app(
         """Search the local catalog (specs/catalog-search). Only reads; no AWS call."""
         return JSONResponse(*find(request))
 
+    def up_to_date(bucket: str) -> bool:
+        """Sync the catalog of ``bucket`` now. False when it may be older than the bucket."""
+        last = last_overview.last
+        if last is None or last.connection.bucket != bucket:
+            return False
+        return syncer.refresh(last.connection)
+
     source = preview_source or previews.PreviewSource()
     app.state.moves = last_moves = move.Moves()
     archive_runner = runner
@@ -258,6 +265,7 @@ def create_app(
         last_drag=last_drag,
         open_catalog=source.open_catalog,
         show_folder=show_folder,
+        up_to_date=up_to_date,
     )
     previews.add_preview_routes(app, source)
     browse.add_browse_routes(app, templates, source.open_catalog, csrf)

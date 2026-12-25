@@ -32,7 +32,8 @@ import hashlib
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -434,6 +435,7 @@ def sync(
     clock: Clock = _utc_now,
 ) -> SyncResult:
     """Bring the local catalog and the bucket's catalog together. Raises SyncError."""
+    looked = clock()
     try:
         found = marker.load(s3, bucket)
     except marker.MarkerError as error:
@@ -461,6 +463,7 @@ def sync(
         followed = _follow_moves(s3, bucket, folder)
         if followed.changed:
             return _under_lock(s3, bucket, info, record, folder, device, clock, followed)
+        _matched_again(bucket, record, folder, looked)
         return SyncResult(
             Action.UP_TO_DATE,
             bucket,
@@ -486,6 +489,17 @@ def sync(
             result.snapshot, result.generation = sent.snapshot, sent.generation
         return result
     return _under_lock(s3, bucket, info, record, folder, device, clock)
+
+
+def _matched_again(
+    bucket: str, record: Record | None, folder: Path | None, looked: datetime
+) -> None:
+    """Record that the catalog still matched the bucket at ``looked``. Never raises: an older time
+    only makes the pages more careful."""
+    with suppress(SyncError):
+        if record is not None and load_records(folder).get(bucket) == record:
+            again = replace(record, synced_at=marker.format_time(looked))
+            save_record(bucket, again, folder)
 
 
 def _follow_moves(s3: Any, bucket: str, folder: Path | None) -> moves.Followed:

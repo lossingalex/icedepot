@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -135,3 +140,31 @@ def test_rules_that_cannot_be_read(tmp_path: Path, line: str) -> None:
     (tmp_path / config.CONFIG_FILE).write_text(line + "\n", encoding="utf-8")
     with pytest.raises(config.ConfigError, match=r"What to leave out.*begin with leave_out"):
         config.load(tmp_path)
+
+
+def test_two_changes_at_the_same_moment_are_both_kept(tmp_path: Path) -> None:
+    both_ask = threading.Barrier(2)
+
+    def change(edit: Callable[[config.Settings], config.Settings]) -> None:
+        both_ask.wait(5)
+        for _ in range(20):
+            config.change(edit, tmp_path)
+
+    def region(now: config.Settings) -> config.Settings:
+        time.sleep(0.001)
+        return replace(now, region="eu-central-1" if now.region != "eu-central-1" else "us-east-1")
+
+    def limit(now: config.Settings) -> config.Settings:
+        time.sleep(0.001)
+        return replace(now, preview_limit_gb=(now.preview_limit_gb or 0) + 1)
+
+    with ThreadPoolExecutor(2) as pool:
+        for one in [pool.submit(change, edit) for edit in (region, limit)]:
+            one.result(timeout=30)
+    assert config.load(tmp_path) == config.Settings(region="us-east-1", preview_limit_gb=20)
+    assert [path.name for path in tmp_path.iterdir()] == [config.CONFIG_FILE]
+
+
+def test_a_change_that_changes_nothing_writes_nothing(tmp_path: Path) -> None:
+    assert config.change(lambda now: now, tmp_path) == config.Settings()
+    assert not (tmp_path / config.CONFIG_FILE).exists()

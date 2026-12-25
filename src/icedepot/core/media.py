@@ -47,6 +47,14 @@ PHOTO_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".jpe", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 )
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v"})
+# What Pillow may read a photo as, whatever its name says: without a list it tries every decoder it
+# has, and starts Ghostscript for a file that is really EPS. "JPEG" also reads phone JPEGs that hold
+# two pictures, which Pillow then calls MPO.
+_FORMATS = ("JPEG", "PNG", "TIFF", "WEBP", "GIF", "BMP", "AVIF")
+_JPEGS = ("JPEG", "MPO")
+# What ffmpeg may read a video as: a real video file, whatever its name says, never a playlist,
+# which names other files to read.
+_VIDEO_FORMATS = "mov,matroska,avi,mpegts,mpeg,asf,flv"
 HEIF_EXTENSIONS = frozenset({".heic", ".heif"})
 # Files of kind ``other`` that get a thumbnail of their first page (and a preview with the
 # photo previews). The rest get an icon by type in the browse pages (core.file_icons).
@@ -420,7 +428,7 @@ def _too_large(image: Image.Image) -> bool:
     """
     width, height = image.size
     limit = Image.MAX_IMAGE_PIXELS
-    return image.format != "JPEG" and limit is not None and width * height > limit
+    return image.format not in _JPEGS and limit is not None and width * height > limit
 
 
 def _photo(
@@ -433,7 +441,7 @@ def _photo(
         with warnings.catch_warnings():
             # Checked below instead: Pillow only warns for pictures up to twice its limit.
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            image = Image.open(path)
+            image = Image.open(path, formats=_FORMATS)
         with image:
             exif = image.getexif()
             media = _exif_media(exif)
@@ -442,7 +450,7 @@ def _photo(
                 width, height = _shown_size(full_size, exif.get(ExifTags.Base.Orientation))
                 media = Media(**{**media.__dict__, "width": width, "height": height})
                 return media, {}, TOO_LARGE
-            if image.format == "JPEG":
+            if image.format in _JPEGS:
                 # Decode at a reduced size: much faster for large JPEGs.
                 largest = max(preview_size or 0, GRID_SIZE * 2)
                 image.draft("RGB", (largest, largest))
@@ -690,6 +698,8 @@ def _ffmpeg_frame(program: str, path: Path, at: float, tools: Tools) -> bytes:
         # Local files and pipes only: never a network address (safety rule 5).
         "-protocol_whitelist",
         "file,pipe",
+        "-format_whitelist",
+        _VIDEO_FORMATS,
         "-ss",
         f"{at:.3f}",
         "-i",
@@ -820,6 +830,8 @@ def _ffmpeg_clip_command(
         # Local files and pipes only: never a network address (safety rule 5).
         "-protocol_whitelist",
         "file,pipe",
+        "-format_whitelist",
+        _VIDEO_FORMATS,
         "-t",
         str(seconds),
         "-i",

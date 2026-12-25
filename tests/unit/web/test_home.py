@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The overview, the health page and the health endpoint: specs/home-page."""
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
@@ -10,8 +11,19 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import archive_job, catalog, cost, report, restore, reviews, sign_in, totals
+from icedepot.core import (
+    archive,
+    archive_job,
+    catalog,
+    cost,
+    report,
+    restore,
+    reviews,
+    sign_in,
+    totals,
+)
 from icedepot.core.auth import SignIn
+from icedepot.web import human
 from icedepot.web import overview as web_overview
 from icedepot.web.app import create_app
 from icedepot.web.runner import ArchiveRunner, Review
@@ -58,6 +70,15 @@ def test_home_page_content(authed: TestClient) -> None:
     assert "you are not signed in to aws" in text.lower()
     assert 'href="/setup"' in text
     assert "never deletes, moves or trashes your local files" in text
+
+
+def test_a_page_that_refreshes_itself_says_when_nothing_answers(authed: TestClient) -> None:
+    text = authed.get("/").text
+    assert text.index("/static/htmx.min.js") < text.index("/static/answers.js")
+    script = authed.get("/static/answers.js").text
+    assert script.startswith("// SPDX-License-Identifier: Apache-2.0")
+    assert "htmx:sendError" in script and "403" in script and "http:" not in script
+    assert "main .page" in script and '<div class="page' in text  # where the line goes
 
 
 def test_overview_has_no_inline_script_and_no_external_url(authed: TestClient) -> None:
@@ -259,8 +280,56 @@ def test_an_archived_folder_leads_to_its_page(tmp_path: Path) -> None:
     (tmp_path / "Pictures").mkdir()
     [todo] = web_overview.clean_up(review)
     assert todo.label == "Clean up"  # what was safe then may not be now: no number, no claim
-    assert todo.text == "Pictures is archived. See what is safe to delete here"
+    at = datetime(2026, 12, 25, 7, 9, tzinfo=UTC)
+    found.checked = at
+    [todo] = web_overview.clean_up(review)
+    assert todo.text == f"Pictures: finished {human.when(at)}. See what is safe to delete now"
     assert todo.href == "/archive/run?id=4"
+
+
+@pytest.mark.parametrize("failed", [0, 1])
+def test_a_stopped_or_failed_upload_is_not_called_finished(tmp_path: Path, failed: int) -> None:
+    (tmp_path / "Pictures").mkdir()
+    job = archive_job.ArchiveJob(tmp_path / "Pictures", None)
+    review = Review(4, reviews.Request(tmp_path / "Pictures"), job)
+    safe = report.SafeFile("a.jpg", "data/a.jpg", 1_500_000, BUCKET)
+    found = report.Report(tmp_path, "Pictures", BUCKET, safe=[safe])
+    outcome = archive.Outcome.FAILED if failed else archive.Outcome.UPLOADED
+    done = archive.ArchiveResult("b", [archive.FileResult("b.jpg", outcome, "data/b.jpg", 5)])
+    if failed:
+        job._set(report=found, result=done, phase=archive_job.Phase.DONE)
+    else:
+        done.interrupted = True
+        job._set(report=found, result=done, phase=archive_job.Phase.STOPPED)
+    assert web_overview.clean_up(review) == []
+    [todo] = web_overview.held_up([review], "")
+    assert (todo.label, todo.text, todo.href) == (
+        ("Try again", "1 file of Pictures not archived", "/archive/run?id=4")
+        if failed
+        else ("Not finished", "The upload of Pictures was stopped. Go on", "/archive/run?id=4")
+    )
+    # A folder whose reading was stopped has no upload to go on with.
+    job._set(report=None, result=None, phase=archive_job.Phase.STOPPED)
+    assert web_overview.held_up([review], "") == []
+
+
+@pytest.mark.parametrize(
+    ("files", "counts", "interrupted", "text"),
+    [
+        (0, {"alias": 2}, False, "Nothing new"),
+        (0, {"failed": 2, "changed": 1}, False, "Nothing archived, 3 files not archived"),
+        (0, {}, True, "Nothing archived, stopped before the end"),
+        (1, {"uploaded": 1, "not_verified": 1}, True, None),
+        (2, None, False, "2 files, 5 bytes"),
+    ],
+)
+def test_a_run_says_what_it_did_not_do(
+    files: int, counts: dict[str, int] | None, interrupted: bool, text: str | None
+) -> None:
+    said = json.dumps({"counts": counts, "interrupted": interrupted}) if counts is not None else "x"
+    batch = catalog.Batch("b", "/p", "P", "2026-12-25T10:00:00Z", "", files, 5, said)
+    [run] = web_overview.batch_runs([batch])
+    assert run.detail == (text or "1 file, 5 bytes, 1 file not archived, stopped before the end")
 
 
 def item(key: str, state: str, ends: str | None = None) -> restore.Item:

@@ -189,6 +189,18 @@ def test_the_plan_of_a_folder_changes_nothing(s3: Any) -> None:
     assert originals(s3) == [A, B, KEEP]
 
 
+def test_photos_of_the_photos_import_are_still_in_the_album(s3: Any) -> None:
+    line = 'If these photos are still in Photos, take them out of the album "IceDepot: archived"'
+    add(s3, "data/apple-photos/2019/a.jpg")
+    add(s3, "data/apple-photos/2019/b.mov")
+    add(s3, "data/apple-photos/2019/c.jpg", "phone/c.jpg")  # stays in the archive
+    page = Page(s3)
+    folder = "/delete/folder?collection=apple-photos&path=2019"
+    assert f"2 files came from Apple Photos. {line}" in said(page.get(folder).text)
+    assert f"2 files came from Apple Photos. {line}" in said(page.delete(folder))
+    assert "Apple Photos" not in said(page.get(SAMUI).text) + said(page.delete())
+
+
 def test_the_plan_of_ticked_files(s3: Any) -> None:
     page = Page(s3)
     answer = page.ticked(A, KEEP, back="/library?year=2019")

@@ -6,7 +6,7 @@
 | Status | Draft v0.1, written 2026-12-09 from the storage and architecture discussion. Renamed from Frostbox to IceDepot on 2026-12-10. Pre-build review applied on 2026-12-10 (changes listed in section 21). No local deletes from 2026-12-16 (section 22) |
 | What it is | Open-source app to copy files into AWS S3 Glacier Deep Archive, verify them, then browse, search and preview them (thumbnails and video previews) without restoring, and get them back when needed |
 | Platforms | macOS first, Windows compatible. No mobile for now |
-| Stack | Python 3.11+, packaged with uv (`uvx icedepot`), local web interface |
+| Stack | Python 3.11.5+, packaged with uv (`uvx icedepot`), local web interface |
 | License (planned) | Apache-2.0 |
 
 ---
@@ -254,7 +254,7 @@ Most of the files to archive live in folders synced by iCloud Drive or Google Dr
 **Tech choices**
 | Area | Choice | Why |
 |---|---|---|
-| Runtime and packaging | Python 3.11+, uv, PyPI | One package for every OS; `uvx icedepot` needs no install step. |
+| Runtime and packaging | Python 3.11.5+, uv, PyPI | One package for every OS; `uvx icedepot` needs no install step. |
 | AWS | boto3 with the CRT extra (`boto3[crt]`) / s3transfer | Most complete AWS SDK; multipart, checksums, restore. The CRT extra is required to read `aws login` sessions (awscrt 0.30.0 or newer) and for CRC64NVME checksums. |
 | Web | FastAPI + Uvicorn, Jinja2, HTMX | No JavaScript build chain; easy for contributors. HTMX only for live progress and dialogs: every page works without JavaScript. |
 | Look | One hand-written style sheet; vendored Instrument Sans, JetBrains Mono (OFL) and Lucide icons (ISC) | Decided 2026-12-22: the glacier palette, with coral only for ready, green only for verified or safe, red only for deleting and problems. |
@@ -556,7 +556,7 @@ Total to 1.0: about 7-9 weekends.
 
 **Also**
 - CONTRIBUTING.md, code of conduct, issue and PR templates and security policy as listed above.
-- `docs/spec/bucket-layout.md` and `docs/spec/manifest-format.md` published as a versioned open spec.
+- The bucket layout and the manifest format published as an open spec: `openspec/specs/bucket-files/` and `openspec/specs/archive-upload/`.
 - Labels: good first issue, help wanted, platform:mac, platform:windows.
 - Release notes per milestone; semantic versioning.
 - No telemetry statement in the README.
@@ -659,7 +659,6 @@ icedepot/
 ├── src/icedepot/{cli,web,core,integrations}/
 ├── src/icedepot/aws/icedepot-setup.yaml   the setup stack, bundled so the app can offer it
 ├── docs/SPEC.md              this file (product plan and decision log)
-├── docs/spec/                bucket-layout.md, manifest-format.md
 ├── openspec/config.yaml      project context and rules for every change
 ├── openspec/specs/           living specs: what main does today
 ├── openspec/changes/         open change proposals; archive/ for finished ones
@@ -672,7 +671,7 @@ Commands: `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run mypy src/iced
 **Engineering setup (story S9, first task of M0)**
 | Item | Setup |
 |---|---|
-| Project | `uv init --package`, src layout, `pyproject.toml` with dependency groups (`dev`), optional extras (`apple-photos`, `raw`), `uv.lock` committed, Python 3.11+ |
+| Project | `uv init --package`, src layout, `pyproject.toml` with dependency groups (`dev`), optional extras (`apple-photos`, `raw`), `uv.lock` committed, Python 3.11.5+ |
 | One command | `uv run poe check` (or a Makefile) runs format check, lint, type check and tests, exactly as CI does |
 | Lint and format | ruff (lint and format), configured in `pyproject.toml` |
 | Types | mypy strict on `core/`, normal elsewhere |
