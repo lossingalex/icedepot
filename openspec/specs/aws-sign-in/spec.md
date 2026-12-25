@@ -237,7 +237,7 @@ After a sign-out, IceDepot SHALL make no request to AWS with credentials it got 
 - **THEN** no page and no menu shows the person as signed in again
 
 ### Requirement: Work under way at a sign-out
-Before signing out, the page SHALL say which work under way it stops. An upload SHALL be stopped as with **Stop**: it ends the current file, writes its records and gives the archive lock back, and the uploads that wait SHALL wait for the person. A sync, an audit and a delete SHALL be waited for. Reading folders on this computer SHALL go on.
+Before signing out, the page SHALL say which work under way it stops. An upload SHALL be stopped as with **Stop**: it ends the current file, writes its records and gives the archive lock back, and the uploads that wait SHALL wait for the person. The delete of a folder SHALL be stopped after the group of files under way. A sync, an audit and the delete of one file SHALL be waited for. Reading folders on this computer SHALL go on.
 
 #### Scenario: Upload under way
 - **WHEN** the person signs out while a folder is uploaded
@@ -250,6 +250,10 @@ Before signing out, the page SHALL say which work under way it stops. An upload 
 #### Scenario: Folder that waits
 - **WHEN** a second folder waits for its upload
 - **THEN** it does not start by itself, neither now nor after the next sign-in
+
+#### Scenario: Delete of a folder under way
+- **WHEN** the person signs out while a folder of 1,000 files is deleted
+- **THEN** no further group of files is started, the files that are left stay recorded as archived, and the sign-in is removed after the lock was given back
 
 ### Requirement: Work that takes too long at a sign-out
 When the work under way has not ended after 60 seconds, IceDepot SHALL give back every archive lock it holds, cut the work short and sign out. The next archive run SHALL write the records that a cut upload could not write.

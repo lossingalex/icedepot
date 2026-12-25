@@ -125,3 +125,14 @@ When the audit cannot run, the health page SHALL show a fixed text that says whe
 #### Scenario: S3 refuses
 - **WHEN** S3 refuses the listing with a message that names the role
 - **THEN** the page says the bucket could not be read, without the role's name, and the log has the message
+
+### Requirement: Deleted from the archive is no problem
+The audit SHALL read the deletion records under `_deletions/`. It SHALL leave out what a manifest says of a file that was deleted before its key was used again, and of a path that was taken out of the records after the manifest was written, by the times S3 received them. A deletion record that cannot be read SHALL be a problem.
+
+#### Scenario: Folder deleted and archived again
+- **WHEN** a folder was deleted and archived again, with one of its files edited since
+- **THEN** the audit reports no problem
+
+#### Scenario: Place taken out
+- **WHEN** a folder was deleted and one of its files stayed in the archive at another place
+- **THEN** the audit reports no problem
