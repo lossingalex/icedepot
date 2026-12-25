@@ -588,7 +588,7 @@ def test_basket_name() -> None:
     three = [*two, _item("c.jpg", collection="home")]
     assert restore.basket_name(_basket(*three)) == "3 files from trip and home"
     four = [*three, _item("d.jpg", collection="work")]
-    assert restore.basket_name(_basket(*four)) == "4 files from trip and 2 other collections"
+    assert restore.basket_name(_basket(*four)) == "4 files from trip and 2 other folders"
 
 
 def test_standing_counts_each_file_at_its_furthest_step() -> None:

@@ -26,10 +26,20 @@ from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from icedepot.core import archive_job, awake, browse, catalog, media, phone, plan, search
-from icedepot.web import archive, library, previews
+from icedepot.core import (
+    archive_job,
+    awake,
+    browse,
+    catalog,
+    destination,
+    media,
+    phone,
+    plan,
+    search,
+)
+from icedepot.web import archive, folder_field, library, previews
 from icedepot.web import browse as browse_pages
-from icedepot.web.review_list import progress
+from icedepot.web.review_list import into_of, progress
 from icedepot.web.runner import ArchiveRunner, Review
 from icedepot.web.security import (
     CSRF_FIELD,
@@ -59,7 +69,11 @@ KINDS = [media.PHOTO, media.VIDEO]
 WRONG = "That is not the password. It is in Settings, in IceDepot on your computer."
 WAIT = "Too many wrong passwords. Wait half a minute, then try again."
 REFUSED = {"error": "This page is too old. Open it again."}
-NO_COLLECTION = "Phone"
+PHONE_FOLDER = "Phone"  # where the photos go when no other folder is typed
+BAD_FOLDER = (
+    "This folder cannot be used. Put / between folders. A name is at most 255 bytes long, holds no "
+    "invisible character, and is not . or .. alone."
+)
 REASONS = {why: why.value for why in phone.Refusal}
 
 
@@ -227,6 +241,31 @@ def create_phone_app(
     def review_of(sent: Sent) -> Review | None:
         return runner.find(sent.review)
 
+    def folders_there() -> dict[str, int]:
+        return folder_field.folders_there(source.open_catalog, map(into_of, runner.reviews()))
+
+    def last_folder() -> str:
+        """Where the photos sent last go, for the next ones."""
+        gone = [review for sent in all_sent.values() if (review := review_of(sent)) is not None]
+        return into_of(gone[-1]) if gone else ""
+
+    def field_for(typed: str) -> dict[str, object]:
+        """The field for the folder of the archive. A phone's photos are in no folder there, so
+        there is no name to keep."""
+        choice = destination.Choice(typed, keep_name=False)
+        return {
+            "source": "/folders",
+            "label": "Folder in the archive",
+            "typed": typed,
+            "line": folder_field.line(folders_there(), choice, None),
+        }
+
+    @app.get("/folders")
+    def folders(typed: str = "") -> Response:
+        """What the field for a folder of the archive suggests and says, for its script."""
+        choice = destination.Choice(typed[: folder_field.MAX_TYPED], keep_name=False)
+        return JSONResponse(folder_field.answer(folders_there(), choice, None))
+
     @app.get("/", response_class=HTMLResponse)
     def send_page(request: Request) -> Response:
         rows = [
@@ -242,7 +281,7 @@ def create_phone_app(
             {
                 "rows": rows[:SHOWN_SENDINGS],
                 "Phase": archive_job.Phase,
-                "collection": "iPhone" if iphone else NO_COLLECTION,
+                "field": field_for(last_folder() or ("iPhone" if iphone else PHONE_FOLDER)),
             },
         )
 
@@ -287,21 +326,22 @@ def create_phone_app(
         sent = all_sent.get(number)
         if sent is None or not sent.sending.arrived:
             return missing(request)
-        given = fields.get("collection", "").strip()
+        given = fields.get("into", "")
         try:
-            collection = plan.collection_name(Path(), given or NO_COLLECTION)
-        except (plan.PlanError, UnicodeError):
-            return page(request, "sent", {**about(number, sent), "bad": archive.BAD_COLLECTION})
-        await run_in_threadpool(read, sent, collection)
+            into = destination.clean(given) or PHONE_FOLDER
+        except destination.PlanError:
+            wrong = {"bad": BAD_FOLDER, "field": field_for(given)}
+            return page(request, "sent", {**about(number, sent), **wrong})
+        await run_in_threadpool(read, sent, into)
         return RedirectResponse(f"/send/{sent.sending.id}", 303)
 
-    def read(sent: Sent, collection: str) -> None:
+    def read(sent: Sent, into: str) -> None:
         with sent.guard:  # a second press finds the first
             where = sent.sending.folder
             if sent.review is not None or where is None:
                 return
             names = tuple(one.name for one in sent.sending.arrived)
-            sent.review = runner.plan(where, collection, names=names)
+            sent.review = runner.plan(where, into, names=names)
 
     def about(number: str, sent: Sent) -> dict[str, object]:
         """What the page of a sending shows."""
@@ -335,7 +375,7 @@ def create_phone_app(
             "waits": bool(runner.paused_by),
             "going_on": going_on,
             "percent": (progress(state) or 0) if state is not None else 0,
-            "collection": NO_COLLECTION,
+            "field": field_for(PHONE_FOLDER),
         }
 
     @app.get("/send/{number}", response_class=HTMLResponse)

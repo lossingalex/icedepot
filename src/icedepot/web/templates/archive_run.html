@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_page_head.html" import page_head %}
-{% block title %}Archive {{ s.collection or s.folder.name }}: IceDepot{% endblock %}
+{% block title %}Archive {{ s.into or s.folder.name }}: IceDepot{% endblock %}
 {% block head %}{% if refresh %}<noscript><meta http-equiv="refresh" content="{{ refresh }}"></noscript>{% endif %}
   {% if refresh or bar.moving %}{% include "_htmx.html" %}{% endif %}{% endblock %}
 {% macro listing(title, lines) -%}
@@ -54,7 +54,7 @@
 {% set titles = {1: "Archive", 2: "Review", 3: "Upload", 4: "Clean up"} %}
 {% set title = "Reading" if s.phase in (Phase.WAITING, Phase.SCANNING, Phase.HASHING) and not s.checking_again else titles[step] %}
 {% set list_bar %}{% include "_list_bar.html" %}{% endset %}
-{% call page_head([("Archive", "/archive")], title, s.collection or s.folder.name, back="Back to your list", lede=s.folder, mono=true, width="roomy", under=list_bar) %}
+{% call page_head([("Archive", "/archive")], title, s.into or s.folder.name, back="Back to your list", lede=s.folder, mono=true, width="roomy", under=list_bar) %}
 <a class="button secondary" href="/archive#add">{{ icon("plus") }} Add a folder</a>
 {% endcall %}
 {% endblock %}
@@ -140,9 +140,12 @@
       <div class="banner"><p>{{ words.left_out }}, and none could be read. There is nothing to archive until they can be. The list below says why.</p><div class="actions">{{ go_on("Read them again") }}{{ take_off() }}</div></div>
       {{ plan_listings() }}
       {% else %}
+      <p class="saved-in">{{ icon("folder") }} <span>Saved in <strong>{{ s.into }}</strong></span></p>
       <p>IceDepot found {{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}. Nothing has been uploaded yet.</p>
       {% if s.scan.ruled_out %}<p class="notice">{{ s.scan.ruled_out|length|plural("more file" if s.scan.files else "file") }}, {{ s.scan.ruled_out_bytes|size }}, {{ "is" if s.scan.ruled_out|length == 1 else "are" }} left out by <a href="/settings#leave-out">your rules</a>. The list below names {{ "it" if s.scan.ruled_out|length == 1 else "them" }}.</p>{% endif %}
       {% if s.left_out %}<div class="banner"><p>{{ words.left_out }} could not be read or used. IceDepot archives the others only. The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}
+      {% if plan_lists.renamed %}<p class="notice">{{ plan_lists.renamed|length|plural("file") }} {{ "has" if plan_lists.renamed|length == 1 else "have" }} the name of a file with other content in {{ s.into }}. Nothing is replaced: {{ "it is" if plan_lists.renamed|length == 1 else "they are" }} saved with a number, such as “(2)”. The list below names {{ "it" if plan_lists.renamed|length == 1 else "them" }}.</p>{% endif %}
+      {% if plan_counts.dup_archive %}<p class="notice">{{ plan_counts.dup_archive|plural("file") }} {{ "is" if plan_counts.dup_archive == 1 else "are" }} in your archive already, in another folder. {{ "It is" if plan_counts.dup_archive == 1 else "They are" }} not uploaded again and {{ "stays" if plan_counts.dup_archive == 1 else "stay" }} shown there. To show {{ "it" if plan_counts.dup_archive == 1 else "them" }} in {{ s.into }}, use Move in <a href="/browse">Folders</a>: it is free.</p>{% endif %}
       <div class="review">
         <div>
           <dl class="numbers">
@@ -239,7 +242,7 @@
       {% endif %}
       {% if rep %}{{ listing("Not safe to delete: keep these", report_lists.keep) }}{% endif %}
       <div class="actions">
-        <a class="button" href="/library?{{ {'collection': s.collection}|urlencode }}">{{ icon("images") }} See it in the library</a>
+        <a class="button" href="/library{% if r.archived %}?{{ {'collection': s.into}|urlencode }}{% endif %}">{{ icon("images") }} See it in the library</a>
         <a class="button secondary" href="/archive">Archive another folder</a>
         {{ take_off() }}
       </div>

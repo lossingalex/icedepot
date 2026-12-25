@@ -15,7 +15,7 @@
       {% if m and m.captured_at %}<div><dt>Taken</dt><dd>{{ m.captured_at|taken }}</dd></div>{% else %}<div><dt>Date</dt><dd>{{ item.day|local_day }}</dd></div>{% endif %}
       {% if m and m.place %}<div><dt>Place</dt><dd>{{ m.place }}</dd></div>{% endif %}
       <div><dt>Size</dt><dd>{{ item.size|size }}</dd></div>
-      <div><dt>Collection</dt><dd>{{ item.collection }}</dd></div>
+      <div><dt>Folder</dt><dd>{{ item.collection }}{% if file.folder %}/{{ file.folder }}{% endif %}</dd></div>
     </dl>
     <p class="hint">This is a small preview. The full file is in Deep Archive. Restore it on the computer.</p>
 {% endblock %}

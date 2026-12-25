@@ -36,7 +36,7 @@ def test_text_explains_recovery_without_icedepot() -> None:
         BUCKET,
         f"Region: {REGION}",
         "You do NOT need IceDepot",
-        "data/<collection>",
+        "data/<folders>/<file>",
         "_thumbs/",
         "_manifests/",
         "_catalog/",
@@ -64,7 +64,7 @@ def test_missing_readme_is_written(s3: Any) -> None:
     assert readme.ensure(s3, BUCKET, REGION) is readme.Outcome.WRITTEN
     text, metadata = stored(s3)
     assert text == readme.text(BUCKET, REGION)
-    assert metadata == {"icedepot-readme": "2", "icedepot-schema": storage.LAYOUT_VERSION}
+    assert metadata == {"icedepot-readme": "3", "icedepot-schema": storage.LAYOUT_VERSION}
     head = s3.head_object(Bucket=BUCKET, Key=bucket_files.README_KEY)
     assert head["ContentType"] == "text/plain; charset=utf-8"
     assert head.get("StorageClass", "STANDARD") == "STANDARD"

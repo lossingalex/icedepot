@@ -35,6 +35,7 @@ from icedepot.core import (
     catalog,
     config,
     cost,
+    destination,
     health,
     marker,
     media,
@@ -153,7 +154,7 @@ class State:
     """Everything a page shows about a job. ``ArchiveJob.view`` returns a copy."""
 
     folder: Path
-    collection: str
+    into: str  # the folder of the archive its files go to
     phase: Phase = Phase.SCANNING
     error: str = ""
     # Sign-in state when a check stopped the upload, so the caller can say how to sign in.
@@ -288,7 +289,7 @@ def _no_space(error: scanner.NotEnoughSpace, so: str, others: int = 0) -> str:
 def fingerprint(archive_plan: plan.ArchivePlan, region: str) -> str:
     """A short text for exactly this plan: its files, their content, where each one goes, and the
     region whose prices are shown."""
-    where = (archive_plan.bucket, archive_plan.collection, region)
+    where = (archive_plan.bucket, archive_plan.into, region)
     digest = hashlib.sha256(repr(where).encode())
     for entry in archive_plan.entries:
         row = (entry.rel_path, entry.action.value, entry.key, entry.file.size, entry.file.sha256)
@@ -359,7 +360,7 @@ class ArchiveJob:
     def __init__(
         self,
         folder: Path,
-        collection: str | None = None,
+        into: str | None = None,
         *,
         disk_usage: DiskUsage | None = None,
         part_size: int = storage.PART_SIZE,
@@ -400,8 +401,8 @@ class ArchiveJob:
         self.cloud_reads: Callable[[], int] = lambda: scanner.CLOUD_READS
         self._part_size = part_size
         self._keep_awake = keep_awake
-        self._given_collection = collection
-        self._state = State(folder=folder, collection=collection or "")
+        self._given_into = into
+        self._state = State(folder=folder, into=into or "")
 
     # The disk.
 
@@ -655,13 +656,13 @@ class ArchiveJob:
         self, overview: OverviewProvider | None, alone: Callable[[Callable[[], None]], bool]
     ) -> None:
         folder = self._state.folder
-        name = plan.collection_name(folder, self._given_collection)
+        into = destination.exact(folder, self._given_into)
         self._rules = self._rules_for(self.names)
         with self._lock:
             self._state.warnings.clear()
             self._state.catalog_notes.clear()
         self._set(
-            collection=name,
+            into=into,
             phase=Phase.SCANNING,
             error="",
             changed="",
@@ -688,7 +689,7 @@ class ArchiveJob:
         if connection is not None and bucket is not None:
             s3_connection, name_of_bucket = connection, bucket
             alone(lambda: self._sync_first(s3_connection, name_of_bucket))
-        archive_plan = self._plan(hashes, name, bucket)
+        archive_plan = self._plan(hashes, into, bucket)
         work = _work_entries(archive_plan)
         self._set(
             hashes=hashes,
@@ -910,9 +911,7 @@ class ArchiveJob:
         try:
             listing = scanner.scan(state.folder, self._rules, names=self.names)
             with catalog.open_catalog() as archive_catalog:
-                result = report.build(
-                    listing, state.collection, archive_catalog, bucket, hashed=hashed
-                )
+                result = report.build(listing, state.into, archive_catalog, bucket, hashed=hashed)
                 report.record_confirmations(result, archive_catalog)
         except (catalog.CatalogError, scanner.ScanError) as error:
             self._warn(
@@ -941,7 +940,7 @@ class ArchiveJob:
         }
         with catalog.open_read_only() as archive_catalog:
             return report.build(
-                listing, state.collection, archive_catalog, state.report.bucket, hashed=hashed
+                listing, state.into, archive_catalog, state.report.bucket, hashed=hashed
             )
 
     def _snapshot(self, s3: Any, bucket: str, held: marker.Held) -> snapshot.Saved | None:

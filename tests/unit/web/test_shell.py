@@ -146,7 +146,7 @@ class Job:
 
 
 def state(phase: archive_job.Phase, **values: object) -> archive_job.State:
-    return archive_job.State(folder=Path("/x/2019"), collection="2019", phase=phase, **values)  # type: ignore[arg-type]
+    return archive_job.State(folder=Path("/x/2019"), into="2019", phase=phase, **values)  # type: ignore[arg-type]
 
 
 def review(found: archive_job.State) -> Review:

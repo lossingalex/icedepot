@@ -38,6 +38,7 @@ from icedepot.core import (
     chunks,
     config,
     cost,
+    destination,
     health,
     marker,
     media,
@@ -561,7 +562,7 @@ def _archived_line(bucket: str | None) -> str:
     price = "" if found.per_month is None else f", {cost.format_money(found.per_month)} a month"
     return (
         f"Archived: {plural(found.files, 'file')}, {format_size(found.bytes)}, in "
-        f"{plural(found.collections, 'collection')}{price}."
+        f"{plural(found.collections, 'main folder')}{price}."
     )
 
 
@@ -795,7 +796,7 @@ def scan_command(
 def _print_plan(archive_plan: plan.ArchivePlan) -> None:
     upload = plan.Action.UPLOAD
     typer.echo("")
-    typer.echo(f"Archive plan for the collection {archive_plan.collection!r}:")
+    typer.echo(f"Archive plan for the folder {report.printable(archive_plan.into)} of the archive:")
     if archive_plan.bucket:
         typer.echo(f"  Bucket: {archive_plan.bucket}.")
     else:
@@ -1525,9 +1526,58 @@ def run_rebuild(
     return 0 if result.clean else 1
 
 
+def _into(folder: Path, given: str | None) -> str:
+    """The folder of the archive for the files of ``folder``: the one ``given``, else the one they
+    went to last, else the folder's own name. Raises PlanError and CatalogError."""
+    if given is not None:
+        return destination.exact(folder, given)
+    with catalog.open_read_only() as archive_catalog:
+        before = destination.last_place(archive_catalog, archive_catalog.last_bucket(), folder)
+    if before is None:
+        return destination.own_name(folder)
+    if before != Path(os.path.abspath(folder)).name:
+        typer.echo(
+            f"This folder went to {report.printable(before)} in the archive before, so that one "
+            "is used. Choose another with --folder."
+        )
+    return before
+
+
+def _asked_into(
+    folder: Path, typed: str | None, keep_name: bool, collection: str | None
+) -> str | None:
+    """The folder of the archive the options ask for, None when they ask for none. Raises
+    typer.Exit."""
+    problem = ""
+    if collection is not None:
+        if typed is None and keep_name:
+            return collection
+        problem = "--collection is the older name of --folder: use --folder only."
+    elif typed is None and keep_name:
+        return None
+    try:
+        if not problem:
+            return destination.whole(typed or "", folder, keep_name=keep_name)
+    except destination.PlanError as error:
+        problem = str(error)
+    typer.echo(f"Error: {problem}", err=True)
+    raise typer.Exit(code=1)
+
+
+_FOLDER_HELP = (
+    "The folder in the archive, such as photo/mobile. The name of the folder you archive is "
+    "added at its end. Default: where it went last time, or a folder of its own name."
+)
+_KEEP_NAME_HELP = "Whether --folder gets the name of the folder you archive at its end."
+IntoOption = Annotated[str | None, typer.Option("--folder", metavar="PATH", help=_FOLDER_HELP)]
+KeepNameOption = Annotated[bool, typer.Option("--keep-name/--no-keep-name", help=_KEEP_NAME_HELP)]
+# Means what it did when the archive had one level of names: the whole folder, nothing added.
+CollectionOption = Annotated[str | None, typer.Option("--collection", hidden=True)]
+
+
 def run_report(
     folder: Path,
-    collection: str | None,
+    into: str | None,
     ignore: list[str],
     note: Path | None = None,
     *,
@@ -1539,7 +1589,7 @@ def run_report(
     if not _note_path_ok(note, folder):
         return 1
     try:
-        name = plan.collection_name(folder, collection)
+        name = _into(folder, into)
         listing = scanner.scan(folder, _leave_out(ignore))
     except (plan.PlanError, config.ConfigError, scanner.ScanError) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -1775,7 +1825,7 @@ def _run_chunked(
             parts = chunks.split(
                 listing.files,
                 size,
-                collection=name,
+                into=name,
                 archive_catalog=archive_catalog,
                 bucket=expected,
             )
@@ -1799,7 +1849,7 @@ def _run_chunked(
     _print_scan(listing)
     with catalog.open_read_only() as archive_catalog:
         parts = chunks.split(
-            listing.files, size, collection=name, archive_catalog=archive_catalog, bucket=bucket
+            listing.files, size, into=name, archive_catalog=archive_catalog, bucket=bucket
         )
     _print_chunks(parts, size)
     if not parts.chunks:
@@ -1893,7 +1943,7 @@ def _run_chunked(
             run = chunks.carry_out_in_chunks(
                 parts.chunks,
                 root=listing.root,
-                collection=name,
+                into=name,
                 s3=s3,
                 bucket=bucket,
                 source=Path(os.path.abspath(folder)),
@@ -1925,7 +1975,7 @@ def _run_chunked(
 def run_archive(
     folder: Path,
     dry_run: bool,
-    collection: str | None,
+    into: str | None,
     ignore: list[str],
     disk_usage: Callable[[Path], int] | None = None,
     yes: bool = False,
@@ -1963,7 +2013,7 @@ def run_archive(
     if not _note_path_ok(note, folder):
         return 1
     try:
-        name = plan.collection_name(folder, collection)
+        name = _into(folder, into)
         leave_out = (
             _leave_out(ignore, names) if use_settings_rules else rules.NO_RULES.adding(ignore)
         )
@@ -2093,13 +2143,9 @@ def archive_command(
             "Downloads cloud-only files to hash them.",
         ),
     ] = False,
-    collection: Annotated[
-        str | None,
-        typer.Option(
-            "--collection",
-            help="Collection name. Default: the name of the folder (the files' folder).",
-        ),
-    ] = None,
+    into: IntoOption = None,
+    keep_name: KeepNameOption = True,
+    collection: CollectionOption = None,
     ignore: Annotated[
         list[str] | None,
         typer.Option(
@@ -2189,7 +2235,7 @@ def archive_command(
     code = run_archive(
         target.folder,
         dry_run,
-        collection,
+        _asked_into(target.folder, into, keep_name, collection),
         ignore or [],
         yes=yes,
         overview=status.overview,
@@ -2213,10 +2259,9 @@ def archive_command(
 @app.command("report")
 def report_command(
     folder: Annotated[Path, typer.Argument(help="The archived folder to check.")],
-    collection: Annotated[
-        str | None,
-        typer.Option("--collection", help="Collection name. Default: the folder's name."),
-    ] = None,
+    into: IntoOption = None,
+    keep_name: KeepNameOption = True,
+    collection: CollectionOption = None,
     ignore: Annotated[
         list[str] | None,
         typer.Option(
@@ -2245,9 +2290,8 @@ def report_command(
     unchanged since (same size and modified time). Syncs the catalog with the bucket first
     when signed in, so files deleted from the archive elsewhere are not called safe. Reads no
     file content. Never deletes local files."""
-    code = run_report(
-        folder, collection, ignore or [], note, offline=offline, overview=status.overview
-    )
+    asked = _asked_into(folder, into, keep_name, collection)
+    code = run_report(folder, asked, ignore or [], note, offline=offline, overview=status.overview)
     if code:
         raise typer.Exit(code=code)
 
@@ -2312,8 +2356,13 @@ def search_command(
     camera: Annotated[
         str | None, typer.Option("--camera", help="Part of the camera name, such as iphone.")
     ] = None,
-    collection: Annotated[
-        str | None, typer.Option("--collection", help="Only this collection.")
+    folder: Annotated[
+        str | None,
+        typer.Option(
+            "--folder",
+            "--collection",
+            help="Only this folder of the archive, such as photo/mobile, and those in it.",
+        ),
     ] = None,
     status_option: Annotated[
         list[str] | None,
@@ -2340,7 +2389,7 @@ def search_command(
     as_json: Annotated[bool, typer.Option("--json", help="Print the results as JSON.")] = False,
 ) -> None:
     """Find archived files by words in their names and paths, and by type, date, size, camera
-    and collection. Reads the local catalog only: no AWS call, no sign-in."""
+    and folder. Reads the local catalog only: no AWS call, no sign-in."""
     try:
         query = search.make_query(
             words=" ".join(words or []),
@@ -2350,7 +2399,7 @@ def search_command(
             min_size=min_size,
             max_size=max_size,
             camera=camera,
-            collection=collection,
+            folder=folder,
             statuses=status_option or [],
             sort=sort,
             limit=limit,
@@ -2764,10 +2813,12 @@ def _held(folder: browse.Folder) -> str:
     return f"{plural(folder.files, 'file')}, {format_size(folder.size)}"
 
 
-def run_folders(collection: str | None, path: str) -> int:
-    """Print the collections, or one folder's subfolders and files. Returns the exit code."""
+def run_folders(folder: str | None, path: str) -> int:
+    """Print the folders at the top, or one folder's subfolders and files. Returns the exit
+    code."""
     if os.name == "nt":  # there a path may be typed with backslashes; elsewhere one is a name's
-        path = path.replace("\\", "/")
+        folder, path = (folder or "").replace("\\", "/"), path.replace("\\", "/")
+    collection, _, path = f"{(folder or '').strip('/')}/{path}".partition("/")
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
@@ -2777,7 +2828,7 @@ def run_folders(collection: str | None, path: str) -> int:
                     typer.echo("Nothing is archived yet.")
                     return 0
                 _print_list(
-                    f"Collections in {bucket}",
+                    f"Folders in {bucket}",
                     [f"{c.name}  {_held(c)}" for c in found],
                 )
                 return 0
@@ -2860,14 +2911,15 @@ def run_timeline(month: str | None) -> int:
 
 @app.command("folders")
 def folders_command(
-    collection: Annotated[
-        str | None, typer.Argument(help="A collection. Default: list the collections.")
+    folder: Annotated[
+        str | None,
+        typer.Argument(help="A folder, such as photo/mobile. Default: list those at the top."),
     ] = None,
-    path: Annotated[str, typer.Argument(help="A folder inside the collection.")] = "",
+    path: Annotated[str, typer.Argument(help="A folder inside it.")] = "",
 ) -> None:
-    """List the archive by folder: the collections, or one folder's subfolders and files.
+    """List the archive by folder: those at the top, or one folder's subfolders and files.
     Reads the local catalog only: no AWS call."""
-    code = run_folders(collection, path)
+    code = run_folders(folder, path)
     if code:
         raise typer.Exit(code=code)
 

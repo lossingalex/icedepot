@@ -124,7 +124,7 @@ def find(request: Request) -> tuple[dict[str, object], int]:
             min_size=params.get("min_size"),
             max_size=params.get("max_size"),
             camera=params.get("camera"),
-            collection=params.get("collection"),
+            folder=params.get("folder") or params.get("collection"),
             statuses=params.getlist("status"),
             sort=params.get("sort"),
             limit=_number(params, "limit"),

@@ -1,4 +1,4 @@
-{# Choose photos and send them to the computer (specs/phone-access). phone.js sends them. Expects `collection` and `rows`, the last sendings. #}
+{# Choose photos and send them to the computer (specs/phone-access). phone.js sends them. Expects `field` (see `_folder_field.html`) and `rows`, the last sendings. #}
 {% extends "phone/base.html" %}
 {% set active = "send" %}
 {% block title %}Add photos: IceDepot{% endblock %}
@@ -26,8 +26,7 @@
       </div>
       <div data-chosen hidden>
         <p class="status" data-count aria-live="polite"></p>
-        <label for="collection">Collection in the archive</label>
-        <input type="text" id="collection" name="collection" value="{{ collection }}" maxlength="255" autocomplete="off">
+        {% include "_folder_field.html" %}
         <button type="submit" class="button full">{{ icon("upload") }} Send to the computer</button>
         <label for="files" class="button secondary full">Choose others</label>
       </div>
@@ -59,4 +58,5 @@
     </section>
     {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/phone.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/folder-field.js" defer></script>
+  <script src="/static/phone.js" defer></script>{% endblock %}

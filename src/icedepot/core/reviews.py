@@ -55,10 +55,12 @@ class ReviewError(Exception):
 
 @dataclass(frozen=True)
 class Request:
-    """What the person asked to archive: a folder, or the files ``names`` in it."""
+    """What the person asked to archive: a folder, or the files ``names`` in it. ``into`` is the
+    folder of the archive they go to, None for the folder's own name; its column is called
+    ``collection``, from when that was one name."""
 
     folder: Path
-    collection: str | None = None
+    into: str | None = None
     names: tuple[str, ...] | None = None
     previews: media.Previews = media.ALL_PREVIEWS
 
@@ -88,10 +90,10 @@ def _previews_text(previews: media.Previews) -> str:
 
 
 def _request(row: tuple[Any, ...]) -> Request:
-    folder, names, collection, previews = row
+    folder, names, into, previews = row
     return Request(
         Path(folder),
-        collection,
+        into,
         None if names is None else tuple(json.loads(names)),
         media.Previews(**json.loads(previews)),
     )
@@ -111,7 +113,7 @@ class Store:
 
     def add(self, request: Request) -> int:
         names = None if request.names is None else json.dumps(request.names)
-        values = (str(request.folder), names, request.collection, _previews_text(request.previews))
+        values = (str(request.folder), names, request.into, _previews_text(request.previews))
         try:
             with self._db:
                 added = self._db.execute(

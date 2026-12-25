@@ -18,7 +18,7 @@ from typing import Annotated
 
 import typer
 
-from icedepot.core import catalog, config, photos_import, plan, report, scanner, status
+from icedepot.core import catalog, config, destination, photos_import, plan, report, scanner, status
 from icedepot.core.photos_import import PhotosError, PhotosLibrary
 from icedepot.core.report import printable
 
@@ -124,7 +124,7 @@ def run_import(
     chunk_gb: float = photos_import.DEFAULT_CHUNK_GB,
     staging: Path | None = None,
     edited: bool = False,
-    collection: str = photos_import.DEFAULT_COLLECTION,
+    into: str = photos_import.DEFAULT_FOLDER,
     dry_run: bool = False,
     yes: bool = False,
     keep_staging: bool = False,
@@ -137,7 +137,7 @@ def run_import(
     from icedepot.cli import main as cli
 
     try:
-        collection = plan.collection_name(Path(collection), collection)
+        into = destination.exact(Path(), into)
     except plan.PlanError as error:
         typer.echo(f"Error: {error}", err=True)
         return 1
@@ -205,9 +205,9 @@ def run_import(
     # Leaving out a sidecar or the video of a Live Photo would break the item, so the person's
     # rules for folders do not count here.
     code = cli.run_archive(
-        folder, False, collection, [], yes=yes, overview=status.overview, use_settings_rules=False
+        folder, False, into, [], yes=yes, overview=status.overview, use_settings_rules=False
     )
-    decision = _decide(folder, collection, bucket, exported)
+    decision = _decide(folder, into, bucket, exported)
     if decision is None:
         _print_staging(folder)
         return 1
@@ -229,13 +229,13 @@ def run_import(
 
 
 def _decide(
-    folder: Path, collection: str, bucket: str, exported: list[photos_import.Exported]
+    folder: Path, into: str, bucket: str, exported: list[photos_import.Exported]
 ) -> photos_import.AlbumDecision | None:
     """Which items the safe-to-delete report clears for the album; None if it failed."""
     try:
         listing = scanner.scan(folder)
         with catalog.open_read_only() as archive_catalog:
-            result = report.build(listing, collection, archive_catalog, bucket)
+            result = report.build(listing, into, archive_catalog, bucket)
     except (catalog.CatalogError, scanner.ScanError) as error:
         typer.echo("")
         typer.echo(
@@ -389,9 +389,14 @@ def import_command(
             "always kept, as an .AAE file).",
         ),
     ] = False,
-    collection: Annotated[
-        str, typer.Option("--collection", help="Collection name in the archive.")
-    ] = photos_import.DEFAULT_COLLECTION,
+    into: Annotated[
+        str,
+        typer.Option(
+            "--folder",
+            "--collection",
+            help="The folder in the archive, such as photo/apple.",
+        ),
+    ] = photos_import.DEFAULT_FOLDER,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Show what would be imported; export nothing."),
@@ -426,7 +431,7 @@ def import_command(
         chunk_gb=chunk_gb,
         staging=staging,
         edited=edited,
-        collection=collection,
+        into=into,
         dry_run=dry_run,
         yes=yes,
         keep_staging=keep_staging,

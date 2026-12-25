@@ -100,7 +100,7 @@ def make_query(
         min_size=values["min_size"] or None,
         max_size=values["max_size"] or None,
         camera=values["camera"] or None,
-        collection=values["collection"] or None,
+        folder=values["collection"] or None,
         sort=values["sort"] or ("best" if values["q"].strip() else "newest"),
         limit=browse.PAGE_SIZE,
         offset=(page - 1) * browse.PAGE_SIZE,
@@ -184,7 +184,7 @@ def add_library_routes(
             "values": values,
             "more": any(values[name] for name in MORE_FIELDS),
             "sorts": SORT_LABELS,
-            "collections": [],
+            "folders": [],
             "files": None,
             "error": None,
         }
@@ -192,9 +192,9 @@ def add_library_routes(
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket()
-                context["collections"] = [
-                    c.name for c in browse.collections(cat, bucket) if c.files
-                ]
+                top = [c.name for c in browse.collections(cat, bucket) if c.files]
+                chosen = values["collection"].strip("/")  # it can also be one further down
+                context["folders"] = top + ([chosen] if chosen and chosen not in top else [])
                 states = browse_pages.restore_states(bucket)
                 query = make_query(values, page, states)
                 results = search.search(cat, bucket, query)

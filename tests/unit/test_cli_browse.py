@@ -29,7 +29,7 @@ def test_nothing_archived() -> None:
 def test_collections(archived: dict[str, str]) -> None:
     result = runner.invoke(cli.app, ["folders"])
     assert result.exit_code == 0
-    assert f"Collections in {BUCKET} (1):" in result.output
+    assert f"Folders in {BUCKET} (1):" in result.output
     assert f"{COLLECTION}  4 files, 8.0 KB" in result.output
 
 

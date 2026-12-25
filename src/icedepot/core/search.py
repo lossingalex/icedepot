@@ -41,7 +41,7 @@ class Query:
     min_size: int | None = None
     max_size: int | None = None
     camera: str | None = None
-    collection: str | None = None
+    folder: str | None = None  # a folder of the archive, with what is below it
     statuses: tuple[str, ...] = (STATUS_VERIFIED,)
     # Only these keys, such as the files being restored. None for no such limit.
     keys: frozenset[str] | None = None
@@ -165,7 +165,7 @@ def make_query(
     min_size: str | None = None,
     max_size: str | None = None,
     camera: str | None = None,
-    collection: str | None = None,
+    folder: str | None = None,
     statuses: list[str] | tuple[str, ...] = (),
     sort: str | None = None,
     limit: int | None = None,
@@ -180,7 +180,7 @@ def make_query(
         min_size=parse_size(min_size) if min_size else None,
         max_size=parse_size(max_size) if max_size else None,
         camera=camera.strip() or None if camera else None,
-        collection=collection or None,
+        folder=folder.strip("/") or None if folder else None,
         statuses=tuple(dict.fromkeys(s.strip().lower() for s in statuses)) or (STATUS_VERIFIED,),
         sort=(sort or "newest").strip().lower(),
         limit=DEFAULT_LIMIT if limit is None else limit,
@@ -257,9 +257,13 @@ def _source(bucket: str, query: Query) -> tuple[str, list[object], bool]:
     if query.camera:
         where.append("m.camera LIKE ? ESCAPE '\\'")
         params.append(_like(query.camera))
-    if query.collection:
+    if query.folder:
+        collection, _, path = query.folder.partition("/")
         where.append("o.place_collection = ?")
-        params.append(query.collection)
+        params.append(collection)
+        if path:
+            where.append("substr(o.place_path, 1, ?) = ?")
+            params += [len(path) + 1, f"{path}/"]
     if query.keys is not None:
         where.append("o.key IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(sorted(query.keys)))

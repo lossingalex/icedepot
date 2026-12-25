@@ -233,7 +233,13 @@ def form_page(tmp_path: Path, **fields: Any) -> tuple[Any, Any]:
     folder = tmp_path / "2019"
     folder.mkdir()
     response = client.post(
-        "/archive/plan", data={"csrf": csrf_token(settings.token), "folder": str(folder), **fields}
+        "/archive/plan",
+        data={
+            "csrf": csrf_token(settings.token),
+            "folder": str(folder),
+            "keep_name": "1",
+            **fields,
+        },
     )
     return response, jobs
 

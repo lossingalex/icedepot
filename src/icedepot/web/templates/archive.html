@@ -42,15 +42,10 @@
       <ul class="paths plain">{% for name in files %}<li><input type="hidden" name="offered" value="{{ name }}"><label class="option"><input type="checkbox" name="file" value="{{ name }}"{% if name in ticked %} checked{% endif %}> {{ name }}</label></li>{% endfor %}</ul>
       <p><a href="/archive?folder={{ folder|urlencode }}{{ more }}">Archive the whole folder instead</a></p>
       {% endif %}
+      {% include "_folder_field.html" %}
       <details class="more" open>
-        <summary>{{ icon("sliders-horizontal") }} Name and previews</summary>
+        <summary>{{ icon("sliders-horizontal") }} Previews</summary>
         <div class="well">
-          <label for="collection">Collection name <span class="hint">(empty: the folder's name)</span></label>
-          <input id="collection" name="collection" type="text" value="{{ collection }}" autocomplete="off"{% if of_folder %} data-of-folder{% endif %}{% if collections %} list="collections" aria-describedby="collection-hint"{% endif %}>
-          {% if collections %}
-          <datalist id="collections">{% for name in collections %}<option value="{{ name }}"></option>{% endfor %}</datalist>
-          <p class="hint" id="collection-hint">Pick a collection you already have, or type a new name.</p>
-          {% endif %}
           <label class="option"><input type="checkbox" name="previews" value="1"{% if previews.photos %} checked{% endif %}> Make a preview of each photo and PDF (its first page)</label>
           <fieldset class="choices-inline">
             <legend>Photo preview size</legend>
@@ -79,10 +74,11 @@
     <p class="hint">Archive a folder again to add its new files. Files already archived are not uploaded again.</p>
     <ul class="recent">
       {% for r in recent %}
-      <li><a href="/archive?{{ {'folder': r.path, 'collection': r.collection}|urlencode }}">{{ icon("folder") }} <span><strong>{{ r.collection }}</strong> <span class="mono">{{ r.path }}</span></span> <span class="hint">{{ r.when|day }}</span></a></li>
+      <li><a href="/archive?{{ {'folder': r.path}|urlencode }}">{{ icon("folder") }} <span><strong>{{ r.into }}</strong> <span class="mono">{{ r.path }}</span></span> <span class="hint">{{ r.when|day }}</span></a></li>
       {% endfor %}
     </ul>
     {% endif %}
     <p class="reassure">{{ icon("lock") }} <span>IceDepot never deletes, moves or trashes your local files. It reads them, copies them to Deep Archive and verifies every one. Nothing is uploaded until you confirm the cost.</span></p>
 {% endblock %}
-{% block scripts %}{% if can_drop %}<script src="/static/drop.js" defer></script>{% endif %}{% endblock %}
+{% block scripts %}<script src="/static/folder-field.js" defer></script>
+  {% if can_drop %}<script src="/static/drop.js" defer></script>{% endif %}{% endblock %}

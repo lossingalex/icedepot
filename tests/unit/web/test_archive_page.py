@@ -34,8 +34,10 @@ from icedepot.core import (
     auth,
     awake,
     catalog,
+    destination,
     health,
     marker,
+    media,
     plan,
     reveal,
     reviews,
@@ -44,7 +46,7 @@ from icedepot.core import (
 )
 from icedepot.core import status as core_status
 from icedepot.web import archive as web_archive
-from icedepot.web import review_list
+from icedepot.web import folder_field, review_list
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_ok, csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -65,8 +67,8 @@ def no_sleep_change() -> Iterator[awake.Awake]:
     yield awake.Awake(awake.State.NOT_AVAILABLE)
 
 
-def new_job(folder: Path, collection: str | None) -> archive_job.ArchiveJob:
-    return archive_job.ArchiveJob(folder, collection, keep_awake=no_sleep_change)
+def new_job(folder: Path, into: str | None) -> archive_job.ArchiveJob:
+    return archive_job.ArchiveJob(folder, into, keep_awake=no_sleep_change)
 
 
 def at_once(work: Any) -> None:
@@ -166,7 +168,8 @@ def test_archive_form() -> None:
     assert "never deletes, moves or trashes your local files" in html
     assert 'formaction="/archive/browse"' in html
     assert "Choose in Finder" not in html
-    assert "<script" not in html.lower()
+    scripts = re.findall(r"<script[^>]*>", html)
+    assert scripts == ['<script src="/static/folder-field.js" defer>']
 
 
 def test_form_keeps_a_chosen_folder() -> None:
@@ -174,89 +177,138 @@ def test_form_keeps_a_chosen_folder() -> None:
     assert 'value="/photos/2019"' in page.get("/archive?folder=/photos/2019").text
 
 
-def suggested(page: Page, url: str = "/archive") -> list[str]:
-    """The collection names the form suggests."""
-    html = page.get(url).text
-    found = [unescape(name) for name in re.findall(r'<option value="([^"]*)"></option>', html)]
-    # The field names the list only when there is one.
-    assert ('list="collections"' in html) == ('<datalist id="collections">' in html) == bool(found)
-    return found
+# What the form sends when the name of the folder is not kept: every choice of it.
+AS_TYPED = {
+    "preview_size": str(media.DEFAULT_PHOTO_SIZE),
+    "clip_length": str(media.DEFAULT_CLIP_SECONDS),
+}
 
 
-def test_the_collection_name_is_in_sight() -> None:
+def asked(page: Page, typed: str = "", **more: str) -> dict[str, Any]:
+    """What the script of the folder field gets."""
+    found = page.client.get("/archive/folders", params={"typed": typed, **more})
+    assert found.status_code == 200, found.text
+    return dict(found.json())
+
+
+def suggested(page: Page, typed: str = "") -> list[str]:
+    return [one["path"] for one in asked(page, typed)["folders"]]
+
+
+def test_the_folder_field_is_in_sight() -> None:
     html = Page(fakes.overview()).get("/archive").text
-    opened = html.index('<details class="more" open>')
-    assert opened < html.index('name="collection"') < html.index("</details>", opened)
+    assert html.index('name="into"') < html.index('name="keep_name"') < html.index("<details")
+    assert 'name="keep_name" value="1" checked' in html
+    assert "collection" not in html.lower()
 
 
-def test_collections_of_the_archive_are_suggested(
+def test_folders_of_the_archive_are_suggested(
     folder: Path, tmp_path: Path, session: boto3.Session
 ) -> None:
     page = Page(ready(session))
     assert suggested(page) == []
-    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/plan", folder=str(folder), into="photo/")
     page.post("/archive/upload")
     other = tmp_path / "phone"
     write(other / "d.jpg", b"another photo")
-    page.post("/archive/plan", folder=str(other), collection='Family & "friends"')
+    page.post("/archive/plan", folder=str(other), into='Family & "friends"', **AS_TYPED)
     page.post("/archive/upload")
 
-    # A new start: the list of reviews is empty, and the names come from the catalog.
+    # A new start: the list of reviews is empty, and the folders come from the catalog.
     later = Page(ready(session))
     for review in later.runner.reviews():
         later.post("/archive/remove", id=str(review.id))
     assert later.runner.reviews() == []
-    assert suggested(later) == ["2019", 'Family & "friends"']
-    # Also once a folder is chosen, and when the form comes back with an error.
-    assert suggested(later, f"/archive?folder={quote(str(other))}") == suggested(later)
+    assert suggested(later) == ['Family & "friends"', "photo", "photo/2019"]
+    assert suggested(later, "20") == ["photo/2019"]
+    # Between a typed name and what is there, the capital letters are said, never changed.
+    offer = asked(later, "Photo", folder="/x/2020")["line"]["offer"]
+    assert (offer["button"], offer["typed"], offer["keep"]) == ("Use photo/2020", "photo", True)
 
     more = tmp_path / "camera"
     write(more / "e.jpg", b"one more photo")
-    later.post("/archive/plan", folder=str(more), collection='Family & "friends"')
+    later.post("/archive/plan", folder=str(more), into='Family & "friends"', **AS_TYPED)
     later.post("/archive/upload")
-    assert data_keys(session)[-2:] == [
+    assert data_keys(session) == [
         'data/Family & "friends"/d.jpg',
         'data/Family & "friends"/e.jpg',
+        "data/photo/2019/a.jpg",
+        "data/photo/2019/c.txt",
     ]
 
 
-def test_collections_under_review_are_suggested(folder: Path, tmp_path: Path) -> None:
+def test_folders_under_review_are_suggested(folder: Path, tmp_path: Path) -> None:
     page = Page(fakes.overview())
-    page.post("/archive/plan", folder=str(folder), collection="Trips")
+    page.post("/archive/plan", folder=str(folder), into="Trips")
     other = tmp_path / "phone"
     write(other / "d.jpg", b"another photo")
     page.post("/archive/plan", folder=str(other))
-    assert suggested(page) == ["phone", "Trips"]
+    assert suggested(page) == ["phone", "Trips", "Trips/2019"]
 
 
-def test_only_names_the_plan_takes_are_suggested() -> None:
-    odd = ["", "..", "a/b", "a\\b", " a", "a\u200b", "a\nb", "x" * 256, "\udcff", "Caf\u00e9"]
-    names = web_archive.suggested_names([*odd, "Cafe\u0301", "alps"])
-    assert names == ["alps", "Caf\u00e9"]
+def test_many_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    many = {f"photo {n:02}": n for n in range(20)}
+    monkeypatch.setattr(destination, "known", lambda *_: many)
+    found = asked(Page(fakes.overview()), "photo")
+    assert [one["files"] for one in found["folders"]][:3] == ["0 files", "1 file", "2 files"]
+    assert (len(found["folders"]), found["more"]) == (8, "12 more, keep typing")
 
 
-def test_the_form_opens_without_a_readable_catalog(
-    folder: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("typed", "keep", "folder", "path", "new", "note"),
+    [
+        ("photo", "1", "/x/2016", "photo/2016", True, ""),
+        ("photo", "0", "/x/2016", "photo", False, "This folder has 1,234 files."),
+        ("", "1", "/x/2016/", "2016", True, ""),
+        ("photo", "1", "", "photo/…", False, "the name of the folder you choose"),
+        ("", "1", "", "…", False, "the name of the folder you choose"),
+        ("empty", "0", "", "empty", False, "no files yet"),
+    ],
+)
+def test_the_line_below_the_field(
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    keep: str,
+    folder: str,
+    path: str,
+    new: bool,
+    note: str,
 ) -> None:
-    page = Page(fakes.overview())
-    page.post("/archive/plan", folder=str(folder), collection="Trips")
+    monkeypatch.setattr(destination, "known", lambda *_: {"photo": 1234, "empty": 0})
+    line = asked(Page(fakes.overview()), typed, keep=keep, folder=folder)["line"]
+    assert (line["path"], line["new"], line["problem"]) == (path, new, "")
+    assert note in line["note"]
 
+
+def test_the_name_that_is_kept(folder: Path) -> None:
+    page = Page(fakes.overview())
+    assert asked(page)["name"] == ""
+    assert asked(page, folder=str(folder))["name"] == "2019"
+    # A file, or ticked files, keep the name of the folder they are in.
+    assert asked(page, folder=str(folder / "a.jpg"))["line"]["path"] == "2019"
+    assert asked(page, folder=str(folder), files="1")["line"]["path"] == "2019"
+    twice = asked(page, "photo/2019", folder=str(folder))["line"]["offer"]
+    assert (twice["button"], twice["typed"], twice["keep"]) == ("Use photo/2019", "photo", True)
+    page.post("/archive/plan", folder=str(folder), file="a.jpg", into="photo")
+    assert [review.request.into for review in page.runner.reviews()] == ["photo/2019"]
+
+
+def test_the_form_opens_without_a_readable_catalog(folder: Path) -> None:
     def busy() -> catalog.Catalog:
         raise catalog.CatalogError("locked")
 
-    assert web_archive.archived_before(busy) == ([], [])
-    monkeypatch.setattr(web_archive, "archived_before", lambda _: ([], []))
-    assert suggested(page) == ["Trips"]
+    assert web_archive.archived_before(busy, "/x/2016") == ([], "")
+    assert folder_field.folders_there(busy, ["Trips/2019"]) == {"Trips/2019": 0, "Trips": 0}
 
 
 # What a browser sends for the name and the choices of the form, and the address that keeps them.
 CHOICES = {
-    "collection": "Été & co",
+    "into": "Été & co",
     "preview_size": "1024",
     "clips": "1",
     "clip_length": "10",
 }
-KEPT = "collection=%C3%89t%C3%A9+%26+co&previews=0&preview_size=1024&clip_length=10"
+KEPT = "into=%C3%89t%C3%A9+%26+co&keep_name=0&previews=0&preview_size=1024&clip_length=10"
 
 
 def holds_the_choices(html: str) -> bool:
@@ -313,15 +365,16 @@ def test_what_is_in_the_form_is_kept_in_the_folder_browser(folder: Path) -> None
         if link.startswith("/archive?"):
             assert holds_the_choices(page.get(link).text)
     # The form of the ticked files.
-    assert '<input type="hidden" name="collection" value="Été &amp; co">' in html
+    assert '<input type="hidden" name="into" value="Été &amp; co">' in html
+    assert '<input type="hidden" name="keep_name" value="0">' in html
     assert '<input type="hidden" name="previews" value="0">' in html
 
 
 def test_odd_choices_in_the_address_are_left_out() -> None:
     html = Page(fakes.overview()).get("/archive?preview_size=9&clip_length=x&clips=0").text
     assert 'name="preview_size" value="512" checked' in html
-    long = Page(fakes.overview()).get(f"/archive?collection={'x' * 9000}").text
-    assert f'value="{"x" * 256}"' in long
+    long = Page(fakes.overview()).get(f"/archive?into={'x' * 9000}").text
+    assert f'value="{"x" * folder_field.MAX_TYPED}"' in long
 
 
 def test_enter_in_the_form_does_not_open_a_dialog() -> None:
@@ -333,29 +386,56 @@ def test_enter_in_the_form_does_not_open_a_dialog() -> None:
         assert 'aria-hidden="true"' in first
 
 
-@pytest.mark.parametrize("name", ["a/b", "..", "x" * 256, "a\u200bb"])
+@pytest.mark.parametrize("name", ["a/../b", "..", "x" * 256, "a\u200bb"])
 def test_a_name_that_cannot_be_used_is_refused_in_the_form(folder: Path, name: str) -> None:
     page = Page(fakes.overview())
-    response = page.post("/archive/plan", folder=str(folder), collection=name)
+    response = page.post("/archive/plan", folder=str(folder), into=name)
     assert response.status_code == 400
-    assert "This collection name cannot be used." in response.text
+    assert "The name of a folder can" in response.text or "cannot be the name" in response.text
     assert page.runner.reviews() == []
 
 
-def test_a_folder_archived_before_goes_to_the_same_collection(
-    folder: Path, session: boto3.Session
+def test_no_name_at_all_is_refused_in_the_form(folder: Path) -> None:
+    page = Page(fakes.overview())
+    response = page.post("/archive/plan", folder=str(folder), into=" / ", **AS_TYPED)
+    assert response.status_code == 400
+    assert "Type a folder, or keep the name of the folder you chose." in response.text
+    assert page.runner.reviews() == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "typed", "keep", "last"),
+    [
+        ({"into": "Family", **AS_TYPED}, "Family", False, "Family"),
+        ({"into": "photo"}, "photo", True, "photo/2019"),
+        ({}, "", True, "2019"),
+    ],
+)
+def test_a_folder_archived_before_goes_to_the_same_folder(
+    folder: Path,
+    session: boto3.Session,
+    fields: dict[str, str],
+    typed: str,
+    keep: bool,
+    last: str,
 ) -> None:
     page = Page(ready(session))
-    page.post("/archive/plan", folder=str(folder), collection="Family")
+    page.post("/archive/plan", folder=str(folder), **fields)
     page.post("/archive/upload")
-    link = f"/archive?{urlencode({'folder': str(folder), 'collection': 'Family'})}"
+    link = f"/archive?{urlencode({'folder': str(folder)})}"
     assert f'href="{escape(link)}"' in page.get("/archive").text
+    # However it was chosen: with the link, or once more in a dialog.
     html = page.get(link).text
-    assert 'name="collection" type="text" value="Family"' in html
-    # drop.js does not take that name along to another folder; a typed name it does.
+    assert f'name="into" type="text" value="{typed}"' in html
+    assert ('name="keep_name" value="1" checked' in html) == keep
+    assert f"This folder went to {last} last time" in html
+    # drop.js does not take that along to another folder; a typed path it does.
     assert "data-of-folder" in html
-    typed = page.get(f"/archive?folder={quote(str(folder))}&collection=Trips").text
-    assert "data-of-folder" not in typed
+    other = page.get(f"{link}&into=Trips").text
+    assert 'value="Trips"' in other and "data-of-folder" not in other
+    # For a path typed in the form, the script gets it.
+    before = asked(page, folder=str(folder))["before"]
+    assert (before["typed"], before["keep"]) == (typed, keep)
 
 
 @pytest.mark.parametrize("form", ["NFC", "NFD"])
@@ -366,10 +446,12 @@ def test_the_name_of_the_folder_is_the_same_request_as_no_name(
     write(folder / "a.jpg", b"a photo")
     page = Page(fakes.overview())
     page.post("/archive/plan", folder=str(folder))
-    page.post("/archive/plan", folder=str(folder), collection=unicodedata.normalize(form, "Été"))
+    page.post(
+        "/archive/plan", folder=str(folder), into=unicodedata.normalize(form, "Été"), **AS_TYPED
+    )
     assert len(page.runner.reviews()) == 1
-    page.post("/archive/plan", folder=str(folder), collection="Family")
-    assert [review.request.collection for review in page.runner.reviews()] == [None, "Family"]
+    page.post("/archive/plan", folder=str(folder), into="Family")
+    assert [one.request.into for one in page.runner.reviews()] == [None, "Family/Été"]
 
 
 def test_home_page_links_to_the_archive_page() -> None:
@@ -862,10 +944,40 @@ def test_plan_shows_counts_and_cost_and_uploads_nothing(
         assert cat.object_count() == 0
 
 
-def test_plan_with_a_collection_name(folder: Path) -> None:
+def test_plan_with_a_folder_of_the_archive(folder: Path) -> None:
     page = Page(fakes.overview())
-    page.post("/archive/plan", folder=str(folder), collection="Trips")
-    assert "Review Trips" in page.text("/archive/run")
+    page.post("/archive/plan", folder=str(folder), into="Trips")
+    text = page.text("/archive/run")
+    assert "Review Trips/2019" in text
+    assert "Saved in Trips/2019" in text
+
+
+def test_the_review_says_what_stays_elsewhere(
+    folder: Path, tmp_path: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder))
+    page.post("/archive/upload")
+    page.post("/archive/plan", folder=str(folder), into="photo")
+    text = page.text("/archive/run")
+    assert "3 files are in your archive already, in another folder." in text
+    assert "To show them in photo/2019, use Move in Folders" in text
+
+
+def test_the_review_says_which_files_get_a_number(
+    folder: Path, tmp_path: Path, session: boto3.Session
+) -> None:
+    page = Page(ready(session))
+    page.post("/archive/plan", folder=str(folder), into="photo", **AS_TYPED)
+    page.post("/archive/upload")
+    other = tmp_path / "phone"
+    write(other / "a.jpg", b"another photo")
+    page.post("/archive/plan", folder=str(other), into="photo", **AS_TYPED)
+    text = page.text("/archive/run")
+    assert "1 file has the name of a file with other content in photo. Nothing is replaced" in text
+    assert "a.jpg -&gt; data/photo/a (2).jpg" in page.get("/archive/run").text
+    page.post("/archive/upload")
+    assert data_keys(session) == ["data/photo/a (2).jpg", "data/photo/a.jpg", "data/photo/c.txt"]
 
 
 def test_plan_of_a_missing_folder(tmp_path: Path) -> None:
@@ -1159,7 +1271,7 @@ def test_folders_archived_before_are_offered_again(folder: Path, session: boto3.
     page.post("/archive/upload")
     html = page.get("/archive").text
     assert "Archived before" in html
-    assert f'href="/archive?{urlencode({"folder": str(folder)})}&amp;collection=2019"' in html
+    assert f'href="/archive?{urlencode({"folder": str(folder)})}"' in html
     # Only while no folder is chosen.
     assert "Archived before" not in page.get(f"/archive?folder={quote(str(folder))}").text
 
@@ -1190,7 +1302,7 @@ def test_recent_folders_are_local_and_still_there(
             cat.start_batch(f"run-{number}", source, "c", BUCKET)
             cat.finish_batch(f"run-{number}", files=1, size=1, report="{}")
     monkeypatch.setattr(web_archive.os.path, "isdir", isdir)
-    _, batches = web_archive.archived_before(catalog.open_read_only)
+    batches, _ = web_archive.archived_before(catalog.open_read_only, "")
     found = web_archive.recent_folders(batches)
     assert [recent.path for recent in found] == [str(here)]
     assert set(looked) == {str(tmp_path / "gone"), str(here)}
@@ -1576,7 +1688,7 @@ def test_runner_wait_until_a_stopped_run_ends(tmp_path: Path) -> None:
     job = _SlowJob()
     runner = web_archive.ArchiveRunner(
         lambda: None,  # type: ignore[arg-type, return-value]
-        new_job=lambda folder, collection: job,  # type: ignore[arg-type, return-value]
+        new_job=lambda folder, into: job,  # type: ignore[arg-type, return-value]
     )
     assert runner.wait(0)  # no run yet
     assert runner.plan(tmp_path, None)

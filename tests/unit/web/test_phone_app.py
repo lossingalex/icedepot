@@ -284,6 +284,7 @@ def test_every_route_is_known() -> None:
         "/send/{number}/done",
         "/send/{number}/live",
         "/send/{number}/archive",
+        "/folders",
         "/photos",
         "/photo",
         "/previews/{sha256}/{variant}",
@@ -364,7 +365,7 @@ def test_what_a_script_sends_needs_the_csrf_token(phone: Phone) -> None:
     for path in ("/send", f"/send/{number}/file?name=a.jpg&size=1"):
         assert phone.client.post(path, content=b"1").status_code == 403
     for path in (f"/send/{number}/done", f"/send/{number}/archive"):
-        assert phone.client.post(path, data={"collection": "x"}).status_code == 403
+        assert phone.client.post(path, data={"into": "x"}).status_code == 403
     assert not phone.files()
 
 
@@ -387,24 +388,25 @@ def test_many_tries_are_forgotten(phone: Phone) -> None:
     assert phone.client.get(f"/send/{kept}").status_code == 200
 
 
-def test_a_collection_that_cannot_be_used(phone: Phone) -> None:
+def test_a_folder_that_cannot_be_used(phone: Phone) -> None:
     number = phone.begin()
     phone.send(number, "a.jpg", b"1")
-    answer = phone.form(f"/send/{number}/done", collection="a/b")
+    answer = phone.form(f"/send/{number}/done", into="photo/..")
     assert "cannot be used" in answer.text
+    assert 'value="photo/.."' in answer.text  # to correct it
     assert phone.runner.reviews() == []
 
 
 # --- To Deep Archive ------------------------------------------------------------------------
 
 
-def arrived(phone: Phone, tmp_path: Path, count: int = 2, collection: str = "iPhone") -> str:
+def arrived(phone: Phone, tmp_path: Path, count: int = 2, into: str = "iPhone") -> str:
     """``count`` photos on the computer, looked at."""
     number = phone.begin()
     for one in range(count):
         body = photo(tmp_path / "in" / f"{one}.jpg", (64, 48 + one)).read_bytes()
         assert phone.send(number, f"IMG_{one}.jpg", body).status_code == 200
-    answer = phone.form(f"/send/{number}/done", collection=collection)
+    answer = phone.form(f"/send/{number}/done", into=into)
     assert (answer.status_code, answer.headers["location"]) == (303, f"/send/{number}")
     return number
 
@@ -413,7 +415,7 @@ def test_from_the_phone_to_deep_archive(session: boto3.Session, root: Path, tmp_
     phone = Phone(root, ready(session))
     number = arrived(phone, tmp_path)
     text = phone.text(f"/send/{number}")
-    assert "Archive 2 files in the collection iPhone?" in text
+    assert "Archive 2 files in iPhone?" in text
     assert "Upload, once" in text
     assert data_keys(session) == []  # nothing before the person agrees
 
@@ -434,9 +436,9 @@ def test_from_the_phone_to_deep_archive(session: boto3.Session, root: Path, tmp_
     assert "Already in Deep Archive" in phone.text(f"/send/{again}")
     assert len(data_keys(session)) == 2
 
-    # And in another collection they can be shown too, still stored once.
-    other = arrived(phone, tmp_path, collection="Trip")
-    assert "Show them in Trip too" in phone.text(f"/send/{other}")
+    # Also when another folder is typed: they stay where they are, stored once.
+    other = arrived(phone, tmp_path, into="Trip")
+    assert "They stay in the folder where they are." in phone.text(f"/send/{other}")
     phone.form(f"/send/{other}/archive", shown=phone.shown(other))
     assert len(data_keys(session)) == 2
 
@@ -444,9 +446,26 @@ def test_from_the_phone_to_deep_archive(session: boto3.Session, root: Path, tmp_
     assert "2 photos and videos" in phone.text("/photos")
 
 
+def test_the_folder_field_of_the_phone(root: Path, session: boto3.Session, tmp_path: Path) -> None:
+    phone = Phone(root, ready(session))
+    first = phone.client.get("/", headers={"user-agent": "iPhone"}).text
+    assert 'name="into" type="text" value="iPhone"' in first
+    assert "keep_name" not in first  # photos are in no folder there
+    number = arrived(phone, tmp_path, into=" photo/mobile/ ")
+    phone.form(f"/send/{number}/archive", shown=phone.shown(number))
+    assert data_keys(session) == ["data/photo/mobile/IMG_0.jpg", "data/photo/mobile/IMG_1.jpg"]
+    # The next photos go there too, unless another folder is typed.
+    assert 'value="photo/mobile"' in phone.client.get("/").text
+    found = phone.client.get("/folders?typed=mob").json()
+    assert [one["path"] for one in found["folders"]] == ["photo/mobile"]
+    line = phone.client.get("/folders?typed=photo/mobile").json()["line"]
+    assert (line["path"], line["new"]) == ("photo/mobile", False)
+    assert "Folder photo/mobile" in phone.text("/photo?id=1")
+
+
 def test_a_second_press_is_no_second_review(phone: Phone, tmp_path: Path) -> None:
     number = arrived(phone, tmp_path)
-    phone.form(f"/send/{number}/done", collection="Other")
+    phone.form(f"/send/{number}/done", into="Other")
     assert len(phone.runner.reviews()) == 1
     assert phone.send(number, "late.jpg", b"1").status_code == 409
 

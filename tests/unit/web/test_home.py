@@ -186,7 +186,7 @@ def test_numbers_do_not_need_aws(files: None, state: SignIn) -> None:
     with catalog.open_read_only() as cat:
         found = totals.archive_totals(cat, BUCKET)
     assert f"{found.files} files" in text
-    assert f"{found.collections} collection" in text
+    assert f"{found.collections} main folder" in text
     assert "a month" not in text  # no bundled prices for eu-west-3
     assert f"Bucket {BUCKET}" in text
     assert html.count("<rect ") == len(found.years)

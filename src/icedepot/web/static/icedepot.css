@@ -894,3 +894,24 @@ input.mono, textarea.mono { font-family: var(--mono); font-size: 13.5px; }
   .side, .main-nav { display: none; }
   .app { display: block; }
 }
+
+/* The field for a folder of the archive (specs/archive-folders), on the archive page and the phone. */
+.folder-field { display: grid; gap: 8px; }
+.folder-field p { margin: 0; }
+.suggesting { position: relative; }
+.suggesting input { width: 100%; }
+.suggestions { position: absolute; z-index: 15; inset: calc(100% + 4px) 0 auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / 0.18); }
+.suggestions ul { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.suggestions li { display: flex; justify-content: space-between; align-items: center; gap: 14px; min-height: 40px; padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+.suggestions li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.suggestions li .hint { flex: none; margin: 0; }
+.suggestions li:hover, .suggestions li[aria-selected="true"] { background: var(--ice-well); }
+.suggestions > p { padding: 8px 10px 6px; border-top: 1px solid var(--line); }
+.saved-in { display: grid; gap: 4px; }
+p.saved-in, .saved-in > p[data-path] { display: flex; align-items: flex-start; gap: 8px; }
+.saved-in .icon { flex: none; margin-top: 2px; }
+.saved-in strong { overflow-wrap: anywhere; }
+.saved-in .new { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 99px; background: var(--ice-well); color: var(--ice-ink); font-size: 13px; font-weight: 600; }
+.saved-in [hidden], .folder-field > [hidden], .suggestions [hidden] { display: none; }
+.problem-text { color: var(--coral-ink); }
+.offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }

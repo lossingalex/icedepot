@@ -22,7 +22,7 @@ from typing import Protocol
 from icedepot.core import media
 
 ARCHIVED_ALBUM = "IceDepot: archived"
-DEFAULT_COLLECTION = "apple-photos"
+DEFAULT_FOLDER = "apple-photos"
 DEFAULT_CHUNK_GB = 5.0
 GB = 1_000_000_000
 # Room kept free on the staging disk beyond the chunk itself.

@@ -21,13 +21,19 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
@@ -36,6 +42,7 @@ from icedepot.core import (
     archive_job,
     catalog,
     config,
+    destination,
     dropped,
     media,
     pacing,
@@ -44,12 +51,12 @@ from icedepot.core import (
     reveal,
     scanner,
 )
-from icedepot.core.browse import collection_names
 from icedepot.core.processes import NO_WINDOW
+from icedepot.web import folder_field
 from icedepot.web.review_list import (
     bar,
-    collection_of,
     fingerprint,
+    into_of,
     left_out_text,
     moving,
     progress,
@@ -134,8 +141,6 @@ SHOW_LABELS = {MACOS: "Show in Finder", WINDOWS: "Show in File Explorer"}
 PICK_FILES_LABELS = {MACOS: "Choose files in Finder", WINDOWS: "Choose files"}
 # Chosen files travel in the page's address, and the folder browser lists this many files.
 MAX_CHOSEN_URL = 30_000
-# A longer name is refused anyway, and still is once cut here.
-MAX_KEPT_NAME = plan.MAX_COLLECTION_BYTES + 1
 MAX_LISTED_FILES = 500
 TOO_MANY_FILES = (
     "Too many files to choose at once. Choose fewer, or archive the whole folder: files "
@@ -255,7 +260,7 @@ def browse(path: Path) -> tuple[list[str], list[str], str]:
 @dataclass(frozen=True)
 class RecentFolder:
     path: str
-    collection: str
+    into: str
     when: str
 
 
@@ -340,29 +345,38 @@ def recent_folders(batches: Iterable[catalog.Batch], limit: int = 5) -> list[Rec
     return list(found.values())
 
 
-def suggested_names(names: Iterable[str]) -> list[str]:
-    """``names`` sorted, each once, without those the plan would refuse."""
-    found = set()
-    for name in names:
-        try:
-            found.add(plan.collection_name(Path(), name))
-        except (plan.PlanError, UnicodeError):
-            continue
-    return sorted(found, key=lambda name: (name.casefold(), name))
-
-
-def archived_before(open_catalog: OpenCatalog) -> tuple[list[str], list[catalog.Batch]]:
-    """The collection names and the latest runs of the last archived bucket.
-
-    Read in one go: while something else holds the catalog, each opening waits for it.
-    """
+def archived_before(open_catalog: OpenCatalog, folder: str) -> tuple[list[catalog.Batch], str]:
+    """The latest runs of the last archived bucket, and where the files of ``folder`` went last,
+    "" when that is not known."""
     try:
         with open_catalog() as cat:
             bucket = cat.last_bucket()
-            return collection_names(cat, bucket), cat.recent_batches(bucket, 50)
+            last = destination.last_place(cat, bucket, _full(folder)) if folder else None
+            return cat.recent_batches(bucket, 50), last or ""
     except catalog.CatalogError as error:
         log.warning("Archive page: what was archived before cannot be read: %s", error)
-        return [], []
+        return [], ""
+
+
+def filled_in(last: str) -> str:
+    return f"This folder went to {last} last time, so it is filled in."
+
+
+def _full(folder: str) -> Path:
+    return Path(os.path.abspath(os.path.expanduser(folder)))
+
+
+def name_of(folder: str, chosen_files: bool = False) -> str | None:
+    """The name of the folder in the form, which the archive can keep. None when none is given.
+    For a file, or for ``chosen_files`` in the folder, it is the name of the folder they are in."""
+    if not folder.strip():
+        return None
+    path = _full(folder.strip())
+    if not chosen_files and is_local_path(str(path)):
+        real = str(path) if sys.platform == WINDOWS else without_links(str(path))
+        if real is not None and os.path.isfile(real):
+            path = path.parent
+    return path.name
 
 
 def previews_of_form(fields: Mapping[str, str]) -> media.Previews:
@@ -379,22 +393,24 @@ def previews_of_form(fields: Mapping[str, str]) -> media.Previews:
 class Kept:
     """What the form keeps, in the page's address, while the person chooses a folder."""
 
-    collection: str = ""
+    into: destination.Choice = destination.UNTOUCHED
     previews: media.Previews = media.ALL_PREVIEWS
 
     @classmethod
     def from_form(cls, fields: Mapping[str, str]) -> Kept:
-        previews = media.ALL_PREVIEWS
+        previews, keep_name = media.ALL_PREVIEWS, True
         if "preview_size" in fields:  # the form's own choices are there
+            keep_name = "keep_name" in fields
             with suppress(ValueError):
                 previews = previews_of_form(fields)
-        return cls(fields.get("collection", "").strip()[:MAX_KEPT_NAME], previews)
+        typed = fields.get("into", "").strip()[: folder_field.MAX_TYPED]
+        return cls(destination.Choice(typed, keep_name), previews)
 
     @classmethod
     def from_address(cls, params: Mapping[str, str]) -> Kept:
         """``params`` with "0" for a box without its tick, and nothing for the usual choice."""
         sent = {"preview_size": "", **params}
-        for box in ("previews", "clips"):
+        for box in ("keep_name", "previews", "clips"):
             if sent.pop(box, "") != "0":
                 sent[box] = "1"
         return cls.from_form(sent)
@@ -404,7 +420,8 @@ class Kept:
         """What differs from an untouched form, as ``from_address`` reads it."""
         usual, mine = media.ALL_PREVIEWS, self.previews
         return {
-            **({"collection": self.collection} if self.collection else {}),
+            **({"into": self.into.typed} if self.into.typed else {}),
+            **({} if self.into.keep_name else {"keep_name": "0"}),
             **({} if mine.photos else {"previews": "0"}),
             **(
                 {}
@@ -423,6 +440,9 @@ class Kept:
     def more(self) -> str:
         """The end of an address that already has a question mark."""
         return "&" + urlencode(self.address) if self.address else ""
+
+
+UNTOUCHED = Kept()
 
 
 @dataclass(frozen=True)
@@ -619,10 +639,6 @@ async def form_fields(request: Request, token: str) -> dict[str, str] | None:
 
 
 MAX_DIGITS = 12  # of the number of a review
-BAD_COLLECTION = (
-    "This collection name cannot be used. A name is at most 255 bytes long (about 255 letters, "
-    "fewer with accents), with no / or \\ and no invisible character, and is not . or .. alone."
-)
 NO_FILE_TICKED = "Tick at least one file, or archive the whole folder."
 # The answer to a cancelled dialog: with no content, the browser stays on the page as it is.
 AS_IT_WAS = Response(status_code=204)
@@ -692,20 +708,25 @@ def add_archive_routes(
             return None
         return fields, asked(fields["id"]) if fields.get("id") else None
 
+    def folders_there() -> dict[str, int]:
+        return folder_field.folders_there(open_catalog, map(into_of, runner.reviews()))
+
     def form_page(
         request: Request,
         folder: str = "",
-        collection: str = "",
+        kept: Kept = UNTOUCHED,
         error: str = "",
         code: int = 200,
-        previews: media.Previews = media.ALL_PREVIEWS,
         files: list[str] | None = None,
         ticked: list[str] | None = None,
     ) -> HTMLResponse:
         """The list and the form. ``ticked`` are the chosen ``files`` with their box ticked
-        (default: all)."""
-        names, batches = archived_before(open_catalog)
-        under_review = [collection_of(review) for review in runner.reviews()]
+        (default: all). A form not touched yet gets the folder that ``folder`` went to last."""
+        batches, last = archived_before(open_catalog, folder)
+        name = name_of(folder, bool(files))
+        before = destination.choice_for(last, name or "") if last else None
+        if before is not None and kept.into == destination.UNTOUCHED:
+            kept = replace(kept, into=before)
         return render(
             request,
             "archive.html",
@@ -713,14 +734,18 @@ def add_archive_routes(
                 "folder": folder,
                 "files": files or [],
                 "ticked": (files or []) if ticked is None else ticked,
-                "collection": collection,
-                # A name filled in for this folder does not follow to another one dropped here.
-                "of_folder": any(
-                    (batch.source, batch.collection) == (folder, collection) for batch in batches
-                ),
-                "more": Kept(collection, previews).more,
-                "collections": suggested_names([*names, *under_review]),
-                "previews": previews,
+                "field": {
+                    "source": "/archive/folders",
+                    "label": "Folder in the archive",
+                    "typed": kept.into.typed,
+                    "keep": kept.into.keep_name,
+                    "name": name or "",
+                    "line": folder_field.line(folders_there(), kept.into, name),
+                    # What is filled in for this folder does not follow to another one dropped here.
+                    "filled": filled_in(last) if kept.into == before else "",
+                },
+                "more": kept.more,
+                "previews": kept.previews,
                 "photo_sizes": tuple(media.PHOTO_PREVIEW_SIZES),
                 "clip_lengths": tuple(media.CLIP_LENGTHS),
                 "leave_out": rules_in_words(),
@@ -738,22 +763,37 @@ def add_archive_routes(
     def form_for(request: Request, paths: list[Path], kept: Kept) -> Response:
         """The form with the folder or files of ``paths``, or with the reason they are refused,
         and with what was ``kept`` of the form before."""
-        name, previews = kept.collection, kept.previews
         try:
             target = scanner.choose(paths)
         except scanner.ScanError as error:
-            return form_page(request, "", name, str(error), 400, previews)
+            return form_page(request, "", kept, str(error), 400)
         chosen = {"folder": str(target.folder), "file": target.names or (), **kept.address}
         query = urlencode(chosen, doseq=True)
         if len(query) > MAX_CHOSEN_URL:
-            return form_page(request, str(target.folder), name, TOO_MANY_FILES, 400, previews)
+            return form_page(request, str(target.folder), kept, TOO_MANY_FILES, 400)
         return to("/archive?" + query)
 
     @app.get("/archive", response_class=HTMLResponse)
     def archive_page(request: Request, folder: str = "") -> Response:
         kept = Kept.from_address(request.query_params)
         files = request.query_params.getlist("file")
-        return form_page(request, folder, kept.collection, previews=kept.previews, files=files)
+        return form_page(request, folder, kept, files=files)
+
+    @app.get("/archive/folders")
+    def folders(typed: str = "", keep: str = "1", folder: str = "", files: str = "") -> Response:
+        """What the field for a folder of the archive suggests and says, for its script."""
+        choice = destination.Choice(typed[: folder_field.MAX_TYPED], keep == "1")
+        name = name_of(folder, files == "1")
+        found = folder_field.answer(folders_there(), choice, name)
+        _, last = archived_before(open_catalog, folder) if name else ([], "")
+        if last:  # for a folder typed in the form: chosen ones come with it filled in
+            before = destination.choice_for(last, name or "")
+            found["before"] = {
+                "typed": before.typed,
+                "keep": before.keep_name,
+                "text": filled_in(last),
+            }
+        return JSONResponse(found)
 
     @app.get("/archive/list", response_class=HTMLResponse)
     def list_part(request: Request, mark: str = "") -> Response:
@@ -840,7 +880,7 @@ def add_archive_routes(
             paths = await run_in_threadpool(drag_reader)
             found = await run_in_threadpool(dropped.match, items, paths)
         except dropped.DropError as error:
-            return form_page(request, "", kept.collection, str(error), 400, kept.previews)
+            return form_page(request, "", kept, str(error), 400)
         return form_for(request, found, kept)
 
     @app.post("/archive/plan")
@@ -851,55 +891,40 @@ def add_archive_routes(
         fields = {name: values[0] for name, values in lists.items()}
         files = lists.get("file", [])
         folder = fields.get("folder", "").strip()
-        collection = fields.get("collection", "").strip()
+        kept = Kept.from_form(fields)
         try:
             chosen = previews_of_form(fields)
         except ValueError:
-            return form_page(
-                request,
-                folder,
-                collection,
-                "Choose one of the preview sizes offered.",
-                400,
-                files=files,
-            )
+            wrong = "Choose one of the preview sizes offered."
+            return form_page(request, folder, kept, wrong, 400, files=files)
         if not folder:
-            return form_page(
-                request,
-                folder,
-                collection,
-                "Choose a folder or files to archive.",
-                400,
-                chosen,
-                files,
-            )
+            missing = "Choose a folder or files to archive."
+            return form_page(request, folder, kept, missing, 400, files=files)
         offered = lists.get("offered", [])
         if offered and not files:  # every box unticked: never the whole folder instead
-            return form_page(
-                request, folder, collection, NO_FILE_TICKED, 400, chosen, offered, ticked=[]
-            )
-        name: str | None = None
-        if collection:
-            try:
-                name = plan.collection_name(Path(), collection)
-            except (plan.PlanError, UnicodeError):
-                return form_page(request, folder, collection, BAD_COLLECTION, 400, chosen, files)
-        path = Path(os.path.abspath(os.path.expanduser(folder)))
+            return form_page(request, folder, kept, NO_FILE_TICKED, 400, offered, ticked=[])
+        path = _full(folder)
         try:
             target = scanner.choose([path / name for name in files] or [path])
             with scanner.refusals_said(path):
                 if target.names is None and (files or not path.is_dir()):
-                    missing = path / files[0] if files else path
-                    raise scanner.ScanError(
-                        f"{missing} is not a folder or a file on this computer."
-                    )
+                    absent = path / files[0] if files else path
+                    raise scanner.ScanError(f"{absent} is not a folder or a file on this computer.")
         except scanner.ScanError as error:
-            return form_page(request, folder, collection, str(error), 400, chosen, files)
-        # The folder's own name is what an empty field means: the same request, not a second one.
-        with suppress(plan.PlanError, UnicodeError):
-            if name == plan.collection_name(target.folder):
-                name = None
-        await run_in_threadpool(runner.plan, target.folder, name, chosen, target.names)
+            return form_page(request, folder, kept, str(error), 400, files=files)
+        choice = kept.into
+        try:
+            into: str | None = destination.whole(
+                choice.typed, target.folder, keep_name=choice.keep_name
+            )
+        except destination.PlanError:
+            named = destination.preview({}, choice, target.folder.name)
+            return form_page(request, folder, kept, named.problem, 400, files=files)
+        # The folder's own name is what no choice means: the same request, not a second one.
+        with suppress(destination.PlanError):
+            if into == destination.own_name(target.folder):
+                into = None
+        await run_in_threadpool(runner.plan, target.folder, into, chosen, target.names)
         return to("/archive")
 
     def live_mark(review: Review, state: archive_job.State) -> str:

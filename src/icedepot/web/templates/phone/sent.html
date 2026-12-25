@@ -1,4 +1,4 @@
-{# One sending: what arrived, the cost, the upload (specs/phone-access). Expects what `_state.html` expects, and `bad`, a problem with the collection. #}
+{# One sending: what arrived, the cost, the upload (specs/phone-access). Expects what `_state.html` expects, `field` (see `_folder_field.html`), and `bad`, a problem with the folder typed. #}
 {% extends "phone/base.html" %}
 {% set active = "send" %}
 {% block title %}Your photos: IceDepot{% endblock %}
@@ -12,11 +12,11 @@
     {% if bad %}<p class="banner problem" role="alert">{{ bad }}</p>{% endif %}
     <form method="post" action="/send/{{ id }}/done" class="phone-form">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <label for="collection">Collection in the archive</label>
-      <input type="text" id="collection" name="collection" value="{{ collection }}" maxlength="255" autocomplete="off">
+      {% include "_folder_field.html" %}
       <button type="submit" class="button full">Go on</button>
     </form>
     {% else %}
     {% include "phone/_state.html" %}
     {% endif %}
 {% endblock %}
+{% block scripts %}{% if not read %}<script src="/static/folder-field.js" defer></script>{% endif %}{% endblock %}

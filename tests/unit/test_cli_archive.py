@@ -41,7 +41,7 @@ def test_first_dry_run_creates_no_catalog(tmp_path: Path) -> None:
     write(folder / "c.jpg", b"abc")
     result = runner.invoke(cli.app, ["archive", str(folder), "--dry-run"])
     assert result.exit_code == 0, result.output
-    assert "Archive plan for the collection '2019':" in result.output
+    assert "Archive plan for the folder 2019 of the archive:" in result.output
     assert "To upload: 2 files, 13 bytes." in result.output
     assert "Already archived: 0 files." in result.output
     assert "Duplicates inside this folder: 1 file, 10 bytes, not uploaded" in result.output
@@ -87,7 +87,7 @@ def test_collection_option(tmp_path: Path) -> None:
         cli.app, ["archive", str(tmp_path / "src"), "--dry-run", "--collection", "Trips"]
     )
     assert result.exit_code == 0, result.output
-    assert "collection 'Trips'" in result.output
+    assert "the folder Trips of the archive" in result.output
 
 
 def no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,9 +102,9 @@ def no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_invalid_collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path / "a.jpg")
     no_reads(monkeypatch)
-    result = runner.invoke(cli.app, ["archive", str(tmp_path), "--dry-run", "--collection", "a/b"])
+    result = runner.invoke(cli.app, ["archive", str(tmp_path), "--dry-run", "--collection", "../b"])
     assert result.exit_code == 1
-    assert "cannot hold '/'" in result.output
+    assert "'..' cannot be the name of a folder" in result.output
 
 
 def test_unusable_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

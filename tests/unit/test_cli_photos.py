@@ -146,7 +146,7 @@ def test_nothing_to_import(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (["--album", "Nowhere"], "no album named 'Nowhere'"),
         (["--from", "14/07/2019"], "--from takes a date such as 2019-07-14"),
-        (["--collection", "a/b"], "A collection name cannot hold"),
+        (["--folder", "a/.."], "cannot be the name of a folder"),
     ],
 )
 def test_refusals_export_nothing(

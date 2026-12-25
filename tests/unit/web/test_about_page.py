@@ -27,10 +27,17 @@ def no_aws() -> status.Overview:
 def test_the_notice_follows_the_license() -> None:
     text = words(browser(no_aws).get("/about").text)
     assert "at your own risk" in text
-    # Both points carry the limit that sections 7 and 8 have ("unless required by applicable law").
-    assert "as far as the law allows, without a warranty of any kind" in text
-    assert "As far as the law allows, we are not responsible if something goes wrong." in text
-    assert "That includes lost or damaged files" in text
+    assert (
+        "IceDepot is made with care, and we do our best to test it with the time and equipment we "
+        "have. We try it by hand mainly on a Mac. On Windows and Linux we rely on automated "
+        "tests, so some problems may slip through. Please try it with a few files first."
+    ) in text
+    assert "It comes without a warranty of any kind." in text
+    assert (
+        "IceDepot comes as is, under the Apache 2.0 license. We are not responsible if something "
+        "goes wrong. That includes lost or damaged files, a wrong click, and costs on your AWS "
+        "bill."
+    ) in text
     assert "sections 7 and 8 of the Apache License 2.0" in text
     assert "the license is what counts" in text
     assert "Keep another copy of what you cannot replace" in text

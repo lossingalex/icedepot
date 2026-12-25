@@ -18,7 +18,7 @@
     <section class="card total" aria-labelledby="total-title">
       <h2 id="total-title">In Deep Archive</h2>
       <p class="big">{{ totals.files|plural("file") }} <span class="of">{{ totals.bytes|size }}</span></p>
-      <p class="hint">{% if totals.per_month is not none %}{{ totals.per_month|money }} a month, {% endif %}{{ totals.collections|plural("collection") }}{% if totals.since %}, since {{ totals.since|day }}{% endif %}</p>
+      <p class="hint">{% if totals.per_month is not none %}{{ totals.per_month|money }} a month, {% endif %}{{ totals.collections|plural("main folder") }}{% if totals.since %}, since {{ totals.since|day }}{% endif %}</p>
       {% if years %}
       <ul class="year-bars" aria-label="Files per year">
         {% for bar in years %}

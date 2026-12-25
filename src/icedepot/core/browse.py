@@ -309,21 +309,6 @@ def collections(cat: Catalog, bucket: str | None, sort: Sort = BY_NAME) -> list[
     return _sorted(found, sort)
 
 
-def collection_names(cat: Catalog, bucket: str | None) -> list[str]:
-    """Every collection name in use in ``bucket``, sorted ignoring case. None with no bucket.
-
-    Unlike ``collections``, a collection counts when it only holds copies of files archived in
-    another one: these are recorded as other paths.
-    """
-    rows = cat.query(
-        f"SELECT o.collection AS name FROM objects o WHERE {_VERIFIED} "  # noqa: S608
-        "UNION SELECT a.collection FROM aliases a JOIN objects o ON o.id = a.object_id "
-        f"WHERE {_VERIFIED} ORDER BY name COLLATE NOCASE",
-        (bucket, bucket),
-    )
-    return [str(name) for (name,) in rows]
-
-
 def _build(cat: Catalog, ids: list[int]) -> dict[int, Item]:
     if not ids:
         return {}

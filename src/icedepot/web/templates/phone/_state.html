@@ -33,7 +33,7 @@
     {% if s.left_out %}<p class="banner">{{ s.left_out|length|plural("file") }} could not be read on the computer. Open IceDepot there to see why.</p>{% endif %}
     {% if counts.upload %}
     <section class="card" aria-labelledby="cost-title">
-      <h2 id="cost-title">Archive {{ counts.upload|plural("file") }} in the collection {{ s.collection }}?</h2>
+      <h2 id="cost-title">Archive {{ counts.upload|plural("file") }} in {{ s.into }}?</h2>
       {% if counts.archived %}<p>{{ counts.archived|plural("other file") }} {{ "is" if counts.archived == 1 else "are" }} already in Deep Archive.</p>{% endif %}
       {% if e %}
       <dl class="facts long">
@@ -46,8 +46,8 @@
       {{ press("Archive " ~ counts.upload|plural("file"), shown=s.shown) }}
     </section>
     {% elif counts.archived %}
-    <section class="success">{{ icon("shield-check") }}<div><h2>Already in Deep Archive</h2><p>There is nothing to upload.</p></div></section>
-    {% if s.needs_work %}{{ press("Show them in " ~ s.collection ~ " too", "secondary", s.shown) }}{% endif %}
+    <section class="success">{{ icon("shield-check") }}<div><h2>Already in Deep Archive</h2><p>There is nothing to upload. They stay in the folder where they are.</p></div></section>
+    {% if s.needs_work %}{{ press("Finish", "secondary", s.shown) }}{% endif %}
     {% else %}
     <p class="banner">There is nothing to archive.</p>
     {{ press("Look at them again", "secondary") }}

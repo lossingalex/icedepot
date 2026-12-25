@@ -1,0 +1,99 @@
+# archive-folders Specification
+
+## Purpose
+
+Defines the folder of the archive that files are saved in: how its path is typed, what the name of the chosen folder adds to it, what the page suggests and shows, and what the catalog and the bucket hold.
+
+## ADDED Requirements
+
+### Requirement: Folder path in the archive
+The user SHALL be able to give the folder of the archive as a path of one or more names with `/` between them. Slashes at both ends, doubled slashes and spaces around a name SHALL not count, and `\` SHALL count as `/`. The path SHALL be in Unicode NFC. A name that is `.` or `..`, is longer than 255 bytes in UTF-8, or holds control or invisible formatting characters or line breaks, and a path too long for a key, SHALL be refused with a message that says why.
+
+#### Scenario: Two levels
+- **WHEN** the user types `photo/mobile/` or `photo/mobile`
+- **THEN** both mean the folder `mobile` in the folder `photo`
+
+#### Scenario: Way out
+- **WHEN** the user types `photo/../mobile`
+- **THEN** it is refused with a message
+
+### Requirement: The name of the chosen folder
+The name of the chosen folder, as given and not the target of a link, SHALL be added at the end of the typed path unless the user says not to. With no path typed, it SHALL be the folder. For files chosen one by one, it SHALL be the name of the folder they are in. With no path typed and no name kept, nothing SHALL be archived and the user SHALL be told to type a folder or keep the name.
+
+#### Scenario: Name kept
+- **WHEN** the user types `photo` and archives the folder `2016` of the computer
+- **THEN** its file `a.jpg` is stored as `data/photo/2016/a.jpg` and shown in `photo/2016`
+
+#### Scenario: Name not kept
+- **WHEN** the user types `photo`, unticks the box and archives the folder `2016`
+- **THEN** its file `a.jpg` is stored as `data/photo/a.jpg` and shown in `photo`
+
+#### Scenario: Nothing typed
+- **WHEN** the user archives the folder `2016` and changes nothing
+- **THEN** its files go to `2016`, at the top of the archive
+
+### Requirement: The path is shown before
+Below the field, the page SHALL show the path the files will be saved in as the user types, ticks the box or chooses a folder, and SHALL say whether it is a new folder or one that is there, with its number of files. The review SHALL show the path too, before anything is uploaded.
+
+#### Scenario: Tick and untick
+- **WHEN** the folder `2016` is chosen, the user types `photo`, then unticks the box
+- **THEN** the line shows `photo/2016`, then `photo`
+
+#### Scenario: New folder
+- **WHEN** the user types `photo/mobile`, which the archive does not have
+- **THEN** the line says that it is a new folder
+
+### Requirement: Suggested folders
+The field SHALL suggest the folders of the last archived bucket, at any depth, also those the user made that hold no file, and those of the folders under review, whose path contains the typed text, ignoring case. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first. The user SHALL be able to pick one with the keyboard, the mouse or a finger, or to type a new one. The folders SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still work. What a browser remembers from earlier forms SHALL not be mixed in.
+
+#### Scenario: Text anywhere in the path
+- **WHEN** the archive has `photo`, `photo/phone`, `2026/photo` and `papers`, and the user types `phot`
+- **THEN** the field suggests `photo`, `photo/phone` and `2026/photo`, in this order
+
+#### Scenario: Many folders
+- **WHEN** 20 folders contain the typed text
+- **THEN** 8 are shown, and a line says that there are 12 more and to keep typing
+
+#### Scenario: Catalog that cannot be read
+- **WHEN** the local catalog cannot be opened
+- **THEN** the archive page opens, and a typed folder can be used
+
+### Requirement: Likely mistakes are said
+When the archive has the same path with other capital letters, the page SHALL say so and offer that one. When the typed path already ends with the name that is kept, so that it would come twice, the page SHALL say so and offer the path with the name once. Neither SHALL be changed without the user.
+
+#### Scenario: Capital letters
+- **WHEN** the archive has `photo` and the user types `Photo`
+- **THEN** the page says that `photo` is there and that capital letters count, with a button that takes it
+
+#### Scenario: Name twice
+- **WHEN** the folder `2016` is chosen and the user picks `photo/2016`
+- **THEN** the page shows `photo/2016/2016` and offers `photo/2016`
+
+### Requirement: A folder archived before goes to the same place
+When the user chooses a folder that was archived before, the form SHALL be filled in with the path it went to last, unless something was typed, and SHALL say so. The commands SHALL use that path when no folder is given, and print it. What was filled in SHALL NOT follow when another folder is chosen.
+
+#### Scenario: New files of a folder
+- **WHEN** the folder `2016` was archived to `photo/2016` and is chosen again
+- **THEN** the form shows `photo` with the box ticked, and the new files go to `photo/2016`
+
+#### Scenario: Another name than the folder's
+- **WHEN** the folder `2016` was archived as `Trip`, also by a version before folder paths, and is chosen again
+- **THEN** the form shows `Trip` with the box not ticked, and the new files go to `Trip`
+
+### Requirement: Same name in the same folder
+A file whose place holds another content already SHALL be stored with a number, and the review SHALL say before the upload how many there are, which ones, and that nothing is replaced. Files that are in the archive at another place SHALL not be uploaded again nor moved, and the review SHALL say that they stay shown where they are and that Move changes that.
+
+#### Scenario: Two phones in one folder
+- **WHEN** `photo` holds `IMG_1.jpg` and another `IMG_1.jpg` is archived to `photo` with the box not ticked
+- **THEN** the review names it, and it is stored as `data/photo/IMG_1 (2).jpg`
+
+#### Scenario: Archived elsewhere
+- **WHEN** the folder `2016` is in the archive and is archived again to `photo/2016`
+- **THEN** nothing is uploaded, the review says that its files stay shown in `2016`, and names Move
+
+### Requirement: What is stored
+The first name of the path SHALL be recorded as the collection of the object, and the rest with the path in the folder as its relative path, in the catalog, the manifests and the move records, so that a rebuild from the bucket alone, and an IceDepot from before folder paths, give each file the same place.
+
+#### Scenario: Rebuilt
+- **WHEN** the catalog is rebuilt from the bucket after `2016` was archived to `photo/mobile`
+- **THEN** its files are in `photo/mobile/2016`, and `icedepot report` on the folder still finds them when given `--folder photo/mobile`
