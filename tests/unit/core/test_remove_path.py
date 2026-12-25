@@ -115,6 +115,31 @@ def test_plan_refusals(folder: Path, s3: Any) -> None:
     assert found.other_paths == ("photos/copy/a.jpg",)
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_a_delete_cut_off_on_another_computer_is_taken_in(
+    folder: Path, s3: Any, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Its record came before the one of this path, so the count of records alone hides it."""
+    (folder / "b.jpg").write_bytes(b"another photo")
+    archive_folder(folder, s3)
+    remove(s3)
+    other = "data/photos/b.jpg"
+    deletions.write(s3, BUCKET, datetime.now(UTC), "laptop", objects=[{"key": other}])
+    s3.delete_object(Bucket=BUCKET, Key=other)
+    if not known:  # S3 does not say it at first: then the save looks again
+
+        def fails(*_: object) -> bool:
+            raise sync.SyncError("no answer")
+
+        monkeypatch.setattr(sync, "missed_delete", fails)
+    outcome = remove(s3, "photos/old/a.jpg")
+    assert outcome.merged is not None and outcome.warnings == []
+    assert paths() == []
+    with catalog.open_read_only() as cat:
+        assert cat.object_by_key(other, BUCKET) is None
+    assert sync.look(s3, BUCKET)
+
+
 def test_rebuild_leaves_the_path_out(folder: Path, s3: Any) -> None:
     archive_folder(folder, s3)
     remove(s3)

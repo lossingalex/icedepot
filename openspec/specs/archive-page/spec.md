@@ -28,6 +28,10 @@ The app SHALL offer its own folder browser at `/archive/browse` that lists the f
 - **WHEN** the browser is asked for a path that does not exist
 - **THEN** the page says the folder cannot be opened and lists nothing
 
+#### Scenario: A path that no folder can have
+- **WHEN** the browser is asked for a path with a null character
+- **THEN** the page says the folder cannot be opened
+
 ### Requirement: Native folder dialog on macOS
 On macOS the archive page SHALL offer a button that opens the system's folder dialog (`osascript` running `choose folder`, with no shell) and puts the chosen folder in the form. Cancelling the dialog SHALL leave the form as it was. On systems with no native folder dialog for IceDepot (Linux), no such button SHALL be shown and the pick route SHALL answer 404.
 
@@ -315,7 +319,7 @@ When a page run could not give its archive lock back, its page SHALL say so and 
 - **THEN** the run page shows what was archived, says that the lock could not be given back, and links to the unlock page
 
 ### Requirement: Safe to delete is checked again
-The report SHALL be made again, from the folder and the catalog as they are, each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
+The report SHALL be made again, from the folder and the catalog as they are, after a look at the archive (catalog-sync), each time the page or the note is opened, and the page SHALL say when the files were checked. What the run read of a file SHALL count as long as its size and modified time are the same. When that cannot be done, or the folder is gone, nothing SHALL be called safe.
 
 #### Scenario: A file changed after the upload
 - **WHEN** a file of the folder is changed, or a new one added, and the page is opened again
@@ -337,6 +341,10 @@ The report SHALL be made again, from the folder and the catalog as they are, eac
 - **WHEN** the user deleted the folder and opens the page again
 - **THEN** the page says that the folder is not on this computer any more, and leads to its files in the library
 
+#### Scenario: Not synced
+- **WHEN** the archive cannot be reached when the page is opened
+- **THEN** the page says that the files were not checked against the archive just now, and how old its catalog is
+
 ### Requirement: Collection name in sight
 The part of the archive form with the collection name and the preview choices SHALL be open when the page opens.
 
@@ -345,7 +353,7 @@ The part of the archive form with the collection name and the preview choices SH
 - **THEN** the collection name field is shown without a click
 
 ### Requirement: Suggested collection names
-The collection name field SHALL suggest, sorted by name, the collections of the last archived bucket, whether the user typed their name or it came from the folder, and the collections of the folders under review. The user SHALL be able to pick one or to type a new name. Names that cannot be a collection name SHALL be left out. The names SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still open.
+The collection name field SHALL suggest, sorted by name, the collections of the last archived bucket as the Folders page shows them, whether the user typed their name or it came from the folder, and the collections of the folders under review. The user SHALL be able to pick one or to type a new name. Names that cannot be a collection name SHALL be left out. The names SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still open.
 
 #### Scenario: Reuse a collection
 - **WHEN** the folder `2019` was archived with no name typed, another one was archived as `Family`, and the user opens the archive page
@@ -362,6 +370,10 @@ The collection name field SHALL suggest, sorted by name, the collections of the 
 #### Scenario: Catalog that cannot be read
 - **WHEN** the local catalog cannot be opened
 - **THEN** the archive page opens, without the names of the archive
+
+#### Scenario: After sorting
+- **WHEN** every file of the collection `DCIM` was moved to `Family`
+- **THEN** the field suggests `Family` and not `DCIM`
 
 ### Requirement: Only real collections are suggested
 The names a browser remembers from earlier forms SHALL NOT be mixed with the suggested collections.

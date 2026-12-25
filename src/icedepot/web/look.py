@@ -179,7 +179,7 @@ def look_answer(
     if mark == seen.mark:
         return HTMLResponse("", headers={"HX-Reswap": "none"})
     if connection is not None:
-        syncer.start_once(connection)
+        syncer.start_when_old(connection)
         if bucket is not None and seen.signed_in and not seen.error and bucket != connection.bucket:
             return HTMLResponse("", headers={"HX-Refresh": "true"})
     sync = syncer.view()

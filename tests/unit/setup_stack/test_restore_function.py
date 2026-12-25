@@ -15,8 +15,12 @@ from urllib.parse import quote_plus
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from cfnlint.decode import decode
 from moto import mock_aws
+
+from icedepot.core import catalog
+from icedepot.core import restore as core_restore
 
 TEMPLATE = Path(str(files("icedepot") / "aws" / "icedepot-setup.yaml"))
 BUCKET = "icedepot-123456789012-us-east-1"
@@ -283,3 +287,50 @@ def test_inline_code_fits_in_the_template() -> None:
     decoded, _ = decode(str(TEMPLATE))
     source = str(decoded["Resources"]["RestoreFunction"]["Properties"]["Code"]["ZipFile"])
     assert len(source) <= 4096  # CloudFormation's limit for inline code
+
+
+def test_a_file_that_was_refused_does_not_hold_the_email_back_and_gets_its_own(
+    aws: dict[str, Any], function: types.ModuleType
+) -> None:
+    """IceDepot's own request, with this function: specs/restore-requests."""
+    keys = [f"data/trip/{name}" for name in ("a.jpg", "b.jpg", "c.mov")]
+    with catalog.open_catalog() as cat, core_restore.open_store() as store:
+        for number, key in enumerate(keys):
+            put_archived(aws["s3"], key)
+            cat.add_object(
+                bucket=BUCKET,
+                key=key,
+                collection="trip",
+                rel_path=key.removeprefix("data/trip/"),
+                size=3,
+                sha256=f"{number:064x}",
+                mtime_ns=1,
+                status=catalog.STATUS_VERIFIED,
+            )
+        store.add(cat, BUCKET, [obj.id for obj in cat.all_objects()])
+
+        class Refuses:
+            """S3, too busy for one file."""
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(aws["s3"], name)
+
+            def restore_object(self, **kwargs: Any) -> Any:
+                if kwargs["Key"] == keys[2]:
+                    raise ClientError({"Error": {"Code": "SlowDown"}}, "RestoreObject")
+                return aws["s3"].restore_object(**kwargs)
+
+        first = core_restore.request(store, Refuses(), BUCKET)
+        assert (first.requested, first.failed, first.unmarked) == (2, 1, 0)
+        for key in keys[:2]:
+            function.handler(event(key))
+        assert len(emails(aws)) == 1
+        again = core_restore.request(store, Refuses(), BUCKET, first.basket.id)
+        assert again.failed == 1
+        function.handler(event(keys[0]))
+        assert emails(aws) == []  # nothing new is on its way
+        assert core_restore.request(store, aws["s3"], BUCKET, first.basket.id).requested == 1
+        function.handler(event(keys[0]))
+        assert emails(aws) == []
+        function.handler(event(keys[2]))
+        assert len(emails(aws)) == 1

@@ -35,6 +35,7 @@ The app data folder holds IceDepot's own files, never yours:
 | `catalog.sqlite` | The catalog: files, other places, photo details, previews, search index |
 | `reviews.sqlite` | Your list on the Archive page, with the hashes read so far. Never sent to the bucket |
 | `restores.sqlite` | Restore baskets, requests and downloads |
+| `catalog-before-sync-*.sqlite` | Your old catalog, kept each time a sync merged changes of two computers. About 60 MB for 60,000 photos. Nothing uses these copies later: you can delete them yourself |
 | `catalog-sync.json` | Which catalog of the bucket this computer last matched |
 | `previews/` | Previews already fetched, 5 GB at most unless you choose another limit |
 | `config.toml` | Your settings: the region, the setup steps you marked as done, the limit on the previews, the files to leave out. No secrets |
@@ -53,6 +54,8 @@ When `previews/` takes more than its limit, IceDepot removes the copies shown lo
 
 A local file is **safe to delete** when the catalog has a verified object for that path in the current bucket, and the size and modified time of the file are still those recorded. A folder is safe only when everything in it is, apart from system files such as `.DS_Store`.
 
+The page of an archived folder and its note look at the archive first, so files deleted from another computer count, also when that delete was cut off. When something changed, they sync the catalog. When that is not possible (no connection, another computer at work, or no answer within 5 seconds), they say when the catalog last matched the bucket.
+
 ## Why an archived file cannot be replaced
 
 - Every upload under `data/` says "only if no object has this name" (`If-None-Match`).
@@ -61,6 +64,8 @@ A local file is **safe to delete** when the catalog has a verified object for th
 - The bucket keeps older versions for 180 days.
 
 Deleting is the one exception. It goes through the `IceDepotAdmin` role, which needs a sign-in with MFA in the last 12 hours, and always asks you to type `delete`. A file found in several folders leaves the archive only with its last one.
+
+The name of a deleted file does not vanish at once. It stays in the newest 10 copies of the catalog until newer ones replace them, and in the lists of runs and the move and delete records in the bucket. Its small preview, if you looked at it, stays in `previews/` on this computer until the limit removes it.
 
 ## Several computers
 
@@ -84,7 +89,7 @@ The prices come with IceDepot, with the date they were checked, so an estimate m
 
 ## Security of the local pages
 
-- The server listens on 127.0.0.1 only. The link of each start carries a one-time token, kept in a cookie of your browser.
+- The server listens on 127.0.0.1 only. The link of each start carries a token of its own, kept in a cookie of your browser.
 - Host and Origin checks, a CSRF token on each form, and a strict Content Security Policy keep other sites out. The pages load nothing from the internet.
 - AWS credentials stay in the IceDepot process and in the AWS CLI's own files. The browser never gets them.
 - No telemetry. IceDepot itself connects only to AWS.

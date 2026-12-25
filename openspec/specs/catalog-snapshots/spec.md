@@ -18,7 +18,7 @@ A catalog snapshot SHALL be a gzip copy of the catalog's part for the bucket it 
 - **THEN** the snapshot holds `a.jpg` only, and its metadata says `1` object
 
 ### Requirement: Unchanged catalog is not saved again
-When the newest snapshot's `icedepot-sha256` equals the SHA-256 of the catalog's part for that bucket, IceDepot SHALL NOT save another snapshot and SHALL say the newest snapshot is up to date.
+When the newest snapshot's `icedepot-sha256` equals the SHA-256 of the catalog's part for that bucket, and it takes in the same deletion records, IceDepot SHALL NOT save another snapshot and SHALL say the newest snapshot is up to date.
 
 #### Scenario: Saved twice
 - **WHEN** a snapshot is saved and then saved again with no change to the catalog
@@ -147,3 +147,10 @@ An alias line that holds a SHA-256 SHALL be left out when the object at its key 
 #### Scenario: Key used again
 - **WHEN** computer B, not synced since, records `phone/copy.txt` as another path of `data/family/x.txt` after computer A deleted that object, and A then archives another file at that key
 - **THEN** no catalog lists `phone/copy.txt` as a path of the new file
+
+### Requirement: A snapshot says which deletes it knows
+The metadata of a catalog snapshot SHALL hold `icedepot-deletions`, the number of deletion records under `_deletions/` that it takes in. An unchanged catalog SHALL be saved again when that number changed.
+
+#### Scenario: After a delete
+- **WHEN** a folder of 250 files is deleted, in 3 groups with a record each, in a bucket with 2 earlier records
+- **THEN** the snapshot saved at the end says `5`

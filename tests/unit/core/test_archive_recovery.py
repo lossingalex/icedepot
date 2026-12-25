@@ -341,8 +341,27 @@ def test_a_sync_finishes_a_closed_run(
         assert again.alias_paths(found.id) == ["photos/copy.jpg"]
     with catalog.open_catalog(one) as cat:  # the first page reminds of it until the next run
         assert [batch.id for batch in cat.ended_early(BUCKET)] == [batch_id]
+        # Also after a run of another folder, which finishes the records of one cut off itself.
+        cat.start_batch("later", "/photos/other", "photos", bucket=BUCKET)
+        write(tmp_path / "third" / "c.jpg", b"c")
+        run(tmp_path / "third", s3, cat)
+        assert cat.unfinished_batches(BUCKET) == []
+        assert [batch.id for batch in cat.ended_early(BUCKET)] == [batch_id, "later"]
         run(tmp_path / "in", s3, cat)
-        assert cat.ended_early(BUCKET) == []
+        assert [batch.id for batch in cat.ended_early(BUCKET)] == ["later"]
+
+
+def test_the_next_photos_import_goes_on_with_the_one_cut_off(tmp_path: Path, s3: Any) -> None:
+    """It exports to a new folder each time, so the folder is never the same again."""
+    with catalog.open_catalog(tmp_path / "one") as cat:
+        for batch, source, collection in (
+            ("import", "/staging/chunk-20261225-101500", "apple-photos"),
+            ("other", "/staging/chunk-20261225-101500", "Trips"),
+            ("folder", "/photos", "apple-photos"),
+        ):
+            cat.start_batch(batch, source, collection, bucket=BUCKET)
+        archive.go_on(s3, BUCKET, cat, "/staging/chunk-20261226-090000-2", "apple-photos")
+        assert {batch.id for batch in cat.ended_early(BUCKET)} == {"folder", "other"}
 
 
 def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksums: Any) -> None:
@@ -379,3 +398,10 @@ def test_the_file_of_a_copy_is_found_by_its_key(tmp_path: Path, s3: Any, checksu
         cat.remove_object(b.id)
         result = archive.carry_out(made, s3, BUCKET, cat, source=tmp_path / "work")
         assert [one.outcome for one in result.results] == [Outcome.FAILED]
+
+
+@pytest.mark.parametrize(
+    "report", ['{"counts": {"failed": 1e999}}', "[" * 200_000, "[]", '{"counts": 3}', "no", None]
+)
+def test_a_summary_that_is_not_ours_says_nothing(report: str | None) -> None:
+    assert archive.not_done(report) == (0, False)

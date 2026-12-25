@@ -163,11 +163,11 @@ The saved list SHALL NOT be sent to the bucket. A catalog sync, a downloaded cat
 - **THEN** it leaves the list, its files are where they were, and nothing in the bucket changed
 
 ### Requirement: The list does not call files safe
-The list SHALL say that a folder was archived and lead to its page for what is safe to delete. It SHALL NOT itself say how many files are.
+The list SHALL say when the upload of a folder finished and lead to its page for what is safe to delete. It SHALL NOT itself say how many files are, nor that the folder is archived now: files can have been deleted from the archive since.
 
 #### Scenario: Archived last night
 - **WHEN** a folder was archived hours ago
-- **THEN** its row says "Archived" and to open it to see what is safe to delete
+- **THEN** its row says "Finished", when, and to open it to see what is safe to delete here
 
 ### Requirement: Folders at work share the free space
 Several folders may be read while another is uploaded. The free space check of one SHALL leave out what the others still have to download to the same disk. When several are read, the first of the list SHALL get the room, unless it has not asked for it within a minute. When the others are why there is no room, the page SHALL say so, and to free up space.

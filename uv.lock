@@ -1,23 +1,22 @@
 version = 1
 revision = 3
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin'",
-    "python_full_version < '3.11.5' and sys_platform != 'darwin'",
+    "python_full_version < '3.12' and sys_platform != 'darwin'",
 ]
 
 [[package]]
@@ -192,8 +191,7 @@ name = "beautifulsoup4"
 version = "4.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "soupsieve", version = "2.10", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5'" },
-    { name = "soupsieve", version = "4.1.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11.5'" },
+    { name = "soupsieve" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/65/318323f98dbee45d42dff61d8f047181bc6f2268a9068cfad035a46be5af/beautifulsoup4-4.15.0.tar.gz", hash = "sha256:288e3ca7d54b06f2ac191970bc275c1939cb46d450b255bf6718b04aa37ab4f7", size = 632571, upload-time = "2026-06-07T16:44:20.453Z" }
@@ -1700,16 +1698,11 @@ name = "networkx"
 version = "3.6.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin'",
-    "python_full_version < '3.11.5' and sys_platform != 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and sys_platform != 'darwin'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6a/51/63fe664f3908c97be9d2e4f1158eb633317598cfa6e1fc14af5383f17512/networkx-3.6.1.tar.gz", hash = "sha256:26b7c357accc0c8cde558ad486283728b65b6a95d85ee1cd66bafab4c8168509", size = 2517025, upload-time = "2025-12-08T17:02:39.908Z" }
 wheels = [
@@ -1721,11 +1714,15 @@ name = "networkx"
 version = "3.7"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform != 'darwin' and sys_platform != 'emscripten'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dc/76/3af777226b63a5e64a6b36b1ec5855c14e2b94a37096d4760e595fc43511/networkx-3.7.tar.gz", hash = "sha256:fd77a511bd90f39f3d016351345b52cf5319b813bdca01de3f755d3cca62e96a", size = 1866482, upload-time = "2026-09-21T16:45:16.974Z" }
@@ -2467,10 +2464,8 @@ name = "pyobjc-core"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/48/d9/a13566ce8914746557b9e8637a5abe1caae86ed202b0fb072029626b8bb1/pyobjc-core-9.2.tar.gz", hash = "sha256:d734b9291fec91ff4e3ae38b9c6839debf02b79c07314476e87da8e90b2c68c3", size = 923758, upload-time = "2023-06-07T08:33:03.348Z" }
 wheels = [
@@ -2484,8 +2479,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a5/78/abc4ce5920305780aeb36b4067a86253378b36e29ba96673a3deb02eb03a/pyobjc_core-12.2.2.tar.gz", hash = "sha256:3906452339cd06a3bb07df103c2511d4cb0f7a22d8771c0b802eba15d9a642b6", size = 1067701, upload-time = "2026-08-11T19:43:39.059Z" }
 wheels = [
@@ -2504,11 +2498,10 @@ name = "pyobjc-core"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/36/5f/b14b6b66a38f628af7a0983728f8d7360f17b68075bcd86631872aa7bb71/pyobjc_core-13.1.tar.gz", hash = "sha256:fd73c9020389c325d2045992134a8d89f8f554b46084c8ff36fe05a54bc9996e", size = 1084546, upload-time = "2026-11-24T20:24:42.003Z" }
 wheels = [
@@ -2527,10 +2520,8 @@ name = "pyobjc-framework-applescriptkit"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2547,8 +2538,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2564,11 +2554,10 @@ name = "pyobjc-framework-applescriptkit"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2584,10 +2573,8 @@ name = "pyobjc-framework-applescriptobjc"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2604,8 +2591,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2621,11 +2607,10 @@ name = "pyobjc-framework-applescriptobjc"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2641,10 +2626,8 @@ name = "pyobjc-framework-avfoundation"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2666,8 +2649,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2693,11 +2675,10 @@ name = "pyobjc-framework-avfoundation"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2723,10 +2704,8 @@ name = "pyobjc-framework-cocoa"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2743,8 +2722,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2766,11 +2744,10 @@ name = "pyobjc-framework-cocoa"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2792,10 +2769,8 @@ name = "pyobjc-framework-contacts"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2814,8 +2789,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2838,11 +2812,10 @@ name = "pyobjc-framework-contacts"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2865,10 +2838,8 @@ name = "pyobjc-framework-coreaudio"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2886,8 +2857,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2910,11 +2880,10 @@ name = "pyobjc-framework-coreaudio"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -2937,10 +2906,8 @@ name = "pyobjc-framework-corelocation"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -2959,8 +2926,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -2983,11 +2949,10 @@ name = "pyobjc-framework-corelocation"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3010,10 +2975,8 @@ name = "pyobjc-framework-coremedia"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3031,8 +2994,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3055,11 +3017,10 @@ name = "pyobjc-framework-coremedia"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3082,10 +3043,8 @@ name = "pyobjc-framework-coreml"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3104,8 +3063,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3128,11 +3086,10 @@ name = "pyobjc-framework-coreml"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3155,10 +3112,8 @@ name = "pyobjc-framework-coreservices"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3177,8 +3132,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3202,11 +3156,10 @@ name = "pyobjc-framework-coreservices"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3230,10 +3183,8 @@ name = "pyobjc-framework-fsevents"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3252,8 +3203,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3276,11 +3226,10 @@ name = "pyobjc-framework-fsevents"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3303,10 +3252,8 @@ name = "pyobjc-framework-metal"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3325,8 +3272,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3349,11 +3295,10 @@ name = "pyobjc-framework-metal"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3376,10 +3321,8 @@ name = "pyobjc-framework-photos"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3398,8 +3341,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3422,11 +3364,10 @@ name = "pyobjc-framework-photos"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3449,10 +3390,8 @@ name = "pyobjc-framework-quartz"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3470,8 +3409,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3494,11 +3432,10 @@ name = "pyobjc-framework-quartz"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3521,10 +3458,8 @@ name = "pyobjc-framework-scriptingbridge"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3543,8 +3478,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3567,11 +3501,10 @@ name = "pyobjc-framework-scriptingbridge"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3594,10 +3527,8 @@ name = "pyobjc-framework-uniformtypeidentifiers"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3614,8 +3545,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3631,11 +3561,10 @@ name = "pyobjc-framework-uniformtypeidentifiers"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -3651,10 +3580,8 @@ name = "pyobjc-framework-vision"
 version = "9.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "9.2", source = { registry = "https://pypi.org/simple" } },
@@ -3675,8 +3602,7 @@ version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "12.2.2", source = { registry = "https://pypi.org/simple" } },
@@ -3701,11 +3627,10 @@ name = "pyobjc-framework-vision"
 version = "13.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
+    "python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
 ]
 dependencies = [
     { name = "pyobjc-core", version = "13.1", source = { registry = "https://pypi.org/simple" } },
@@ -4347,33 +4272,8 @@ wheels = [
 
 [[package]]
 name = "soupsieve"
-version = "2.10"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version < '3.11.5' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/71/c3/1b817965ac12dc002d7c9cd7dfffdd7d4fbf9b45763ef2ffe7b86ee94670/soupsieve-2.10.tar.gz", hash = "sha256:49e9380d7d2905463583bafe285e818c7366a9ed7b3aee221c1ac79c905d8bc0", size = 124337, upload-time = "2026-09-24T02:36:35.048Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/87/5ed59e1d0290564e2027ed066c52b059892c4637741337fc0967183c8d4d/soupsieve-2.10-py3-none-any.whl", hash = "sha256:8596eb8967d744174820280fa62b4542a2e955bfaccca73ed8a13c6eb8e9b502", size = 38019, upload-time = "2026-09-24T02:36:33.709Z" },
-]
-
-[[package]]
-name = "soupsieve"
 version = "4.1.5"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "(python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin')",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release < '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 'x86_64' and platform_release >= '22.0' and sys_platform == 'darwin'",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/6a/1a/6be7f2948e3451db491bda7a8aaa4838d93c41953a3bc450ddba343b2038/soupsieve-4.1.5.tar.gz", hash = "sha256:ecf116ecab8a6e45683751760e7b0808a830695ee0323ccb297bb25cb2f40646", size = 193121, upload-time = "2026-12-12T18:35:43.733Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c5/3b/91a60d8304276888a5f4cbf0430de9d8fe68e5ac15e0721f858d368c4011/soupsieve-4.1.5-py3-none-any.whl", hash = "sha256:dc826c879da19a5f4bac5bc326dbf02972eaae9fb63da33737ffa176112e073e", size = 62697, upload-time = "2026-12-12T18:35:42.488Z" },

@@ -25,6 +25,7 @@ from icedepot.core import (
     deletions,
     marker,
     media,
+    restore,
     snapshot,
     storage,
     sync,
@@ -175,6 +176,34 @@ def test_delete_after_typing_the_word(s3: Any) -> None:
     assert not present(s3, THUMB)
     assert present(s3, deletions.PREFIX)
     assert not in_catalog()
+
+
+def test_a_photo_of_the_photos_import_is_still_in_the_album(s3: Any) -> None:
+    object_id = add_file()
+    page = Page(moto_connect, lambda _connection: s3)
+    assert "Apple Photos" not in page.client.get(f"/delete?id={object_id}").text
+    with catalog.open_catalog() as cat:
+        cat.add_alias(object_id, "apple-photos", "2019/IMG_1.jpg")
+    line = 'take it out of the album "IceDepot: archived" there'
+    assert line in html.unescape(page.client.get(f"/delete?id={object_id}").text)
+    done = html.unescape(page.post(object_id).text)
+    assert "was deleted from the archive" in done and line in done
+
+
+def test_a_deleted_file_leaves_the_restore_basket(s3: Any) -> None:
+    object_id = add_file()
+    with catalog.open_read_only() as cat, restore.open_store() as store:
+        assert store.add(cat, BUCKET, [object_id]).added == 1
+    assert Page(moto_connect, lambda _connection: s3).post(object_id).status_code == 200
+    with restore.open_store() as store:
+        assert store.open_basket(BUCKET).items == []
+
+
+def test_a_restore_file_that_cannot_be_read_does_not_stop_a_delete(s3: Any) -> None:
+    object_id = add_file()
+    restore.store_path().write_bytes(b"not a database, but longer than its first header" * 9)
+    done = Page(moto_connect, lambda _connection: s3).post(object_id)
+    assert "was deleted from the archive" in done.text
 
 
 @pytest.mark.parametrize("word", ["", "yes", "Delete it"])

@@ -172,6 +172,7 @@ def add_delete_routes(
             "item": item,
             "lines": archive_delete.summary_lines(deletion),
             "charge_text": deletion.charge_text(),
+            "photos_text": deletion.photos_text(),
         }
 
     @app.get("/delete", response_class=HTMLResponse)
@@ -290,6 +291,7 @@ def add_delete_routes(
                 "with_video": len(result.deleted) > 1,
                 "removed": archive_delete.things(result.thumbs_removed),
                 "warnings": warnings,
+                "photos_text": context["deletion"].photos_text(result.gone),
             },
             500 if result.failed else 200,
         )

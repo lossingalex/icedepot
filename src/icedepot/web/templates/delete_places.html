@@ -32,6 +32,7 @@
     <p><strong>{{ gone|plural("file") }}, {{ wanted.leaving.size|size }}, {{ "leaves" if gone == 1 else "leave" }} the archive for good.</strong> This cannot be undone. Files on this computer are not touched.</p>
     {{ names(leaving) }}
     <p>{{ wanted.leaving.charge_text() }}</p>
+    {% if wanted.leaving.photos_text() %}<p>{{ wanted.leaving.photos_text() }}</p>{% endif %}
   </section>
   {% endif %}
   {% if stay %}

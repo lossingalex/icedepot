@@ -11,6 +11,8 @@ The photos in the Photos app on a Mac are not in normal folders, so you cannot c
 
 > [!WARNING]
 > Deleting a photo in the Photos app also deletes it from iCloud and from your iPhone and iPad.
+>
+> If you deleted imported photos **from the archive**, take them out of the album **IceDepot: archived** before you delete anything in it. IceDepot does not take them out by itself, and the import skips every photo of that album.
 
 ## Before the first time
 

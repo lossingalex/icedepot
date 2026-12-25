@@ -289,10 +289,10 @@ def keep_region(region: str) -> None:
     Raises config.ConfigError or OSError."""
     if region not in regions():
         raise config.ConfigError(f"{region!r} is not a region IceDepot knows.")
-    saved = config.load()
-    in_use = saved.region or _aws_region(read_profile())
-    if in_use != region:
-        config.save(replace(saved, region=region))
+    ours = _aws_region(read_profile())
+    config.change(
+        lambda now: now if region == (now.region or ours) else replace(now, region=region)
+    )
 
 
 # The run.

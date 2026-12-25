@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -20,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 from icedepot.core import media
+from icedepot.core.catalog import ArchivedObject, Catalog
 
 ARCHIVED_ALBUM = "IceDepot: archived"
 DEFAULT_COLLECTION = "apple-photos"
@@ -303,6 +305,39 @@ def new_chunk_folder(staging: Path, now: datetime) -> Path:
             continue
         return folder
     raise PhotosError(f"Could not make a new chunk folder in {staging}.")
+
+
+_CHUNK_FOLDER = re.compile(r"(^|[/\\])chunk-\d{8}-\d{6}(-\d+)?[/\\]?$")
+
+
+def is_chunk_folder(source: str) -> bool:
+    """Whether an archive run of the folder ``source`` was the Photos import's."""
+    return _CHUNK_FOLDER.search(source) is not None
+
+
+def imported(cat: Catalog, bucket: str, objects: Iterable[ArchivedObject]) -> set[int]:
+    """The ids of the ``objects`` of ``bucket`` that the Photos import archived: from a chunk
+    folder, or to the import's own collection. Also a file that was archived before, when the
+    import recorded its photo as another path of it."""
+    chunks = {
+        str(batch)
+        for batch, source in cat.query("SELECT id, source FROM batches WHERE bucket = ?", (bucket,))
+        if is_chunk_folder(str(source))
+    }
+    found = {
+        int(object_id)
+        for object_id, collection, batch in cat.query(
+            "SELECT a.object_id, a.collection, a.batch_id FROM aliases a "
+            "JOIN objects o ON o.id = a.object_id WHERE o.bucket = ?",
+            (bucket,),
+        )
+        if batch in chunks or collection == DEFAULT_COLLECTION
+    }
+    return {
+        obj.id
+        for obj in objects
+        if obj.id in found or obj.batch_id in chunks or obj.collection == DEFAULT_COLLECTION
+    }
 
 
 @dataclass

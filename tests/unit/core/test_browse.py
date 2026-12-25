@@ -41,6 +41,11 @@ def test_collection_names(cat: catalog.Catalog) -> None:
     cat.add_alias(found.id, "Beta", "a.jpg")
     assert browse.collection_names(cat, BUCKET) == ["alpha", "Beta", "Copies", COLLECTION]
     assert browse.collection_names(cat, OTHER_BUCKET) == ["Elsewhere"]
+    # A file that was moved counts where it is shown.
+    moved = cat.verified_by_sha256(digest, BUCKET)
+    assert moved is not None
+    cat.set_places(BUCKET, [(moved.key, "Family", "a.jpg")])
+    assert browse.collection_names(cat, BUCKET) == ["Beta", "Copies", "Family", COLLECTION]
 
 
 def test_nested_folders(cat: catalog.Catalog) -> None:

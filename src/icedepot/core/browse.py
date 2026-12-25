@@ -316,7 +316,7 @@ def collection_names(cat: Catalog, bucket: str | None) -> list[str]:
     another one: these are recorded as other paths.
     """
     rows = cat.query(
-        f"SELECT o.collection AS name FROM objects o WHERE {_VERIFIED} "  # noqa: S608
+        f"SELECT o.place_collection AS name FROM objects o WHERE {_VERIFIED} "  # noqa: S608
         "UNION SELECT a.collection FROM aliases a JOIN objects o ON o.id = a.object_id "
         f"WHERE {_VERIFIED} ORDER BY name COLLATE NOCASE",
         (bucket, bucket),

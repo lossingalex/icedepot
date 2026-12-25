@@ -8,7 +8,7 @@ IceDepot is built with AI coding agents, using [OpenSpec](https://github.com/Fis
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ by itself) and, for the specs, Node.js 22.20+ with the OpenSpec CLI.
+You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.11.5+ by itself) and, for the specs, Node.js 22.20+ with the OpenSpec CLI.
 
 ```sh
 uv sync                                   # Python, the package and all dev tools, from uv.lock
@@ -26,7 +26,7 @@ uv run icedepot serve --no-browser    # print the link only
 uv run icedepot --help                # all commands
 ```
 
-The server listens on 127.0.0.1 only. The printed link carries a one-time token; without it, every page answers 403.
+The server listens on 127.0.0.1 only. The printed link carries a token of its own; without it, every page answers 403.
 
 ## Checks
 

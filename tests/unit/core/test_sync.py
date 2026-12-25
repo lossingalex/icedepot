@@ -7,18 +7,21 @@ import gzip
 import json
 import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from icedepot.core import bucket_files, catalog, marker, snapshot, storage, sync
+from icedepot.core import bucket_files, catalog, deletions, marker, snapshot, storage, sync
 from tests.s3_checksums import BUCKET, REGION, make_bucket
 
 SHA = "ab" * 32
+UP_TO_DATE = sync.Action.UP_TO_DATE
 
 
 @pytest.fixture
@@ -102,6 +105,31 @@ def test_upload_then_up_to_date(tmp_path: Path, s3: Any) -> None:
     second = sync.sync(s3, BUCKET, folder=tmp_path, device="desktop")
     assert second.action is sync.Action.UP_TO_DATE
     assert second.summary() == "Catalog up to date with the bucket."
+
+
+def test_the_time_of_the_last_match_moves_on_when_nothing_is_new(tmp_path: Path, s3: Any) -> None:
+    add(tmp_path, "a.jpg")
+    morning, noon, evening = (datetime(2026, 12, 25, hour, tzinfo=UTC) for hour in (8, 12, 20))
+    sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: morning)
+    before = sync.load_records(tmp_path)[BUCKET]
+    assert before.synced_at == "2026-12-25T08:00:00Z"
+    assert sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: noon).action is UP_TO_DATE
+    assert sync.load_records(tmp_path)[BUCKET] == replace(before, synced_at="2026-12-25T12:00:00Z")
+    # Not when another IceDepot on this computer synced in the meantime.
+    newer = replace(before, generation=9)
+    sync.save_record(BUCKET, newer, tmp_path)
+    sync._matched_again(BUCKET, before, tmp_path, evening)
+    assert sync.load_records(tmp_path)[BUCKET] == newer
+    # And a record that cannot be written does not stop the sync.
+    sync.save_record(BUCKET, before, tmp_path)
+    with pytest.MonkeyPatch.context() as full:
+
+        def refused(*_: object) -> None:
+            raise sync.SyncError("cannot be written")
+
+        full.setattr(sync, "save_record", refused)
+        assert sync.sync(s3, BUCKET, folder=tmp_path, clock=lambda: evening).action is UP_TO_DATE
+    assert sync.load_records(tmp_path)[BUCKET] == before
 
 
 def test_local_newer_after_a_run_without_snapshot(tmp_path: Path, s3: Any) -> None:
@@ -491,3 +519,142 @@ def test_merge_leaves_out_planted_thumbnail_keys(tmp_path: Path, s3: Any) -> Non
     with catalog.open_read_only(laptop) as cat:
         for obj in cat.all_objects():
             assert all(t.key.startswith("_thumbs/") for t in cat.thumbs_for(obj.id))
+
+
+def record_of_a_delete(s3: Any, name: str) -> None:
+    """What another computer leaves when it is cut off after a delete, before it saves a catalog."""
+    gone = [{"key": f"data/p/{name}"}]
+    deletions.write(s3, BUCKET, datetime.now(UTC), "laptop", objects=gone)
+    s3.delete_object(Bucket=BUCKET, Key=f"data/p/{name}")
+
+
+def two_files(s3: Any, folder: Path) -> None:
+    for name in ("a.jpg", "b.jpg"):
+        put_data(s3, name, SHA)
+        add(folder, name)
+    assert sync.sync(s3, BUCKET, folder=folder).action is sync.Action.UPLOADED
+
+
+def test_a_look_tells_whether_something_is_new(tmp_path: Path, s3: Any) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    assert not sync.look(s3, BUCKET, folder=one)  # never synced
+    two_files(s3, one)
+    assert sync.look(s3, BUCKET, folder=one)
+    sync.sync(s3, BUCKET, folder=two)
+    put_data(s3, "c.jpg", "cd" * 32)
+    add(two, "c.jpg", "cd" * 32)
+    sync.sync(s3, BUCKET, folder=two)
+    assert not sync.look(s3, BUCKET, folder=one) and sync.look(s3, BUCKET, folder=two)
+    s3.delete_object(Bucket=BUCKET, Key="icedepot.json")
+    s3.put_object(Bucket=BUCKET, Key="icedepot.json", Body=b"{")
+    with pytest.raises(sync.SyncError):
+        sync.look(s3, BUCKET, folder=two)
+
+
+def test_a_delete_that_was_cut_off_is_taken_in(tmp_path: Path, s3: Any) -> None:
+    two_files(s3, tmp_path)
+    record_of_a_delete(s3, "a.jpg")
+    assert not sync.look(s3, BUCKET, folder=tmp_path)
+    held = marker.acquire(s3, BUCKET, device="laptop")
+    busy = sync.sync(s3, BUCKET, folder=tmp_path)
+    assert busy.action is sync.Action.BUSY and "in use by laptop" in busy.summary()
+    held.release(None)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is sync.Action.MERGED
+    assert keys(tmp_path) == ["data/p/b.jpg"]
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is UP_TO_DATE
+
+
+def test_a_record_that_changes_nothing_is_counted(tmp_path: Path, s3: Any) -> None:
+    """The delete was cut off before the first file went: one merge, not one at each sync."""
+    two_files(s3, tmp_path)
+    deletions.write(s3, BUCKET, datetime.now(UTC), "laptop", objects=[{"key": "data/p/a.jpg"}])
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is sync.Action.MERGED
+    assert keys(tmp_path) == ["data/p/a.jpg", "data/p/b.jpg"]
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is UP_TO_DATE
+
+
+def test_a_catalog_removed_by_hand_is_saved_again(tmp_path: Path, s3: Any) -> None:
+    two_files(s3, tmp_path)
+    record_of_a_delete(s3, "a.jpg")
+    sync.sync(s3, BUCKET, folder=tmp_path)
+    for snap in snapshot.list_snapshots(s3, BUCKET):
+        s3.delete_object(Bucket=BUCKET, Key=snap.key)
+    assert not sync.look(s3, BUCKET, folder=tmp_path)
+    assert sync.sync(s3, BUCKET, folder=tmp_path).action is sync.Action.MERGED
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+
+
+@pytest.mark.parametrize("computer", ["new", "behind", "lost its catalog"])
+def test_a_cut_off_delete_is_merged_into_the_catalog_of_the_bucket(
+    tmp_path: Path, s3: Any, computer: str
+) -> None:
+    """Not into an older one: the manifests do not tell the folder and the result of a run."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    run, report = "20261225T100000Z-aaaaaa", '{"counts": {"failed": 1}}'
+    two_files(s3, one)
+    if computer == "behind":
+        sync.sync(s3, BUCKET, folder=two)
+    with catalog.open_catalog(one) as cat:
+        cat.start_batch(run, "/Users/me/Pictures", "p", bucket=BUCKET)
+        cat.finish_batch(run, files=1, size=3, report=report)
+    archive_on(s3, one, "c.jpg", "cd" * 32, run, "desktop")
+    if computer == "lost its catalog":
+        sync.sync(s3, BUCKET, folder=two)
+        catalog.catalog_path(two).unlink()
+    record_of_a_delete(s3, "a.jpg")
+    assert sync.sync(s3, BUCKET, folder=two).action is sync.Action.MERGED
+    assert keys(two) == ["data/p/b.jpg", "data/p/c.jpg"]
+    with catalog.open_read_only(two) as cat:
+        assert cat.query("SELECT source, report FROM batches") == [("/Users/me/Pictures", report)]
+
+
+@pytest.mark.parametrize("deleting", [False, True])
+def test_a_run_here_takes_in_a_delete_that_was_cut_off(
+    tmp_path: Path, s3: Any, deleting: bool
+) -> None:
+    two_files(s3, tmp_path)
+    record_of_a_delete(s3, "a.jpg")
+    held = marker.acquire(s3, BUCKET)
+    assert sync.missed_delete(s3, BUCKET, held)
+    if deleting:  # it looks at the start, before its own records
+        with catalog.open_catalog(tmp_path) as cat:
+            assert sync.settle(s3, BUCKET, held, cat, folder=tmp_path)
+    settled = sync.save_under_lock(s3, BUCKET, held, folder=tmp_path, deleting=deleting)
+    assert (settled.merged is None) is deleting
+    assert keys(tmp_path) == ["data/p/b.jpg"]
+    held.release(sync.catalog_info(held, settled.saved))
+    sync.note_released(BUCKET, held, settled.saved, folder=tmp_path)
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+
+
+def test_a_catalog_of_an_older_version_does_not_say_which_deletes_it_knows(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two_files(s3, tmp_path)
+    monkeypatch.setattr(snapshot, "taken_in", lambda _answer: None)
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+    record_of_a_delete(s3, "a.jpg")  # S3 received it after the catalog, or in the same second
+    assert not sync.look(s3, BUCKET, folder=tmp_path)
+    monkeypatch.setattr(deletions, "recorded", lambda *_: (1, "2020-01-01T00:00:00+00:00"))
+    assert sync.look(s3, BUCKET, folder=tmp_path)
+
+
+def test_a_look_that_gets_no_answer_does_not_say_all_is_known(
+    tmp_path: Path, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two_files(s3, tmp_path)
+    record_of_a_delete(s3, "a.jpg")
+    refused = ClientError({"Error": {"Code": "SlowDown"}}, "ListObjectsV2")
+
+    def fails(*_: object, **__: object) -> None:
+        raise refused
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deletions, "recorded", fails)
+        with pytest.raises(sync.SyncError, match="deletion records could not be listed"):
+            sync.look(s3, BUCKET, folder=tmp_path)
+    monkeypatch.setattr(s3, "head_object", fails)
+    with pytest.raises(sync.SyncError, match="catalog could not be read"):
+        sync.look(s3, BUCKET, folder=tmp_path)

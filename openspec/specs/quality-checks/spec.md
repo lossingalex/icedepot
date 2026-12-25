@@ -7,7 +7,7 @@ Defines the checks every IceDepot change must pass, locally and in CI, so that t
 ## Requirements
 
 ### Requirement: One-command setup
-A fresh clone SHALL be set up with one command, `uv sync`, which installs the supported Python version if needed, the package and every development tool from the committed lock file. The project SHALL support Python 3.11 and newer.
+A fresh clone SHALL be set up with one command, `uv sync`, which installs the supported Python version if needed, the package and every development tool from the committed lock file. The project SHALL support Python 3.11.5 and newer: fixed versions of its dependencies need that.
 
 #### Scenario: Fresh clone
 - **WHEN** the maintainer runs `uv sync` in a fresh clone on macOS, Windows or Linux with only uv installed
@@ -129,7 +129,7 @@ Every pull request, every push to `main` and every manual run SHALL run `uv run 
 - **THEN** the checks run
 
 ### Requirement: Dependency audit and license check
-CI SHALL fail when a locked dependency has a known vulnerability, or when a runtime dependency has a license that is not compatible with Apache-2.0. The only vulnerabilities let through SHALL be ones the maintainer allowed by name, for a dependency with no fixed version, in code IceDepot does not use; the workflow SHALL say why and when to remove each one.
+CI SHALL fail when a locked dependency has a known vulnerability, also one that only an extra or another system uses, or when a runtime dependency has a license that is not compatible with Apache-2.0. The only vulnerabilities let through SHALL be ones the maintainer allowed by name, for a dependency with no fixed version, in code IceDepot does not use; the workflow SHALL say why and when to remove each one.
 
 #### Scenario: Vulnerable dependency
 - **WHEN** pip-audit reports a known vulnerability in a locked dependency
@@ -142,6 +142,10 @@ CI SHALL fail when a locked dependency has a known vulnerability, or when a runt
 #### Scenario: Incompatible license
 - **WHEN** a runtime dependency is licensed under GPL or AGPL
 - **THEN** the CI run fails and names the package and license
+
+#### Scenario: Only for a Mac
+- **WHEN** a package that only the Apple Photos extra installs, on macOS, has a known vulnerability
+- **THEN** the audit, which runs on Linux, fails and names it
 
 ### Requirement: OpenSpec validation in CI
 CI SHALL run `openspec validate --all --strict` on Linux for every pull request, every push to `main` and every manual run, and fail if any spec or change is invalid.
