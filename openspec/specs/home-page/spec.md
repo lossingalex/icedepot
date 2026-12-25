@@ -50,7 +50,7 @@ The overview SHALL show the number of files of each year (by capture date, else 
 - **THEN** the library opens with the files of 2019
 
 ### Requirement: To do list
-The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, folders reviewed on the archive page that wait for an answer, folders archived since IceDepot started, and uploads of folders on this computer that ended early, with the folder but without choosing it in the form (the run may have been for a few of its files). When nothing waits, it SHALL say so.
+The overview SHALL list what waits for the user, each line leading to its page: restored files to download and until when, files on their way back, files in the basket, folders reviewed on the archive page that wait for an answer, folders uploaded since IceDepot started, and uploads of folders on this computer that ended early, with the folder but without choosing it in the form (the run may have been for a few of its files). When nothing waits, it SHALL say so.
 
 #### Scenario: Restored files wait
 - **WHEN** 4 files of one request can be downloaded until Saturday
@@ -69,15 +69,19 @@ The overview SHALL list what waits for the user, each line leading to its page: 
 - **THEN** the list says that 2 folders wait for an answer, and leads to the archive page
 
 #### Scenario: Archived folder
-- **WHEN** a folder was archived and is still on this computer
-- **THEN** the list leads to its page, and does not itself call any file safe to delete
+- **WHEN** the upload of a folder finished with no file left out, and the folder is still on this computer
+- **THEN** the list says when it finished and leads to its page, and does not itself call any file safe to delete
 
 ### Requirement: Last runs and health lines
-The overview SHALL list the last archive runs and restore requests together, the newest first, and the files archived last with their thumbnails. It SHALL give one line each on the bucket checks, the catalog sync and the audit, leading to that part of the health page.
+The overview SHALL list the last archive runs and restore requests together, the newest first, and the files archived last with their thumbnails. A run SHALL say how many files it could not archive, and that it was stopped when it was. It SHALL give one line each on the bucket checks, the catalog sync and the audit, leading to that part of the health page.
 
 #### Scenario: All is well
 - **WHEN** all 6 checks of the bucket pass
 - **THEN** the overview says 6 of 6 bucket checks pass, and the checks themselves are on the health page
+
+#### Scenario: Every file failed
+- **WHEN** an upload ends with all of its 3 files failed
+- **THEN** its line says that nothing was archived and 3 files were not, not that there was nothing new
 
 ### Requirement: Opens before AWS answers
 The overview SHALL open without waiting for AWS, with everything the local records hold, and SHALL show that the sign-in and the bucket are being checked. Each of these parts SHALL be filled in by itself when its answer comes. A part that cannot be checked SHALL say so, and one that takes more than 15 seconds SHALL say that AWS takes longer than usual; the rest of the page SHALL stay.
@@ -105,7 +109,7 @@ When nothing is archived and the setup is not done, the first page SHALL say wha
 - **THEN** the page says that storage costs about $1 to $2 a month per terabyte in most regions
 
 ### Requirement: Reminder of an upload that was cut off
-The to do list SHALL keep an upload that ended without its last step, for a folder still on this computer, until the next archive run on that bucket, also when a sync has finished the records of the run meanwhile.
+The to do list SHALL keep an upload that ended without its last step, for a folder still on this computer, until the same folder is archived again, also when a sync has finished the records of the run meanwhile.
 
 #### Scenario: First page after a power cut
 - **WHEN** the power goes in the middle of an upload, and IceDepot is opened again
@@ -114,3 +118,22 @@ The to do list SHALL keep an upload that ended without its last step, for a fold
 #### Scenario: Archived again
 - **WHEN** the person then archives the same folder again
 - **THEN** the list no longer names it
+
+#### Scenario: Another folder
+- **WHEN** the uploads of two folders were cut off, and the person archives one of them again
+- **THEN** the list still names the other one
+
+#### Scenario: Photos import
+- **WHEN** an Apple Photos import was cut off, and the person starts an import into the same collection, which exports to a new folder
+- **THEN** the list no longer names the earlier one
+
+### Requirement: Uploads that did not archive everything
+The to do list SHALL name a folder whose upload was stopped and a folder with files that could not be archived, each with a way to go on. It SHALL NOT show such a folder as finished, and SHALL NOT say of any folder that it is archived: files can have been deleted from the archive since.
+
+#### Scenario: Stopped upload
+- **WHEN** the upload of `Big` was stopped after 4 of 12 files
+- **THEN** the list says that the upload of `Big` was stopped and offers to go on, and has no line to clean up `Big`
+
+#### Scenario: Most files failed
+- **WHEN** 28 of 30 files could not be archived
+- **THEN** the list offers to try again for the 28 files, and has no line to clean up the folder

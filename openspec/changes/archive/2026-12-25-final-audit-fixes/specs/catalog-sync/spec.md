@@ -62,7 +62,7 @@ A deletion record that the bucket's catalog does not take in SHALL count as a ch
 
 #### Scenario: Catalog removed by hand
 - **WHEN** the catalog file that the bucket names was deleted on the AWS page, and there is a deletion record
-- **THEN** the next sync of a computer with a catalog saves a new one, and uploads and deletes go on
+- **THEN** the next sync of a computer whose catalog is up to date or has changes of its own saves a new one, and uploads and deletes go on; a computer that is behind is told to run `icedepot rebuild-catalog` first
 
 ## MODIFIED Requirements
 
