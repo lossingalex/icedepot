@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from icedepot.core import catalog
 from tests.browse_fixtures import BUCKET, COLLECTION, add, many_rows, sample
+from tests.unit.web.test_shell import own
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ def test_pages_need_the_session(client: TestClient) -> None:
 
 def test_pages_have_no_inline_script(authed: TestClient, shas: dict[str, str]) -> None:
     for path in ("/browse", f"/browse?collection={COLLECTION}", "/library?q=samui"):
-        text = authed.get(path).text
+        text = own(authed.get(path).text)
         assert re.findall(r"<script(?![^>]*\bsrc=)", text) == []
         assert "http://" not in text.replace("http://127.0.0.1", "")
         assert "https://" not in text

@@ -28,7 +28,7 @@ It is off again each time IceDepot stops, and the password is forgotten. Turn it
 
 1. Press **Choose photos and videos** and pick them.
 2. On an iPhone, tap **Options** in the list of photos first. Under Format, choose **Current**, and turn on **Location**. See [what an iPhone leaves out](#what-an-iphone-leaves-out).
-3. Write the name of the collection they go to, or leave it, and press **Send to the computer**. Keep the page open and the phone unlocked until everything is sent.
+3. Choose the folder of the archive they go to, or leave it. It works [as on the computer](archive.md#where-the-files-go): type a name such as `photo/mobile`, or pick a folder you have. Then press **Send to the computer**. Keep the page open and the phone unlocked until everything is sent.
 4. Look at the price and press **Archive**. Now you can close the page: the computer does the rest, as long as it is on and IceDepot runs.
 
 If the Wi-Fi is lost in the middle, press **Send the rest**. Photos that did not arrive whole are never archived.
@@ -60,7 +60,9 @@ What you send stays in your Pictures folder, in **IceDepot from phone**, with on
 | Safari says that the connection is not secure | Continue, if you are at home. If it refuses, turn off **Not Secure Connection Warning** in the Safari settings of the iPhone for that time |
 | Settings says that the computer is not on a home network | Connect it to your Wi-Fi or router |
 | Settings says that the address changed | Turn the access off, then on again |
-| Too many wrong passwords | Wait half a minute. After 30 wrong ones IceDepot turns the access off |
+| Too many wrong passwords | Wait half a minute. After 30 wrong ones IceDepot turns the access off and proposes a new password |
+| The computer does not answer | Look if the computer is on, if IceDepot runs with the access on, and if the phone is on the same Wi-Fi. The page goes on by itself |
+| Files were in the archive when this computer last looked | The computer could not ask AWS now. Keep the photos on your phone, sign in on the computer, and look again |
 | The computer could not archive the files | Open IceDepot on the computer: the page of that folder says why |
 
 <details>
@@ -69,7 +71,8 @@ What you send stays in your Pictures folder, in **IceDepot from phone**, with on
 - The phone gets an app of its own, with only the pages above, in a server of its own. It listens on one private address of the computer (10.x, 172.16 to 172.31, 192.168.x), on the port of the local pages, and only while the switch is on. The computer's own pages stay on loopback.
 - Visitors from other addresses, other Host names and other origins are refused. A sign-in is a random cookie, kept in memory. After 5 wrong passwords everybody waits 30 seconds.
 - There is no HTTPS: an iPhone would show a full-page warning for a certificate that IceDepot makes itself, and a real one needs a public name.
-- A file is written once, into a new folder. When it does not come whole it is emptied, and stays as an empty file.
+- A file gets its name in the folder only when all of it has arrived. Before that it has no name on the disk, so a lost connection leaves nothing behind. It needs twice its size, and 1 GB more, of free space.
+- Before a sign-in, a visitor cannot send more than a password, and at most 40 connections stay open.
 - The files you chose on the phone do not follow the rules on files to leave out.
 
 </details>

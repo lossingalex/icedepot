@@ -27,6 +27,7 @@ from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import browse_fixtures as bf
 from tests import fakes
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 REGION = "eu-west-3"
 BUCKET = f"icedepot-123456789012-{REGION}"
@@ -137,8 +138,7 @@ def test_page_of_a_folder(s3: Any) -> None:
     assert '<input type="radio" name="to" value="/" required>' in text
     assert '<input type="radio" name="to" value="trips/Samui" disabled>' in text  # itself
     assert 'value="/browse?collection=trips"' in text
-    assert "Your files in Deep Archive are never touched" in words(text)
-    assert "it makes restoring easier" in words(text)
+    assert "Nothing changes in Deep Archive or on your computer." in words(text)
     assert "Put back" not in text  # nothing of it was moved yet
     assert 'aria-current="page"' in text  # Folders, in the menu
     assert where() == UNMOVED and records(s3) == []
@@ -479,12 +479,10 @@ def test_a_catalog_that_cannot_be_opened(s3: Any, monkeypatch: pytest.MonkeyPatc
 def test_folders_page_explains_moving(s3: Any) -> None:
     page = Page()
     first = page.get("/browse")
-    assert '<details class="more how" open>' in first
+    assert "Drag files or folders to sort them." in words(first)
+    assert "Your files in Deep Archive don\u2019t change." in words(first)
     for text in (first, page.get("/browse?collection=trips")):
-        plain = words(text)
-        assert "How moving works" in plain
-        assert "Your files in Deep Archive are never touched" in plain
-        assert "a restore saves your files in the folders you see here" in plain
+        assert "Moving only changes where IceDepot shows a file." in text  # in the help
         assert '<script src="/static/move.js" defer></script>' in text
         assert "data-move hidden" in text
     assert 'href="/move?collection=trips&amp;' in page.get("/browse?collection=trips")
@@ -510,7 +508,7 @@ def test_viewer_says_where_a_file_was_archived_from(s3: Any) -> None:
 def test_moved_files_are_listed_and_found_in_their_new_folder(s3: Any) -> None:
     page = Page()
     page.move(folder="trips/Samui", to="phone", new="Family", back="/browse")
-    assert "Samui" not in words(page.get("/browse?collection=trips")).split("How moving works")[1]
+    assert "Samui" not in words(page.get("/browse?collection=trips"))
     assert "IMG_1.jpg" in page.get("/browse?collection=phone&path=Family/Samui")
     answer = page.client.get("/api/search?q=family")
     assert len(json.loads(answer.text)["items"]) == 3
@@ -573,7 +571,7 @@ def test_make_an_empty_folder_and_undo(s3: Any) -> None:
     text = page.get(url)
     assert "New folder: trips/Samui/2026 ." in words(text)
     assert "<strong>2026</strong>" in text and '<span class="hint">Empty</span>' in text
-    empty = page.get(f"{SAMUI}%2F2026")
+    empty = own(page.get(f"{SAMUI}%2F2026"))
     assert "This folder is empty" in empty and "Remove this folder" in empty
     assert "<p>Empty</p>" in empty and "to the restore basket" not in empty
     assert "Remove this folder" not in text

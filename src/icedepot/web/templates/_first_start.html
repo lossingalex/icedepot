@@ -1,12 +1,36 @@
-{# The overview when nothing is archived. Expects `connection`; `oob` when htmx swaps it into the page. #}
+{# The first steps on the overview (specs/in-app-help). Expects `first` (web/getting_started.py, none when done or hidden), `connection`, `csrf`, `csrf_field`, and `totals` on the page itself; `oob` when htmx swaps it into the page. #}
 <div id="first-start"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {% if connection is none %}
-  <p>One moment: IceDepot checks your AWS sign-in.</p>
-  {% elif connection.state == SignIn.READY %}
-  <p>Choose a folder of photos or files. IceDepot shows what it will cost before anything is uploaded.</p>
-  <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
-  {% else %}
-  <p>IceDepot keeps your photos and files in your own AWS account, for about $1 to $2 a month per terabyte in most regions. The setup takes about 15 minutes, once.</p>
-  <p class="actions"><a class="button" href="/setup">{{ icon("shield-check") }} Set up your archive</a> <a class="button quiet" href="/archive">See what a folder would cost</a></p>
+  {% if first %}
+  <section class="card first" aria-labelledby="first-title">
+    <div class="first-head">
+      <h2 id="first-title">Getting started <span class="of">{{ first.done }} of {{ first.steps|length }} done</span></h2>
+      <form method="post" action="/first-steps/hide"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}"><button type="submit" class="button quiet">Hide this list</button></form>
+    </div>
+    <ol class="first-steps">
+      {% for step in first.steps %}
+      <li class="{{ 'done' if step.done else 'now' if step == first.next else 'later' }}">
+        <span class="num" aria-hidden="true">{% if step.done %}{{ icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
+        <div>
+          <strong>{{ step.title }}</strong>{% if step.done %}<span class="sr-only">, done</span>{% endif %}
+          {% if step == first.next %}
+          {% if connection is none and step.href == "/setup" %}
+          <p>One moment: IceDepot checks your AWS sign-in.</p>
+          {% else %}
+          <p>{{ step.text }}</p>
+          <p class="actions"><a class="button" href="{{ step.href }}">{{ icon(step.icon) }} {{ step.button }}</a>{% if step.href == "/setup" %} <a class="button quiet" href="/archive">See what a folder would cost</a>{% endif %}</p>
+          {% endif %}
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% elif not (totals and totals.files) %}
+  <section class="empty">
+    {{ icon("snowflake") }}
+    <h2>Nothing archived yet</h2>
+    <p>Choose a folder of photos or files. You see the price before anything is uploaded.</p>
+    <p class="actions"><a class="button" href="/archive">{{ icon("upload") }} Archive a folder</a></p>
+  </section>
   {% endif %}
 </div>

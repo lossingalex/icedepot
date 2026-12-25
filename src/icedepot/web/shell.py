@@ -20,7 +20,7 @@ from typing import Any
 from starlette.requests import Request
 
 from icedepot.core import archive_job, auth, catalog, health, restore, status, sync
-from icedepot.web import human
+from icedepot.web import guide, human
 from icedepot.web.lock import LockWatch
 from icedepot.web.review_list import progress
 from icedepot.web.runner import Review
@@ -235,6 +235,8 @@ def context(request: Request) -> dict[str, Any]:
         "places": PLACES,
         "active": place_of(request.url.path),
         "version": version("icedepot"),
+        "help": guide.topic_of(request.url.path),
+        "guide": f"{guide.GUIDE_URL}/README.md",
     }
     if found is not None:
         values.update(

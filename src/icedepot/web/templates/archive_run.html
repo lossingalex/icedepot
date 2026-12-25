@@ -93,7 +93,7 @@
       {% if buttons|trim %}<div class="actions">{{ buttons }}</div>{% endif %}
       </section>
       {% if s.phase == Phase.HASHING and not s.checking_again %}
-      <p class="reassure">{{ icon("info") }} <span>IceDepot reads every file to check its content (SHA-256). Nothing is uploaded at this step: you see the cost first, then decide. You can close this tab, the reading goes on while IceDepot runs.</span></p>
+      <p class="reassure">{{ icon("info") }} <span>Nothing is uploaded at this step: you see the cost first, then decide. You can close this tab, the reading goes on while IceDepot runs.</span></p>
       {% endif %}
       {% if s.phase == Phase.UPLOADING %}{{ speed_form() }}{% endif %}
       {% if s.phase in (Phase.UPLOADING, Phase.FINISHING) %}
@@ -151,7 +151,7 @@
           <dl class="numbers">
             <div><dt>To upload</dt><dd>{{ s.to_do_bytes|size }}</dd><dd class="hint">{{ plan_counts.upload|plural("file") }}</dd></div>
             <div><dt>Already archived</dt><dd>{{ plan_counts.already|number }}</dd><dd class="hint">not uploaded again</dd></div>
-            <div><dt>Copies, stored once</dt><dd>{{ (plan_counts.dup_archive + plan_counts.dup_batch)|number }}</dd><dd class="hint">{% if plan_counts.dup_archive and plan_counts.dup_batch %}{{ plan_counts.dup_archive|number }} of archived files, {{ plan_counts.dup_batch|number }} inside this folder{% elif plan_counts.dup_archive %}of archived files{% elif plan_counts.dup_batch %}inside this folder{% else %}none found{% endif %}</dd></div>
+            <div><dt>Copies, stored once {{ ask("copies") }}</dt><dd>{{ (plan_counts.dup_archive + plan_counts.dup_batch)|number }}</dd><dd class="hint">{% if plan_counts.dup_archive and plan_counts.dup_batch %}{{ plan_counts.dup_archive|number }} of archived files, {{ plan_counts.dup_batch|number }} inside this folder{% elif plan_counts.dup_archive %}of archived files{% elif plan_counts.dup_batch %}inside this folder{% else %}none found{% endif %}</dd></div>
           </dl>
           {% if composition|length > 1 %}
           <svg class="shares" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">{% for part in composition %}<rect class="{{ part.kind }}" x="{{ part.start }}" y="0" width="{{ part.width }}" height="4"/>{% endfor %}</svg>
@@ -211,7 +211,7 @@
       <section class="success{% if not (rep and rep.safe) %} plain{% endif %}" aria-labelledby="done-title">
         {{ icon("shield-check") }}
         <div>
-          <h2 id="done-title">{% if rep and rep.whole_folder %}The whole folder is safe to delete{% elif rep and rep.safe %}{{ rep.safe|length|plural("file") }} safe to delete{% elif r.archived %}{{ r.archived|length|plural("file") }} {{ "was" if r.archived|length == 1 else "were" }} archived and verified{% elif result_lists.not_archived %}Nothing new was archived{% else %}Done{% endif %}</h2>
+          <h2 id="done-title">{% if rep and rep.whole_folder %}The whole folder is safe to delete{% elif rep and rep.safe %}{{ rep.safe|length|plural("file") }} safe to delete{% elif r.archived %}{{ r.archived|length|plural("file") }} {{ "was" if r.archived|length == 1 else "were" }} archived and verified{% elif result_lists.not_archived %}Nothing new was archived{% else %}Done{% endif %}{% if rep and rep.safe %} {{ ask("safe-to-delete") }}{% endif %}</h2>
           {% if rep and rep.safe %}<p>Archived, verified and unchanged: {{ rep.safe|length|plural("file") }}, {{ rep.safe_bytes|size }}. Deleting them from this computer frees that space.</p>
           <p class="hint">Checked {{ rep.checked|moment }}. Files may have changed since: open this page again just before you delete.</p>
           {% elif not_checked %}<p>{{ not_checked }}</p>

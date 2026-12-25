@@ -23,6 +23,7 @@ icedepot scan ~/Pictures/2019                 # list what would be archived; rea
 icedepot archive ~/Pictures/2019 --dry-run    # read the files, show the plan and the price
 icedepot archive ~/Pictures/2019              # the same, then ask, upload and verify
 icedepot archive IMG_1.jpg IMG_2.jpg          # only these files of one folder
+icedepot archive ~/Pictures/2019 --folder photo   # save in photo/2019
 icedepot report ~/Pictures/2019               # what is safe to delete, now
 ```
 
@@ -30,7 +31,8 @@ Useful options of `archive`:
 
 | Option | What it does |
 |---|---|
-| `--collection NAME` | The collection to use, instead of the folder's name |
+| `--folder photo/mobile` | The folder of the archive to save in. The name of your folder is added at its end. Default: where it went last time, or a folder of its own name |
+| `--no-keep-name` | Do not add the name of your folder to `--folder` |
 | `--ignore '*.bak'` | Leave out the files with this name too, for this run. Can be repeated |
 | `--yes` | Do not ask before the upload |
 | `--note FILE` | Save the "where did my files go" note. Never replaces a file |
@@ -39,7 +41,7 @@ Useful options of `archive`:
 | `--speed-limit 10` | At most 10 Mbit/s. In a terminal, Enter pauses and resumes |
 | `--chunked`, `--chunk-size 20` | For folders larger than the free disk space, a few GB at a time (default 5). Only in a terminal |
 
-`scan --hash` also reads every file and lists copies inside the folder. `report` syncs the catalog first when you are signed in; `--offline` skips that. A file whose modified time changed is reported as changed: archive the folder again, and it is checked by its content.
+`scan --hash` also reads every file and lists copies inside the folder. `report` takes `--folder` and `--no-keep-name` as `archive` does. It syncs the catalog first when you are signed in; `--offline` skips that. A file whose modified time changed is reported as changed: archive the folder again, and it is checked by its content.
 
 To leave files out of every run, use `icedepot settings`. The options can be combined and repeated:
 
@@ -59,7 +61,7 @@ If the computer went to sleep or the connection was lost, run the same command a
 icedepot search samui 2019 mp4
 icedepot search --type photo --from 2019-01-01 --to 2019-12-31 --camera iphone
 icedepot search --min-size 1GB --sort largest --json
-icedepot folders "Family photos" "Koh Samui 2019"
+icedepot folders "Family photos/Koh Samui 2019"
 icedepot timeline 2019-07
 icedepot preview data/2019/clip.mp4 --output clip-preview.mp4
 ```
@@ -70,7 +72,7 @@ These read the catalog on this computer and need no sign-in, except `preview`, w
 
 ```sh
 icedepot move trips/Samui phone/IMG_1.jpg --to Family/2019
-icedepot move Family/2019/Samui --to /        # to the top, as a collection
+icedepot move Family/2019/Samui --to /        # to the top
 icedepot move Family/2019/Samui --back        # where it was archived from
 icedepot new-folder Family/2026               # an empty folder, to sort files into
 icedepot remove-folder Family/2026            # only while no file is in it

@@ -11,7 +11,7 @@
     <div><dt>User</dt><dd>{{ connection.identity.name }}</dd></div>
     <div><dt>Account</dt><dd class="mono">{{ connection.identity.account_id }}</dd></div>
     <div><dt>Region</dt><dd>{{ connection.region }}</dd></div>
-    {% if mfa is not none %}<div><dt>MFA</dt><dd>{% if mfa %}On{% else %}Not on yet. Deleting from the archive needs it: see <a href="/setup">the setup steps</a>.{% endif %}</dd></div>{% endif %}
+    {% if mfa is not none %}<div><dt>MFA {{ ask("mfa") }}</dt><dd>{% if mfa %}On{% else %}Not on yet. Deleting from the archive needs it: see <a href="/setup">the setup steps</a>.{% endif %}</dd></div>{% endif %}
   </dl>
   {% set d = overview.sign_in_duration %}
   {% if d %}

@@ -48,6 +48,8 @@ from icedepot.web import (
 from icedepot.web.about import add_about_routes
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
+from icedepot.web.getting_started import add_first_steps_route
+from icedepot.web.guide import ask
 from icedepot.web.health import add_health_routes
 from icedepot.web.lock import LockWatch, add_lock_routes
 from icedepot.web.overview import add_overview_routes
@@ -93,7 +95,7 @@ templates.env.filters.update(
     local_day=human.local_day,
     file_reference=shown.reference,
 )
-templates.env.globals.update(icon=_icon)
+templates.env.globals.update(icon=_icon, ask=ask)
 
 OverviewProvider = shell.OverviewProvider
 
@@ -238,7 +240,9 @@ def create_app(
         syncer=syncer,
         auditor=auditor,
         synced=frame.synced,
+        csrf=csrf,
     )
+    add_first_steps_route(app, settings.token)
     add_health_routes(app, templates, settings, overview, aws=aws, syncer=syncer, auditor=auditor)
     add_lock_routes(app, templates, settings, locks, connect=connect)
 

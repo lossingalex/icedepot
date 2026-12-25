@@ -53,8 +53,19 @@ def browser(
     return client
 
 
+def own(html: str) -> str:
+    """A page without what the help adds to every page, and the explanations of words."""
+    for part in (
+        r'<aside class="help".*?</aside>',
+        r'<button type="button" class="ask".*?</button><span class="tip".*?</span>',
+        r'<a class="minor" href="[^"]*/docs/guide/README.md".*?</a>',
+    ):
+        html = re.sub(part, "", html, flags=re.DOTALL)
+    return html
+
+
 def words(html: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", own(html)))
 
 
 @pytest.fixture

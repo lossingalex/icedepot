@@ -53,6 +53,7 @@ from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, emulate_checksums, make_bucket
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 Overview = archive_job.OverviewProvider
 
@@ -122,7 +123,7 @@ class Page:
     def text(self, url: str) -> str:
         response = self.get(url)
         assert response.status_code == 200, response.text
-        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", own(response.text)))
 
 
 @pytest.fixture
@@ -165,7 +166,7 @@ def test_archive_form() -> None:
     html = response.text
     assert 'action="/archive/plan"' in html
     assert f'name="csrf" value="{page.csrf}"' in html
-    assert "never deletes, moves or trashes your local files" in html
+    assert "never deletes files on your computer" in html
     assert 'formaction="/archive/browse"' in html
     assert "Choose in Finder" not in html
     scripts = re.findall(r"<script[^>]*>", html)

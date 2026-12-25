@@ -10,7 +10,7 @@ IceDepot is a Python program that runs on your computer. It serves its pages on 
 
 | Where | What | Storage class |
 |---|---|---|
-| `data/<collection>/<path>` | Your files, one object each, with their original names | Deep Archive |
+| `data/<folder of the archive>/<path>` | Your files, one object each, with their original names | Deep Archive |
 | `_thumbs/` | Thumbnails, previews and video clips, named by the SHA-256 of the original | Standard |
 | `_manifests/` | One list per archive run: key, size, SHA-256, dates, details | Standard |
 | `_catalog/` | The newest 10 copies of the catalog | Standard |

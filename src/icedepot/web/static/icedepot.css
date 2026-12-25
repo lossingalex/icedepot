@@ -915,3 +915,62 @@ p.saved-in, .saved-in > p[data-path] { display: flex; align-items: flex-start; g
 .saved-in [hidden], .folder-field > [hidden], .suggestions [hidden] { display: none; }
 .problem-text { color: var(--coral-ink); }
 .offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
+/* ---------- Help (specs/in-app-help) ---------- */
+/* The panel and the words are popovers: the browser opens and closes them, without a script. */
+.help-button { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--abyss-raised); border-radius: 9px; background: none; color: #ffffff; font: 500 14.5px/1.25 var(--sans); text-align: left; cursor: pointer; }
+.help-button:hover { background: var(--abyss-well); }
+.foot .minor .icon:last-child { width: 12px; height: 12px; opacity: 0.8; }
+.help { position: fixed; inset: 0 0 0 auto; width: min(430px, 100vw); height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 22px 24px 28px; border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--ink); box-shadow: var(--shadow); overflow-y: auto; overscroll-behavior: contain; }
+.help::backdrop { background: rgb(4 24 30 / 0.36); }
+.help-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.help-head h2 { margin: 0; font-size: 22px; }
+.help-close { padding: 8px; margin-right: -8px; }
+.help-close .icon { width: 20px; height: 20px; }
+.help-way { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; margin: 18px 0 20px; padding: 18px 14px 14px; border-radius: var(--radius-card); background: var(--ice-well); color: var(--ice-ink); }
+.help-way li { position: relative; display: grid; justify-items: center; align-content: start; gap: 8px; text-align: center; font-size: 13px; line-height: 1.3; font-weight: 600; }
+.help-way li > .icon { width: 50px; height: 50px; padding: 12px; border-radius: 15px; background: var(--surface); color: var(--glacier); }
+.help-way li + li::before { content: ""; position: absolute; top: 20px; left: -18px; width: 8px; height: 8px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.help-steps, .first-steps { list-style: none; margin: 0 0 18px; padding: 0; }
+.help-steps { counter-reset: help; }
+.help-steps li { counter-increment: help; display: flex; gap: 12px; padding: 9px 0; }
+.help-steps li::before { content: counter(help); flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--glacier); color: var(--on-glacier); font-size: 13px; font-weight: 650; }
+.help-steps li > span { padding-top: 2px; }
+.help-note { display: flex; gap: 9px; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+.help-note .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--glacier); }
+.ask { display: inline-grid; place-items: center; width: 20px; height: 20px; margin: 0 2px; padding: 0; position: relative; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--muted); font: 650 12px/1 var(--sans); vertical-align: 1px; cursor: help; }
+.ask::after { content: ""; position: absolute; inset: -9px; } /* large enough for a finger */
+.ask:hover { border-color: var(--glacier); color: var(--glacier); }
+.tip { position: fixed; inset: 0; width: fit-content; height: fit-content; max-width: min(300px, calc(100vw - 32px)); margin: auto; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font: 400 14px/1.5 var(--sans); letter-spacing: normal; text-align: left; }
+.tip strong { display: block; margin-bottom: 2px; }
+@supports (position-area: block-end) {
+  .tip { inset: auto; margin: 6px 0; position-area: block-end span-inline-end; position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline; }
+}
+/* A browser without popovers: the help is at the end of the page, and the words stay away. */
+@supports not selector(:popover-open) {
+  .help { position: static; width: auto; height: auto; border: 0; box-shadow: none; }
+  .help-button, .help-close, .ask, .tip { display: none; }
+}
+.with-finger { display: none; }
+@media (hover: none) { .with-mouse { display: none; } .with-finger { display: inline; } }
+.first { margin-bottom: 18px; }
+.first-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 6px; }
+.first-head h2 { margin: 0; font-size: 19px; }
+.first-head .of { margin-left: 6px; color: var(--muted); font-size: 14px; font-weight: 500; }
+.first-steps { margin: 0; }
+.first-steps li { display: flex; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); }
+.first-steps li > div { padding-top: 2px; }
+.first-steps p { margin: 4px 0 0; color: var(--muted); }
+.first-steps .actions { margin: 12px 0 4px; }
+.first-steps .num { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--well); color: var(--muted); font-size: 13px; font-weight: 650; }
+.first-steps .now .num { background: var(--glacier); color: var(--on-glacier); }
+.first-steps .done .num { background: var(--green-well); color: var(--green-ink); }
+.first-steps .done strong, .first-steps .later strong { font-weight: 500; color: var(--muted); }
+.first-steps .icon { width: 16px; height: 16px; }
+@media (max-width: 700px) {
+  .first-head .button { padding-inline: 0; }
+  .help-button { justify-content: center; width: 40px; margin: 0; padding: 0; border: 0; }
+  .help-button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .help-button .icon { width: 20px; height: 20px; }
+  .help { inset: auto 0 0; width: 100vw; height: auto; max-height: 86dvh; padding: 18px 18px max(22px, env(safe-area-inset-bottom)); border: 0; border-radius: 18px 18px 0 0; }
+}

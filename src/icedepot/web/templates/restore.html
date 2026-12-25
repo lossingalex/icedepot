@@ -9,7 +9,7 @@
 {%- endmacro %}
 {% block content %}
     <h1>Restore</h1>
-    <p class="lede">Bring files back from Deep Archive for a few days, to download them. The archive itself never changes.</p>
+    <p class="lede">Get files back from Deep Archive. Ask for them, wait some hours, then download them.</p>
     {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket.</p>{% endif %}
     {% if error %}<p class="banner" role="alert">{{ error }}</p>{% endif %}
     {% for r in requested if r.standing.step == "ready" %}
@@ -54,7 +54,7 @@
         {% if days < max_days %}<a class="button secondary" href="/restore?days={{ days + 1 }}">{{ icon("plus") }}<span class="sr-only">One day more</span></a>{% endif %}
         <button type="submit" class="button quiet">Update the price</button>
       </form>
-      <p class="hint">Download within this time. After it, only the archived original is left, and a new restore costs again.</p>
+      <p class="hint">Download within this time. After that, a new restore costs again. The archive always keeps its own files.</p>
       <h2>How fast</h2>
       <form method="post" action="/restore/request">
         {{ hidden() }}
@@ -64,7 +64,7 @@
           {% for s in speeds %}{% set e = s.estimate %}
           <section class="card" aria-labelledby="speed-{{ loop.index }}">
             <p class="hint">{{ s.label }}</p>
-            <h3 id="speed-{{ loop.index }}">{{ s.tier }}</h3>
+            <h3 id="speed-{{ loop.index }}">{{ s.tier }} {{ ask(s.tier|lower) }}</h3>
             <p>Ready by <strong>{{ s.ready_by|moment }}</strong></p>
             {% if e %}<p class="price">{{ e.total|money }}</p>
             <details>
@@ -98,7 +98,7 @@
       <div class="empty">
         {{ icon("download") }}
         <h2>The basket is empty.</h2>
-        <p>Open a file in the library, or tick several, and add them to the restore basket. You see the price before anything is requested.</p>
+        <p>Tick the files you want back and add them to the basket. You see the price before you ask for them.</p>
         <p class="actions"><a class="button" href="/library">{{ icon("images") }} Choose files in the library</a></p>
       </div>
     {% endif %}

@@ -114,7 +114,7 @@ def test_settings_that_cannot_be_read(page: TestClient) -> None:
     assert answer.status_code == 500
     assert "cannot be read or written" in words(answer.text)
     # Only the switch for a phone is left: it is kept in memory, not in the settings.
-    assert re.findall(r'action="([^"]*)"', answer.text) == ["/settings/phone"]
+    assert re.findall(r' action="([^"]*)"', answer.text) == ["/settings/phone"]
     assert send(page, "20")[0] == 500
     assert file.read_text(encoding="utf-8") == "region = [broken"
 
@@ -152,7 +152,7 @@ def test_no_rules_yet(page: TestClient) -> None:
     assert re.search(r"<textarea[^>]*>\s*</textarea>", html)
     assert 'name="type"' in html and '" checked>' not in html
     assert "<code>.DS_Store</code>" in html
-    assert "These files stay on your computer." in words(html)
+    assert "They are not in the archive, so they are never called safe to delete" in words(html)
 
 
 def test_rules_are_kept_with_the_other_settings(page: TestClient) -> None:

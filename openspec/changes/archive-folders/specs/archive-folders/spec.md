@@ -44,7 +44,7 @@ Below the field, the page SHALL show the path the files will be saved in as the 
 - **THEN** the line says that it is a new folder
 
 ### Requirement: Suggested folders
-The field SHALL suggest the folders of the last archived bucket, at any depth, also those the user made that hold no file, and those of the folders under review, whose path contains the typed text, ignoring case. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first. The user SHALL be able to pick one with the keyboard, the mouse or a finger, or to type a new one. The folders SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still work. What a browser remembers from earlier forms SHALL not be mixed in.
+The field SHALL suggest the folders of the last archived bucket and of the folders under review whose path contains the typed text, ignoring case, at any depth, also those the user made that hold no file. Paths that start with the text SHALL come first, then those where a name starts with it, then the others, each in order of path. At most 8 SHALL be shown, with the number of the others. With nothing typed, the folders at the top SHALL come first.
 
 #### Scenario: Text anywhere in the path
 - **WHEN** the archive has `photo`, `photo/phone`, `2026/photo` and `papers`, and the user types `phot`
@@ -53,6 +53,9 @@ The field SHALL suggest the folders of the last archived bucket, at any depth, a
 #### Scenario: Many folders
 - **WHEN** 20 folders contain the typed text
 - **THEN** 8 are shown, and a line says that there are 12 more and to keep typing
+
+### Requirement: Suggestions stay out of the way
+The user SHALL be able to pick a suggestion with the keyboard, the mouse or a finger, or to type a new folder. The suggestions SHALL come from this computer only, without an AWS call, and when the catalog cannot be read the form SHALL still work. What a browser remembers from earlier forms SHALL NOT be mixed in.
 
 #### Scenario: Catalog that cannot be read
 - **WHEN** the local catalog cannot be opened

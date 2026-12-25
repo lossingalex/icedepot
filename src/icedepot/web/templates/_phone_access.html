@@ -1,7 +1,7 @@
 {# The access of a phone over Wi-Fi, on the Settings page (specs/phone-access). Expects `phone` (web.wifi.View), `password_lengths`, `csrf`, `csrf_field`. #}
     <section class="card" id="phone" aria-labelledby="phone-title">
       <h2 id="phone-title">Your phone over Wi-Fi {% if phone.on %}<span class="state verified">On</span>{% else %}<span class="state">Off</span>{% endif %}</h2>
-      <p>Add photos and videos from your phone to the archive, and look at what is archived, in the browser of your phone. Nothing else can be done from a phone.</p>
+      <p>Add photos from your phone to the archive, and look at what is archived. A phone can do nothing else.</p>
       {% if phone.problem %}<p class="banner problem" role="alert">{{ phone.problem }}</p>{% endif %}
       {% if phone.moved %}<p class="banner" role="alert">This computer has another address on your network now, so your phone cannot find it. Turn the access off, then on again.</p>{% endif %}
       {% if phone.on %}

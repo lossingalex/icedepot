@@ -61,7 +61,7 @@ The first line takes everything older than 5 years.
 - **Live Photos** keep their short video. They count as archived only when both parts are.
 - **Edited photos:** the original and your edits are kept. To also keep the edited picture as you see it, add `--edited`.
 - **Bursts** with hidden pictures are left out, and stay in Photos.
-- In your archive, the photos are in a collection called `apple-photos`, in folders by year and day.
+- In your archive, the photos are in a folder called `apple-photos`, with folders by year and day.
 
 <details>
 <summary><b>For technical users:</b> what happens behind</summary>
@@ -70,7 +70,7 @@ The first line takes everything older than 5 years.
 - Each run exports to a new folder under `photos-staging` in the [app data folder](how-it-works.md#on-your-computer), as `YYYY/YYYY-MM-DD/<name>`: the original, an XMP file with the title, keywords, people and place, the video of a Live Photo, the RAW file of a RAW+JPEG pair, and an `.AAE` file with the edits.
 - An item goes into the album only when every one of its files is verified. IceDepot reads the album back to be sure.
 - At the end IceDepot removes the copies *it exported itself* in that run, once each is verified. `--keep-staging` keeps them. This is the only case where IceDepot removes a local file, and it never touches anything else.
-- Other options: `--chunk-gb` (size of a run), `--staging FOLDER`, `--collection NAME`, `--yes`. Items that fail are tried again after the others.
+- Other options: `--chunk-gb` (size of a run), `--staging FOLDER`, `--folder PATH` (another folder of the archive), `--yes`. Items that fail are tried again after the others.
 
 </details>
 

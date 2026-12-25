@@ -19,6 +19,7 @@ from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.browse_fixtures import BUCKET, sample
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 
 def browser(provider: fakes.OverviewFactory, **options: Any) -> TestClient:
@@ -37,7 +38,7 @@ def page(provider: fakes.OverviewFactory, path: str = "/", **options: Any) -> st
 
 
 def words(html: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", own(html)))
 
 
 def test_healthz(authed: TestClient) -> None:
@@ -57,11 +58,11 @@ def test_home_page_content(authed: TestClient) -> None:
     assert 'href="/archive"' in text
     assert "you are not signed in to aws" in text.lower()
     assert 'href="/setup"' in text
-    assert "never deletes, moves or trashes your local files" in text
+    assert "never deletes files on your computer" in text
 
 
 def test_overview_has_no_inline_script_and_no_external_url(authed: TestClient) -> None:
-    text = authed.get("/").text
+    text = own(authed.get("/").text)
     assert re.findall(r"<script[^>]*>[^<]", text) == []
     assert re.search(r"\son\w+\s*=", text) is None  # no inline event handlers
     for url in re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', text):
@@ -157,12 +158,12 @@ def test_health_page_says_whether_mfa_is_on(mfa: bool | None, said: str) -> None
 
 def test_first_start_leads_to_the_setup() -> None:
     text = words(page(fakes.overview()))
-    assert "Nothing archived yet" in text
+    assert "Getting started 0 of 4 done" in text
     assert "Set up your archive" in text
     assert "Nothing waits for you." in text
     assert "about $1 to $2 a month per terabyte in most regions" in text
     text = words(page(fakes.overview(SignIn.READY, fakes.all_ok())))
-    assert "Nothing archived yet" in text
+    assert "Getting started 1 of 4 done" in text
     assert "Set up your archive" not in text
 
 
@@ -188,7 +189,7 @@ def test_numbers_do_not_need_aws(files: None, state: SignIn) -> None:
     assert f"{found.files} files" in text
     assert f"{found.collections} main folder" in text
     assert "a month" not in text  # no bundled prices for eu-west-3
-    assert f"Bucket {BUCKET}" in text
+    assert BUCKET not in text  # its name is on the Health page
     assert html.count("<rect ") == len(found.years)
     first = found.years[0].year
     assert f'href="/library?from={first}-01-01&amp;to={first}-12-31"' in html

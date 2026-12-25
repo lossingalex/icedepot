@@ -74,7 +74,7 @@ def test_links_lead_to_the_project_and_open_in_a_new_tab() -> None:
         assert 'target="_blank" rel="noopener noreferrer"' in link
     # Files of the repository that the page links to exist.
     for name in re.findall(rf'{re.escape(PROJECT_URL)}/blob/main/([^"]+)"', html):
-        assert (ROOT / name).is_file(), name
+        assert (ROOT / name.partition("#")[0]).is_file(), name
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["urls"]["Source"] == PROJECT_URL
     # Nothing of the page comes from another site.
@@ -91,7 +91,7 @@ def test_the_menu_of_every_page_leads_to_it(authed: TestClient) -> None:
 def test_the_overview_says_it_when_nothing_is_archived(state: auth.SignIn) -> None:
     client = browser(fakes.overview(state))
     html = client.get("/").text
-    assert "Nothing archived yet" in html
+    assert "Getting started" in html
     content = html[html.index('<main id="content"') :]
     assert "without warranty" in content
     assert '<a href="/about">About IceDepot</a>' in content

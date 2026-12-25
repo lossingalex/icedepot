@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
@@ -27,12 +28,13 @@ from icedepot.core import (
     restore,
     totals,
 )
-from icedepot.web import human, look
+from icedepot.web import getting_started, human, look
 from icedepot.web.archive import on_this_computer
 from icedepot.web.audit import Auditor, AuditView
 from icedepot.web.catalog_sync import CatalogSyncer, SyncView
 from icedepot.web.review_list import files_text, left_out_text
 from icedepot.web.runner import ArchiveRunner, Review
+from icedepot.web.security import CSRF_FIELD
 
 log = logging.getLogger(__name__)
 
@@ -329,7 +331,17 @@ def add_overview_routes(
     syncer: CatalogSyncer,
     auditor: Auditor,
     synced: Callable[[], str],
+    csrf: str = "",
 ) -> None:
+    def forms(request: Request, connection: auth.Connection | None, found: Archive) -> Any:
+        """The first steps of a new user, with what their form needs."""
+        if connection is None:  # AWS did not answer yet: a bucket was found here before
+            connected = found.bucket is not None
+        else:
+            connected = connection.state is auth.SignIn.READY
+        first = getting_started.first_steps(request, connected=connected, files=found.totals.files)
+        return {"first": first, "csrf": csrf, "csrf_field": CSRF_FIELD}
+
     def health_lines(seen: look.Seen, sync: SyncView) -> list[Line]:
         return [bucket_line(seen), catalog_line(sync, synced()), audit_line(auditor.view())]
 
@@ -343,7 +355,11 @@ def add_overview_routes(
             syncer,
             "_home_aws.html",
             mark,
-            lambda seen, sync: {"lines": health_lines(seen, sync), "shown_bucket": bucket},
+            lambda seen, sync: {
+                "lines": health_lines(seen, sync),
+                "shown_bucket": bucket,
+                **forms(request, seen.connection, Archive()),
+            },
             bucket=bucket,
         )
 
@@ -379,6 +395,7 @@ def add_overview_routes(
                 "runs": runs[:MAX_RUNS],
                 "lines": health_lines(seen, sync),
                 "sync": sync,
+                **forms(request, connection, found),
                 "states": {},
                 "captions": False,
             },

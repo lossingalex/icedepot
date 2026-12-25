@@ -30,11 +30,13 @@
           {% endfor %}
         </ul>
       </nav>
+      <button type="button" class="help-button" popovertarget="help">{{ icon("circle-question-mark") }} <span>Help<span class="more-words"> with this page</span></span></button>
       {% include "_run_pill.html" %}
       {% if shell.lock %}{% include "_lock_sign.html" %}{% endif %}
       {% if shell.health %}
       <div class="foot">
         {% with where = "side" %}{% include "_shell_health.html" %}{% endwith %}
+        <a class="minor" href="{{ shell.guide }}" target="_blank" rel="noopener noreferrer">{{ icon("book-open") }} Guide <span class="sr-only">on GitHub, in a new tab</span>{{ icon("external-link") }}</a>
         <p class="version"><a href="/about"{% if request.url.path == "/about" %} aria-current="page"{% endif %}>About IceDepot {{ shell.version }}</a></p>
       </div>
       {% endif %}
@@ -46,6 +48,7 @@
       </div>
     </main>
   </div>
+  {% include "_help.html" %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

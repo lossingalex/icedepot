@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from icedepot.core import catalog, media, restore
 from icedepot.web import library
 from tests.browse_fixtures import BUCKET, add, many_rows, sample
+from tests.unit.web.test_shell import own
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def test_whole_archive_by_month(authed: TestClient, shas: dict[str, str]) -> Non
 
 
 def test_words_and_type(authed: TestClient, shas: dict[str, str]) -> None:
-    text = unescape(authed.get("/library?q=samui&type=photo").text)
+    text = unescape(own(authed.get("/library?q=samui&type=photo").text))
     assert "2 files, 3.0 KB for <q>samui</q>" in text
     assert shas["Koh Samui/IMG_1.jpg"] in text
     assert shas["clip.mp4"] not in text
@@ -171,7 +172,7 @@ def test_month_title() -> None:
 def test_needs_the_session_and_has_no_inline_script(
     client: TestClient, authed: TestClient, shas: dict[str, str]
 ) -> None:
-    text = authed.get("/library?q=samui").text
+    text = own(authed.get("/library?q=samui").text)
     assert re.findall(r"<script(?![^>]*\bsrc=)", text) == []
     assert "https://" not in text
     script = authed.get("/static/selection.js").text

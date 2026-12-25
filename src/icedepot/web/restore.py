@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import auth, browse, catalog, cost, download, restore, reveal, search, status
-from icedepot.web import library
+from icedepot.web import getting_started, library
 from icedepot.web import shown as shown_file
 from icedepot.web.archive import SHOW_LABELS
 from icedepot.web.file import wants_part
@@ -355,7 +355,9 @@ def add_restore_routes(
 
     @app.get("/restore", response_class=HTMLResponse)
     def restore_page(request: Request) -> Any:
-        return basket_page(request)
+        answer: Response = basket_page(request)
+        getting_started.looked_at(request, answer, getting_started.RESTORE)
+        return answer
 
     @app.post("/restore/add")
     async def add(request: Request) -> Response:

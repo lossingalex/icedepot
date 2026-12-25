@@ -25,6 +25,7 @@ from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.s3_checksums import ACCOUNT, BUCKET, REGION, make_bucket
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 UP_TO_DATE = sync.SyncResult(sync.Action.UP_TO_DATE, BUCKET)
 
@@ -48,7 +49,7 @@ class Page:
     def text(self, path: str = "/health") -> str:
         response = self.client.get(path)
         assert response.status_code == 200
-        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.text))
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", own(response.text)))
 
     def sync_now(self, csrf: str | None = None, origin: str | None = None) -> Any:
         headers = {} if origin is None else {"origin": origin}

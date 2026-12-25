@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from icedepot.core import browse, catalog, places, restore
+from icedepot.web import getting_started
 from icedepot.web.security import CSRF_FIELD
 
 OpenCatalog = Callable[[], catalog.Catalog]
@@ -211,7 +212,9 @@ def add_browse_routes(
                 context["scope"] = [("scope", "folder"), *place.items()]
                 label = f"Add the whole folder ({found.total:,}) to the restore basket"
                 context["all_label"] = label
-        return render(request, "folders.html", context)
+        answer: Response = render(request, "folders.html", context)
+        getting_started.looked_at(request, answer, getting_started.FOLDERS)
+        return answer
 
     @app.get("/browse/tree", response_class=HTMLResponse)
     def tree_branch(

@@ -16,12 +16,13 @@ from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
 from tests import fakes
 from tests.unit.web.conftest import PORT
+from tests.unit.web.test_shell import own
 
 
 def test_setup_page_lists_the_steps(authed: TestClient) -> None:
     response = authed.get("/setup")
     assert response.status_code == 200
-    text = response.text
+    text = own(response.text)
     for step in setup_guide.steps():
         assert str(escape(step.title)) in text
         assert str(escape(step.detail)) in text
@@ -50,9 +51,9 @@ def test_free_plan_warning_says_when_who_and_what_to_do() -> None:
     for words in (
         "after 6 months, or sooner when its credits are used up",
         "deletes everything in it 90 days later",
-        "with your account email (the root user), not as your IceDepot user",
+        "with your account email (the root user, not your IceDepot user)",
         "first page shows the days left",
-        "upgrade the account to the paid plan before you archive anything",
+        "upgrade to the paid plan before you archive anything",
         "created before 15 July 2025",
         "cannot see which plan",
     ):

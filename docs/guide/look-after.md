@@ -8,6 +8,8 @@ The first page shows how much you have archived, what it costs each month, and w
 
 It works without a sign-in too, because the numbers are kept on your computer.
 
+While your archive is new, it also shows **Getting started**: four steps from the setup to your first files back. See [Help inside IceDepot](README.md#help-inside-icedepot).
+
 ## Is all well?
 
 The bottom of the menu says **Archive healthy**, or what needs a look. Press **Health** to see more:

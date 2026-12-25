@@ -14,10 +14,34 @@ Choose a folder, with everything in it, or just some files:
 - **On Windows:** press **Choose a folder** or **Choose files**.
 - **On any computer:** press **Browse here** to look through your folders and drives in IceDepot, or type the path. On Linux the button is called **Browse folders and files**.
 
-Below, under **Name and previews**, you can change two things. Most people can leave them as they are.
+### Where the files go
 
-- **Collection name.** Your files go into a *collection*, a folder at the top of your archive. It gets the name of the folder you chose. To add the files to a collection you already have, pick it in the list. To use a new name, type it.
-- **Previews.** IceDepot makes a small version of each photo and PDF, and a clip of the first seconds of each video. That is how you can look at your files later without paying to get them back. You can make them larger, or turn them off.
+**Folder in the archive** says in which folder of your archive the files will be. You can leave it empty: your files then go into a folder with the same name as on your computer.
+
+Type a folder to put them in another place. As you type, IceDepot shows the folders you already have whose name fits. Pick one, or keep your own words to make a new folder. A slash makes a folder in a folder: `photo/mobile` is the folder *mobile* in the folder *photo*.
+
+![The field for the folder in the archive, with the folders whose path holds the typed letters](images/where.webp)
+
+**Keep the folder's name at the end** is ticked at first. The line below always shows the result. For a folder called *2016* on your computer:
+
+| You type | Name kept | The files are saved in |
+|---|---|---|
+| nothing | yes | `2016` |
+| `photo` | yes | `photo/2016` |
+| `photo` | no | `photo` |
+| `photo/mobile` | yes | `photo/mobile/2016` |
+
+The next time you choose the same folder, IceDepot fills in where it went last time.
+
+Good to know:
+
+- Capital letters count: *Photo* and *photo* are two folders. IceDepot tells you when you are about to make a second one.
+- When another file already has the same name in that folder, the new one gets a number, such as `IMG_1 (2).jpg`. The review tells you. Nothing is replaced.
+- Files that are already in your archive are not uploaded a second time, and stay in the folder where they are. To see them in another folder, [move them](browse.md#sort-files-into-other-folders). That is free.
+
+### Previews
+
+Press the line that starts with **Previews** to change them. Most people can leave them as they are. IceDepot makes a small version of each photo and PDF, and a clip of the first seconds of each video. That is how you can look at your files later without paying to get them back. You can make them larger, or turn them off.
 
 Then press **Review what will be archived**.
 
@@ -134,6 +158,7 @@ What is in the archive already stays there. If you choose single files to archiv
 - **Reading** computes the SHA-256 of each file. It is compared with the catalog, so a file is recognised by its content, whatever its name.
 - **Before an upload** IceDepot looks at the folder again. If anything changed since the review, it uploads nothing and shows the new numbers.
 - **Each upload** carries a checksum that S3 checks on arrival. IceDepot then compares the size, checksum and SHA-256 that S3 reports with the file. If a file changed since it was read, nothing is stored.
+- **The folder in the archive** is the start of the key: `photo/2016` gives `data/photo/2016/…`. The first name is what the catalog calls the collection, the word earlier versions used on these pages.
 - **Nothing is overwritten.** A different file with a taken name gets ` (2)` in its name, and the bucket itself refuses to replace an archived file.
 - **Online-only files** are read about 8 at a time in all, shared between the folders. The first folder of the list gets the free disk space first.
 - **A pause** starts after the current file, or the current 64 MiB part of a large one. A large file paused for more than 7 days is sent again. The speed limit covers the originals, not the small previews, and ends when IceDepot stops.
