@@ -21,6 +21,7 @@ from icedepot.core import (
     auth,
     catalog,
     config,
+    delete_limit,
     deletions,
     marker,
     place_delete,
@@ -309,7 +310,7 @@ def test_without_the_word_nothing_happens(s3: Any, word: str) -> None:
 
 def test_when_every_file_stays_neither_word_nor_role_is_asked(s3: Any) -> None:
     def refused(_connection: auth.Connection) -> Any:
-        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+        raise auth.AdminNeedsMfa(delete_limit.OLD_SETUP)
 
     page = Page(s3, admin_client=refused)
     answer = page.ticked(B)
@@ -355,14 +356,14 @@ def test_sign_in_problems_show_on_the_plan(s3: Any, caplog: pytest.LogCaptureFix
     signed_out = auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION)
 
     def needs_mfa(_connection: auth.Connection) -> Any:
-        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+        raise auth.AdminNeedsMfa(delete_limit.OLD_SETUP)
 
     def refused(_connection: auth.Connection) -> Any:
         raise auth.AdminUnavailable("AWS refused arn:aws:iam::role")
 
     for values, text in (
         ({"connect": lambda: signed_out}, NOT_SIGNED_IN),
-        ({"admin_client": needs_mfa}, auth.ADMIN_NEEDS_MFA),
+        ({"admin_client": needs_mfa}, delete_limit.refusal(delete_limit.OLD_SETUP)),
         ({"admin_client": refused}, NO_ADMIN),
     ):
         page = Page(s3, **values)

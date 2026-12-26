@@ -1,9 +1,10 @@
 {# The Settings page (specs/settings-page). Expects `limit` in GB (none when the settings cannot be read), `limit_bytes`, `used` in bytes, `folder`, `typed` (a refused value), `problem`, `saved`, `more` (room is still being made) and `range` (the lowest and highest limit), and what `_phone_access.html` expects. #}
 {% extends "base.html" %}
 {% block title %}Settings: IceDepot{% endblock %}
+{% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block content %}
     <h1>Settings</h1>
-    <p class="lede">These settings are for this computer only.</p>
+    <p class="lede">These settings are for this computer only, except how long you can delete after signing in.</p>
     {% if problem %}<p class="banner problem" role="alert">{{ problem }}</p>
     {% elif saved %}<p class="notice" role="status">Saved.{% if more %} IceDepot is still removing older pictures. <a href="/settings">Look again</a> in a moment.{% endif %}</p>{% endif %}
 
@@ -58,5 +59,11 @@
       {% endif %}
       <p>What is in the archive already stays there. A folder you reviewed before a change here is looked at again before its upload.</p>
       <p class="hint">System and temporary files are always left out: {% for name in always %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Files you choose one by one, and the Apple Photos import, do not follow these rules.</p>
+    </section>
+
+    <section class="card" id="delete-sign-in" aria-labelledby="delete-sign-in-title">
+      <h2 id="delete-sign-in-title">Signing in to delete {{ ask("mfa") }}</h2>
+      <p>Deleting from the archive is for good, so AWS asks for a recent sign-in with your MFA code. Choose how long one sign-in is enough.</p>
+      <div id="delete-sign-in-now" hx-get="/settings/delete-sign-in" hx-trigger="load"><p><a href="/settings/delete-sign-in">See and change it</a></p></div>
     </section>
 {% endblock %}

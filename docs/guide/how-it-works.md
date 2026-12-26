@@ -63,7 +63,7 @@ The page of an archived folder and its note look at the archive first, so files 
 - The everyday role is denied deletes under `data/`.
 - The bucket keeps older versions for 180 days.
 
-Deleting is the one exception. It goes through the `IceDepotAdmin` role, which needs a sign-in with MFA in the last 12 hours, and always asks you to type `delete`. A file found in several folders leaves the archive only with its last one.
+Deleting is the one exception. It goes through the `IceDepotAdmin` role, which needs a sign-in with MFA in the last 24 hours ([you can choose longer](../aws-access.md#how-long-you-can-delete-after-a-sign-in), and AWS enforces it), and always asks you to type `delete`. A file found in several folders leaves the archive only with its last one.
 
 The name of a deleted file does not vanish at once. It stays in the newest 10 copies of the catalog until newer ones replace them, and in the lists of runs and the move and delete records in the bucket. Its small preview, if you looked at it, stays in `previews/` on this computer until the limit removes it.
 

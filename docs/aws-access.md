@@ -6,9 +6,9 @@ This page is part of the [user guide](guide/README.md). It explains, in plain wo
 
 | Who | What it can do | MFA needed? |
 |---|---|---|
-| **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Almost nothing on its own. It can sign in, change its own password, change its own MFA devices (only with a recent MFA sign-in), and switch to the two roles below. | No, but turn it on (see below) |
+| **Your IceDepot user** (the IAM user the setup created, `icedepot` by default) | Very little on its own. It can sign in, see the names of the files in the bucket (not open them), change its own password, change its own MFA devices and choose how long it can delete after a sign-in (both only with a new MFA sign-in), and switch to the two roles below. | No, but turn it on (see below) |
 | **IceDepotUser** (role) | Everyday work: upload files to the archive, browse it, restore files. It **cannot** delete archived files. | No |
-| **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes**, in the last 12 hours |
+| **IceDepotAdmin** (role) | Everything IceDepotUser can do, plus delete archived files and change the bucket's settings. | **Yes**, in the last 24 hours, or [as long as you chose](#how-long-you-can-delete-after-a-sign-in) |
 | **Root** (your account email) | Everything in the account. Use it only to create the setup, and for emergencies. | Turn it on for root too |
 
 ## How IceDepot connects
@@ -36,7 +36,7 @@ Think about the trade-off before you choose 90 days:
 
 - The sign-in is a file in your home folder (`~/.aws/login/cache/`). A copy of it on another computer may give the same access until it ends: everything IceDepotUser can do (see the table below), for up to 90 days. On a shared computer, or one you might lose, choose fewer days, or 0 for AWS's default of 12 hours.
 - A copy of the sign-in cannot replace or delete your archived files (`data/`) or the manifests (`_manifests/`): the bucket refuses that for everyone. It can still save a new catalog snapshot and point `icedepot.json` at it, so your computers download a wrong catalog at their next sync, and it can replace thumbnails and previews (`_thumbs/`), so the library and preview share links show other pictures. It can also add new manifests, which a merge or a rebuild reads. A wrong catalog cannot make IceDepot delete another archived file: when you delete a file from the archive, IceDepot works out its thumbnail and preview keys from the file's content instead of taking them from the catalog, refuses any other recorded key (the delete plan names it), and checks that the object in the bucket has the content and size the catalog records before anything is deleted. A sync or rebuild also drops, and lists as a warning, any thumbnail record that is not at its standard key. A wrong catalog alone cannot make a file look safe to delete either: the report also checks each file's size and modified time on your computer. It can still make the catalog list files that are not archived, or leave some out. If you think this happened, rebuild the catalog from the manifests (`icedepot rebuild-catalog --from-manifests`), and run `icedepot audit` to compare it with the bucket.
-- Admin is still protected: IceDepotAdmin needs a sign-in with MFA in the last 12 hours, however long the sign-in lasts.
+- Deleting is protected apart from that: IceDepotAdmin needs a sign-in with MFA in the last 24 hours, however long the sign-in lasts, unless you [chose a longer time](#how-long-you-can-delete-after-a-sign-in).
 - Changing the duration does not end sign-ins already made. If a computer with a sign-in is lost, [end the sign-in at AWS](#how-to-end-a-sign-in-at-aws).
 
 ## How to sign out
@@ -69,7 +69,16 @@ It can take AWS up to one hour, and keys already given out work until they end. 
 
 ## Why admin needs MFA
 
-IceDepotAdmin can delete everything in the archive, including the older copies that versioning keeps. Your archive may hold your only copy of your photos, so a password alone is not enough to reach that role: AWS refuses the switch unless you signed in with MFA (a code from an authenticator app on your phone, or a security key) in the last 12 hours. With a 90-day sign-in, everyday work goes on for the whole 90 days, but before deleting or changing bucket settings you run `aws login` again with your MFA code.
+IceDepotAdmin can delete everything in the archive, including the older copies that versioning keeps. Your archive may hold your only copy of your photos, so a password alone is not enough to reach that role: AWS refuses the switch unless you signed in with MFA (a code from an authenticator app on your phone, or a security key) in the last 24 hours. With a 90-day sign-in, everyday work goes on for the whole 90 days, but before deleting or changing bucket settings you run `aws login` again with your MFA code.
+
+### How long you can delete after a sign-in
+
+You choose it in IceDepot, under **Settings**, **Signing in to delete**, or with `icedepot delete-sign-in`: 1 day (the default), 3, 7, 14 or 30 days, or as long as you are signed in. When the sign-in itself ends sooner, you sign in again then.
+
+- **AWS enforces it.** The choice is a tag on your IceDepot user, `icedepot-delete-sign-in`, that the rules of IceDepotAdmin read. So it also holds outside IceDepot, and it counts on every computer you use. Without the tag, or with a value the rules do not know, it is 1 day.
+- **A change needs a sign-in with your MFA code from the last 15 minutes**, to a longer or a shorter time. A copied sign-in is usually older, so it cannot give itself more time. If the AWS page offers a sign-in that is already open in your browser, sign out there first: only a new one asks for your code.
+- **What a longer time costs.** Somebody who uses your computer, or who copied the sign-in's file, can delete your whole archive for good, older versions included, until the time you chose is over. Typing `delete` in IceDepot does not stop them, because they do not need IceDepot. With "as long as you are signed in" that is up to 90 days. **Sign out** removes the file from this computer; a copy goes on until you [end the sign-in at AWS](#how-to-end-a-sign-in-at-aws). To shorten the time for every sign-in at once, choose 1 day again.
+- **A setup made before this choice** has a fixed limit of 12 hours. Settings says so, and gives the steps to [update your AWS setup](guide/look-after.md#update-your-aws-setup).
 
 ### Turn on MFA for your IceDepot user
 
@@ -82,7 +91,7 @@ Root adds the first MFA device. Your IceDepot user can change its own MFA device
 
 Later, to add a second device or remove one, sign in to the console as your IceDepot user with your MFA code, choose your user name at the top right, then **Security credentials**, and do it within 15 minutes. After that, AWS refuses it until you sign in again.
 
-If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA, or more than 12 hours ago: sign out, sign in again with your MFA code, and try again (for IceDepot, run `aws login` again).
+If AWS refuses the switch to IceDepotAdmin, first check the account ID and the role name. If both are right, your current sign-in was usually made without MFA, or longer ago than [the time you chose](#how-long-you-can-delete-after-a-sign-in): sign out, sign in again with your MFA code, and try again (for IceDepot, run `aws login` again).
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
@@ -129,7 +138,9 @@ A monthly budget (default 5 US dollars) that emails you when the month's cost pa
 
 | Allowed | Not allowed |
 |---|---|
-| Sign in on AWS's page and with `aws login` (AWS's managed `SignInLocalDevelopmentAccess` policy) | Any access to the bucket on its own |
+| Sign in on AWS's page and with `aws login` (AWS's managed `SignInLocalDevelopmentAccess` policy) | Open, download, upload, restore or delete any file on its own |
+| See the names of the buckets in your account, and the names, sizes and dates of the files in this one, so the S3 console shows them without switching role | See the contents of any other bucket |
+| Choose how long it can delete after a sign-in, within 15 minutes of a sign-in with MFA | Any other tag, or a time that the rules do not list |
 | Change its own password (AWS makes it change the first one) | Access keys: the setup creates none |
 | Add, change and remove its own MFA devices, within 15 minutes of a sign-in with MFA (root adds the first one) | Change its MFA devices without a recent MFA sign-in, change other users, or MFA devices in use by them |
 | Switch to IceDepotUser, and to IceDepotAdmin with MFA | Anything else in your account |
@@ -161,12 +172,17 @@ Root (your account email) is not limited by any of this. Deleting the bucket, ma
 **As your IceDepot user (recommended):**
 
 1. Sign in to the console as your IceDepot user. The sign-in address is in the setup stack's **Outputs** tab (`SignInPage`).
-2. On its own, this user cannot see the bucket. Choose your user name at the top right, then **Switch role**.
-3. Enter your 12-digit account ID (shown in the menu under your user name, and in the bucket name) and the exact role name: `IceDepotUser` to look, or `IceDepotAdmin` to delete (needs MFA, see above).
-4. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. The roles can see the names of the buckets in your account, but only this bucket's contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`).
-5. To go back, choose your user name, then **Switch back**.
+2. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. You see its folders and files, with their sizes and dates. You see the names of the other buckets in your account too, but not their contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`).
 
-With IceDepotUser in the console, only look. Do not upload, rename or delete anything: the role can delete IceDepot's own records under `_catalog/` and `_restores/` and replace its other files, and IceDepot would not know. The console's plain upload is refused under `data/`, because it does not ask for "only if no file is there yet".
+This is to look only: opening, downloading or uploading a file is refused. If the bucket says "Insufficient permissions to list objects", your setup is older than this: [update it](guide/look-after.md#update-your-aws-setup), or switch role as below.
+
+**To do more in the console,** switch to a role:
+
+1. Choose your user name at the top right, then **Switch role**.
+2. Enter your 12-digit account ID (shown in the menu under your user name, and in the bucket name) and the exact role name: `IceDepotUser` to open a small file such as `README.txt`, or `IceDepotAdmin` to delete (needs MFA, see above).
+3. To go back, choose your user name, then **Switch back**.
+
+With IceDepotUser in the console too, only look. Do not upload, rename or delete anything: the role can delete IceDepot's own records under `_catalog/` and `_restores/` and replace its other files, and IceDepot would not know. The console's plain upload is refused under `data/`, because it does not ask for "only if no file is there yet".
 
 **As root, if you really need to:** root can do everything, without switching roles. Keep it for the setup and emergencies, protect it with its own MFA, and keep its password somewhere safe and offline. Root cannot switch to the IceDepot roles, and IceDepot refuses to work with a root sign-in.
 

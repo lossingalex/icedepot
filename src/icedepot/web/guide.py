@@ -195,12 +195,13 @@ TOPICS = {
     ),
     "settings": Topic(
         "Settings",
-        "They count for this computer only. The usual choices are fine for most people.",
+        "The usual choices are fine for most people.",
         (("images", "Pictures kept here"), ("wifi", "Your phone"), ("file", "Files left out")),
         _steps(
             "<strong>Pictures:</strong> how much room the previews may take on this computer.",
             "<strong>Your phone:</strong> turn it on to add photos over your home Wi-Fi.",
-            "<strong>Files to leave out:</strong> names, types or sizes you never want to archive.",
+            "<strong>Files to leave out</strong> of the archive, and how long one sign-in lets "
+            "you <strong>delete</strong> from it.",
         ),
         "look-after.md#choose-how-much-room-the-pictures-take",
     ),

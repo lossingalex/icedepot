@@ -100,7 +100,15 @@ Nothing is deleted yet. Then:
 
 A large folder takes a while. The page shows how far it is, and you can press **Stop**. What is left stays in the folder, so you can delete the folder again to go on.
 
-You need MFA, and a sign-in with your code in the last 12 hours. If yours is older, sign in again first.
+You need MFA, and a sign-in with your code in the last 24 hours. If yours is older, sign in again first.
+
+### Choose how long you can delete after a sign-in
+
+In **Settings**, under **Signing in to delete**, choose 1, 3, 7, 14 or 30 days, or as long as you are signed in. AWS keeps your choice, and it counts on all your computers.
+
+- To change it, sign in with your MFA code first, then save within 15 minutes.
+- The longer the time, the longer somebody who gets hold of your computer or your sign-in can delete your archive too. 1 day is the safe choice.
+- If Settings says that your AWS setup was made before there was a choice, [update your AWS setup](#update-your-aws-setup) once. Until then it is 12 hours.
 
 > [!NOTE]
 > **Was the same file found in several folders?** IceDepot stores it only once and shows it in one of them, but remembers the others. Deleting that folder does not delete the file: it then shows in the next folder. The archived copy goes when you delete it from its last folder. The page tells you which files go for good and which ones stay, and where.
@@ -127,9 +135,9 @@ Update every computer that uses the archive. [The list of changes](../../CHANGEL
 
 ## Update your AWS setup
 
-If Health says a check needs your setup to be updated, for example **Archived originals cannot be replaced**:
+If Health or Settings says that your setup needs to be updated, for example for **Archived originals cannot be replaced** or **Signing in to delete**:
 
-1. On the Health page, press **download the setup template again**.
+1. On that page, download the setup template.
 2. Sign in to the AWS console with your account email, choose the region of your archive, and open **CloudFormation**.
 3. Choose the stack named `icedepot`, then **Update**, then **Replace existing template**, and upload the file.
 4. Keep every answer as it is. For the password, choose **Use existing value**.

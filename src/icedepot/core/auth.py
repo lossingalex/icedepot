@@ -31,7 +31,7 @@ from botocore.exceptions import (
 from botocore.exceptions import ConnectionError as BotoConnectionError
 from botocore.parsers import ResponseParserError
 
-from icedepot.core import config
+from icedepot.core import config, delete_limit
 
 USER_ROLE = "IceDepotUser"
 ADMIN_ROLE = "IceDepotAdmin"
@@ -340,23 +340,24 @@ def _connect(
     return Connection(SignIn.READY, region, identity, session=session, sign_in_session=base)
 
 
-ADMIN_NEEDS_MFA = (
-    "Deleting from the archive works through the IceDepotAdmin role, which needs a sign-in "
-    "with MFA in the last 12 hours. Sign in again with `aws login` and your MFA code, then "
-    "try again."
-)
-
-
 class AdminUnavailable(Exception):
     """The IceDepotAdmin role cannot be used now. The text says why; nothing was done."""
+
+
+class AdminNeedsMfa(AdminUnavailable):
+    """AWS wants a more recent sign-in with MFA. ``text`` has fixed words only, fit for a page."""
+
+    def __init__(self, limit: delete_limit.Limit = delete_limit.UNKNOWN) -> None:
+        self.text = delete_limit.refusal(limit)
+        super().__init__(self.text)
 
 
 def admin_client(connection: Connection, service: str = "s3") -> Any:
     """A client with IceDepotAdmin credentials, for deleting from the archive only.
 
-    Assumed from the person's own sign-in for one hour. AWS allows it only for a sign-in
-    made with MFA in the last 12 hours. S3 calls name the expected bucket owner.
-    Raises AdminUnavailable.
+    Assumed from the person's own sign-in for one hour. AWS allows it only for a sign-in made
+    with MFA, as recent as the person chose (core.delete_limit). S3 calls name the expected
+    bucket owner. Raises AdminUnavailable, or AdminNeedsMfa.
     """
     if connection.sign_in_session is None or connection.identity is None:
         raise AdminUnavailable("Not signed in. Sign in with `aws login`, then try again.")
@@ -369,7 +370,8 @@ def admin_client(connection: Connection, service: str = "s3") -> Any:
         raise AdminUnavailable("AWS cannot be reached.") from None
     except ClientError as error:
         if _error_code(error) in _NO_ROLE_CODES:
-            raise AdminUnavailable(ADMIN_NEEDS_MFA) from None
+            iam = connection.sign_in_client("iam")
+            raise AdminNeedsMfa(delete_limit.read(iam, connection.identity.arn)) from None
         raise AdminUnavailable(
             f"AWS refused the IceDepotAdmin role: {_error_code(error)}."
         ) from None
