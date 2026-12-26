@@ -16,15 +16,17 @@ Choose a folder, with everything in it, or just some files:
 
 ### Where the files go
 
-**Folder in the archive** says in which folder of your archive the files will be. You can leave it empty: your files then go into a folder with the same name as on your computer.
+The first field, **On your computer**, is what you archive. The second one, **Save it in this IceDepot folder**, says in which folder of your archive the files will be. You can leave it empty: your files then go into a folder with the same name as on your computer.
 
 Type a folder to put them in another place. As you type, IceDepot shows the folders you already have whose name fits. Pick one, or keep your own words to make a new folder. A slash makes a folder in a folder: `photo/mobile` is the folder *mobile* in the folder *photo*.
 
-![The field for the folder in the archive, with the folders whose path holds the typed letters](images/where.webp)
+After the slash comes the name of the folder on your computer. It is ticked at first, so your files get a subfolder of their own. Untick it to put them straight into the folder you typed: the name is then crossed out. The line below always shows the result.
 
-**Keep the folder's name at the end** is ticked at first. The line below always shows the result. For a folder called *2016* on your computer:
+![The two fields: the folder on the computer, and the IceDepot folder with the name of the first one after a slash. The line below says where the files will be saved](images/where.webp)
 
-| You type | Name kept | The files are saved in |
+For a folder called *2016* on your computer:
+
+| You type | Name ticked | The files are saved in |
 |---|---|---|
 | nothing | yes | `2016` |
 | `photo` | yes | `photo/2016` |

@@ -273,7 +273,7 @@ def create_phone_app(
         """The field for the folder of the archive."""
         return {
             "source": "/folders",
-            "label": "Folder in the archive",
+            "label": "Save them in this IceDepot folder",
             "typed": typed,
             "line": line_for(typed, folders_there()),
         }
