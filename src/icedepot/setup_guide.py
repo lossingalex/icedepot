@@ -106,12 +106,13 @@ def steps() -> list[Step]:
             "0 keeps AWS's default of 12 hours. "
             "Before you go on, look at the user name and the password again: a browser or a "
             "password manager can fill them in by itself, for example with your email. "
-            'Choose "Next", then "Next" again.',
+            'Choose "Next".',
         ),
         Step(
             "Allow the sign-in user and submit",
-            'On the review page, tick "I acknowledge that AWS CloudFormation might create IAM '
-            'resources with custom names", then choose "Submit". The stack creates one user '
+            'On the next page, "Configure stack options", change nothing, but tick "I acknowledge '
+            'that AWS CloudFormation might create IAM resources with custom names" and choose '
+            '"Next". On the last page, choose "Submit". The stack creates one user '
             'and two roles for IceDepot. After a few minutes the status shows "CREATE_COMPLETE".',
         ),
         Step(
