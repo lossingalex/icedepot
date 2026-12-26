@@ -6,7 +6,7 @@ A browser or a password manager can put another name in the user name box of AWS
 
 ## What Changes
 
-- The `UserName` parameter of the setup template gets a description. AWS shows it on the form, under the box.
+- The `UserName` parameter of the setup template gets a description. AWS shows it on the form, at the box.
 
 ## Decisions
 

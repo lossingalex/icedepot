@@ -459,7 +459,7 @@ When AWS does not renew a sign-in because the user has no right to sign in this 
 - **WHEN** an update of the stack took the rights of the signed-in user away and the sign-in cannot be renewed
 - **THEN** the overview says that AWS does not let this user sign in to IceDepot any more, and links to the guide
 
-### Requirement: Note under the user name box
+### Requirement: Note at the user name box
 The `UserName` parameter of the template SHALL have a description that says to look at the name before going on, because a browser may fill in another one, and to keep the name in an update, because with another one AWS makes a new user and the person's own stops working.
 
 #### Scenario: AWS's form
