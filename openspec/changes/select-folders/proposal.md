@@ -11,6 +11,7 @@ In Folders, several files can be ticked and then restored, moved or deleted toge
 - Dragging a ticked folder or file moves everything that is ticked.
 - One delete page covers all that is ticked, with one confirmation. Folders with no file in them are named. When nothing but empty folders is ticked, the page removes them, which can be undone.
 - When a basket is full, the page says how many files did not fit. Before, they were left out without a word, and several folders fill a basket of 1,000 files quickly.
+- Adding the same folders, month or search again after the request takes the files that did not fit: those being restored or ready are left out and counted. Before, the same first 1,000 files came again.
 - A folder whose name starts or ends with a space can be added to the basket. Before, nothing was added.
 
 ## Not in this change

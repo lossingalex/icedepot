@@ -70,7 +70,7 @@ def _page_links(page: browse.Page, base: dict[str, str], path: str) -> dict[str,
 
 
 # What was just done, said once: not part of the address of a page.
-NOTICES = ("added", "left_out", "moved")
+NOTICES = ("added", "left_out", "underway", "moved")
 
 
 def here(request: Request) -> str:
@@ -100,6 +100,7 @@ def restore_context(request: Request, csrf: str) -> dict[str, Any]:
         "back": here(request),
         "added": request.query_params.get("added", "") if csrf else "",
         "left_out": request.query_params.get("left_out", "") if csrf else "",
+        "underway": request.query_params.get("underway", "") if csrf else "",
         "scope": None,
         "moved": request.app.state.moves.find(request.query_params.get("moved")) if csrf else None,
     }

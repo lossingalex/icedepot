@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -51,7 +51,7 @@ from icedepot.web.delete import (
     AdminClient,
 )
 from icedepot.web.file import wants_part
-from icedepot.web.move import Chosen, chosen, folder_url
+from icedepot.web.move import Chosen, chosen, folder_url, still_there
 from icedepot.web.restore import local_url
 from icedepot.web.runner import ArchiveRunner
 from icedepot.web.security import CSRF_FIELD, csrf_token
@@ -371,27 +371,6 @@ def add_delete_place_routes(
             return back
         return folder_url(_parent(first.place))  # the page of the file itself can be gone
 
-    def still_there(url: str) -> str:
-        """``url``, or the nearest folder above it that still has a file."""
-        parts = urlsplit(url)
-        query = parse_qs(parts.query)
-        place = (_one(query, "collection"), browse.clean_path(_one(query, "path")))
-        if parts.path != "/browse" or not place[0]:
-            return url
-        start = place
-        try:
-            with open_catalog() as cat:
-                while place[0]:
-                    try:
-                        browse.folder(cat, cat.last_bucket(), *place, limit=1)
-                    except browse.BrowseError:
-                        place = _parent(place)
-                    else:
-                        return url if place == start else folder_url(place)
-        except catalog.CatalogError as error:
-            log.warning("Delete page: catalog not read: %s", error)
-        return "/browse"
-
     @app.get("/delete/folder", response_class=HTMLResponse)
     def folder_plan(
         request: Request, collection: str = "", path: str = "", back: str = ""
@@ -457,7 +436,7 @@ def add_delete_place_routes(
         part = wants_part(request)
         context: dict[str, Any] = {**base, **signs(view.problem), "run": view, "part": part}
         if not view.running:
-            context["back"] = still_there(view.back)
+            context["back"] = still_there(open_catalog, view.back)
             context["warnings"] = warnings_of(view.outcome) if view.outcome else []
         name = "_delete_run.html" if part else "delete_run.html"
         return templates.TemplateResponse(request, name, context)

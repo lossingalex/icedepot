@@ -9,6 +9,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from typing import Any
 
@@ -173,6 +174,44 @@ def test_add_folders_and_a_file_together(monkeypatch: pytest.MonkeyPatch) -> Non
         assert "3 files added to the restore basket. 1 file did not fit:" in text
         assert "a basket holds up to 1,000 files" in text
     assert "left_out" not in page.client.get(response.headers["location"]).text
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"folder": ["trip"]},
+        {"scope": "folder", "collection": "trip"},
+        {"scope": "search", "collection": "trip"},
+    ],
+)
+def test_the_rest_comes_with_the_next_basket(
+    fields: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding the same again after the request takes what did not fit the first time."""
+    monkeypatch.setattr(restore, "MAX_FILES", 2)
+    page = Page()
+    back = {"back": "/browse?collection=trip&underway=8"}
+    first = page.post("/restore/add", {**fields, **back}).headers["location"]
+    assert first == "/browse?collection=trip&added=2&left_out=1"
+    assert "add the same folder or search again" in page.client.get(first).text
+    asked = basket_keys()
+    with restore.open_store() as store:
+        basket = store.open_basket(BUCKET)
+        later = (datetime.now(UTC) + timedelta(hours=48)).isoformat()
+        with store._db as raw:
+            raw.execute(
+                "UPDATE baskets SET requested_at = ?, ready_by = ?, days = 7", (later, later)
+            )
+            raw.execute("UPDATE items SET state = 'requested'")
+        assert store.open_basket(BUCKET).id != basket.id
+    second = page.post("/restore/add", {**fields, **back}).headers["location"]
+    assert second == "/browse?collection=trip&added=1&underway=2"
+    assert sorted([*asked, *basket_keys()]) == sorted(KEYS)
+    for address in (second, "/restore?added=1&underway=2"):
+        text = page.client.get(address).text
+        assert "2 files are already being restored or ready to download." in text
+    page.post("/restore/add", {"file": reference(asked[0])})  # chosen by hand
+    assert asked[0] in basket_keys()
 
 
 def test_add_a_whole_folder_with_a_space_at_its_end() -> None:

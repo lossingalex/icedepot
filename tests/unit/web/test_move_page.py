@@ -700,6 +700,25 @@ def test_a_folder_does_not_move_into_another_ticked_one(s3: Any) -> None:
     assert records(s3) == [] and where() == UNMOVED
 
 
+def test_a_page_that_goes_with_its_empty_folders_leads_to_the_one_above(s3: Any) -> None:
+    """The folder of the page was there only through the empty ones in it."""
+    page = Page()
+    for name in ("Later", "Sort"):
+        page.post("/move/new", **{"in": "trips/Samui", "name": name, "back": "/browse"})
+    inside = [reference(f"data/{key}") for key in UNMOVED if key.startswith("trips/Samui/")]
+    page.move(file=inside, to="phone", back="/browse")
+    here = "/browse?collection=trips&path=Samui"
+    assert page.client.get(here).status_code == 200
+    both = ["trips/Samui/Later", "trips/Samui/Sort"]
+    url = page.post("/move/remove", folder=both, back=here).headers["location"]
+    assert url.startswith("/browse?collection=trips&moved=")
+    text = page.get(url)
+    assert "The empty folders are removed." in words(text) and "Undo" in words(text)
+    answer = page.post("/move/undo", move=parse_qs(urlsplit(url).query)["moved"][0], back=url)
+    assert "Undone: the folders are back." in words(page.get(answer.headers["location"]))
+    assert page.client.get(here).status_code == 200
+
+
 def test_empty_folders_move_and_go_together(s3: Any) -> None:
     page = Page()
     for name in ("Family", "Work"):

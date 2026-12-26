@@ -410,15 +410,18 @@ def _forget_folders(
     clock: archive_delete.Clock,
 ) -> None:
     """A folder that the user made does not stay as an empty one after its delete."""
-    for folder in wanted.folders:
-        try:
-            moves.forget_folder(
-                folder, wanted.bucket, s3=s3, open_catalog=open_catalog, device=device, clock=clock
-            )
-        except (moves.MoveError, catalog.CatalogError) as error:
-            outcome.warnings.append(
-                f"The folder {places.join(*folder)} still shows, without files: {error}"
-            )
+    try:
+        moves.forget_folders(
+            wanted.folders,
+            wanted.bucket,
+            s3=s3,
+            open_catalog=open_catalog,
+            device=device,
+            clock=clock,
+        )
+    except (moves.MoveError, catalog.CatalogError) as error:
+        names = ", ".join(places.join(*folder) for folder in wanted.folders)
+        outcome.warnings.append(f"Folders without files still show ({names}): {error}")
 
 
 def _save(s3: Any, bucket: str, held: marker.Held, outcome: Outcome) -> None:

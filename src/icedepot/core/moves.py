@@ -605,8 +605,8 @@ def run(
     return record
 
 
-def forget_folder(
-    folder: Place,
+def forget_folders(
+    folders: Iterable[Place],
     bucket: str,
     *,
     s3: Any,
@@ -614,14 +614,16 @@ def forget_folder(
     device: str | None = None,
     clock: Clock = lambda: datetime.now(UTC),
 ) -> str | None:
-    """After the files of ``folder`` were deleted from the archive: forget that the user made
-    this folder or folders in it, so that they do not stay on the page with nothing in them.
+    """After the files of ``folders`` were deleted from the archive: forget that the user made
+    these folders or folders in them, so that they do not stay on the page with nothing in them.
 
     Returns the key of the record, or None when the user made none of them. Needs no admin
     role. Raises MoveError and CatalogError.
     """
     with open_catalog() as cat:
-        gone = made_in(cat, bucket, folder) if folder != TOP else []
+        gone = dict.fromkeys(
+            one for folder in folders if folder != TOP for one in made_in(cat, bucket, folder)
+        )
     if not gone:
         return None
     forgotten = MovePlan(bucket, (), gone=tuple(gone))

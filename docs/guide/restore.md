@@ -8,7 +8,7 @@ Your files are frozen, so you ask for them first, wait, and then download them. 
 
 In **Library** or **Folders**, tick the files you want and press **Add to restore basket**. In Folders you can tick whole folders too. You can also add everything a search found.
 
-A basket holds up to 1,000 files. If you add more, the page says how many did not fit: ask for the first ones, then add the rest to a new basket.
+A basket holds up to 1,000 files. If you add more, the page says how many did not fit. Ask for the first ones, then add the same folders or the same search again: IceDepot leaves out what is already being restored or ready, and takes the rest. To ask again for such a file, tick the file itself.
 
 ## 2. Check the price and ask
 

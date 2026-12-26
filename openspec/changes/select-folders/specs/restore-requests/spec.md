@@ -12,3 +12,14 @@ The user SHALL be able to add several folders and files in one step. A file that
 #### Scenario: Basket full
 - **WHEN** the basket is empty and the user adds folders with 1,200 files together
 - **THEN** the page says that 1,000 files were added, that 200 did not fit, and what to do about it
+
+### Requirement: The rest of a folder in the next basket
+When whole folders, a month or a search are added, IceDepot SHALL leave out the files that are already being restored or ready to download, and SHALL say how many these are. A file chosen by itself SHALL be added all the same. So adding the same folders again after a request SHALL take the files that did not fit before. A file asked for so long ago that its copy has ended SHALL be added again, also when nobody looked at that request since.
+
+#### Scenario: The same folders again
+- **WHEN** 1,000 of the 1,200 files of two folders were requested, and the user adds the two folders again
+- **THEN** the new basket holds the other 200, and the page says that 1,000 files are already being restored or ready to download
+
+#### Scenario: A file ticked by itself
+- **WHEN** the user ticks one of these 1,000 files and adds it
+- **THEN** it is in the basket

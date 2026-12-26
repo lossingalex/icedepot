@@ -98,6 +98,28 @@ def folder_url(place: moves.Place) -> str:
     return f"/browse?{urlencode(pairs)}"
 
 
+def still_there(open_catalog: OpenCatalog, url: str) -> str:
+    """``url``, or when it is the page of a folder that is gone, the nearest one above it."""
+    parts = urlsplit(url)
+    query = parse_qs(parts.query)
+    asked = (_one(query, "collection"), browse.clean_path(_one(query, "path")))
+    if parts.path != "/browse" or not asked[0]:
+        return url
+    place = asked
+    try:
+        with open_catalog() as cat:
+            while place != moves.TOP:
+                try:
+                    browse.folder(cat, cat.last_bucket(), *place, limit=1)
+                except browse.BrowseError:
+                    place = moves.parse(places.join(*place).rpartition("/")[0])
+                else:
+                    return url if place == asked else folder_url(place)
+    except catalog.CatalogError as error:
+        log.warning("Catalog not read: %s", error)
+    return "/browse"
+
+
 def with_moved(url: str, id: str) -> str:
     """The page to go back to, saying what was just moved."""
     parts = urlsplit(url)
@@ -241,19 +263,10 @@ def add_move_routes(
             return None, OTHER_BUCKET
         return connection, ""
 
-    def back_to(url: str, target: moves.Place | None) -> str:
-        """``url``, or the target when the folder that ``url`` shows is empty now."""
-        parts = urlsplit(url)
-        query = parse_qs(parts.query)
-        collection = _one(query, "collection")
-        if parts.path != "/browse" or not collection:
-            return url
-        try:
-            with open_catalog() as cat:
-                browse.folder(cat, cat.last_bucket(), collection, _one(query, "path"), limit=1)
-        except (browse.BrowseError, catalog.CatalogError):
-            return folder_url(target or moves.TOP)
-        return url
+    def back_to(url: str, target: moves.Place | None = None) -> str:
+        """``url``, or when its folder is gone the target, else the folder above it."""
+        there = still_there(open_catalog, url)
+        return folder_url(target) if target is not None and there != url else there
 
     def move(fields: dict[str, list[str]]) -> str:
         """Do the move a form asks for. The address to go to. Raises MoveError, CatalogError."""
@@ -319,7 +332,7 @@ def add_move_routes(
             log.warning("Undo a move: catalog not read: %s", error)
             return url, NO_CATALOG
         made = done.keep(plan, None, undone=True, did=last.did)
-        return with_moved(back_to(url, None), made.id), ""
+        return with_moved(back_to(url), made.id), ""
 
     @app.post("/move/undo", response_class=HTMLResponse)
     async def undo_move(request: Request) -> Response:
@@ -351,10 +364,9 @@ def add_move_routes(
         with open_catalog() as cat:
             plan = moves.plan_remove(cat, cat.last_bucket() or "", *folders)
         carry_out(plan)
-        above = moves.parse(places.join(*folders[0]).rpartition("/")[0])
         # Several are only counted: no single one is the folder that was removed.
         made = done.keep(plan, folders[0] if len(folders) == 1 else None, did=REMOVED)
-        return with_moved(back_to(local_url(_one(fields, "back"), "/browse"), above), made.id)
+        return with_moved(back_to(local_url(_one(fields, "back"), "/browse")), made.id)
 
     async def change(
         request: Request, work: Callable[[dict[str, list[str]]], str], again: bool

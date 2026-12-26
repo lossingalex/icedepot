@@ -77,8 +77,8 @@ def test_files_from_several_folders(cat: catalog.Catalog) -> None:
     move(cat, "trips/Samui", "phone/1.jpg", "phone/2.jpg", "trips/notes.txt")
     assert of(cat, "trips/Samui") == [
         ("data/trips/Samui/", 3, 3),  # the one of the same name first
+        ("data/trips/", 4, 4),  # with those of the first one, which is in it
         ("data/phone/", 2, 3),
-        ("data/trips/", 1, 4),
     ]
 
 

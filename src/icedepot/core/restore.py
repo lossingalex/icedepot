@@ -250,16 +250,21 @@ class Added:
     already: int = 0
     not_archived: list[str] = field(default_factory=list)
     left_out: int = 0
+    underway: int = 0  # of a whole folder, month or search: being restored or ready already
 
     def summary(self) -> str:
         parts = [f"{_files(self.added)} added to the restore basket."]
         if self.already:
             parts.append(f"{_files(self.already)} already in it.")
+        if self.underway:
+            parts.append(f"{_files(self.underway)} already being restored or ready to download.")
         if self.not_archived:
             parts.append(f"{_files(len(self.not_archived))} not archived in this bucket.")
         if self.left_out:
             parts.append(
-                f"{_files(self.left_out)} left out: a basket holds at most {MAX_FILES:,} files."
+                f"{_files(self.left_out)} left out: a basket holds at most {MAX_FILES:,} files. "
+                "Request this restore first, then add the same folder, month or search again: "
+                "only what is missing is added."
             )
         return " ".join(parts)
 
@@ -436,30 +441,56 @@ class Store:
     # Filling the open basket
 
     def add(
-        self, cat: Catalog, bucket: str, object_ids: Iterable[int], clock: Clock = _utc_now
+        self,
+        cat: Catalog,
+        bucket: str,
+        object_ids: Iterable[int] = (),
+        clock: Clock = _utc_now,
+        *,
+        whole: Iterable[int] = (),
     ) -> Added:
         """Add catalog objects by id. Only verified objects of ``bucket`` are added.
 
-        The other part of a Live Photo is added with each part (core.live_photos).
+        ``object_ids`` are files chosen one by one. ``whole`` are those of a folder, a month or a
+        search: the ones already being restored or ready are left out, so what did not fit in one
+        basket comes with the next one. The other part of a Live Photo is added with each part
+        (core.live_photos).
         """
         object_ids = live_photos.with_partners(cat, object_ids)
+        together = live_photos.with_partners(cat, whole)
+        chosen = set(object_ids)
+        underway = file_states(self, bucket, clock()) if together else {}
         basket = self.open_basket(bucket, clock)
         inside = {item.key for item in basket.items}
         result = Added()
         rows: list[tuple[str, Iterable[object]]] = []
         now = _text(clock())
-        for object_id in _unique(object_ids):
-            found = cat.object_by_id(object_id)
-            if found is None or found.bucket != bucket or found.status != STATUS_VERIFIED:
+        wanted = list(_unique([*object_ids, *together]))
+        # Read at once: a folder can hold a hundred thousand files.
+        archived = cat.query(
+            "SELECT id, key FROM objects WHERE bucket = ? AND status = ? "
+            "AND id IN (SELECT value FROM json_each(?))",
+            (bucket, STATUS_VERIFIED, json.dumps(wanted)),
+        )
+        keys = {int(row[0]): str(row[1]) for row in archived}
+        for object_id in wanted:
+            key = keys.get(object_id)
+            if key is None:
+                found = cat.object_by_id(object_id)
                 result.not_archived.append(str(object_id) if found is None else found.key)
                 continue
-            if found.key in inside:
+            if key in inside:
                 result.already += 1
+                continue
+            if key in underway and object_id not in chosen:
+                result.underway += 1
                 continue
             if len(inside) >= MAX_FILES:
                 result.left_out += 1
                 continue
-            inside.add(found.key)
+            found = cat.object_by_id(object_id)
+            assert found is not None  # noqa: S101 - it was just read
+            inside.add(key)
             result.added += 1
             rows.append(
                 (
@@ -777,18 +808,23 @@ class FileState:
 def file_states(store: Store, bucket: str, now: datetime) -> dict[str, FileState]:
     """The files of ``bucket`` being restored or ready, by key, from the local records only.
 
-    A restored copy past its end is not listed: the file is just archived again. When a file
+    A restored copy past its end is not listed: the file is just archived again. So is one that
+    was asked for so long ago that its copy has ended, though nobody looked since. When a file
     is in several requests, a ready copy wins, then the latest end.
     """
     found: dict[str, FileState] = {}
     for basket in store.requested(bucket):
+        ready_by = _moment(basket.ready_by)
+        # S3 keeps a copy to the end of its last day (UTC), hence one day more.
+        kept = timedelta(days=(basket.days or 0) + 1)
+        over = ready_by is not None and ready_by + kept <= now
         for item in basket.items:
             if item.state == READY:
                 ends = _moment(item.expires_at)
                 if ends is not None and ends <= now:
                     continue
                 state = FileState(READY, item.expires_at, basket.id)
-            elif item.state == REQUESTED:
+            elif item.state == REQUESTED and not over:
                 state = FileState(REQUESTED, basket.ready_by, basket.id)
             else:
                 continue
@@ -880,42 +916,20 @@ def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> li
     return [int(row[0]) for row in rows]
 
 
-def all_ids(read: Callable[[int], tuple[list[int], int]], limit: int = MAX_FILES + 1) -> list[int]:
-    """Ids of every page of a paged read, up to ``limit``.
-
-    ``read(offset)`` gives one page's ids and the total. A basket holds at most ``MAX_FILES``, so
-    reading stops just past it, enough to report what was left out.
-    """
-    found: list[int] = []
-    while len(found) < limit:
-        ids, total = read(len(found))
-        if not ids:
-            break
-        found.extend(ids)
-        if len(found) >= total:
-            break
-    return found[:limit]
-
-
 def month_ids(cat: Catalog, bucket: str, year: int, month: int) -> list[int]:
     """Ids of the verified files of ``bucket`` dated in a month, as the timeline shows them."""
-
-    def read(offset: int) -> tuple[list[int], int]:
-        page = browse.month(cat, bucket, year, month, offset=offset, limit=browse.MAX_PAGE_SIZE)
-        return [item.id for item in page.items], page.total
-
-    return all_ids(read)
+    found: list[int] = []
+    more = True
+    while more:
+        page = browse.month(cat, bucket, year, month, offset=len(found), limit=browse.MAX_PAGE_SIZE)
+        found += [item.id for item in page.items]
+        more = page.has_next and bool(page.items)
+    return found
 
 
 def search_ids(cat: Catalog, bucket: str, query: search.Query) -> list[int]:
     """Ids of every file a search finds, whatever page the query asked for."""
-
-    def read(offset: int) -> tuple[list[int], int]:
-        page = _with(query, offset=offset, limit=search.MAX_LIMIT)
-        results = search.search(cat, bucket, page)
-        return [hit.id for hit in results.items], results.total
-
-    return all_ids(read)
+    return search.all_ids(cat, bucket, query)
 
 
 # Requests

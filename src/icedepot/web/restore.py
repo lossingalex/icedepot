@@ -79,13 +79,17 @@ def local_url(text: str, default: str = "/restore") -> str:
     return text
 
 
+# What the address says of the files of the last "Add to restore basket" (``_added.html``).
+COUNTS = ("added", "left_out", "underway")
+
+
 def with_notice(url: str, done: restore.Added) -> str:
-    """The page to go back to, with the number of files just added, and of those left out."""
+    """The page to go back to, with the number of files just added, and of the others."""
     parts = urlsplit(url)
-    kept = [(k, v) for k, v in parse_qs(parts.query).items() if k not in ("added", "left_out")]
+    kept = [(k, v) for k, v in parse_qs(parts.query).items() if k not in COUNTS]
     pairs = [(k, value) for k, values in kept for value in values] + [("added", str(done.added))]
-    if done.left_out:
-        pairs.append(("left_out", str(done.left_out)))
+    others = (("left_out", done.left_out), ("underway", done.underway))
+    pairs += [(name, str(count)) for name, count in others if count]
     return f"{parts.path}?{urlencode(pairs)}"
 
 
@@ -98,29 +102,34 @@ def _days(text: str) -> int:
         ) from None
 
 
-def _ticked_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
-    """The files in the ticked folders, then the ticked files that are still recorded as the
-    page showed them (``web.shown``)."""
-    ids = []
+def _ticked_ids(
+    cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]
+) -> tuple[list[int], list[int]]:
+    """The ticked files that are still recorded as the page showed them (``web.shown``), and the
+    files in the ticked folders."""
+    ids: list[int] = []
     for text in fields.get("folder", []):
         collection, path = moves.parse(text)
         ids += restore.folder_ids(cat, bucket, collection, path)
     found = (shown_file.find(cat, text, bucket) for text in fields.get(shown_file.FILE_FIELD, []))
-    return ids + [file.id for file in found if file is not None]
+    return [file.id for file in found if file is not None], ids
 
 
-def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
-    """The files a form asked for: ticked ones, or a whole folder or search."""
+def _scope_ids(
+    cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]
+) -> tuple[list[int], list[int]]:
+    """The files a form asked for: those ticked one by one, and those of whole folders or of a
+    search."""
     scope = _one(fields, "scope")
     if scope == "folder":
         # As they are: the name of a folder can start or end with a space.
         collection, path = (fields.get(name, [""])[0] for name in ("collection", "path"))
-        return restore.folder_ids(cat, bucket, collection, path)
+        return [], restore.folder_ids(cat, bucket, collection, path)
     if scope == "search":
         values: dict[str, Any] = {name: _one(fields, name) for name in library.FIELDS}
         values["state"] = ""
         values["type"] = [kind for kind in fields.get("type", []) if kind in library.KIND_LABELS]
-        return restore.search_ids(cat, bucket, library.make_query(values, 1, {}))
+        return [], restore.search_ids(cat, bucket, library.make_query(values, 1, {}))
     return _ticked_ids(cat, bucket, fields)
 
 
@@ -333,6 +342,7 @@ def add_restore_routes(
             "error": error,
             "added": params.get("added"),
             "left_out": params.get("left_out"),
+            "underway": params.get("underway"),
             "shown": SHOWN,
             "free_left": None,
             "free_total": cost.free_download_bytes(),
@@ -395,7 +405,8 @@ def add_restore_routes(
                 bucket = cat.last_bucket()
                 if bucket is None:
                     return None
-                return store.add(cat, bucket, _scope_ids(cat, bucket, fields))
+                files, whole = _scope_ids(cat, bucket, fields)
+                return store.add(cat, bucket, files, whole=whole)
 
         # Fixed words only: an error's text can hold a path or a database detail.
         try:

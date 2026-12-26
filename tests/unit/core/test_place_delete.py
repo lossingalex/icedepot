@@ -667,15 +667,24 @@ def test_a_folder_the_user_made_goes_too(
         raise moves.MoveError(moves.Why.NOT_RECORDED, "SlowDown")
 
     with monkeypatch.context() as patch:
-        patch.setattr(moves, "forget_folder", refuse)
+        patch.setattr(moves, "forget_folders", refuse)
         outcome = run(s3, of(archived, "trip"))
-    assert outcome.deleted == 1 and "still shows" in str(outcome.warnings)
+    assert outcome.deleted == 1 and "still show" in str(outcome.warnings)
     assert archived.folders(BUCKET) == [("other", ""), ("trip", ""), ("trip", "empty")]
     move(s3, archived, "trip", keys=["data/family/f.txt"])
     assert run(s3, of(archived, "trip")).warnings == []
     assert archived.folders(BUCKET) == [("other", "")]
     with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as again:
         assert again.folders(BUCKET) == [("other", "")]
+
+
+def test_all_folders_the_user_made_go_with_one_record(archived: catalog.Catalog, s3: Any) -> None:
+    for name in ("one", "two/deep", "three"):
+        moves.run(moves.plan_new(archived, BUCKET, moves.TOP, name), s3=s3)
+    before = len(moves.read(s3, BUCKET).names)
+    outcome = run(s3, of(archived, "one", "two", "phone"))
+    assert outcome.warnings == [] and archived.folders(BUCKET) == [("three", "")]
+    assert len(moves.read(s3, BUCKET).names) == before + 1
 
 
 def test_the_lost_answer_to_a_record(archived: catalog.Catalog, s3: Any) -> None:

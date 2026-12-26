@@ -17,6 +17,12 @@ The plan of a delete refuses when there is no file to delete. With several folde
 
 There is no single page that shows the plan of several folders again, so "Delete the rest" is only offered for one folder. For several, the page leads back to where they were ticked, and what is left is still there.
 
+## The rest of a full basket
+
+A basket holds 1,000 files. The files of a folder come in the same order each time, so without more the next basket would hold the same first ones. Files that are being restored or ready are therefore left out when they come from a folder, a month or a search, read from the local restore records only. A file ticked by itself is added: the person wants that one, perhaps to keep its copy longer.
+
+A request that nobody looked at since keeps its files as "being restored". Once the longest waiting time, the days asked for and one day more are over, the copies have ended, and the files count as archived only.
+
 ## Speed
 
 With 300 folders ticked in an archive of 100,000 files, a plan took 5 to 10 seconds. The files of a folder are now found with the index of the catalog and not by comparing the start of every path, and the names in the target of a move are looked up once and not once for each folder.

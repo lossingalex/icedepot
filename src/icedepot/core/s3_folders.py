@@ -84,6 +84,9 @@ def find(cat: Catalog, bucket: str, folder: Place, limit: int | None = None) -> 
         )
         files = [(str(key), str(rest)) for key, rest in elsewhere]
         found |= _grouped(files, lambda prefix: _holds(cat, bucket, prefix))
+        holder = _above(own, found)
+        if at_home and holder:  # it holds the files of ``own`` too
+            found[holder] += int(at_home)
     ordered = sorted(found.items(), key=lambda one: (one[0] != own, -one[1], one[0]))
     listed = ordered if limit is None else ordered[:limit]
     return InS3(
