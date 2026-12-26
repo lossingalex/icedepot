@@ -57,6 +57,12 @@ def test_a_choice_is_kept_in_aws(iam: Any, choice: str) -> None:
     assert tags == {"team": "photos", delete_limit.TAG: choice}
 
 
+def test_capital_letters_in_the_name_of_the_tag_do_not_matter_as_in_aws(iam: Any) -> None:
+    tag = {"Key": "Icedepot-Delete-Sign-In", "Value": "session"}
+    iam.tag_user(UserName="icedepot", Tags=[tag])
+    assert delete_limit.read(iam, ARN) == Limit(State.KNOWN, "session")
+
+
 def test_an_unknown_value_counts_as_one_day_as_in_aws(iam: Any) -> None:
     iam.tag_user(UserName="icedepot", Tags=[{"Key": delete_limit.TAG, "Value": "3650"}])
     assert delete_limit.read(iam, ARN) == Limit(State.KNOWN, "1")

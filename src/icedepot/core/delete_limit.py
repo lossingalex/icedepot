@@ -144,7 +144,8 @@ def read(iam: Any, arn: str) -> Limit:
         return OLD_SETUP if _code(error) in _REFUSED else UNKNOWN
     except _NO_ANSWER:
         return UNKNOWN
-    value = next((tag["Value"] for tag in tags if tag["Key"] == TAG), DEFAULT)
+    # Like AWS, whatever the capital letters in the name of a tag made by hand.
+    value = next((tag["Value"] for tag in tags if tag["Key"].lower() == TAG), DEFAULT)
     # AWS gives the shortest time for a value it does not know.
     return Limit(State.KNOWN, value if value in CHOICES else DEFAULT)
 

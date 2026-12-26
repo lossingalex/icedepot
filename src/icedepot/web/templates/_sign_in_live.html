@@ -61,7 +61,7 @@
     <div><h2>You are signed in</h2><p>As {{ c.identity.name }}, in account {{ c.identity.account_id }}, region {{ c.region }}.</p></div>
   </section>
   <div class="actions"><a class="button" href="/archive">{{ icon("upload") }} Go to Archive</a> <a class="button secondary" href="/">Open the overview</a></div>
-  <p class="hint">For the next 15 minutes you can also change <a href="/settings#delete-sign-in">how long a sign-in lets you delete</a>, if you signed in with your MFA code.</p>
+  <p class="hint">Within 15 minutes of signing in with your MFA code, you can also change <a href="/settings#delete-sign-in">how long a sign-in lets you delete</a>.</p>
   {% elif c.state == SignIn.OFFLINE %}
   <p class="banner">The AWS CLI signed in, but AWS cannot be reached to check it. Check your internet connection, then open the overview.</p>
   <div class="actions"><a class="button" href="/">Open the overview</a></div>
