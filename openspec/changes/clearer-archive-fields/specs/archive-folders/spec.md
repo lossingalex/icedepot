@@ -24,6 +24,21 @@ On the archive page, the name of the field for the folder of the computer SHALL 
 - **WHEN** the user chose a folder and looks at the form
 - **THEN** the fields are called "On your computer: folder or file to archive" and "Save it in this IceDepot folder"
 
+### Requirement: The shown path is the one used
+Where a page says that files will be saved in a folder, they SHALL be saved there, also after a cancelled folder dialog, after the Back button, and once IceDepot answers again. The review SHALL say that files will be saved in a folder only when it has files to upload.
+
+#### Scenario: Dialog cancelled
+- **WHEN** the user types the path of a folder archived before, so that its place is filled in, then opens the folder dialog and cancels it
+- **THEN** the field and the box are as before, and the files go to the path the line shows
+
+#### Scenario: Back button
+- **WHEN** the user unticks the box, opens another page and comes back with the Back button of the browser
+- **THEN** the line shows the path that the field and the box make then
+
+#### Scenario: Nothing to upload
+- **WHEN** every file of the chosen folder is in the archive already
+- **THEN** the review names the folder, and does not say that files will be saved there
+
 ### Requirement: The typed folder and the added name read as one path
 The box that keeps the name of the chosen folder SHALL stand after the field, with a slash between them, and SHALL show that name. While the box is not ticked, the name SHALL be crossed out, also without JavaScript. The name SHALL be shown in full: when it does not fit next to the field, it SHALL go below it. For a screen reader the box SHALL say what it does, not only the name.
 

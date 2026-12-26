@@ -71,7 +71,6 @@ def line(folders: dict[str, int], choice: destination.Choice, name: str | None) 
     if found.problem:
         return {
             "problem": found.problem,
-            "path": "",
             "shown": "",
             "new": False,
             "note": "",
@@ -82,7 +81,6 @@ def line(folders: dict[str, int], choice: destination.Choice, name: str | None) 
         note = "At the end comes the name of the folder you choose."
         return {
             "problem": "",
-            "path": path,
             "shown": shown(path),
             "new": False,
             "note": note,
@@ -96,7 +94,6 @@ def line(folders: dict[str, int], choice: destination.Choice, name: str | None) 
         note = f"This folder has {files_text(found.files)}. New ones are added, none is replaced."
     return {
         "problem": "",
-        "path": found.into,
         "shown": shown(found.into),
         "new": found.files is None,
         "note": note,

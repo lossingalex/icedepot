@@ -533,7 +533,7 @@ def test_the_folder_field_of_the_phone(root: Path, session: boto3.Session, tmp_p
     found = phone.client.get("/folders?typed=mob").json()
     assert [one["path"] for one in found["folders"]] == ["photo/mobile"]
     line = phone.client.get("/folders?typed=photo/mobile").json()["line"]
-    assert (line["path"], line["new"]) == ("photo/mobile", False)
+    assert (line["shown"], line["new"]) == ("photo / mobile", False)
     assert "Folder photo/mobile" in phone.text("/photo?id=1")
 
 

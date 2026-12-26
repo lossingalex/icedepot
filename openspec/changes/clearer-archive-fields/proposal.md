@@ -7,15 +7,16 @@ On the archive form, "Folder or file to archive" and "Folder in the archive" bot
 ## What Changes
 
 - The first field is called "On your computer: folder or file to archive", the second one "Save it in this IceDepot folder", with a light example.
-- The box moves next to the second field, after a slash, with the name of the chosen folder: `Alex` / ☑ `30 Jan 2010 Ski @ NanShan`. The two read as the path that they make. With the box not ticked, the name is dimmed and crossed out. On a narrow screen, or with a long name, it goes on the next line.
-- The line below says "Will be saved in **Alex / 30 Jan 2010 Ski @ NanShan**", and keeps the "New folder" badge. The review says the same.
+- The box moves next to the second field, after a slash, with the name of the chosen folder: `Trips` / ☑ `2019 Ski week`. The two read as the path that they make. With the box not ticked, the name is dimmed and crossed out. On a narrow screen, or with a long name, it goes on the next line.
+- The line below says "Will be saved in **Trips / 2019 Ski week**", and keeps the "New folder" badge. The review says the same when there is something to upload.
 - The phone page, the help and the guide use the same words.
 
 ## Decisions
 
-- **Screen readers hear what the box does** ("Put it in its own subfolder, 30 Jan 2010 Ski @ NanShan"): crossing out is only seen. With a mouse, the same words show when the pointer rests on the box.
+- **Screen readers hear what the box does** ("Put it in its own subfolder, 2019 Ski week"): crossing out is only seen. With a mouse, the same words show when the pointer rests on the box.
 - **Long names wrap, and are not cut**: two folders can differ only at the end of their names.
 - **Without JavaScript the line cannot follow** what is changed on the page, so the page says so there, and that the review shows the folder before anything is uploaded.
+- **The line always shows where the form sends the files**, also after a cancelled folder dialog and after the Back button. Safari answers nothing to the page while the dialog is open, so the page asks again.
 - Spaces around the slashes are only how the line shows the path. What is typed, stored and sent does not change.
 
 ## Impact

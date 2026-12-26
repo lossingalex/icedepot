@@ -6,6 +6,7 @@
   "use strict";
 
   var WAIT = 120; // milliseconds without a key before asking
+  var AGAIN = 1000; // milliseconds before asking again when there was no answer
   var field = document.querySelector("[data-folder-field]");
   if (!field) {
     return;
@@ -23,7 +24,6 @@
   var offered = null;
   var touched = input.value !== "" && !input.hasAttribute("data-of-folder");
   var folderTyped = false;
-  var edits = 0;
 
   function part(name) {
     return field.querySelector("[data-" + name + "]");
@@ -134,7 +134,12 @@
         }
       })
       .catch(function () {
-        // IceDepot does not answer: the form still works once it does
+        // IceDepot does not answer, or the dialog to choose a folder is open: Safari asks nothing
+        // until it is closed. Ask again, so that the line is right once there is an answer.
+        if (number === asked) {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(ask, AGAIN);
+        }
       });
   }
 
@@ -144,8 +149,8 @@
   }
 
   function changed() {
-    edits += 1;
     touched = true;
+    input.removeAttribute("data-of-folder");
     if (filled) {
       filled.hidden = true;
     }
@@ -231,10 +236,17 @@
       later();
     });
     // What was filled in for the folder typed here does not go along to another one chosen next.
+    // Only what is sent changes: when the dialog is cancelled, this page stays as it is.
     input.form.addEventListener("submit", function (event) {
       if (!touched && event.submitter && event.submitter.hasAttribute("formaction")) {
+        var typed = input.value;
+        var kept = keep.checked;
         input.value = "";
         keep.checked = true;
+        window.setTimeout(function () {
+          input.value = typed;
+          keep.checked = kept;
+        }, 0);
       }
     });
   }
@@ -247,25 +259,16 @@
       changed();
     }
   });
-  // Also after the Back button, which can bring back what was typed. Safari keeps the whole page and
-  // puts a field with autocomplete="off" back to how the page came, right after this event or, after
-  // a quick return, a moment later: put it back both times, unless the user changed it meanwhile.
+  // Also after the Back button, which can bring back what was typed. Safari keeps the whole page
+  // and, a moment later, puts a field with autocomplete="off" back to how the page came: let that be
+  // what it holds now.
   window.addEventListener("pageshow", function (event) {
-    var typed = input.value;
-    var kept = keep && keep.checked;
-    var before = edits;
-    function again() {
-      if (event.persisted && edits === before) {
-        input.value = typed;
-        if (keep) {
-          keep.checked = kept;
-        }
-      }
-      ask();
-    }
-    window.setTimeout(again, 0);
     if (event.persisted) {
-      window.setTimeout(again, 300);
+      input.defaultValue = input.value;
+      if (keep) {
+        keep.defaultChecked = keep.checked;
+      }
     }
+    window.setTimeout(ask, 0);
   });
 })();

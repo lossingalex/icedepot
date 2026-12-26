@@ -319,8 +319,7 @@ def test_the_line_below_the_field(
 ) -> None:
     monkeypatch.setattr(destination, "known", lambda *_: {"photo": 1234, "empty": 0})
     line = asked(Page(fakes.overview()), typed, keep=keep, folder=folder)["line"]
-    assert (line["path"], line["new"], line["problem"]) == (path, new, "")
-    assert line["shown"] == path.replace("/", " / ")
+    assert (line["shown"], line["new"], line["problem"]) == (path.replace("/", " / "), new, "")
     assert note in line["note"]
 
 
@@ -329,8 +328,8 @@ def test_the_name_that_is_kept(folder: Path) -> None:
     assert asked(page)["name"] == ""
     assert asked(page, folder=str(folder))["name"] == "2019"
     # A file, or ticked files, keep the name of the folder they are in.
-    assert asked(page, folder=str(folder / "a.jpg"))["line"]["path"] == "2019"
-    assert asked(page, folder=str(folder), files="1")["line"]["path"] == "2019"
+    assert asked(page, folder=str(folder / "a.jpg"))["line"]["shown"] == "2019"
+    assert asked(page, folder=str(folder), files="1")["line"]["shown"] == "2019"
     twice = asked(page, "photo/2019", folder=str(folder))["line"]["offer"]
     assert (twice["button"], twice["typed"], twice["keep"]) == ("Use photo/2019", "photo", True)
     page.post("/archive/plan", folder=str(folder), file="a.jpg", into="photo")
@@ -1007,6 +1006,7 @@ def test_the_review_says_what_stays_elsewhere(
     text = page.text("/archive/run")
     assert "3 files are in your archive already, in another place." in text
     assert "To show them in photo/2019, use Move in Folders" in text
+    assert "Review photo/2019" in text and "Will be saved in" not in text
 
 
 def test_the_review_says_which_files_get_a_number(
