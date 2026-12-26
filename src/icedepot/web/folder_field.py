@@ -16,6 +16,7 @@ from icedepot.core import catalog, destination
 log = logging.getLogger(__name__)
 
 CHOSEN_LATER = "…"
+NO_NAME = "name of the folder"  # next to the box, while no folder is chosen
 MAX_TYPED = destination.MAX_PATH_BYTES + 1  # a longer path is refused, and still is once cut here
 
 
@@ -35,6 +36,11 @@ def folders_there(
             found.setdefault(path, 0)
             path = path.rpartition("/")[0]
     return found
+
+
+def shown(path: str) -> str:
+    """``path`` as the page shows it, with room around the slashes. No name holds a slash."""
+    return path.replace("/", " / ")
 
 
 def files_text(count: int) -> str:
@@ -63,13 +69,19 @@ def line(folders: dict[str, int], choice: destination.Choice, name: str | None) 
     """What to say below the field. ``name`` is that of the chosen folder, None for none yet."""
     found = destination.preview(folders, choice, name)
     if found.problem:
-        return {"problem": found.problem, "path": "", "new": False, "note": "", "offer": None}
+        return {
+            "problem": found.problem,
+            "shown": "",
+            "new": False,
+            "note": "",
+            "offer": None,
+        }
     if name is None and choice.keep_name:
         path = f"{found.into}/{CHOSEN_LATER}" if found.into else CHOSEN_LATER
         note = "At the end comes the name of the folder you choose."
         return {
             "problem": "",
-            "path": path,
+            "shown": shown(path),
             "new": False,
             "note": note,
             "offer": _offer(found, name),
@@ -82,7 +94,7 @@ def line(folders: dict[str, int], choice: destination.Choice, name: str | None) 
         note = f"This folder has {files_text(found.files)}. New ones are added, none is replaced."
     return {
         "problem": "",
-        "path": found.into,
+        "shown": shown(found.into),
         "new": found.files is None,
         "note": note,
         "offer": _offer(found, name),

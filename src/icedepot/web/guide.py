@@ -87,8 +87,8 @@ TOPICS = {
         (("folder", "Choose"), ("receipt", "See the price"), ("upload", "Upload")),
         _steps(
             "<strong>Choose</strong> a folder of your computer, or just some files.",
-            "Say in which <strong>folder of the archive</strong> to save it. The line below shows "
-            "where the files will be.",
+            "Say in which <strong>IceDepot folder</strong> to save it. Untick the name next to it "
+            "to go without a subfolder.",
             "Press <strong>Review</strong>. Nothing is uploaded before you agree to the price.",
         ),
         "archive.md#step-1-choose",
