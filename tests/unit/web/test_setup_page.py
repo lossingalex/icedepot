@@ -131,6 +131,14 @@ def test_form_step_warns_about_boxes_filled_in_by_the_browser() -> None:
     assert warning < detail.index('Choose "Next"')
 
 
+def test_the_box_for_iam_resources_is_on_the_page_before_the_last() -> None:
+    [step] = [s for s in setup_guide.steps() if "submit" in s.title]
+    words = ('"Configure stack options"', '"I acknowledge', '"Next"', "last page", '"Submit"')
+    places = [step.detail.index(word) for word in words]
+    assert places == sorted(places)
+    assert _form_step().detail.endswith('Choose "Next".')
+
+
 def test_the_user_name_is_checked_before_an_update_is_submitted() -> None:
     steps = setup_guide.update_steps()
     assert "still be the name you sign in to IceDepot with" in setup_guide.KEEP_USER_NAME
