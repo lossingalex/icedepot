@@ -523,6 +523,8 @@ def test_the_folder_field_of_the_phone(root: Path, session: boto3.Session, tmp_p
     first = phone.client.get("/", headers={"user-agent": "iPhone"}).text
     assert 'name="into" type="text" value="iPhone"' in first
     assert "keep_name" not in first  # photos are in no folder there
+    assert ">Save them in this IceDepot folder</label>" in first
+    assert "Will be saved in <strong>iPhone</strong>" in first
     number = arrived(phone, tmp_path, into=" photo/mobile/ ")
     phone.form(f"/send/{number}/archive", shown=phone.shown(number))
     assert data_keys(session) == ["data/photo/mobile/IMG_0.jpg", "data/photo/mobile/IMG_1.jpg"]
@@ -531,7 +533,7 @@ def test_the_folder_field_of_the_phone(root: Path, session: boto3.Session, tmp_p
     found = phone.client.get("/folders?typed=mob").json()
     assert [one["path"] for one in found["folders"]] == ["photo/mobile"]
     line = phone.client.get("/folders?typed=photo/mobile").json()["line"]
-    assert (line["path"], line["new"]) == ("photo/mobile", False)
+    assert (line["shown"], line["new"]) == ("photo / mobile", False)
     assert "Folder photo/mobile" in phone.text("/photo?id=1")
 
 

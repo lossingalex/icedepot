@@ -28,7 +28,7 @@ It is off again each time IceDepot stops, and the password is forgotten. Turn it
 
 1. Press **Choose photos and videos** and pick them.
 2. On an iPhone, tap **Options** in the list of photos first. Under Format, choose **Current**, and turn on **Location**. See [what an iPhone leaves out](#what-an-iphone-leaves-out).
-3. Choose the folder of the archive they go to, or leave it. It works [as on the computer](archive.md#where-the-files-go): type a name such as `photo/mobile`, or pick a folder you have. Then press **Send to the computer**. Keep the page open and the phone unlocked until everything is sent.
+3. Under **Save them in this IceDepot folder**, choose where they go, or leave it. It works [as on the computer](archive.md#where-the-files-go): type a name such as `photo/mobile`, or pick a folder you have. Then press **Send to the computer**. Keep the page open and the phone unlocked until everything is sent.
 4. Look at the price and press **Archive**. Now you can close the page: the computer does the rest, as long as it is on and IceDepot runs.
 
 If the Wi-Fi is lost in the middle, press **Send the rest**. Photos that did not arrive whole are never archived.

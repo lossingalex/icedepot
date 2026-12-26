@@ -35,7 +35,7 @@
     {% endif %}
     <form method="post" action="/archive/plan" class="stack" id="archive-form">
       {{ hidden() }}
-      <label for="folder">{% if files %}Folder of the files{% elif folder %}Folder or file to archive{% else %}Or type the path of a folder or file{% endif %}</label>
+      <label for="folder">{% if files %}On your computer: folder of the files{% elif folder %}On your computer: folder or file to archive{% else %}Or type the path of a folder or file on your computer{% endif %}</label>
       <input id="folder" name="folder" type="text" class="mono" value="{{ folder }}" placeholder="/Users/you/Pictures/2019" spellcheck="false" required>
       {% if files %}
       <p>{{ files|length|plural("chosen file") }}, not the rest of the folder:</p>

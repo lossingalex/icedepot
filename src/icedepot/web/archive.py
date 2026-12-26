@@ -739,6 +739,8 @@ def add_archive_routes(
         before = destination.choice_for(last, name or "") if last else None
         if before is not None and kept.into == destination.UNTOUCHED:
             kept = replace(kept, into=before)
+        several = len(files or []) > 1
+        it = "them" if several else "it"
         return render(
             request,
             "archive.html",
@@ -748,7 +750,9 @@ def add_archive_routes(
                 "ticked": (files or []) if ticked is None else ticked,
                 "field": {
                     "source": "/archive/folders",
-                    "label": "Folder in the archive",
+                    "label": f"Save {it} in this IceDepot folder",
+                    "box": f"Put {it} in {'their' if several else 'its'} own subfolder",
+                    "no_name": folder_field.NO_NAME,
                     "typed": kept.into.typed,
                     "keep": kept.into.keep_name,
                     "name": name or "",
