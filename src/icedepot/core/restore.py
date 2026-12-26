@@ -263,8 +263,8 @@ class Added:
         if self.left_out:
             parts.append(
                 f"{_files(self.left_out)} left out: a basket holds at most {MAX_FILES:,} files. "
-                "Request this restore first, then add the same folder, month or search again: "
-                "only what is missing is added."
+                "Request this restore first, then add the rest. You can add the same folder, month "
+                "or search again: only what is missing is added."
             )
         return " ".join(parts)
 
@@ -805,6 +805,14 @@ class FileState:
     basket_id: str = ""
 
 
+def _ready_by(basket: Basket, item: Item) -> datetime | None:
+    """By when S3 should have restored ``item``: a file that S3 refused can be asked for again
+    long after the rest of its basket."""
+    asked = _moment(item.requested_at or basket.requested_at)
+    hours = cost.TIER_HOURS.get(basket.tier or cost.BULK)
+    return None if asked is None or hours is None else asked + timedelta(hours=hours)
+
+
 def file_states(store: Store, bucket: str, now: datetime) -> dict[str, FileState]:
     """The files of ``bucket`` being restored or ready, by key, from the local records only.
 
@@ -814,18 +822,18 @@ def file_states(store: Store, bucket: str, now: datetime) -> dict[str, FileState
     """
     found: dict[str, FileState] = {}
     for basket in store.requested(bucket):
-        ready_by = _moment(basket.ready_by)
         # S3 keeps a copy to the end of its last day (UTC), hence one day more.
         kept = timedelta(days=(basket.days or 0) + 1)
-        over = ready_by is not None and ready_by + kept <= now
         for item in basket.items:
+            ready_by = _ready_by(basket, item)
             if item.state == READY:
                 ends = _moment(item.expires_at)
                 if ends is not None and ends <= now:
                     continue
                 state = FileState(READY, item.expires_at, basket.id)
-            elif item.state == REQUESTED and not over:
-                state = FileState(REQUESTED, basket.ready_by, basket.id)
+            elif item.state == REQUESTED and (ready_by is None or ready_by + kept > now):
+                until = None if ready_by is None else _text(ready_by)
+                state = FileState(REQUESTED, until, basket.id)
             else:
                 continue
             old = found.get(item.key)
@@ -917,14 +925,8 @@ def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> li
 
 
 def month_ids(cat: Catalog, bucket: str, year: int, month: int) -> list[int]:
-    """Ids of the verified files of ``bucket`` dated in a month, as the timeline shows them."""
-    found: list[int] = []
-    more = True
-    while more:
-        page = browse.month(cat, bucket, year, month, offset=len(found), limit=browse.MAX_PAGE_SIZE)
-        found += [item.id for item in page.items]
-        more = page.has_next and bool(page.items)
-    return found
+    """Ids of the verified files of ``bucket`` dated in a month, as the timeline counts them."""
+    return browse.month_ids(cat, bucket, year, month)
 
 
 def search_ids(cat: Catalog, bucket: str, query: search.Query) -> list[int]:

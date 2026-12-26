@@ -185,6 +185,14 @@ def test_a_month_or_a_search_of_several_pages(
     )
 
 
+def test_a_month_holds_the_videos_of_its_live_photos_too(cat: catalog.Catalog) -> None:
+    """Also when they stand together: the page of a month shows them only with their photos."""
+    for name in ("x", "y"):
+        bf.add(cat, f"{name}.mov", kind="video", duration_s=2.0, mtime="2021-03-01T08:00:00")
+        bf.add(cat, f"{name}.heic", kind="photo", mtime="2021-03-05T08:00:00")
+    assert len(set(restore.month_ids(cat, bf.BUCKET, 2021, 3))) == 4
+
+
 def test_a_folder_too_big_for_one_basket_comes_in_several(
     cat: catalog.Catalog, store: restore.Store, s3: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -678,6 +686,32 @@ def test_file_states(cat: catalog.Catalog, store: restore.Store, s3: Any) -> Non
     after = restore.file_states(store, BUCKET, NOW + timedelta(days=2))
     assert after[b].until == late
     assert b not in restore.file_states(store, BUCKET, NOW + timedelta(days=9))
+
+
+def test_a_refused_file_asked_for_again_later(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    """Its restore counts from then, not from the first request of its basket."""
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"))
+    asked = restore.request(store, s3, BUCKET, tier="Bulk", days=3, clock=clock)
+    a, b = "data/trip/a.jpg", "data/trip/day 2/b.jpg"
+    with store._db as raw:
+        raw.execute("UPDATE items SET state = 'requested', expires_at = NULL")
+        raw.execute("UPDATE items SET state = 'failed' WHERE key = ?", (b,))
+    later = NOW + timedelta(days=10)
+    with store._db as raw:
+        raw.execute(
+            "UPDATE items SET state = 'requested', requested_at = ? WHERE key = ?",
+            (later.isoformat(), b),
+        )
+    states = restore.file_states(store, BUCKET, later)
+    assert states == {
+        b: restore.FileState(
+            "requested", (later + timedelta(hours=48)).isoformat(), asked.basket.id
+        )
+    }
+    assert a not in states
+    assert restore.file_states(store, BUCKET, later + timedelta(days=6)) == {}
 
 
 def _basket(*items: restore.Item) -> restore.Basket:

@@ -421,7 +421,7 @@ def _forget_folders(
         )
     except (moves.MoveError, catalog.CatalogError) as error:
         names = ", ".join(places.join(*folder) for folder in wanted.folders)
-        outcome.warnings.append(f"Folders without files still show ({names}): {error}")
+        outcome.warnings.append(f"Empty folders can still show in {names}: {error}")
 
 
 def _save(s3: Any, bucket: str, held: marker.Held, outcome: Outcome) -> None:

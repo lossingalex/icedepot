@@ -669,7 +669,7 @@ def test_a_folder_the_user_made_goes_too(
     with monkeypatch.context() as patch:
         patch.setattr(moves, "forget_folders", refuse)
         outcome = run(s3, of(archived, "trip"))
-    assert outcome.deleted == 1 and "still show" in str(outcome.warnings)
+    assert outcome.deleted == 1 and "can still show in trip:" in str(outcome.warnings)
     assert archived.folders(BUCKET) == [("other", ""), ("trip", ""), ("trip", "empty")]
     move(s3, archived, "trip", keys=["data/family/f.txt"])
     assert run(s3, of(archived, "trip")).warnings == []
