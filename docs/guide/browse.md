@@ -45,12 +45,14 @@ A file without a preview, such as a Word document, shows an icon of its type.
 
 IceDepot remembers which one you prefer, and the order of the list.
 
+**To choose several things at once,** tick them: files, whole folders, or both. In Thumbnails, the box of a folder appears when you point at it. To tick a row, tick the first one, hold Shift and tick the last one. The bar at the bottom then works on all of them: add them to the restore basket, move them or delete them.
+
 ## Sort files into other folders
 
 You can tidy your archive the way you like. In **Folders**, there are three ways to do it:
 
-- **Drag** a file, several ticked files or a whole folder onto another folder.
-- **Tick files** and press **Move to…**
+- **Drag** a file, a whole folder or everything you ticked onto another folder.
+- **Tick files and folders** and press **Move to…**
 - **Open a folder** and press **Move this folder**.
 
 With the last two, a page shows all your folders. Choose one, or type the name of a new one, and press **Move here**.
@@ -71,6 +73,17 @@ Three things that may surprise you:
 If you use IceDepot on several computers, [update it on all of them](look-after.md#update-icedepot): an older version cannot show the moves and the new folders.
 
 To remove a folder or files from the archive, see [Delete from the archive](look-after.md#delete-from-the-archive).
+
+## See a folder in the AWS console
+
+Open a folder and press **Open in S3**. A new tab shows the same folder in the AWS console, the website of Amazon where your archive is kept.
+
+Sometimes the button first shows a short list. Moving a file in IceDepot does not move it in S3, so the files of one folder can be in another folder there, or in several. The list has a link to each one.
+
+- **Sign in first.** The AWS console has its own sign-in. If it says "Insufficient permissions", choose your user name at the top right, then **Switch role**, and take the role `IceDepotUser`. Then press **Open in S3** again. [All the steps](../aws-access.md#look-at-your-archive-in-the-aws-console).
+- **Only look.** Do not delete, rename or move anything there. IceDepot would not know, and would still list the files.
+
+An empty folder has no such button: it exists only in IceDepot.
 
 ## Share a photo or a video
 

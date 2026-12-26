@@ -275,18 +275,18 @@ def _files(rows: Iterable[tuple[Any, ...]]) -> list[_File]:
 
 def _in_folder(cat: Catalog, bucket: str, folder: Place) -> list[_File]:
     collection, path = folder
-    prefix = f"{path}/" if path else ""
     rows = cat.query(
         f"SELECT {_ROW} FROM objects o WHERE o.bucket = ? AND o.status = ? "  # noqa: S608
-        "AND o.place_collection = ? AND substr(o.place_path, 1, ?) = ? ORDER BY o.place_path, o.id",
-        (bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
+        "AND o.place_collection = ? AND o.place_path >= ? AND o.place_path < ? "
+        "ORDER BY o.place_path, o.id",
+        (bucket, STATUS_VERIFIED, collection, *places.below(path)),
     )
-    if not rows and not _made_in(cat, bucket, folder):
+    if not rows and not made_in(cat, bucket, folder):
         raise MoveError(Why.GONE, places.join(*folder))
     return _files(rows)
 
 
-def _made_in(cat: Catalog, bucket: str, folder: Place) -> list[Place]:
+def made_in(cat: Catalog, bucket: str, folder: Place) -> list[Place]:
     """The folders the user made at ``folder`` and below it."""
     return [one for one in cat.folders(bucket) if _is_in(one, folder)]
 
@@ -332,6 +332,7 @@ def plan(
     """
     wanted: dict[str, tuple[_File, Place]] = {}
     made: dict[Place, Place] = {}  # folders the user made, and where each goes
+    there: list[str] | None = None  # the names in the target, looked up once
     for source in folders:
         if source == TOP:
             raise MoveError(Why.NOTHING)
@@ -342,11 +343,12 @@ def plan(
             root = source
         else:
             _check_target(source, target)
-            root = _under(target, _known_name(_names_in(cat, bucket, target), name) or name)
+            there = _names_in(cat, bucket, target) if there is None else there
+            root = _under(target, _known_name(there, name) or name)
         for one in found:
             rest = one.shown[1][len(source[1]) + 1 :] if source[1] else one.shown[1]
             wanted.setdefault(one.key, (one, _under(root, rest)))
-        for place in _made_in(cat, bucket, source):
+        for place in made_in(cat, bucket, source):
             below = places.join(*place)[len(places.join(*source)) :]
             made.setdefault(place, parse(places.join(*root) + below))
     chosen = _chosen(cat, bucket, keys)
@@ -391,13 +393,16 @@ def plan_new(cat: Catalog, bucket: str, inside: Place, name: str) -> MovePlan:
     return MovePlan(bucket, (), made=tuple(sorted(new)))
 
 
-def plan_remove(cat: Catalog, bucket: str, folder: Place) -> MovePlan:
-    """What removing an empty folder does, with the empty folders in it. Raises MoveError."""
-    if folder == TOP:
+def plan_remove(cat: Catalog, bucket: str, *folders: Place) -> MovePlan:
+    """What removing empty folders does, with the empty folders in them. Raises MoveError."""
+    if not folders or TOP in folders:
         raise MoveError(Why.NO_FOLDER_CHOSEN)
-    if _in_folder(cat, bucket, folder):
-        raise MoveError(Why.NOT_EMPTY, places.join(*folder))
-    return MovePlan(bucket, (), gone=tuple(_made_in(cat, bucket, folder)))
+    gone: dict[Place, None] = {}
+    for folder in folders:
+        if _in_folder(cat, bucket, folder):
+            raise MoveError(Why.NOT_EMPTY, places.join(*folder))
+        gone.update(dict.fromkeys(made_in(cat, bucket, folder)))
+    return MovePlan(bucket, (), gone=tuple(gone))
 
 
 def plan_back(
@@ -616,7 +621,7 @@ def forget_folder(
     role. Raises MoveError and CatalogError.
     """
     with open_catalog() as cat:
-        gone = _made_in(cat, bucket, folder) if folder != TOP else []
+        gone = made_in(cat, bucket, folder) if folder != TOP else []
     if not gone:
         return None
     forgotten = MovePlan(bucket, (), gone=tuple(gone))

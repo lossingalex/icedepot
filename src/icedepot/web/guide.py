@@ -68,17 +68,17 @@ TOPICS = {
         "Sort your archive the way you like it.",
         (("file", "Take a file"), ("folder-input", "Drop it on a folder"), ("folder", "Sorted")),
         _steps(
-            "Drag files or folders onto another folder. Or tick files, then press "
+            "Drag files or folders onto another folder. Or tick them, then press "
             "<strong>Move to…</strong>",
             "Press <strong>New folder</strong> to make an empty one.",
-            "To get a whole folder back, open it and add it to the restore basket.",
+            "To get folders back, tick them and add them to the restore basket.",
         ),
         "browse.md#sort-files-into-other-folders",
         (
             "Moving only changes where IceDepot shows a file. Nothing changes in Deep Archive or "
             "on your computer.",
-            "New files you archive later show in the folder you archive them into, also when you "
-            "moved that folder.",
+            "Files archived later show in the folder you archive them into, even if you moved it.",
+            "Open in S3: only look there. No permission? Switch to the role IceDepotUser.",
         ),
     ),
     "archive": Topic(

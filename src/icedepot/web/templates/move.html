@@ -4,8 +4,8 @@
 {% block head %}{% include "_htmx.html" %}{% endblock %}
 {% block width %} roomy{% endblock %}
 {% block page_head %}
-  {% set title = ("New folder" if folder_form else "Move") if not what else ("Move " ~ (names[0] if names|length == 1 and not more else total|plural("file"))) %}
-  {% set lede = "" if not what else (total|plural("file") if folders and names|length == 1 and total else "") %}
+  {% set title = ("New folder" if folder_form else "Move") if not what else "Move " ~ title %}
+  {% set lede = "" if not what else (total|plural("file") if folders and total else "") %}
   {{ page_head([("Folders", "/browse")], title, here="New folder" if folder_form else "Move", back="Back", back_to=back, icon_name="folder-input", lede=lede, width="roomy") }}
 {% endblock %}
 {% block content %}

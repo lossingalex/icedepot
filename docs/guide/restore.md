@@ -6,9 +6,9 @@ Your files are frozen, so you ask for them first, wait, and then download them. 
 
 ## 1. Fill the basket
 
-In **Library** or **Folders**, tick the files you want and press **Add to restore basket**. You can also add a whole folder, or everything a search found.
+In **Library** or **Folders**, tick the files you want and press **Add to restore basket**. In Folders you can tick whole folders too. You can also add everything a search found.
 
-A basket holds up to 1,000 files. For more, ask for them in several baskets.
+A basket holds up to 1,000 files. If you add more, the page says how many did not fit: ask for the first ones, then add the rest to a new basket.
 
 ## 2. Check the price and ask
 

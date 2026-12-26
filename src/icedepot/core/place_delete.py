@@ -67,6 +67,7 @@ class PlacePlan:
     staying: tuple[Staying, ...] = ()
     uploading: int = 0  # files that stay because their upload is not finished
     not_shown: int = 0  # files that stay as they are: their other path is too long to be shown
+    empty: tuple[Place, ...] = ()  # those of ``folders`` that the person made and hold no file
 
     @property
     def count(self) -> int:
@@ -84,10 +85,13 @@ class PlacePlan:
 
 def _inside(folders: Iterable[Place]) -> Callable[[Place], bool]:
     """Whether a place is in one of ``folders``, at any depth."""
-    wanted = [(collection, f"{path}/" if path else "") for collection, path in folders]
+    wanted = {places.join(*folder) for folder in folders}
 
     def inside(place: Place) -> bool:
-        return any(place[0] == name and place[1].startswith(start) for name, start in wanted)
+        above = places.join(*place).rpartition("/")[0]
+        while above and above not in wanted:
+            above = above.rpartition("/")[0]
+        return bool(above)
 
     return inside
 
@@ -95,16 +99,15 @@ def _inside(folders: Iterable[Place]) -> Callable[[Place], bool]:
 def _objects_in(cat: Catalog, bucket: str, folder: Place) -> dict[int, None]:
     """The ids of the files with a place in ``folder``: shown there, or recorded there too."""
     collection, path = folder
-    prefix = f"{path}/" if path else ""
     return {
         int(row[0]): None
         for row in cat.query(
             "SELECT id FROM (SELECT id, place_path AS path FROM objects WHERE bucket = ? "
-            "AND place_collection = ? AND substr(place_path, 1, ?) = ? "
+            "AND place_collection = ? AND place_path >= ? AND place_path < ? "
             "UNION SELECT o.id, o.place_path FROM aliases a JOIN objects o ON o.id = a.object_id "
-            "WHERE o.bucket = ? AND a.collection = ? AND substr(a.rel_path, 1, ?) = ?) "
+            "WHERE o.bucket = ? AND a.collection = ? AND a.rel_path >= ? AND a.rel_path < ?) "
             "ORDER BY path, id",
-            (bucket, collection, len(prefix), prefix) * 2,
+            (bucket, collection, *places.below(path)) * 2,
         )
     }
 
@@ -158,8 +161,12 @@ def plan(
     live_of = {video.id: places.join(*photo.place) for video, photo in videos}
     ticked = {obj.id for obj in chosen}
     found = {obj.id: obj for obj in chosen}
+    empty = []
     for folder in folders:
-        for object_id in _objects_in(cat, bucket, folder):
+        held = _objects_in(cat, bucket, folder)
+        if not held and moves.made_in(cat, bucket, folder):
+            empty.append(folder)
+        for object_id in held:
             obj = found.get(object_id) or cat.object_by_id(object_id)
             if obj is not None:
                 found[object_id] = obj
@@ -212,6 +219,7 @@ def plan(
         tuple(staying),
         uploading,
         not_shown,
+        tuple(empty),
     )
 
 

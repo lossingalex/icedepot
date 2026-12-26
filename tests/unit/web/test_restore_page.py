@@ -148,6 +148,40 @@ def test_add_ticked_files_and_come_back() -> None:
     assert "1 file added to the restore basket." in html
 
 
+def test_add_folders_and_a_file_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    with catalog.open_catalog() as cat:
+        for path in (" spaced /1.txt", " spaced /2.txt", "Alps/3.txt"):
+            bf.add(cat, path, collection="more", bucket=BUCKET)
+    page = Page()
+    fields = {
+        "folder": ["more/ spaced ", "more/Alps", "nowhere"],
+        "file": [reference(KEYS[0]), reference("data/more/Alps/3.txt")],
+        "back": "/browse?collection=more&left_out=7",
+    }
+    response = page.post("/restore/add", fields)
+    assert response.headers["location"] == "/browse?collection=more&added=4"
+    assert set(basket_keys()) == {
+        KEYS[0],
+        *(f"data/more/{path}" for path in (" spaced /1.txt", " spaced /2.txt", "Alps/3.txt")),
+    }
+    page.post("/restore/clear", {})
+    monkeypatch.setattr(restore, "MAX_FILES", 3)
+    response = page.post("/restore/add", fields)
+    assert response.headers["location"] == "/browse?collection=more&added=3&left_out=1"
+    for address in (response.headers["location"], "/restore?added=3&left_out=1"):
+        text = re.sub(r"<[^>]+>", "", page.client.get(address).text)
+        assert "3 files added to the restore basket. 1 file did not fit:" in text
+        assert "a basket holds up to 1,000 files" in text
+    assert "left_out" not in page.client.get(response.headers["location"]).text
+
+
+def test_add_a_whole_folder_with_a_space_at_its_end() -> None:
+    with catalog.open_catalog() as cat:
+        bf.add(cat, " spaced /1.txt", collection="more", bucket=BUCKET)
+    fields = {"scope": "folder", "collection": "more", "path": " spaced "}
+    assert Page().post("/restore/add", fields).headers["location"].endswith("added=1")
+
+
 def test_ticked_files_stay_the_same_after_a_sync() -> None:
     """A sync while the page is open gives the ids of the ticked files to other files."""
     page = Page()

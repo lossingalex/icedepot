@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Choosing files in a grid (specs/archive-browsing): counts what is ticked, ticks a whole month,
-// and ticks a range with Shift. Without this script the tick boxes and the bar work as a form.
+// Choosing files and folders (specs/archive-browsing): counts what is ticked, ticks a whole
+// month, and ticks a range with Shift. Without this script the tick boxes and the bar work as a form.
 (function () {
   "use strict";
 
@@ -35,13 +35,28 @@
     });
   }
 
+  // How many of each, such as "2 folders and 3 files".
+  function counted(list) {
+    var folders = list.filter(function (box) {
+      return box.name === "folder";
+    }).length;
+    var files = list.length - folders;
+    var parts = [];
+    if (folders) {
+      parts.push(folders + (folders === 1 ? " folder" : " folders"));
+    }
+    if (files || !folders) {
+      parts.push(files + (files === 1 ? " file" : " files"));
+    }
+    return parts.join(" and ");
+  }
+
   function refresh() {
     var chosen = ticked(boxes);
     var bytes = chosen.reduce(function (sum, box) {
       return sum + Number(box.dataset.size || 0);
     }, 0);
-    label.textContent =
-      chosen.length + (chosen.length === 1 ? " file, " : " files, ") + size(bytes);
+    label.textContent = counted(chosen) + ", " + size(bytes);
     Array.prototype.forEach.call(document.querySelectorAll("[data-select-month]"), function (b) {
       var list = monthBoxes(b);
       b.textContent = ticked(list).length === list.length ? "Unselect month" : "Select month";

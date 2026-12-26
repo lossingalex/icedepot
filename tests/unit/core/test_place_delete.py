@@ -900,3 +900,16 @@ def test_requests_at_the_same_time(many: catalog.Catalog, s3: Any) -> None:
     assert run(s3, of(many, "many"), admin_s3=Watching()).deleted == 12
     assert len(names) > 1
     assert set(deletions.read(s3, BUCKET).keys) == {f"data/many/{n:02d}.txt" for n in range(12)}
+
+
+def test_several_folders_and_a_file_together(archived: catalog.Catalog, s3: Any) -> None:
+    """The places in all of them count together, and an empty folder goes along."""
+    for name in ("empty", "other"):
+        moves.run(moves.plan_new(archived, BUCKET, moves.TOP, name), s3=s3)
+    alone = {item.key for name in ("phone", "family") for item in of(archived, name).leaving.items}
+    both = of(archived, "phone", "family", "empty")
+    assert both.empty == (("empty", ""),)
+    assert both.staying == () and {item.key for item in both.leaving.items} > alone
+    assert run(s3, both).complete
+    assert archived.folders(BUCKET) == [("other", "")]
+    assert not [one for one in shown(archived).values() if one.startswith(("phone", "family"))]

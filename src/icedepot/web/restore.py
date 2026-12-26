@@ -27,7 +27,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import auth, browse, catalog, cost, download, restore, reveal, search, status
+from icedepot.core import (
+    auth,
+    browse,
+    catalog,
+    cost,
+    download,
+    moves,
+    restore,
+    reveal,
+    search,
+    status,
+)
 from icedepot.web import getting_started, library
 from icedepot.web import shown as shown_file
 from icedepot.web.archive import SHOW_LABELS
@@ -68,12 +79,14 @@ def local_url(text: str, default: str = "/restore") -> str:
     return text
 
 
-def with_notice(url: str, added: int) -> str:
-    """The page to go back to, with the number of files just added."""
+def with_notice(url: str, done: restore.Added) -> str:
+    """The page to go back to, with the number of files just added, and of those left out."""
     parts = urlsplit(url)
-    kept = [(k, v) for k, v in parse_qs(parts.query).items() if k != "added"]
-    query = urlencode([(k, value) for k, values in kept for value in values] + [("added", added)])
-    return f"{parts.path}?{query}"
+    kept = [(k, v) for k, v in parse_qs(parts.query).items() if k not in ("added", "left_out")]
+    pairs = [(k, value) for k, values in kept for value in values] + [("added", str(done.added))]
+    if done.left_out:
+        pairs.append(("left_out", str(done.left_out)))
+    return f"{parts.path}?{urlencode(pairs)}"
 
 
 def _days(text: str) -> int:
@@ -86,16 +99,23 @@ def _days(text: str) -> int:
 
 
 def _ticked_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
-    """The ticked files that are still recorded as the page showed them (``web.shown``)."""
+    """The files in the ticked folders, then the ticked files that are still recorded as the
+    page showed them (``web.shown``)."""
+    ids = []
+    for text in fields.get("folder", []):
+        collection, path = moves.parse(text)
+        ids += restore.folder_ids(cat, bucket, collection, path)
     found = (shown_file.find(cat, text, bucket) for text in fields.get(shown_file.FILE_FIELD, []))
-    return [file.id for file in found if file is not None]
+    return ids + [file.id for file in found if file is not None]
 
 
 def _scope_ids(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> list[int]:
     """The files a form asked for: ticked ones, or a whole folder or search."""
     scope = _one(fields, "scope")
     if scope == "folder":
-        return restore.folder_ids(cat, bucket, _one(fields, "collection"), _one(fields, "path"))
+        # As they are: the name of a folder can start or end with a space.
+        collection, path = (fields.get(name, [""])[0] for name in ("collection", "path"))
+        return restore.folder_ids(cat, bucket, collection, path)
     if scope == "search":
         values: dict[str, Any] = {name: _one(fields, name) for name in library.FIELDS}
         values["state"] = ""
@@ -312,6 +332,7 @@ def add_restore_routes(
             "days": days,
             "error": error,
             "added": params.get("added"),
+            "left_out": params.get("left_out"),
             "shown": SHOWN,
             "free_left": None,
             "free_total": cost.free_download_bytes(),
@@ -369,12 +390,12 @@ def add_restore_routes(
             return _REFUSED
         back = local_url(_one(fields, "back"))
 
-        def work() -> int | None:
+        def work() -> restore.Added | None:
             with open_catalog() as cat, open_store() as store:
                 bucket = cat.last_bucket()
                 if bucket is None:
                     return None
-                return store.add(cat, bucket, _scope_ids(cat, bucket, fields)).added
+                return store.add(cat, bucket, _scope_ids(cat, bucket, fields))
 
         # Fixed words only: an error's text can hold a path or a database detail.
         try:
@@ -548,13 +569,13 @@ def add_restore_routes(
         if not restore.valid_basket_id(basket_id):
             return PlainTextResponse("No such basket.\n", 404)
 
-        def work() -> int:
+        def work() -> restore.Added:
             with open_catalog() as cat, open_store() as store:
                 found = store.basket(basket_id)
                 if found is None or found.requested_at is None:
-                    return 0
+                    return restore.Added()
                 where = restore.standing(found, store.downloads(basket_id), datetime.now(UTC))
-                return store.add_keys(cat, found.bucket, where.again).added
+                return store.add_keys(cat, found.bucket, where.again)
 
         try:
             added = await run_in_threadpool(work)

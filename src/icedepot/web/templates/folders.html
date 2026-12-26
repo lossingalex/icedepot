@@ -8,13 +8,13 @@
           {% with cover = folder.cover %}{% include "_folder_art.html" %}{% endwith %}
           <span class="text"><strong>{{ folder.name }}</strong>
           <span class="hint">{% if folder.files %}{{ folder.files|plural("file") }}, {{ folder.size|size }}{% else %}Empty{% endif %}</span></span>
-        </a></li>
+        </a>{% if csrf %}{% include "_folder_pick.html" %}{% endif %}</li>
 {% endmacro %}
 {% macro nothing_here() %}
       <div class="empty">
         {{ icon("folder") }}
         <h2>This folder is empty</h2>
-        <p>Drag files or folders onto it. Or tick files somewhere else, press <strong>Move to…</strong> and pick this folder.</p>
+        <p>Drag files or folders onto it. Or tick them somewhere else, press <strong>Move to…</strong> and pick this folder.</p>
         <p class="actions"><a class="button secondary" href="/browse">{{ icon("folder") }} See all folders</a></p>
       </div>
 {% endmacro %}
@@ -43,6 +43,7 @@
         {{ new_folder() }}
         <a class="button quiet" href="/move?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("folder-input") }} Move this folder</a>
         {% if view.total %}<a class="button quiet danger-text" href="/delete/folder?{{ {'collection': view.collection, 'path': view.path, 'back': back}|urlencode }}">{{ icon("trash-2") }} Delete this folder</a>{% endif %}
+        {% if in_s3 %}{% include "_in_s3.html" %}{% endif %}
         {% if csrf and not view.total %}
         <form method="post" action="/move/remove">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
@@ -73,7 +74,7 @@
       <div class="head-row">
         <div>
           <h1>Folders</h1>
-          <p class="lede"><span class="with-mouse">Drag files or folders to sort them.</span><span class="with-finger">Tick files and press Move to… to sort them.</span> Your files in Deep Archive don’t change.</p>
+          <p class="lede"><span class="with-mouse">Drag files or folders to sort them.</span><span class="with-finger">Tick files or folders and press Move to… to sort them.</span> Your files in Deep Archive don’t change.</p>
         </div>
         <div class="actions">
           {{ new_folder() }}
@@ -81,7 +82,7 @@
         </div>
       </div>
       {% endif %}
-      {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+      {% include "_added.html" %}
       {% include "_moved.html" %}
       <p class="notice" role="status" data-moving hidden>Moving…</p>
       <form method="post" action="/move/run" data-move hidden>
@@ -99,7 +100,7 @@
         <div>
           {% set files = view.files if view else none %}
           {% if folders or files and files.total %}{% include "_folder_list.html" %}{% else %}{{ nothing_here() }}{% endif %}
-          {% if view and view.files.total %}{% set lines = true %}{% include "_grid.html" %}{% endif %}
+          {% if view and view.files.total %}{% set lines = true %}{% include "_grid.html" %}{% elif folders %}{% include "_selection.html" %}{% endif %}
         </div>
       </div>
       {% else %}
@@ -113,7 +114,9 @@
         {% endif %}
         {% if view and view.files.total %}
           {% set files = view.files %}{% set cards = "Files" %}{% include "_grid.html" %}
-        {% elif not folders %}
+        {% elif folders %}
+          {% include "_selection.html" %}
+        {% else %}
           {{ nothing_here() }}
         {% endif %}
       {% endif %}

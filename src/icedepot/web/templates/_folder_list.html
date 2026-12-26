@@ -1,5 +1,5 @@
-{# What is in a folder, one line each, folders first (specs/archive-browsing). Expects `folders` (browse.Folder) with their `collection` (none: the folders are collections), `files` (browse.Page or none), `states`, `columns` and `sort` (browse.Sort) for the titles that sort; with `csrf`, tick boxes for the restore basket. #}
-{% set ticks = files and files.items and csrf %}
+{# What is in a folder, one line each, folders first (specs/archive-browsing). Expects `folders` (browse.Folder) with their `collection` (none: the folders are collections), `files` (browse.Page or none), `states`, `columns` and `sort` (browse.Sort) for the titles that sort; with `csrf`, tick boxes for the bar (_selection.html). #}
+{% set ticks = csrf and (folders or files and files.items) %}
 <table class="lines">
   <thead>
     <tr>
@@ -12,7 +12,7 @@
   <tbody>
     {% for folder in folders %}
     <tr>
-      {% if ticks %}<td></td>{% endif %}
+      {% if ticks %}<td>{% include "_folder_pick.html" %}</td>{% endif %}
       <td><a class="line" href="/browse?{{ ({'collection': collection, 'path': folder.path} if folder.path else {'collection': folder.name})|urlencode }}">{% with cover = folder.cover %}{% include "_folder_art.html" %}{% endwith %}<span class="text"><strong class="name">{{ folder.name }}</strong> <span class="hint">{{ folder.files|plural("file") if folder.files else "Empty" }}</span></span></a></td>
       <td class="type">Folder</td>
       <td class="date">{{ folder.day|local_day }}</td>

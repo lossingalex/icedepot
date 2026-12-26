@@ -1,4 +1,4 @@
-{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none, `lines` when the files were already listed, `cards` for larger tiles with their name and date under a title that closes them (then `closed`: the titles closed); with `csrf`, tick boxes and the selection bar, which adds files to the restore basket, moves them (specs/move-files) or deletes them (specs/archive-delete). #}
+{# A grid of archived files with its viewer (specs/archive-browsing). Expects `files` (browse.Page), `links` and `states`, `groups` (library.Group list) or none, `lines` when the files were already listed, `cards` for larger tiles with their name and date under a title that closes them (then `closed`: the titles closed); with `csrf`, tick boxes and the selection bar. #}
 {% if groups %}
   {% set seen = namespace(year="") %}
   {% for group in groups %}
@@ -33,15 +33,5 @@
   {% if links.next %}<a class="button secondary" href="{{ links.next }}">Next page</a>{% endif %}
 </nav>
 {% endif %}
-{% if csrf %}
-<form method="post" action="/restore/add" id="restore-pick" class="selection" data-selection>
-  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-  <input type="hidden" name="back" value="{{ back }}">
-  <strong aria-live="polite" data-selected>Selected files</strong>
-  <button type="submit" class="button">{{ icon("download") }} Add to restore basket</button>
-  <button type="submit" class="button quiet" formaction="/move">{{ icon("folder-input") }} Move to…</button>
-  <button type="submit" class="button quiet danger-text" formaction="/delete/files">{{ icon("trash-2") }} Delete…</button>
-  <button type="reset" class="button quiet">Clear</button>
-</form>
-{% endif %}
+{% include "_selection.html" %}
 {% include "_viewer.html" %}

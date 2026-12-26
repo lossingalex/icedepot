@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from icedepot.core import browse, catalog, places, restore
+from icedepot.core import browse, catalog, places, restore, s3_folders
 from icedepot.web import getting_started
 from icedepot.web.security import CSRF_FIELD
 
@@ -34,6 +34,7 @@ CHOICE_COOKIE_S = 365 * 24 * 3600
 COLUMNS = {"name": "Name", "type": "Type", "date": "Date", "size": "Size"}
 # The titles closed on a page with folders and files, such as "folders". Set by sections.js.
 CLOSED_COOKIE = "icedepot_closed"
+S3_LISTED = 10  # S3 folders shown for one folder
 
 log = logging.getLogger(__name__)
 
@@ -68,11 +69,13 @@ def _page_links(page: browse.Page, base: dict[str, str], path: str) -> dict[str,
     return links
 
 
+# What was just done, said once: not part of the address of a page.
+NOTICES = ("added", "left_out", "moved")
+
+
 def here(request: Request) -> str:
     """This page's local address, to come back to after adding files to the restore basket."""
-    query = urlencode(
-        [(k, v) for k, v in request.query_params.multi_items() if k not in ("added", "moved")]
-    )
+    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k not in NOTICES])
     return f"{request.url.path}?{query}" if query else request.url.path
 
 
@@ -96,6 +99,7 @@ def restore_context(request: Request, csrf: str) -> dict[str, Any]:
         "csrf_field": CSRF_FIELD,
         "back": here(request),
         "added": request.query_params.get("added", "") if csrf else "",
+        "left_out": request.query_params.get("left_out", "") if csrf else "",
         "scope": None,
         "moved": request.app.state.moves.find(request.query_params.get("moved")) if csrf else None,
     }
@@ -193,6 +197,9 @@ def add_browse_routes(
                     found = browse.folder(cat, bucket, collection, path, offset=offset, sort=order)
                     context["view"] = found
                     context["states"] = restore_states(bucket)
+                    if bucket and found.total:
+                        at = (collection, found.path)
+                        context["in_s3"] = s3_folders.find(cat, bucket, at, S3_LISTED)
                 else:
                     context["collections"] = browse.collections(cat, bucket, order)
                 if as_tree:

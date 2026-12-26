@@ -658,3 +658,63 @@ def test_folder_catalog_cannot_be_read(s3: Any) -> None:
     catalog.catalog_path().write_bytes(b"not a catalog at all")
     answer = page.post("/move/new", name="x")
     assert answer.status_code == 409 and NO_CATALOG in words(answer.text)
+
+
+# --- several folders at once -----------------------------------------------------------
+
+
+def test_folders_and_a_file_move_together(s3: Any) -> None:
+    page = Page()
+    with catalog.open_catalog() as cat:
+        bf.add(cat, "Alps/IMG_9.jpg", collection="trips", bucket=BUCKET)
+    ticked = {
+        "folder": ["trips/Samui", "trips/Alps", "trips/Alps"],
+        "file": [reference("data/trips/notes.txt")],
+        "back": "/browse?collection=trips",
+    }
+    before = where()
+    answer = page.post("/move", **ticked)
+    text = words(answer.text)
+    assert answer.status_code == 200 and where() == before
+    assert "Move 2 folders and 1 file 5 files" in text and "Samui, Alps, notes.txt" in text
+    assert re.findall(r'type="hidden" name="folder" value="([^"]*)"', answer.text) == [
+        "trips/Samui",
+        "trips/Alps",
+    ]
+    url = page.move(**ticked, to="phone")
+    assert "5 files moved to phone ." in words(page.get(url))
+    now = where()
+    assert now["trips/Samui/beach/IMG_2.jpg"] == "phone/Samui/beach/IMG_2.jpg"
+    assert now["trips/Alps/IMG_9.jpg"] == "phone/Alps/IMG_9.jpg"
+    assert now["trips/notes.txt"] == "phone/notes.txt"
+    assert len(records(s3)) == 1  # one move, so one undo
+    page.post("/move/undo", move=parse_qs(urlsplit(url).query)["moved"][0], back=url)
+    assert where() == before
+
+
+def test_a_folder_does_not_move_into_another_ticked_one(s3: Any) -> None:
+    page = Page()
+    answer = page.post("/move/run", folder=["trips", "phone"], to="phone", back="/browse")
+    assert answer.status_code == 409 and moves.Why.INTO_ITSELF.value in words(answer.text)
+    assert "Move 2 folders" in words(answer.text)
+    assert records(s3) == [] and where() == UNMOVED
+
+
+def test_empty_folders_move_and_go_together(s3: Any) -> None:
+    page = Page()
+    for name in ("Family", "Work"):
+        new_folder(page, name)
+    form = page.post("/move", folder=["Family", "Work"], back="/browse")
+    assert "<h1>Move 2 folders</h1>" in form.text
+    url = page.move(folder=["Family", "Work"], to="trips", back="/browse")
+    assert "Empty folders moved to trips ." in words(page.get(url))
+    both = ["trips/Family", "trips/Work"]
+    answer = page.post("/move/remove", folder=both, back="/browse?collection=trips")
+    url = answer.headers["location"]
+    assert "The empty folders are removed." in words(page.get(url))
+    answer = page.post("/move/undo", move=parse_qs(urlsplit(url).query)["moved"][0], back=url)
+    assert "Undone: the folders are back." in words(page.get(answer.headers["location"]))
+    answer = page.post("/move/remove", folder=[*both, "trips/Samui"], back="/browse")
+    assert answer.status_code == 409 and moves.Why.NOT_EMPTY.value in words(answer.text)
+    with catalog.open_read_only() as cat:
+        assert len(cat.folders(BUCKET)) == 2

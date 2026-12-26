@@ -1,4 +1,4 @@
-{# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`, `cards` (its type and date too); with `csrf`, a tick box for the restore basket. #}
+{# One archived file of a grid (specs/archive-browsing). Expects `item` (browse.Item), `states`, `captions`, `cards` (its type and date too); with `csrf`, a tick box for the bar (_selection.html). #}
 {% set state = states.get(item.key) %}
 <li class="tile {{ item.kind }}">
   <a href="/file?id={{ item.id }}" {% include "_view_data.html" %}>

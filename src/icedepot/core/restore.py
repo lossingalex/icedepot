@@ -36,7 +36,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from icedepot.core import auth, browse, config, cost, live_photos, search
+from icedepot.core import auth, browse, config, cost, live_photos, places, search
 from icedepot.core.catalog import STATUS_VERIFIED, Catalog
 
 log = logging.getLogger(__name__)
@@ -872,12 +872,10 @@ def standing(basket: Basket, records: dict[str, Download], now: datetime) -> Sta
 
 def folder_ids(cat: Catalog, bucket: str, collection: str, path: str = "") -> list[int]:
     """Ids of the verified files of ``bucket`` under a folder of a collection, subfolders too."""
-    path = path.strip().strip("/")
-    prefix = f"{path}/" if path else ""
     rows = cat.query(
         "SELECT id FROM objects WHERE bucket = ? AND status = ? AND place_collection = ? "
-        "AND substr(place_path, 1, ?) = ? ORDER BY place_path COLLATE NOCASE, id",
-        (bucket, STATUS_VERIFIED, collection, len(prefix), prefix),
+        "AND place_path >= ? AND place_path < ? ORDER BY place_path COLLATE NOCASE, id",
+        (bucket, STATUS_VERIFIED, collection, *places.below(path.strip("/"))),
     )
     return [int(row[0]) for row in rows]
 

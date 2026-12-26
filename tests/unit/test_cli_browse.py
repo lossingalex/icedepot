@@ -89,3 +89,24 @@ def test_wrong_month(archived: dict[str, str]) -> None:
     result = runner.invoke(cli.app, ["timeline", "July"])
     assert result.exit_code == 1
     assert "YYYY-MM" in result.output
+
+
+def test_where_a_folder_is_in_s3(archived: dict[str, str]) -> None:
+    result = runner.invoke(cli.app, ["folders", COLLECTION, "Koh Samui", "--s3"])
+    assert result.exit_code == 0
+    assert "The files of photos-2019/Koh Samui are in 1 S3 folder:" in result.output
+    assert "data/photos-2019/Koh Samui/  2 files\n" in result.output
+    assert "prefix=data/photos-2019/Koh%20Samui/" in result.output
+    with catalog.open_catalog() as cat:
+        key = "data/photos-2019/Koh Samui/IMG_1.jpg"
+        cat.set_places(BUCKET, [(key, "Family", "IMG_1.jpg")], {}, None, None, (("Empty", ""),))
+    moved = runner.invoke(cli.app, ["folders", "Family", "--s3"])
+    assert "data/photos-2019/Koh Samui/  1 file of the 2 in it\n" in moved.output
+    empty = runner.invoke(cli.app, ["folders", "Empty", "--s3"])
+    assert empty.exit_code == 0 and "Empty is empty: S3 holds nothing for it." in empty.output
+
+
+@pytest.mark.parametrize("args", [[], ["nowhere"]])
+def test_no_folder_to_look_for_in_s3(archived: dict[str, str], args: list[str]) -> None:
+    result = runner.invoke(cli.app, ["folders", *args, "--s3"])
+    assert result.exit_code == 1 and "Error: " in result.output

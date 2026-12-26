@@ -1144,6 +1144,17 @@ def test_only_an_empty_folder_is_removed(cat: catalog.Catalog) -> None:
         assert refused.value.why is why
 
 
+def test_several_empty_folders_are_removed_together(cat: catalog.Catalog) -> None:
+    for name in ("one/deep", "two", "three"):
+        make(cat, new(cat, "trips", name))
+    one, two = ("trips", "one"), ("trips", "two")
+    planned = moves.plan_remove(cat, BUCKET, one, two, ("trips", "one/deep"))
+    assert planned.gone == (one, ("trips", "one/deep"), two)
+    with pytest.raises(moves.MoveError) as refused:
+        moves.plan_remove(cat, BUCKET, two, ("trips", "Samui"))
+    assert refused.value.why is moves.Why.NOT_EMPTY
+
+
 def test_a_new_folder_is_recorded_and_undone(s3: Any, tmp_path: Path) -> None:
     archive_folder(make_folder(tmp_path / "trips"), s3)
     with catalog.open_catalog() as cat:
