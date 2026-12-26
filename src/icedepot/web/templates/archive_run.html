@@ -140,7 +140,7 @@
       <div class="banner"><p>{{ words.left_out }}, and none could be read. There is nothing to archive until they can be. The list below says why.</p><div class="actions">{{ go_on("Read them again") }}{{ take_off() }}</div></div>
       {{ plan_listings() }}
       {% else %}
-      <p class="saved-in">{{ icon("folder") }} <span>Saved in <strong>{{ s.into }}</strong></span></p>
+      <p class="saved-in">{{ icon("folder") }} <span>Will be saved in <strong>{{ s.into|replace("/", " / ") }}</strong></span></p>
       <p>IceDepot found {{ s.scan.files|length|plural("chosen file" if s.scan.chosen_only else "file") }}, {{ s.scan.total_bytes|size }}. Nothing has been uploaded yet.</p>
       {% if s.scan.ruled_out %}<p class="notice">{{ s.scan.ruled_out|length|plural("more file" if s.scan.files else "file") }}, {{ s.scan.ruled_out_bytes|size }}, {{ "is" if s.scan.ruled_out|length == 1 else "are" }} left out by <a href="/settings#leave-out">your rules</a>. The list below names {{ "it" if s.scan.ruled_out|length == 1 else "them" }}.</p>{% endif %}
       {% if s.left_out %}<div class="banner"><p>{{ words.left_out }} could not be read or used. IceDepot archives the others only. The lists below say why.</p>{{ go_on("Read them again") }}</div>{% endif %}

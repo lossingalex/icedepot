@@ -208,6 +208,43 @@ def test_the_folder_field_is_in_sight() -> None:
     assert "collection" not in html.lower()
 
 
+def the_box(html: str) -> str:
+    """The box that keeps the name, as a screen reader says it."""
+    [label] = re.findall(r"<label[^>]*><input[^>]*keep_name.*?</label>", html, re.DOTALL)
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", label)).split())
+
+
+def test_the_two_folders_are_told_apart(folder: Path) -> None:
+    page = Page(fakes.overview())
+    first = page.get("/archive").text
+    assert the_box(first) == "Put it in its own subfolder, name of the folder"
+    chosen = page.get(f"/archive?{urlencode({'folder': str(folder), 'into': 'photo'})}").text
+    assert ">On your computer: folder or file to archive</label>" in chosen
+    assert ">Save it in this IceDepot folder</label>" in chosen
+    assert the_box(chosen) == "Put it in its own subfolder, 2019"
+    assert "Will be saved in <strong>photo / 2019</strong>" in chosen
+    # The line cannot follow without the script, and says so.
+    [without] = re.findall(r'<noscript><p class="hint">(.*?)</p>', chosen)
+    assert "The review shows the folder" in without
+
+
+def test_the_words_for_chosen_files(folder: Path) -> None:
+    page = Page(fakes.overview())
+    names = {"folder": str(folder), "file": ["a.jpg", "c.txt"]}
+    two = page.get(f"/archive?{urlencode(names, doseq=True)}").text
+    assert ">On your computer: folder of the files</label>" in two
+    assert ">Save them in this IceDepot folder</label>" in two
+    assert the_box(two) == "Put them in their own subfolder, 2019"
+    one = page.get(f"/archive?{urlencode({'folder': str(folder), 'file': 'a.jpg'})}").text
+    assert ">Save it in this IceDepot folder</label>" in one
+
+
+def test_the_name_is_shown_as_text() -> None:
+    html = Page(fakes.overview()).get(f"/archive?{urlencode({'folder': '/x/A & <b>B'})}").text
+    assert "A &amp; &lt;b&gt;B</span></span></label>" in html
+    assert "<b>B" not in html
+
+
 def test_folders_of_the_archive_are_suggested(
     folder: Path, tmp_path: Path, session: boto3.Session
 ) -> None:
@@ -283,6 +320,7 @@ def test_the_line_below_the_field(
     monkeypatch.setattr(destination, "known", lambda *_: {"photo": 1234, "empty": 0})
     line = asked(Page(fakes.overview()), typed, keep=keep, folder=folder)["line"]
     assert (line["path"], line["new"], line["problem"]) == (path, new, "")
+    assert line["shown"] == path.replace("/", " / ")
     assert note in line["note"]
 
 
@@ -956,7 +994,7 @@ def test_plan_with_a_folder_of_the_archive(folder: Path) -> None:
     page.post("/archive/plan", folder=str(folder), into="Trips")
     text = page.text("/archive/run")
     assert "Review Trips/2019" in text
-    assert "Saved in Trips/2019" in text
+    assert "Will be saved in Trips / 2019" in text
 
 
 def test_the_review_says_what_stays_elsewhere(

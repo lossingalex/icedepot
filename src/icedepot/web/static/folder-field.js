@@ -23,6 +23,7 @@
   var offered = null;
   var touched = input.value !== "" && !input.hasAttribute("data-of-folder");
   var folderTyped = false;
+  var edits = 0;
 
   function part(name) {
     return field.querySelector("[data-" + name + "]");
@@ -99,12 +100,12 @@
   function tell(answer) {
     var line = answer.line;
     part("path").hidden = !!line.problem;
-    part("path").querySelector("strong").textContent = line.path;
+    part("path").querySelector("strong").textContent = line.shown;
     part("new").hidden = !line.new;
     say(part("problem"), line.problem);
     say(part("note"), line.note);
     if (part("name")) {
-      part("name").textContent = answer.name ? " “" + answer.name + "”" : "";
+      part("name").textContent = answer.name || part("name").getAttribute("data-name");
     }
     offered = line.offer;
     part("offer").hidden = !offered;
@@ -143,6 +144,7 @@
   }
 
   function changed() {
+    edits += 1;
     touched = true;
     if (filled) {
       filled.hidden = true;
@@ -246,18 +248,24 @@
     }
   });
   // Also after the Back button, which can bring back what was typed. Safari keeps the whole page and
-  // empties a field with autocomplete="off" right after this event: put the text back.
+  // puts a field with autocomplete="off" back to how the page came, right after this event or, after
+  // a quick return, a moment later: put it back both times, unless the user changed it meanwhile.
   window.addEventListener("pageshow", function (event) {
     var typed = input.value;
     var kept = keep && keep.checked;
-    window.setTimeout(function () {
-      if (event.persisted) {
+    var before = edits;
+    function again() {
+      if (event.persisted && edits === before) {
         input.value = typed;
         if (keep) {
           keep.checked = kept;
         }
       }
       ask();
-    }, 0);
+    }
+    window.setTimeout(again, 0);
+    if (event.persisted) {
+      window.setTimeout(again, 300);
+    }
   });
 })();
