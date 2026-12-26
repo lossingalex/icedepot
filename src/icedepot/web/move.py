@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Moving files and folders in the Folders page and the library (specs/move-files).
 
-``GET /move`` (a folder, or one file) and ``POST /move`` (ticked files) show where they can go
+``GET /move`` (a folder, or one file) and ``POST /move`` (what is ticked) show where they can go
 and change nothing. ``POST /move/run`` moves them: from that page, or from a file or a folder
 dropped on another folder. ``POST /move/undo`` takes the last move back. A move writes one
 record in the bucket and changes the catalog. ``POST /move/new`` makes an empty folder and
-``POST /move/remove`` removes one, in the same way, and both can be undone too. The files in
+``POST /move/remove`` removes empty ones, in the same way, and both can be undone too. The files in
 Deep Archive are not touched, and nothing on this computer is. The pages get fixed texts only: an
 error's own text goes to the server's log.
 """
@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from icedepot.core import auth, browse, catalog, moves, places
 from icedepot.web import shown
 from icedepot.web.archive import REFUSED, form_lists
+from icedepot.web.browse import NOTICES
 from icedepot.web.delete import NO_CATALOG, NOT_SIGNED_IN
 from icedepot.web.restore import local_url
 from icedepot.web.security import CSRF_FIELD, csrf_token
@@ -97,11 +98,33 @@ def folder_url(place: moves.Place) -> str:
     return f"/browse?{urlencode(pairs)}"
 
 
+def still_there(open_catalog: OpenCatalog, url: str) -> str:
+    """``url``, or when it is the page of a folder that is gone, the nearest one above it."""
+    parts = urlsplit(url)
+    query = parse_qs(parts.query)
+    asked = (_one(query, "collection"), browse.clean_path(_one(query, "path")))
+    if parts.path != "/browse" or not asked[0]:
+        return url
+    place = asked
+    try:
+        with open_catalog() as cat:
+            while place != moves.TOP:
+                try:
+                    browse.folder(cat, cat.last_bucket(), *place, limit=1)
+                except browse.BrowseError:
+                    place = moves.parse(places.join(*place).rpartition("/")[0])
+                else:
+                    return url if place == asked else folder_url(place)
+    except catalog.CatalogError as error:
+        log.warning("Catalog not read: %s", error)
+    return "/browse"
+
+
 def with_moved(url: str, id: str) -> str:
     """The page to go back to, saying what was just moved."""
     parts = urlsplit(url)
     query = parse_qs(parts.query, keep_blank_values=True)
-    kept = [(k, v) for k, vs in query.items() for v in vs if k not in (MOVED_FIELD, "added")]
+    kept = [(k, v) for k, vs in query.items() for v in vs if k not in NOTICES]
     return f"{parts.path}?{urlencode([*kept, (MOVED_FIELD, id)])}"
 
 
@@ -112,6 +135,16 @@ class Chosen:
     keys: tuple[str, ...]
     folders: tuple[moves.Place, ...]
 
+    @property
+    def text(self) -> str:
+        """How many of each, such as "2 folders and 3 files"."""
+        parts = [
+            f"{count:,} {word if count == 1 else word + 's'}"
+            for count, word in ((len(self.folders), "folder"), (len(self.keys), "file"))
+            if count
+        ]
+        return " and ".join(parts)
+
 
 def chosen(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> Chosen:
     """The files and folders of a form. Raises MoveError when a file is not what it was."""
@@ -121,8 +154,8 @@ def chosen(cat: catalog.Catalog, bucket: str, fields: dict[str, list[str]]) -> C
         if found is None or found.bucket != bucket:
             raise moves.MoveError(moves.Why.CHANGED)
         keys.append(found.key)
-    folders = tuple(moves.parse(text) for text in fields.get("folder", []))
-    return Chosen(tuple(keys), folders)
+    folders = tuple(dict.fromkeys(moves.parse(text) for text in fields.get("folder", [])))
+    return Chosen(tuple(dict.fromkeys(keys)), folders)
 
 
 def _one(fields: dict[str, list[str]], name: str) -> str:
@@ -176,14 +209,18 @@ def add_move_routes(
             log.warning("Move page: catalog not read: %s", error)
             return {**context, "error": NO_CATALOG}, 503
         count = len(what.keys) + len(what.folders)
+        total = len(home.files) + home.already
+        # Of ticked files alone, the videos of their Live Photos count too.
+        several = what.text if what.folders else f"{total:,} files"
         return {
             **context,
             "what": what,
             "files": fields.get(shown.FILE_FIELD, []),
             "folders": [places.join(*one) for one in what.folders],
+            "title": names[0] if count == 1 else several,
             "names": names[:LISTED],
             "more": max(0, count - LISTED),
-            "total": len(home.files) + home.already,
+            "total": total,
             "moved": len(home.files),
             "tree": tree,
             # The folder they are in, until another one is chosen.
@@ -212,7 +249,7 @@ def add_move_routes(
 
     @app.post("/move", response_class=HTMLResponse)
     async def move_choice(request: Request) -> Response:
-        """Where the ticked files can go. Changes nothing."""
+        """Where the ticked files and folders can go. Changes nothing."""
         fields = await form_lists(request, settings.token)
         if fields is None:
             return REFUSED
@@ -226,19 +263,10 @@ def add_move_routes(
             return None, OTHER_BUCKET
         return connection, ""
 
-    def back_to(url: str, target: moves.Place | None) -> str:
-        """``url``, or the target when the folder that ``url`` shows is empty now."""
-        parts = urlsplit(url)
-        query = parse_qs(parts.query)
-        collection = _one(query, "collection")
-        if parts.path != "/browse" or not collection:
-            return url
-        try:
-            with open_catalog() as cat:
-                browse.folder(cat, cat.last_bucket(), collection, _one(query, "path"), limit=1)
-        except (browse.BrowseError, catalog.CatalogError):
-            return folder_url(target or moves.TOP)
-        return url
+    def back_to(url: str, target: moves.Place | None = None) -> str:
+        """``url``, or when its folder is gone the target, else the folder above it."""
+        there = still_there(open_catalog, url)
+        return folder_url(target) if target is not None and there != url else there
 
     def move(fields: dict[str, list[str]]) -> str:
         """Do the move a form asks for. The address to go to. Raises MoveError, CatalogError."""
@@ -304,7 +332,7 @@ def add_move_routes(
             log.warning("Undo a move: catalog not read: %s", error)
             return url, NO_CATALOG
         made = done.keep(plan, None, undone=True, did=last.did)
-        return with_moved(back_to(url, None), made.id), ""
+        return with_moved(back_to(url), made.id), ""
 
     @app.post("/move/undo", response_class=HTMLResponse)
     async def undo_move(request: Request) -> Response:
@@ -331,14 +359,14 @@ def add_move_routes(
         return with_moved(back_to(local_url(_one(fields, "back"), "/browse"), inside), made.id)
 
     def remove_folder(fields: dict[str, list[str]]) -> str:
-        """Remove the empty folder of a form, as ``new_folder`` makes one."""
-        folder = moves.parse(_one(fields, "folder"))
+        """Remove the empty folders of a form, as ``new_folder`` makes one."""
+        folders = [moves.parse(text) for text in fields.get("folder", [])]
         with open_catalog() as cat:
-            plan = moves.plan_remove(cat, cat.last_bucket() or "", folder)
+            plan = moves.plan_remove(cat, cat.last_bucket() or "", *folders)
         carry_out(plan)
-        above = moves.parse(places.join(*folder).rpartition("/")[0])
-        made = done.keep(plan, folder, did=REMOVED)
-        return with_moved(back_to(local_url(_one(fields, "back"), "/browse"), above), made.id)
+        # Several are only counted: no single one is the folder that was removed.
+        made = done.keep(plan, folders[0] if len(folders) == 1 else None, did=REMOVED)
+        return with_moved(back_to(local_url(_one(fields, "back"), "/browse")), made.id)
 
     async def change(
         request: Request, work: Callable[[dict[str, list[str]]], str], again: bool

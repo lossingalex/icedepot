@@ -359,6 +359,8 @@ def test_making_room_soon_does_not_hold_the_caller(
     assert left and all(one.daemon for one in left)  # the program can end meanwhile
     go.set()
     assert keeper.make_room_soon(10, 30)  # waits for the first one, then fails too
+    for one in left:
+        one.join(30)  # the first one lets the other go before it writes its own line
     assert caplog.text.count("could not be kept within their limit") == 2
 
 

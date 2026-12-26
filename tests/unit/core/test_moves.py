@@ -1144,6 +1144,17 @@ def test_only_an_empty_folder_is_removed(cat: catalog.Catalog) -> None:
         assert refused.value.why is why
 
 
+def test_several_empty_folders_are_removed_together(cat: catalog.Catalog) -> None:
+    for name in ("one/deep", "two", "three"):
+        make(cat, new(cat, "trips", name))
+    one, two = ("trips", "one"), ("trips", "two")
+    planned = moves.plan_remove(cat, BUCKET, one, two, ("trips", "one/deep"))
+    assert planned.gone == (one, ("trips", "one/deep"), two)
+    with pytest.raises(moves.MoveError) as refused:
+        moves.plan_remove(cat, BUCKET, two, ("trips", "Samui"))
+    assert refused.value.why is moves.Why.NOT_EMPTY
+
+
 def test_a_new_folder_is_recorded_and_undone(s3: Any, tmp_path: Path) -> None:
     archive_folder(make_folder(tmp_path / "trips"), s3)
     with catalog.open_catalog() as cat:
@@ -1187,8 +1198,8 @@ def test_empty_folders_reach_the_other_computer(s3: Any, tmp_path: Path) -> None
     assert sync.sync(s3, BUCKET, folder=one).action is sync.Action.UPLOADED
     # Both changed: each made a folder, and the first removed its own.
     make_in(s3, "trips", "New", two)
-    assert moves.forget_folder(
-        ("Family", ""), BUCKET, s3=s3, open_catalog=lambda: catalog.open_catalog(one)
+    assert moves.forget_folders(
+        [("Family", "")], BUCKET, s3=s3, open_catalog=lambda: catalog.open_catalog(one)
     )
     make_in(s3, "trips", "One", one)
     sync.sync(s3, BUCKET, folder=one)
@@ -1252,10 +1263,10 @@ def test_a_folder_is_forgotten_after_its_files_were_deleted(s3: Any, tmp_path: P
     make_in(s3, "trips", "Samui/new/one")
     make_in(s3, "trips", "Samui 2")
     before = moves.read(s3, BUCKET).names
-    assert moves.forget_folder(("trips", "Samu"), BUCKET, s3=s3) is None
-    assert moves.forget_folder(moves.TOP, BUCKET, s3=s3) is None
+    assert moves.forget_folders([("trips", "Samu")], BUCKET, s3=s3) is None
+    assert moves.forget_folders([moves.TOP], BUCKET, s3=s3) is None
     assert moves.read(s3, BUCKET).names == before
-    record = moves.forget_folder(("trips", "Samui"), BUCKET, s3=s3)
+    record = moves.forget_folders([("trips", "Samui")], BUCKET, s3=s3)
     assert moves.read(s3, BUCKET).names == [*before, record]
     assert folders_in() == ["trips/Samui 2"]
     with rebuild.rebuild(s3, BUCKET, use_snapshots=False).catalog as rebuilt:

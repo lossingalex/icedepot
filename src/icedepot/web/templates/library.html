@@ -7,7 +7,7 @@
     {% if files is not none and folders %}
     <p class="lede" aria-live="polite">{{ files.total|plural("file") }}{% if files.total %}, {{ size|size }}{% endif %}{% if values.q %} for <q>{{ values.q }}</q>{% endif %}</p>
     {% endif %}
-    {% if added %}<p class="notice" role="status">{{ added|int|plural("file") }} added to the restore basket. <a href="/restore">See the basket</a></p>{% endif %}
+    {% include "_added.html" %}
     {% include "_moved.html" %}
     {% if folders or error %}
     <form class="search" method="get" action="/library" role="search">

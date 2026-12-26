@@ -213,7 +213,7 @@ def add_command(
                     ids = restore.search_ids(cat, name, query)
                 if not ids:
                     raise _fail("No archived file found there.")
-                result = store.add(cat, name, ids)
+                result = store.add(cat, name, whole=ids)
             basket = store.open_basket(name)
     except (catalog.CatalogError, restore.RestoreError) as error:
         raise _fail(str(error)) from None

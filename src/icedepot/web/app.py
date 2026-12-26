@@ -65,7 +65,9 @@ from icedepot.web.wifi import WifiAccess, add_wifi_routes
 
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
-templates.env.globals.update(SignIn=auth.SignIn, Status=health.Status)
+templates.env.globals.update(
+    SignIn=auth.SignIn, Status=health.Status, basket_files=restore_core.MAX_FILES
+)
 templates.env.filters.update(
     size=archive_job.format_size, money=cost.format_money, gb=restore_core.gigabytes
 )

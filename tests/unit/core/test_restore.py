@@ -15,7 +15,7 @@ import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from moto import mock_aws
 
-from icedepot.core import catalog, cost, media, restore, search
+from icedepot.core import browse, catalog, cost, media, restore, search
 from tests import browse_fixtures as bf
 from tests.s3_checksums import BUCKET, REGION, make_bucket
 from tests.unit.setup_stack.test_restore_function import load_function as load_restore_function
@@ -173,9 +173,48 @@ def test_fill_by_folder_month_and_search(cat: catalog.Catalog) -> None:
     assert keys(found) == ["data/trip/day 2/c.mov"]
 
 
-def test_all_ids_stops_past_the_limit() -> None:
-    pages = {0: ([1, 2], 10), 2: ([3, 4], 10), 4: ([5, 6], 10)}
-    assert restore.all_ids(lambda offset: pages[offset], limit=3) == [1, 2, 3]
+def test_a_month_or_a_search_of_several_pages(
+    cat: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(browse, "MAX_PAGE_SIZE", 1)
+    assert restore.month_ids(cat, BUCKET, 2019, 7) == ids(cat, "a.jpg", "day 2/b.jpg")
+    assert restore.month_ids(cat, BUCKET, 2018, 7) == []
+    query = search.make_query(folder="trip", limit=1)
+    assert sorted(restore.search_ids(cat, BUCKET, query)) == sorted(
+        ids(cat, "a.jpg", "day 2/b.jpg", "day 2/c.mov")
+    )
+
+
+def test_a_month_holds_the_videos_of_its_live_photos_too(cat: catalog.Catalog) -> None:
+    """Also when they stand together: the page of a month shows them only with their photos."""
+    for name in ("x", "y"):
+        bf.add(cat, f"{name}.mov", kind="video", duration_s=2.0, mtime="2021-03-01T08:00:00")
+        bf.add(cat, f"{name}.heic", kind="photo", mtime="2021-03-05T08:00:00")
+    assert len(set(restore.month_ids(cat, bf.BUCKET, 2021, 3))) == 4
+
+
+def test_a_folder_too_big_for_one_basket_comes_in_several(
+    cat: catalog.Catalog, store: restore.Store, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(restore, "MAX_FILES", 2)
+
+    def add(*chosen: str, at: datetime = NOW) -> tuple[int, int, int]:
+        whole = restore.folder_ids(cat, BUCKET, "trip")
+        done = store.add(cat, BUCKET, ids(cat, *chosen), lambda: at, whole=whole)
+        return done.added, done.underway, done.left_out
+
+    assert add() == (2, 0, 1)
+    assert add() == (0, 0, 1)  # the same basket: nothing was asked for yet
+    restore.request(store, s3, BUCKET, tier="Bulk", days=3, clock=clock)
+    assert add() == (1, 2, 0)
+    assert [item.path for item in store.open_basket(BUCKET).items] == ["day 2/c.mov"]
+    store.clear(BUCKET)
+    assert add("a.jpg") == (2, 1, 0)  # chosen by hand: asked for again
+    store.clear(BUCKET)
+    # Nobody looked at the request since: 2 days to be ready, 3 days kept, the rest of a day.
+    assert add(at=NOW + timedelta(days=5)) == (1, 2, 0)
+    store.clear(BUCKET)
+    assert add(at=NOW + timedelta(days=7)) == (2, 0, 1)
 
 
 def test_store_on_disk_and_newer_version(tmp_path: Path) -> None:
@@ -647,6 +686,32 @@ def test_file_states(cat: catalog.Catalog, store: restore.Store, s3: Any) -> Non
     after = restore.file_states(store, BUCKET, NOW + timedelta(days=2))
     assert after[b].until == late
     assert b not in restore.file_states(store, BUCKET, NOW + timedelta(days=9))
+
+
+def test_a_refused_file_asked_for_again_later(
+    cat: catalog.Catalog, store: restore.Store, s3: Any
+) -> None:
+    """Its restore counts from then, not from the first request of its basket."""
+    store.add(cat, BUCKET, ids(cat, "a.jpg", "day 2/b.jpg"))
+    asked = restore.request(store, s3, BUCKET, tier="Bulk", days=3, clock=clock)
+    a, b = "data/trip/a.jpg", "data/trip/day 2/b.jpg"
+    with store._db as raw:
+        raw.execute("UPDATE items SET state = 'requested', expires_at = NULL")
+        raw.execute("UPDATE items SET state = 'failed' WHERE key = ?", (b,))
+    later = NOW + timedelta(days=10)
+    with store._db as raw:
+        raw.execute(
+            "UPDATE items SET state = 'requested', requested_at = ? WHERE key = ?",
+            (later.isoformat(), b),
+        )
+    states = restore.file_states(store, BUCKET, later)
+    assert states == {
+        b: restore.FileState(
+            "requested", (later + timedelta(hours=48)).isoformat(), asked.basket.id
+        )
+    }
+    assert a not in states
+    assert restore.file_states(store, BUCKET, later + timedelta(days=6)) == {}
 
 
 def _basket(*items: restore.Item) -> restore.Basket:

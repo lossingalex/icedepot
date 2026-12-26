@@ -1,0 +1,2 @@
+{# The tick box of a folder in Folders (specs/archive-browsing). Expects `folder` (browse.Folder) and its `collection` (none: the folder is one). #}
+<label class="pick"><input type="checkbox" name="folder" value="{{ collection or folder.name }}{% if folder.path %}/{{ folder.path }}{% endif %}" form="restore-pick" data-size="{{ folder.size }}" aria-label="Select the folder {{ folder.name }}"></label>

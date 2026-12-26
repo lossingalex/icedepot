@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Deleting a folder, or ticked files, in the Folders page and the library (specs/archive-delete).
+"""Deleting folders and ticked files in the Folders page and the library (specs/archive-delete).
 
-``GET /delete/folder`` (a folder) and ``POST /delete/files`` (ticked files) show what leaves the
+``GET /delete/folder`` (a folder) and ``POST /delete/files`` (what is ticked) show what leaves the
 archive and what stays in other folders, and change nothing. ``POST /delete/run`` deletes, when
 the form carries the CSRF token, the plan that was shown (``PlacePlan.fingerprint``) and, when a
 file leaves the archive, the word ``delete``. The delete then runs as the server's one run (see
@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -52,7 +52,7 @@ from icedepot.web.delete import (
     helped_by_signing_in,
 )
 from icedepot.web.file import wants_part
-from icedepot.web.move import chosen, folder_url
+from icedepot.web.move import Chosen, chosen, folder_url, still_there
 from icedepot.web.restore import local_url
 from icedepot.web.runner import ArchiveRunner
 from icedepot.web.security import CSRF_FIELD, csrf_token
@@ -84,8 +84,8 @@ UNEXPECTED = (
     f"{_DETAILS}"
 )
 REFUSED_FILE = (
-    "The delete stopped before the end: a file could not be deleted. The files that are left are "
-    f"still in the folder. Delete it again to go on. {_DETAILS}"
+    "The delete stopped before the end: a file could not be deleted. The files that are left "
+    f"still show in Folders. Delete them again to go on. {_DETAILS}"
 )
 PARTLY = (
     "For some files IceDepot does not know whether they were deleted. The catalog records them "
@@ -93,12 +93,12 @@ PARTLY = (
     "shows those that are still there."
 )
 NOT_MOVED = (
-    "The files that stay in the archive could not be taken out of the folder, so it still shows "
-    f"them. Delete it again to go on. {_DETAILS}"
+    "The files that stay in the archive could not be taken out of what you deleted, so they still "
+    f"show there. Delete them again to go on. {_DETAILS}"
 )
 
 AFTERWARDS = (
-    "The delete is done, but the empty folder, the catalog snapshot or the bucket's lock had a "
+    "The delete is done, but an empty folder, the catalog snapshot or the bucket's lock had a "
     f"problem afterwards. {_DETAILS}"
 )
 
@@ -109,7 +109,7 @@ log = logging.getLogger(__name__)
 class RunView:
     """The last delete of this server run, for its page."""
 
-    name: str  # what is deleted, such as a folder's name
+    name: str  # what is deleted, such as a folder's name or "2 folders"
     wanted: place_delete.PlacePlan
     back: str  # the page to go to afterwards
     again: str = ""  # the page of the plan, when a link can show it again
@@ -273,6 +273,11 @@ def _parent(place: moves.Place) -> moves.Place:
     return moves.parse(places.join(*place).rpartition("/")[0])
 
 
+def one_folder(what: Chosen | place_delete.PlacePlan) -> moves.Place | None:
+    """The folder, when it is the only thing chosen."""
+    return what.folders[0] if len(what.folders) == 1 and not what.keys else None
+
+
 def add_delete_place_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -285,6 +290,7 @@ def add_delete_place_routes(
 ) -> None:
     csrf = csrf_token(settings.token)
     base = {"csrf": csrf, "csrf_field": CSRF_FIELD, "confirm_word": archive_delete.CONFIRM_WORD}
+    page_base = {**base, "first": FIRST, "listed": LISTED}
 
     def signs(problem: str) -> dict[str, bool]:
         return {
@@ -295,13 +301,14 @@ def add_delete_place_routes(
     def page(request: Request, context: dict[str, Any], code: int = 200) -> HTMLResponse:
         problem = context.get("error", "")
         return templates.TemplateResponse(
-            request, "delete_places.html", {**base, **signs(problem), **context}, code
+            request, "delete_places.html", {**page_base, **signs(problem), **context}, code
         )
 
     def planned(fields: dict[str, list[str]]) -> tuple[dict[str, Any], int]:
-        """What the page shows for a folder or for ticked files, and its status code."""
+        """What the page shows for folders and ticked files, and its status code."""
         back = local_url(_one(fields, "back"), "/browse")
         context: dict[str, Any] = {"back": back, "wanted": None}
+        what = Chosen((), ())
         try:
             with open_catalog() as cat:
                 bucket = cat.last_bucket() or ""
@@ -310,32 +317,50 @@ def add_delete_place_routes(
                 first = cat.object_by_key(what.keys[0], bucket) if what.keys else None
         except (moves.MoveError, archive_delete.NotFound) as error:
             log.info("Delete page: %s", error)
-            return {**context, "error": NOTHING}, 404
+            empty = only_empty(what)
+            return (
+                ({**context, "empty": empty}, 200)
+                if empty
+                else ({**context, "error": NOTHING}, 404)
+            )
         except (archive_delete.DeleteError, cost.PriceError) as error:
             log.warning("Delete page: %s", error)
             return {**context, "error": NO_PRICES}, 500
         except catalog.CatalogError as error:
             log.warning("Delete page: catalog not read: %s", error)
             return {**context, "error": NO_CATALOG}, 503
-        folder = what.folders[0] if what.folders else None
+        folder = one_folder(what)
         if folder is not None:
             name = places.join(*folder).rpartition("/")[2]
-        elif len(what.keys) == 1 and first is not None:
+        elif not what.folders and len(what.keys) == 1 and first is not None:
             name = first.name
         else:
-            name = f"{len(what.keys):,} files"
+            name = what.text
         return {
             **context,
             "wanted": wanted,
             "name": name,
             "folder": places.join(*folder) if folder is not None else "",
+            "folders": [places.join(*one) for one in what.folders],
+            "empty": [places.join(*one) for one in wanted.empty],
             "files": fields.get(shown.FILE_FIELD, []),
             "leaving": place_delete.leaving_lines(wanted),
             "staying": place_delete.staying_lines(wanted),
-            "first": FIRST,
-            "listed": LISTED,
             "afterwards": afterwards(back, folder, first),
         }, 200
+
+    def only_empty(what: Chosen) -> list[str]:
+        """The folders chosen, when no file is in any of them and nothing else was chosen: they
+        are removed without a delete (``web.move``). None when it is not so."""
+        if what.keys:
+            return []
+        try:
+            with open_catalog() as cat:
+                moves.plan_remove(cat, cat.last_bucket() or "", *what.folders)
+        except (moves.MoveError, catalog.CatalogError) as error:
+            log.info("Delete page: %s", error)
+            return []
+        return [places.join(*one) for one in what.folders]
 
     def afterwards(
         back: str, folder: moves.Place | None, first: catalog.ArchivedObject | None
@@ -346,27 +371,6 @@ def add_delete_place_routes(
         if urlsplit(back).path in ("/browse", "/library") or first is None:
             return back
         return folder_url(_parent(first.place))  # the page of the file itself can be gone
-
-    def still_there(url: str) -> str:
-        """``url``, or the nearest folder above it that still has a file."""
-        parts = urlsplit(url)
-        query = parse_qs(parts.query)
-        place = (_one(query, "collection"), browse.clean_path(_one(query, "path")))
-        if parts.path != "/browse" or not place[0]:
-            return url
-        start = place
-        try:
-            with open_catalog() as cat:
-                while place[0]:
-                    try:
-                        browse.folder(cat, cat.last_bucket(), *place, limit=1)
-                    except browse.BrowseError:
-                        place = _parent(place)
-                    else:
-                        return url if place == start else folder_url(place)
-        except catalog.CatalogError as error:
-            log.warning("Delete page: catalog not read: %s", error)
-        return "/browse"
 
     @app.get("/delete/folder", response_class=HTMLResponse)
     def folder_plan(
@@ -379,11 +383,10 @@ def add_delete_place_routes(
 
     @app.post("/delete/files", response_class=HTMLResponse)
     async def files_plan(request: Request) -> Response:
-        """What deleting the ticked files does. Changes nothing."""
+        """What deleting the ticked files and folders does. Changes nothing."""
         fields = await form_lists(request, settings.token)
         if fields is None:
             return REFUSED
-        fields.pop("folder", None)
         return page(request, *await run_in_threadpool(planned, fields))
 
     def start(context: dict[str, Any]) -> str:
@@ -401,7 +404,7 @@ def add_delete_place_routes(
             except auth.AdminUnavailable as error:
                 log.warning("Delete: %s", error)
                 return error.text if isinstance(error, auth.AdminNeedsMfa) else NO_ADMIN
-        place = wanted.folders[0] if wanted.folders else None
+        place = one_folder(wanted)
         again = folder_url(place).replace("/browse", "/delete/folder", 1) if place else ""
         view = RunView(context["name"], wanted, context["afterwards"], again)
         return "" if deleter.start(view, connection, admin_s3) else BUSY_HERE
@@ -433,7 +436,7 @@ def add_delete_place_routes(
         part = wants_part(request)
         context: dict[str, Any] = {**base, **signs(view.problem), "run": view, "part": part}
         if not view.running:
-            context["back"] = still_there(view.back)
+            context["back"] = still_there(open_catalog, view.back)
             context["warnings"] = warnings_of(view.outcome) if view.outcome else []
         name = "_delete_run.html" if part else "delete_run.html"
         return templates.TemplateResponse(request, name, context)

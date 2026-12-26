@@ -24,6 +24,7 @@ from icedepot.core import (
     delete_limit,
     deletions,
     marker,
+    moves,
     place_delete,
     storage,
     sync,
@@ -580,3 +581,78 @@ def test_a_file_with_other_places_offers_this_folder_first(s3: Any) -> None:
     assert "IceDepot shows it as phone/b.jpg" in text
     assert not page.runner.busy
     assert deletions.PREFIX not in str(originals(s3))
+
+
+# Several folders at once
+
+
+def ticked_folders(page: Page, *folders: str, keys: tuple[str, ...] = ()) -> Any:
+    with catalog.open_read_only() as cat:
+        found = [cat.object_by_key(key, BUCKET) for key in keys]
+        files = [shown.reference(one) for one in found if one]
+    fields = {"csrf": page.csrf, "back": "/browse", "folder": list(folders), "file": files}
+    return page.client.post("/delete/files", data=fields)
+
+
+def make_folders(s3: Any, *names: str) -> None:
+    for name in names:
+        with catalog.open_catalog() as cat:
+            planned = moves.plan_new(cat, BUCKET, moves.TOP, name)
+        moves.run(planned, s3=s3)
+
+
+def test_folders_and_a_file_are_deleted_together(s3: Any) -> None:
+    add(s3, "data/docs/a.txt")
+    make_folders(s3, "Empty")
+    page = Page(s3)
+    answer = ticked_folders(page, "trips/Samui", "phone", "Empty", keys=("data/docs/a.txt",))
+    text = said(answer.text)
+    assert "Delete 3 folders and 1 file 3 files" in text
+    assert "Folders: trips/Samui, phone, Empty" in text
+    assert "3 files, 15 bytes, leave the archive for good." in text  # b.jpg was in both folders
+    assert "Empty : this folder is empty and goes too." in text.replace("Empty:", "Empty :")
+    form = fields_of(answer.text)
+    assert form["folder"] == ["trips/Samui", "phone", "Empty"] and len(form["file"]) == 1
+    assert page.confirm(form, "").status_code == 400
+    assert page.confirm(form).status_code == 303
+    result = page.get("/delete/run").text
+    assert "Deleted: 3 folders and 1 file 3 files left the archive." in said(result)
+    assert 'href="/browse"' in result
+    assert originals(s3) == [KEEP] and places() == ["trips/keep.jpg"]
+    with catalog.open_read_only() as cat:
+        assert cat.folders(BUCKET) == []
+
+
+def test_what_stays_when_one_of_two_places_goes(s3: Any) -> None:
+    make_folders(s3, "Empty")
+    page = Page(s3)
+    add(s3, "data/docs/a.txt", "work/a.txt")
+    answer = ticked_folders(page, "docs", "Empty")
+    text = said(answer.text)
+    assert "Only its place in what you delete goes." in text
+    assert "Delete from these folders" in answer.text
+    assert page.confirm(fields_of(answer.text), "").status_code == 303
+    assert "work/a.txt" in places()
+
+
+def test_one_folder_of_several_cannot_be_shown_again_alone(s3: Any) -> None:
+    """ "Delete the rest" must not lead to the plan of only one of them."""
+    page = Page(s3, wait=True)
+    assert page.confirm(fields_of(ticked_folders(page, "trips", "phone").text)).status_code == 303
+    page.client.post("/delete/stop", data={"csrf": page.csrf})
+    page.waiting.pop()()
+    text = page.get("/delete/run").text
+    assert "Not deleted: 2 folders" in said(text) and "Look at it again" not in text
+
+
+def test_only_empty_folders_are_removed_without_a_delete(s3: Any) -> None:
+    make_folders(s3, "One", "Two")
+    page = Page(s3)
+    answer = ticked_folders(page, "One", "Two")
+    text = said(answer.text)
+    assert answer.status_code == 200 and "Remove 2 empty folders" in text
+    assert "No file is in them, so nothing leaves the archive." in text
+    assert 'action="/move/remove"' in answer.text and 'action="/delete/run"' not in answer.text
+    assert answer.text.count('type="hidden" name="folder"') == 2
+    assert ticked_folders(page, "One", "nowhere").status_code == 404
+    assert ticked_folders(page).status_code == 404

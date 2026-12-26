@@ -594,6 +594,19 @@ def timeline(cat: Catalog, bucket: str | None) -> list[Month]:
     return months
 
 
+def _month_source(bucket: str | None, year: int, month_number: int) -> tuple[str, list[object]]:
+    where = f"{_VERIFIED} AND substr({WHEN_SQL}, 1, 7) = ?"
+    source = f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where}"
+    return source, [bucket, f"{year:04d}-{month_number:02d}"]
+
+
+def month_ids(cat: Catalog, bucket: str | None, year: int, month_number: int) -> list[int]:
+    """The id of every verified file of ``bucket`` dated in that month, oldest first."""
+    source, params = _month_source(bucket, year, month_number)
+    rows = cat.query(f"SELECT o.id {source} ORDER BY {WHEN_SQL}, o.id", params)
+    return [int(row[0]) for row in rows]
+
+
 def month(
     cat: Catalog,
     bucket: str | None,
@@ -605,9 +618,7 @@ def month(
 ) -> Page:
     """A page of the verified files of ``bucket`` dated in that month, oldest first."""
     _check_page(offset, limit)
-    where = f"{_VERIFIED} AND substr({WHEN_SQL}, 1, 7) = ?"
-    params: list[object] = [bucket, f"{year:04d}-{month_number:02d}"]
-    source = f"FROM objects o LEFT JOIN media m ON m.object_id = o.id WHERE {where}"
+    source, params = _month_source(bucket, year, month_number)
     total = int(cat.query(f"SELECT count(*) {source}", params)[0][0])
     ids = [
         int(row[0])

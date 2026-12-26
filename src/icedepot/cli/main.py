@@ -43,6 +43,7 @@ from icedepot.core import (
     marker,
     media,
     pacing,
+    places,
     plan,
     preview_cache,
     previews,
@@ -50,6 +51,7 @@ from icedepot.core import (
     rebuild,
     report,
     rules,
+    s3_folders,
     scanner,
     search,
     service,
@@ -2815,15 +2817,18 @@ def _held(folder: browse.Folder) -> str:
     return f"{plural(folder.files, 'file')}, {format_size(folder.size)}"
 
 
-def run_folders(folder: str | None, path: str) -> int:
-    """Print the folders at the top, or one folder's subfolders and files. Returns the exit
-    code."""
+def run_folders(folder: str | None, path: str, s3: bool = False) -> int:
+    """Print the folders at the top, or one folder's subfolders and files, or with ``s3`` where
+    its files are in S3. Returns the exit code."""
     if os.name == "nt":  # there a path may be typed with backslashes; elsewhere one is a name's
         folder, path = (folder or "").replace("\\", "/"), path.replace("\\", "/")
     collection, _, path = f"{(folder or '').strip('/')}/{path}".partition("/")
     try:
         with catalog.open_read_only() as archive_catalog:
             bucket = archive_catalog.last_bucket()
+            if s3 and not collection:
+                typer.echo("Error: name a folder, such as photo/mobile.", err=True)
+                return 1
             if not collection:
                 found = browse.collections(archive_catalog, bucket)
                 if not found:
@@ -2835,6 +2840,8 @@ def run_folders(folder: str | None, path: str) -> int:
                 )
                 return 0
             view = browse.folder(archive_catalog, bucket, collection, path)
+            if s3:
+                return _print_in_s3(archive_catalog, bucket or "", (collection, view.path))
             files = list(
                 _all_pages(
                     lambda offset: (
@@ -2867,6 +2874,21 @@ def run_folders(folder: str | None, path: str) -> int:
         )
     if files:
         _print_list("Files", [_file_line(item).strip() for item in files])
+    return 0
+
+
+def _print_in_s3(archive_catalog: catalog.Catalog, bucket: str, folder: tuple[str, str]) -> int:
+    """Print the S3 folders that hold the files of a folder. Returns the exit code."""
+    name = report.printable(places.join(*folder))
+    found = s3_folders.find(archive_catalog, bucket, folder).folders
+    if not found:
+        typer.echo(f"{name} is empty: S3 holds nothing for it.")
+        return 0
+    typer.echo(f"The files of {name} are in {plural(len(found), 'S3 folder')}:")
+    for one in found:
+        held = f" of the {one.holds:,} in it" if one.holds > one.files else ""
+        typer.echo(f"\n{report.printable(one.prefix)}  {plural(one.files, 'file')}{held}")
+        typer.echo(one.url)
     return 0
 
 
@@ -2918,10 +2940,14 @@ def folders_command(
         typer.Argument(help="A folder, such as photo/mobile. Default: list those at the top."),
     ] = None,
     path: Annotated[str, typer.Argument(help="A folder inside it.")] = "",
+    s3: Annotated[
+        bool,
+        typer.Option("--s3", help="Show where its files are in S3, with links to the AWS console."),
+    ] = False,
 ) -> None:
     """List the archive by folder: those at the top, or one folder's subfolders and files.
     Reads the local catalog only: no AWS call."""
-    code = run_folders(folder, path)
+    code = run_folders(folder, path, s3)
     if code:
         raise typer.Exit(code=code)
 

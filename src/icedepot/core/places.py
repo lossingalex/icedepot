@@ -19,6 +19,13 @@ def join(collection: str, rel_path: str) -> str:
     return f"{collection}/{rel_path}" if rel_path else collection
 
 
+def below(path: str) -> tuple[str, str | bytes]:
+    """The bounds of the paths below the folder ``path`` of a collection: from the first one up
+    to, not including, the second. SQLite finds them with an index, also among many files."""
+    # "0" comes right after "/". An empty blob comes after every text.
+    return (f"{path}/", f"{path}0") if path else ("", b"")
+
+
 def is_folder(collection: object, path: object) -> bool:
     """Whether a folder can be shown there; an empty path is the collection itself."""
     return is_place(collection, collection if path == "" else path)

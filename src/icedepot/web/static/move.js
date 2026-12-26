@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Moving by dragging on the folder pages (specs/move-files): a file, the ticked files or a
-// folder is dropped on another folder, in the tree, in the list, on a card or in the path at
+// Moving by dragging on the folder pages (specs/move-files): a file, a folder or everything
+// that is ticked is dropped on another folder, in the tree, in the list, on a card or in the path at
 // the top. A folder is known by its link. Without this script "Move to…" does the same.
 (function () {
   "use strict";
@@ -38,44 +38,44 @@
     return row ? row.querySelector('.pick input[type="checkbox"]') : null;
   }
 
+  // The fields of the move's form for what a link stands for: the file or the folder, or
+  // everything that is ticked when it is one of them.
   function what(link) {
-    if (link.hasAttribute("data-view")) {
-      var own = box(link);
-      if (!own) {
-        return null;
+    var own = box(link);
+    if (own && own.checked) {
+      var boxes = Array.prototype.slice.call(document.querySelectorAll(".pick input:checked"));
+      if (boxes.length > 1) {
+        return {
+          fields: boxes.map(function (one) {
+            return [one.name, one.value];
+          }),
+          text: document.querySelector("[data-selected]").textContent,
+          from: here,
+        };
       }
-      var boxes = own.checked
-        ? Array.prototype.slice.call(document.querySelectorAll(".pick input:checked"))
-        : [own];
-      return {
-        name: "file",
-        values: boxes.map(function (one) {
-          return one.value;
-        }),
-        text: boxes.length === 1 ? link.dataset.name : boxes.length + " files",
-        from: here,
-      };
+    }
+    if (link.hasAttribute("data-view")) {
+      return own && { fields: [["file", own.value]], text: link.dataset.name, from: here };
     }
     var folder = link.matches(FOLDERS) && !link.closest(".page-way") ? place(link) : null;
     if (!folder) {
       return null;
     }
     return {
-      name: "folder",
-      values: [folder],
+      fields: [["folder", folder]],
       text: folder.slice(folder.lastIndexOf("/") + 1),
       from: parent(folder),
     };
   }
 
+  // A file cannot go to the top, and a folder not into itself.
   function takes(folder) {
     if (folder === null || !dragged || folder === dragged.from) {
       return false;
     }
-    if (dragged.name === "file") {
-      return folder !== "";
-    }
-    return (folder + "/").indexOf(dragged.values[0] + "/") !== 0;
+    return dragged.fields.every(function (field) {
+      return field[0] === "file" ? folder !== "" : (folder + "/").indexOf(field[1] + "/") !== 0;
+    });
   }
 
   function leave() {
@@ -144,11 +144,7 @@
       return;
     }
     event.preventDefault();
-    var fields = dragged.values.map(function (value) {
-      return [dragged.name, value];
-    });
-    fields.push(["to", place(link) || "/"]);
-    fields.forEach(function (field) {
+    dragged.fields.concat([["to", place(link) || "/"]]).forEach(function (field) {
       var input = document.createElement("input");
       input.type = "hidden";
       input.name = field[0];
@@ -172,7 +168,10 @@
   Array.prototype.forEach.call(document.querySelectorAll(".drop"), function (drop) {
     drop.addEventListener("toggle", function () {
       if (drop.open) {
-        drop.querySelector('input[type="text"]').focus();
+        var name = drop.querySelector('input[type="text"]');
+        if (name) {
+          name.focus();
+        }
       }
     });
     drop.addEventListener("keydown", function (event) {

@@ -95,7 +95,7 @@ If AWS refuses the switch to IceDepotAdmin, first check the account ID and the r
 
 If you skip MFA, IceDepot still works for uploading, browsing and restoring. Only deleting and bucket settings are blocked.
 
-To delete archived files, use IceDepot: open a file and choose **More**, **Delete from the archive**; open a folder in Folders and press **Delete this folder**; tick files in Folders or the Library and press **Delete…**; or use `icedepot delete <key>` or `icedepot delete --place <folder>`. Each way, IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of each file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
+To delete archived files, use IceDepot: open a file and choose **More**, **Delete from the archive**; open a folder in Folders and press **Delete this folder**; tick folders or files in Folders, or files in the Library, and press **Delete…**; or use `icedepot delete <key>` or `icedepot delete --place <folder>`. Each way, IceDepot switches to IceDepotAdmin for you, shows what will go and the early-deletion charge, asks you to type `delete`, then removes every version of each file, its thumbnails and its catalog records, and keeps a short record under `_deletions/`. Prefer it to the console, below, which IceDepot does not know about.
 
 ## What the setup creates, and why
 
@@ -172,7 +172,7 @@ Root (your account email) is not limited by any of this. Deleting the bucket, ma
 **As your IceDepot user (recommended):**
 
 1. Sign in to the console as your IceDepot user. The sign-in address is in the setup stack's **Outputs** tab (`SignInPage`).
-2. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. You see its folders and files, with their sizes and dates. You see the names of the other buckets in your account too, but not their contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`).
+2. Open **S3**, then **General purpose buckets**, and choose your bucket, `icedepot-<account ID>-<region>`. You see its folders and files, with their sizes and dates. You see the names of the other buckets in your account too, but not their contents. Some columns or tabs, for example the bucket policy or the access status, may say "Insufficient permissions"; that is expected. If the list does not open, use the direct address instead: `https://s3.console.aws.amazon.com/s3/buckets/icedepot-<account ID>-<region>?region=<region>`. The exact bucket name is in the setup stack's **Outputs** tab (`BucketName`). **Open in S3** on the page of a folder in IceDepot leads straight to that folder.
 
 This is to look only: opening, downloading or uploading a file is refused. If the bucket says "Insufficient permissions to list objects", your setup is older than this: [update it](guide/look-after.md#update-your-aws-setup), or switch role as below.
 

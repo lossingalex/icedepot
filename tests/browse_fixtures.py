@@ -35,12 +35,13 @@ def add(
     variants: tuple[str, ...] = (),
     status: str = catalog.STATUS_VERIFIED,
     duration_s: float | None = None,
+    key: str | None = None,
 ) -> str:
     """Record one archived file; its SHA-256."""
     digest = sha(f"{bucket}/{collection}/{rel_path}")
     found = cat.add_object(
         bucket=bucket,
-        key=f"data/{collection}/{rel_path}",
+        key=key or f"data/{collection}/{rel_path}",
         collection=collection,
         rel_path=rel_path,
         size=size,

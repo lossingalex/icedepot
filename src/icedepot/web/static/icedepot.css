@@ -381,8 +381,18 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .drop { position: relative; margin: 0; }
 .drop > summary { list-style: none; }
 .drop > summary::-webkit-details-marker { display: none; }
-.drop > form { position: absolute; z-index: 12; top: calc(100% + 6px); left: 0; width: min(360px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow); }
+.drop > :is(form, div) { position: absolute; z-index: 12; top: calc(100% + 6px); left: 0; width: min(360px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow); }
 .head-row .drop > form { left: auto; right: 0; }
+/* At the right end of the row: its button is the last one there. */
+.page-title .actions { position: relative; }
+.page-title .drop.wide { position: static; }
+.page-title .drop > .in-s3 { left: auto; right: 0; font-size: 14.5px; }
+.in-s3 > :first-child { margin-top: 0; }
+.in-s3 > :last-child { margin-bottom: 0; }
+.page-title .in-s3 p { color: var(--ink); }
+.in-s3 ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.in-s3 li { display: grid; }
+.in-s3 li .icon { width: 13px; height: 13px; }
 .new-folder label { display: block; margin-bottom: 6px; font-weight: 600; }
 .new-folder > div { display: flex; gap: 8px; }
 .new-folder input[type="text"] { flex: 1; min-width: 0; }
@@ -390,8 +400,8 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .head-row > .actions { margin: 0; }
 /* Where the button can be anywhere in its row, the form starts where the row does. */
 @media (max-width: 1100px) {
-  .page-title .actions { position: relative; }
   .page-title .drop { position: static; }
+  .page-title .drop > .in-s3 { left: 0; right: auto; }
 }
 @media (max-width: 700px) {
   .head-row > .actions { position: relative; flex-basis: 100%; }
@@ -473,6 +483,13 @@ progress::-moz-progress-bar { background: var(--glacier); }
 .section:not([open]) + .pages { display: none; }
 .folder-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 12px; }
 .folder { display: flex; align-items: center; gap: 14px; height: 100%; padding: 10px; border-radius: var(--radius-card); color: var(--ink); text-decoration: none; }
+.folder-cards li { position: relative; }
+.folder-cards .pick { position: absolute; left: 0; top: 0; padding: 6px 14px 14px 6px; opacity: 0; cursor: pointer; }
+.folder-cards .pick input { display: block; width: 22px; height: 22px; cursor: pointer; }
+.folder-cards :is(li:hover .pick, .pick:focus-within, .pick:has(:checked)) { opacity: 1; }
+.folder-cards li:has(:checked) .folder { background: var(--ice-well); outline: 2px solid var(--glacier); outline-offset: -2px; }
+@supports not selector(:has(a)) { .folder-cards .pick { opacity: 1; } }
+@media (hover: none) { .folder-cards .pick { opacity: 1; } }
 .folder:hover { background: var(--well); color: var(--ink); }
 .folder strong { font-weight: 600; overflow-wrap: anywhere; }
 .grid.framed { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 22px 18px; }

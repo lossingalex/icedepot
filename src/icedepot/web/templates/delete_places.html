@@ -19,12 +19,13 @@
       {%- for note in line.notes %}<br><span class="hint">{{ note }}</span>{% endfor %}</li>
 {% endmacro %}
 {% block page_head %}
-  {% set lede = "" if not wanted else ("Folder " ~ folder ~ ", " ~ wanted.count|plural("file") if folder else "") %}
-  {{ page_head([("Folders", "/browse")], "Delete " ~ name if wanted else "Delete", here="Delete", back="Back", back_to=back, icon_name="trash-2", lede=lede, width="roomy") }}
+  {% set lede = "" if not wanted or not folders else (("Folder " ~ folder ~ ", " if folder else "") ~ wanted.count|plural("file")) %}
+  {{ page_head([("Folders", "/browse")], "Delete " ~ name if wanted else "Remove " ~ empty|length|plural("empty folder") if empty else "Delete", here="Delete", back="Back", back_to=back, icon_name="trash-2", lede=lede, width="roomy") }}
 {% endblock %}
 {% block content %}
   {% if error %}<p class="banner" role="alert">{{ error }}{% if sign_in %} <a href="/sign-in">Sign in to AWS</a>{% endif %}</p>{% endif %}
   {% if wanted %}
+  {% if folders|length > 1 or folders and files %}<p class="paths"><strong>{{ "Folders" if folders|length > 1 else "Folder" }}:</strong> {{ folders[:listed]|join(", ") }}{% if folders|length > listed %} and {{ folders|length - listed }} more{% endif %}</p>{% endif %}
   {% set gone = wanted.leaving["items"]|length %}
   {% set stay = wanted.staying|length %}
   {% if gone %}
@@ -37,17 +38,18 @@
   {% endif %}
   {% if stay %}
   <section class="stays" aria-label="What stays in the archive">
-    <p><strong>{{ stay|plural("file") }} {{ "stays" if stay == 1 else "stay" }} in the archive</strong>, because {{ "it is" if stay == 1 else "they are" }} in another folder too. Only {{ "its" if stay == 1 else "their" }} place {{ "in this folder" if folder else "here" }} goes.</p>
+    <p><strong>{{ stay|plural("file") }} {{ "stays" if stay == 1 else "stay" }} in the archive</strong>, because {{ "it is" if stay == 1 else "they are" }} in another folder too. Only {{ "its" if stay == 1 else "their" }} place {{ "in this folder" if folder else "in what you delete" if folders else "here" }} goes.</p>
     {{ names(staying) }}
   </section>
   {% endif %}
+  {% if empty %}<p>{{ empty[:listed]|join(", ") }}{% if empty|length > listed %} and {{ empty|length - listed }} more{% endif %}: {{ "this folder is empty and goes too" if empty|length == 1 else "these folders are empty and go too" }}.</p>{% endif %}
   {% if wanted.uploading %}<p class="hint">{{ wanted.uploading|plural("file") }} {{ "is" if wanted.uploading == 1 else "are" }} still being uploaded and {{ "stays" if wanted.uploading == 1 else "stay" }}.</p>{% endif %}
   {% if wanted.not_shown %}<p class="hint">{{ wanted.not_shown|plural("file") }} {{ "stays" if wanted.not_shown == 1 else "stay" }} here: the other path is too long to be shown.</p>{% endif %}
   <form method="post" action="/delete/run" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="back" value="{{ back }}">
     <input type="hidden" name="seen" value="{{ wanted.fingerprint }}">
-    {% if folder %}<input type="hidden" name="folder" value="{{ folder }}">{% endif %}
+    {% for one in folders %}<input type="hidden" name="folder" value="{{ one }}">{% endfor %}
     {% for one in files %}<input type="hidden" name="file" value="{{ one }}">{% endfor %}
     {% if gone %}
     <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
@@ -55,11 +57,23 @@
     <p class="hint" id="confirm-hint">Deleting needs a recent sign-in with MFA. <a href="/settings#delete-sign-in">Settings</a> says how recent.</p>
     {% endif %}
     <p class="actions">
-      <button type="submit" class="button danger">{{ icon("trash-2") }} {% if gone %}Delete {{ gone|plural("file") }} for good{% else %}Delete from {{ "this folder" if folder else "here" }}{% endif %}</button>
+      <button type="submit" class="button danger">{{ icon("trash-2") }} {% if gone %}Delete {{ gone|plural("file") }} for good{% else %}{{ "Delete from this folder" if folder else "Delete from these folders" if folders|length > 1 else "Delete from here" }}{% endif %}</button>
       <a class="button quiet" href="{{ back }}">Cancel</a>
     </p>
   </form>
   <p class="hint">IceDepot first looks for changes made on your other computers. If there are any for these files, it deletes nothing and asks you to look at them again.</p>
+  {% elif empty %}
+  <p>{{ empty[:listed]|join(", ") }}{% if empty|length > listed %} and {{ empty|length - listed }} more{% endif %}</p>
+  <p>No file is in {{ "it" if empty|length == 1 else "them" }}, so nothing leaves the archive.</p>
+  <form method="post" action="/move/remove">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    {% for one in empty %}<input type="hidden" name="folder" value="{{ one }}">{% endfor %}
+    <p class="actions">
+      <button type="submit" class="button">{{ icon("trash-2") }} Remove {{ "it" if empty|length == 1 else "them" }}</button>
+      <a class="button quiet" href="{{ back }}">Cancel</a>
+    </p>
+  </form>
   {% else %}
   <p><a class="button secondary" href="{{ back }}">{{ icon("chevron-left") }} Back</a></p>
   {% endif %}

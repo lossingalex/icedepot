@@ -12,7 +12,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from icedepot.core import catalog
+from icedepot.core import catalog, s3_folders
 from tests.browse_fixtures import BUCKET, COLLECTION, add, many_rows, sample
 from tests.unit.web.test_shell import own
 
@@ -115,7 +115,7 @@ def test_pages_have_no_inline_script(authed: TestClient, shas: dict[str, str]) -
         text = own(authed.get(path).text)
         assert re.findall(r"<script(?![^>]*\bsrc=)", text) == []
         assert "http://" not in text.replace("http://127.0.0.1", "")
-        assert "https://" not in text
+        assert "https://" not in text.replace(f'href="{s3_folders.CONSOLE}/', "")  # only a link
 
 
 def test_folder_without_a_picture_has_an_icon(authed: TestClient) -> None:
@@ -313,10 +313,10 @@ def test_columns_of_the_list(authed: TestClient, shas: dict[str, str]) -> None:
         ("", f"{place}-date", "Date"),
         ("", f"{place}-size", "Size"),
     ]
-    assert text.count("<td></td>") == 2  # above the tick boxes, and beside the folder
+    assert text.count("<td></td>") == 1  # above the tick boxes
     top = authed.get("/browse").text
     assert [url for _, url, _ in columns(top)][1] == "/browse?sort=type"
-    assert "<td></td>" not in top  # nothing to tick
+    assert top.count("<td></td>") == 1  # above the tick boxes
     assert '<td class="date">Fri 5 Mar 2021</td>' in top  # of the newest file
 
 
@@ -468,3 +468,65 @@ def test_ticked_in_the_tree_comes_back_to_it(authed: TestClient, shas: dict[str,
     after = authed.get(answer.headers["location"]).text
     assert "1 file added to the restore basket" in after
     assert 'class="tree"' in after and "<h1>Koh Samui</h1>" in after
+
+
+def folder_boxes(text: str) -> list[tuple[str, str]]:
+    """The folders that can be ticked, with the size the bar adds up."""
+    found = re.findall(r'name="folder" value="([^"]*)" form="restore-pick" data-size="(\d+)"', text)
+    return [(unescape(value), size) for value, size in found]
+
+
+@pytest.mark.parametrize("display", ["thumbnails", "tree"])
+def test_folders_can_be_ticked(authed: TestClient, shas: dict[str, str], display: str) -> None:
+    with catalog.open_catalog() as cat:
+        add(cat, '  <b>"odd" & co  /x.txt')
+        cat.set_places(BUCKET, [], {}, None, None, (("Empty", ""),), ())
+    authed.get(f"/browse?view={display}")
+    top = authed.get("/browse").text
+    assert [name for name, _ in folder_boxes(top)] == ["Empty", COLLECTION]
+    assert top.count("data-selection") == 1 and 'formaction="/delete/files"' in top
+    inside = authed.get(f"/browse?collection={COLLECTION}").text
+    assert folder_boxes(inside) == [
+        (f'{COLLECTION}/  <b>"odd" & co  ', "1000"),
+        (f"{COLLECTION}/Koh Samui", "3000"),
+    ]
+    assert inside.count("data-selection") == 1 and 'name="file"' in inside
+    empty = own(authed.get("/browse?collection=Empty").text)
+    assert "data-selection" not in empty and "Open in S3" not in empty
+
+
+def test_only_the_files_of_the_library_can_be_ticked(
+    authed: TestClient, shas: dict[str, str]
+) -> None:
+    text = authed.get("/library").text
+    assert text.count("data-selection") == 1 and not folder_boxes(text)
+
+
+def test_a_folder_opens_in_s3(authed: TestClient) -> None:
+    bucket = "icedepot-123456789012-eu-west-3"
+    with catalog.open_catalog() as cat:
+        cat.start_batch("b9", "Pictures/trips", "trips", bucket=bucket)
+        for path in ("Koh Samui/a.jpg", "Koh Samui/b.jpg", "c.jpg"):
+            add(cat, path, collection="trips", bucket=bucket)
+        samui = "/browse?collection=trips&path=Koh Samui"
+        address = f"{s3_folders.CONSOLE}/{bucket}?region=eu-west-3&prefix=data/trips/Koh%20Samui/"
+        link = f'href="{address}" target="_blank" rel="noopener noreferrer">'
+        text = unescape(authed.get(samui).text)
+        assert text.count(link[:-1]) == 1 and "Open in S3" in text and 'class="in-s3"' not in text
+
+        cat.set_places(bucket, [("data/trips/Koh Samui/a.jpg", "Family", "a.jpg")], {})
+        left = own(unescape(authed.get(samui).text))
+        assert "This S3 folder also holds files that IceDepot shows in other folders" in left
+        assert "1 of its 2 files is shown here" in left and link + "data/trips/Koh Samui/" in left
+        moved = own(unescape(authed.get("/browse?collection=Family").text))
+        assert "In S3, these files are in another folder" in moved
+        assert link + "data/trips/Koh Samui/" in moved
+
+        cat.set_places(bucket, [("data/trips/c.jpg", "Family", "c.jpg")], {})
+        for number in range(12):
+            add(cat, "x.jpg", collection=f"from {number}", bucket=bucket)
+            key = f"data/from {number}/x.jpg"
+            cat.set_places(bucket, [(key, "Family", f"x{number}.jpg")], {})
+        many = own(unescape(authed.get("/browse?collection=Family").text))
+        assert "in more than one folder" in many and "and 3 more folders" in many
+        assert many.count(s3_folders.CONSOLE) == 10

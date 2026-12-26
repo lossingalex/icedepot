@@ -1,0 +1,12 @@
+{# The bar of what is ticked on a page, files and folders: it adds them to the restore basket, moves them (specs/move-files) or deletes them (specs/archive-delete). Once on a page. Expects `csrf`, `csrf_field`, `back`. #}
+{% if csrf %}
+<form method="post" action="/restore/add" id="restore-pick" class="selection" data-selection>
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <strong aria-live="polite" data-selected>Selected</strong>
+  <button type="submit" class="button">{{ icon("download") }} Add to restore basket</button>
+  <button type="submit" class="button quiet" formaction="/move">{{ icon("folder-input") }} Move to…</button>
+  <button type="submit" class="button quiet danger-text" formaction="/delete/files">{{ icon("trash-2") }} Delete…</button>
+  <button type="reset" class="button quiet">Clear</button>
+</form>
+{% endif %}

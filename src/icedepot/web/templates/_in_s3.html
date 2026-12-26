@@ -1,0 +1,21 @@
+{# Where a folder is in S3, with links to the AWS console (specs/archive-browsing). Expects `in_s3` (s3_folders.InS3) with at least one folder. #}
+{% if in_s3.same %}
+<a class="button quiet" href="{{ in_s3.same.url }}" target="_blank" rel="noopener noreferrer" title="Opens {{ in_s3.own }} in the AWS console. No permission there? Update your AWS setup, or switch to the role IceDepotUser.">{{ icon("external-link") }} Open in S3<span class="sr-only">, in a new tab</span></a>
+{% else %}
+{% set one = in_s3.folders|length == 1 and not in_s3.more %}
+<details class="drop wide">
+  <summary class="button quiet">{{ icon("external-link") }} Open in S3</summary>
+  <div class="in-s3">
+    <p>{% if one and in_s3.folders[0].prefix == in_s3.own %}This S3 folder also holds files that IceDepot shows in other folders: moving a file in IceDepot does not move it in S3.
+      {%- else %}In S3, these files are in {{ "another folder" if one else "more than one folder" }}: moving a file in IceDepot does not move it in S3.{% endif %}</p>
+    <ul>
+      {% for found in in_s3.folders %}
+      <li><a class="paths" href="{{ found.url }}" target="_blank" rel="noopener noreferrer">{{ found.prefix }} {{ icon("external-link") }}<span class="sr-only"> (in the AWS console, in a new tab)</span></a>
+        <span class="hint">{% if found.holds > found.files %}{{ found.files|number }} of its {{ found.holds|plural("file") }} {{ "is" if found.files == 1 else "are" }} shown here{% else %}{{ found.files|plural("file") }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% if in_s3.more %}<p class="hint">and {{ in_s3.more|plural("more folder") }}</p>{% endif %}
+    <p class="hint">No permission there? Update your AWS setup, or switch to the role IceDepotUser in the console.</p>
+  </div>
+</details>
+{% endif %}

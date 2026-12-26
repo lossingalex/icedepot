@@ -291,6 +291,18 @@ def outline(cat: Catalog, bucket: str | None, query: Query) -> Outline:
     return Outline(kinds, sorted(months.items(), reverse=True), size)
 
 
+def all_ids(cat: Catalog, bucket: str, query: Query) -> list[int]:
+    """The id of every file that matches ``query``, whatever its page and its limit."""
+    query.check()
+    source, params, matched = _source(bucket, query)
+    order = _ORDER[_sort(query, matched)]
+    return [int(row[0]) for row in cat.query(f"SELECT o.id {source} ORDER BY {order}", params)]
+
+
+def _sort(query: Query, matched: bool) -> str:
+    return query.sort if matched or query.sort != "best" else "newest"
+
+
 def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
     """The files of ``bucket`` that match ``query``, and how many match in all.
 
@@ -300,7 +312,7 @@ def search(cat: Catalog, bucket: str | None, query: Query) -> Results:
     if bucket is None:
         return Results(bucket=None, total=0, offset=query.offset, limit=query.limit)
     source, params, matched = _source(bucket, query)
-    sort = query.sort if matched or query.sort != "best" else "newest"
+    sort = _sort(query, matched)
     total = int(cat.query(f"SELECT count(*) {source}", params)[0][0])
     # The page's ids first, sorted with nothing else computed; then their details.
     ids = [

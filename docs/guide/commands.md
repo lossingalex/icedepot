@@ -63,6 +63,7 @@ icedepot search samui 2019 mp4
 icedepot search --type photo --from 2019-01-01 --to 2019-12-31 --camera iphone
 icedepot search --min-size 1GB --sort largest --json
 icedepot folders "Family photos/Koh Samui 2019"
+icedepot folders "Family photos/Koh Samui 2019" --s3   # where its files are in S3, with links
 icedepot timeline 2019-07
 icedepot preview data/2019/clip.mp4 --output clip-preview.mp4
 ```

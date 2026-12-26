@@ -120,7 +120,7 @@ Priority: **Must** (needed for 1.0), **Should** (planned for 1.0 if time allows)
 ### 4.3 Browse and search
 | Feature | Priority | Notes |
 |---|---|---|
-| Folder view (folders of the archive) | Must | As thumbnails or as a tree of the whole archive. |
+| Folder view (folders of the archive) | Must | As thumbnails or as a tree of the whole archive. Folders and files can be ticked together. A folder opens in the AWS console, where its files really are in S3 (2026-12-26). |
 | Move files and folders into other folders | Should | Decided 2026-12-23: sorting only. It changes where IceDepot shows a file and where a restore saves it; the object keeps its key. Recorded in the bucket (7). Empty folders can be made to sort files into; they are recorded the same way. |
 | Library: grid with a full screen viewer (photos, video previews) | Must | Decided 2026-12-22: gallery and timeline are one page, the Library, grouped by month. |
 | Timeline by capture date (EXIF / video metadata, fallback file date) | Must | |
