@@ -73,7 +73,10 @@ Then start IceDepot and press **Set up your archive** on the first page. It show
    - the **region**, where your files will be. US East (N. Virginia) and Ireland are among the cheapest. You cannot change it later without starting again;
    - your **email address**, for the message that says restored files are ready;
    - a **monthly cost alert**. AWS writes to you when your bill goes above it. It is $5 unless you change it;
-   - a **first password** for your everyday user, at least 14 characters.
+   - a **user name** for your everyday user. Keep `icedepot` or choose another;
+   - a **first password** for that user, at least 14 characters.
+
+   Look at the name and the password again before you go on: your browser or password manager can fill them in by itself, for example with your email.
 2. **Confirm the email from AWS.** AWS sends you an email called "AWS Notification - Subscription Confirmation". Press **Confirm subscription** in it. Without this, you get no email when restored files are ready.
 3. **Turn on MFA for your IceDepot user.** This asks for a code from your phone besides your password. You can archive without it, but deleting from the archive needs it.
 4. **Sign in on this computer.** See below.

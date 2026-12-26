@@ -20,6 +20,7 @@ from icedepot.cli.main import app as cli_app
 from icedepot.core import auth, config, delete_limit
 from icedepot.core.auth import SignIn
 from icedepot.web import delete_limit as page
+from icedepot.web import guide
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -150,6 +151,8 @@ def test_an_old_setup_gets_the_steps(iam: Any) -> None:
     text = words(html)
     assert "MFA in the last 12 hours" in text and "Replace existing template" in text
     assert 'href="/setup/icedepot-setup.yaml" download' in html
+    assert "A browser or a password manager can put another one there" in text
+    assert f'href="{guide.USER_NAME_CHANGED}"' in html
     assert "<form" not in html.partition("<main")[2].partition("</main>")[0]
     assert save(client, "7").status_code == 409
     assert kept(iam) == []
@@ -223,6 +226,7 @@ def test_the_command_refused(iam: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert code == 1 and "last 15 minutes" in text
     code, text = command(monkeypatch, refused("ListUserTags"), "7")
     assert code == 1 and "icedepot setup aws" in text and "last 12 hours" in text
+    assert "password manager" in text
     assert command(monkeypatch, refused("ListUserTags"))[0] == 0
     code, text = command(monkeypatch, lambda: auth.Connection(SignIn.NOT_SIGNED_IN, REGION))
     assert code == 1 and "Not signed in to AWS." in text

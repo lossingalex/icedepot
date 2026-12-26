@@ -98,6 +98,12 @@ def test_the_guide_has_what_the_help_leads_to(name: str) -> None:
     assert anchor in anchors(ROOT / "docs" / "guide" / page)
 
 
+@pytest.mark.parametrize("link", [guide.UPDATE_SETUP, guide.USER_NAME_CHANGED])
+def test_the_guide_has_the_steps_of_an_update(link: str) -> None:
+    page, _, anchor = link.removeprefix(f"{guide.GUIDE_URL}/").partition("#")
+    assert anchor in anchors(ROOT / "docs" / "guide" / page)
+
+
 @pytest.mark.parametrize("name", guide.TOPICS)
 def test_help_is_short_and_has_a_picture(name: str) -> None:
     topic = guide.TOPICS[name]

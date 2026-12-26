@@ -21,6 +21,7 @@ from icedepot.core import auth, delete_limit, status
 from icedepot.core.readme import PROJECT_URL
 from icedepot.web.archive import REFUSED, form_fields
 from icedepot.web.file import wants_part
+from icedepot.web.guide import USER_NAME_CHANGED
 from icedepot.web.look import MfaCheck
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -57,6 +58,7 @@ def add_delete_limit_routes(
                 "update_steps": setup_guide.update_steps(),
                 "guide_link": END_IT,
                 "longer_link": LONGER,
+                "name_changed_link": USER_NAME_CHANGED,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
                 **context,
