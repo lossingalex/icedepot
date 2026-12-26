@@ -239,6 +239,15 @@ def test_login_profile_has_no_duration_property(template: dict[str, Any]) -> Non
     assert set(user["Properties"]["LoginProfile"]) == {"Password", "PasswordResetRequired"}
 
 
+def test_the_form_warns_about_a_name_filled_in_by_the_browser(template: dict[str, Any]) -> None:
+    # AWS shows the description right under the box of the user name.
+    name = template["Parameters"]["UserName"]
+    assert "your browser may fill in your email here" in name["Description"]
+    assert "In an update it must stay the name you already use" in name["Description"]
+    assert "AWS makes a new user and yours stops working" in name["Description"]
+    assert name["Default"] == "icedepot"
+
+
 def test_sign_in_days_parameter(template: dict[str, Any]) -> None:
     days = template["Parameters"]["SignInDays"]
     assert days["Type"] == "String"

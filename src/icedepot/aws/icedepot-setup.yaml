@@ -33,6 +33,10 @@ Parameters:
     Default: icedepot
     AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
     ConstraintDescription: 1 to 64 letters, digits or + = , . @ _ -
+    Description: >-
+      The name you sign in to IceDepot with. Look at it before you go on: your browser may fill in
+      your email here. In an update it must stay the name you already use: with another one, AWS
+      makes a new user and yours stops working.
   ConsolePassword:
     Type: String
     NoEcho: true
