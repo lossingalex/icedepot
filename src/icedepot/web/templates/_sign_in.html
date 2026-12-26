@@ -5,12 +5,14 @@
 {% elif c.state == SignIn.SETUP_MISSING %}
 <div class="banner">
   <p>Signed in to AWS account <strong>{{ c.identity.account_id }}</strong> as <strong>{{ c.identity.name }}</strong>, but the IceDepot setup is not done in this account yet, or this user may not use it. <a href="/setup">Go on with the setup</a></p>
+  {% include "_name_changed.html" %}
 </div>
 {% elif c.state == SignIn.OFFLINE %}
 <p class="banner">AWS cannot be reached. Check your internet connection, then reload this page.</p>
 {% elif c.state != SignIn.READY %}
 <div class="banner">
   <p><strong>You are not signed in to AWS.</strong>{% if c.detail %} {{ c.detail }}{% endif %} If your archive is already set up, sign in as your IceDepot user.</p>
+  {% if c.detail == NO_RIGHTS %}{% include "_name_changed.html" %}{% endif %}
   <p class="actions"><a class="button" href="/sign-in">Sign in to AWS</a></p>
   <p>New to IceDepot, or a new computer? <a href="/setup">See how to set up and sign in</a></p>
 </div>

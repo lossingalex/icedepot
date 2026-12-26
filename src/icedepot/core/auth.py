@@ -23,6 +23,7 @@ from botocore.exceptions import (
     BotoCoreError,
     ClientError,
     HTTPClientError,
+    LoginInsufficientPermissions,
     LoginRefreshRequired,
     LoginTokenLoadError,
     NoCredentialsError,
@@ -55,6 +56,9 @@ _NO_ROLE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchEnti
 
 
 ENDED = "Your AWS sign-in has ended."
+# AWS does not renew the sign-in of a user without the policy SignInLocalDevelopmentAccess. The
+# setup gives it, and takes it away again from a user whose name an update of the stack changed.
+NO_RIGHTS = "AWS does not let this user sign in to IceDepot any more."
 
 
 class SignedOut(BotoCoreError):  # type: ignore[misc]
@@ -320,6 +324,8 @@ def _connect(
         if _error_code(error) in _SIGNED_OUT_CODES:
             return Connection(SignIn.NOT_SIGNED_IN, region, detail=ENDED)
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=f"AWS said: {_error_code(error)}.")
+    except LoginInsufficientPermissions:
+        return Connection(SignIn.NOT_SIGNED_IN, region, detail=NO_RIGHTS)
     except BotoCoreError as error:
         return Connection(SignIn.NOT_SIGNED_IN, region, detail=type(error).__name__)
 

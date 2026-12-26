@@ -37,8 +37,9 @@ _DENIED = frozenset({"AccessDenied", "AccessDeniedException", "403"})
 OVERWRITE_TITLE = "Archived originals cannot be replaced"
 UPDATE_STACK = (
     "Update the icedepot stack in CloudFormation with the latest template (Update, "
-    '"Replace existing template", keep every parameter), so S3 itself refuses to replace '
-    "an archived file. IceDepot never replaces one either way."
+    '"Replace existing template", keep every parameter, and check that your browser did not change '
+    "the user name), so S3 itself refuses to replace an archived file. IceDepot never replaces "
+    "one either way."
 )
 
 

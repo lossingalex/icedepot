@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from icedepot import setup_guide
 from icedepot.core import config, status
 from icedepot.web import archive
+from icedepot.web.guide import UPDATE_SETUP
 from icedepot.web.look import MfaCheck
 from icedepot.web.security import CSRF_FIELD, csrf_token
 from icedepot.web.settings import ServerSettings
@@ -64,6 +65,7 @@ def add_setup_routes(
                 "finished": all(phase.done for phase in phases),
                 "keys": setup_guide,
                 "template_name": setup_guide.TEMPLATE_NAME,
+                "update_link": UPDATE_SETUP,
                 "not_saved": request.query_params.get("not_saved") == "1",
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,

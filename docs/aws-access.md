@@ -28,7 +28,7 @@ IceDepot never stores AWS keys or passwords. The sign-in lives in the AWS CLI's 
 
 Each IAM user has a **Sign-in duration** for `aws login`, from 1 hour to 90 days (12 hours unless it is changed). It does not change how long console sign-ins last.
 
-The setup stack sets it for your IceDepot user: the **SignInDays** field of the stack form, 90 days by default. A small function in the stack does it, and it may change only this setting of your IceDepot user (your IceDepot user itself still cannot change it, so a stolen sign-in cannot make itself last longer). To change it, update your `icedepot` stack in CloudFormation (**Update**, **Use existing template**) with another number of days; 0 clears it, so AWS's default of 12 hours applies again. The stack's **Outputs** tab shows the result in **SignInDuration**, and `icedepot status` and the **Health** page of IceDepot show how long your sign-in lasts. The new duration counts only for sign-ins made after the change, so run `aws login` again.
+The setup stack sets it for your IceDepot user: the **SignInDays** field of the stack form, 90 days by default. A small function in the stack does it, and it may change only this setting of your IceDepot user (your IceDepot user itself still cannot change it, so a stolen sign-in cannot make itself last longer). To change it, update your `icedepot` stack in CloudFormation (**Update**, **Use existing template**) with another number of days, and [check that your browser did not change the user name](guide/look-after.md#update-your-aws-setup); 0 clears it, so AWS's default of 12 hours applies again. The stack's **Outputs** tab shows the result in **SignInDuration**, and `icedepot status` and the **Health** page of IceDepot show how long your sign-in lasts. The new duration counts only for sign-ins made after the change, so run `aws login` again.
 
 If your setup is older than this feature, or **SignInDuration** says "Not set", you can set it in the console instead: sign in as root (or another account administrator), open **IAM**, choose **Users**, then your IceDepot user. In the **Summary** section, choose **Edit**. For **Sign-in duration**, choose 90 days (or **Custom duration** and 90 days), then choose **Save changes**, and run `aws login` again. A value set this way stays until **SignInDays** changes.
 
@@ -195,6 +195,7 @@ With IceDepotUser in the console too, only look. Do not upload, rename or delete
 
 ## Locked out?
 
+- **It stopped when you updated the setup stack:** the update probably changed the user name, and a new password or MFA device does not help. See [If you cannot sign in after the update](guide/look-after.md#if-you-cannot-sign-in-after-the-update).
 - **Forgot your IceDepot user's password, or lost your phone with the MFA app:** sign in as root, open **IAM**, then **Users** and your IceDepot user. Under **Security credentials** you can set a new console password or remove the MFA device, then assign a new one. Your IceDepot user cannot do this itself without a working MFA device.
 - **Lost access to root:** use AWS's "Forgot password" link on the root sign-in page, or contact AWS Support. This is why root's password and MFA should be kept safe and offline.
 

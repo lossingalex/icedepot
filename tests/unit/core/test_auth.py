@@ -20,6 +20,7 @@ from botocore.exceptions import (
     ClientError,
     ConnectionClosedError,
     EndpointConnectionError,
+    LoginInsufficientPermissions,
     NoCredentialsError,
     PartialCredentialsError,
     ReadTimeoutError,
@@ -372,6 +373,17 @@ def test_a_sign_out_while_connecting(moto: None) -> None:
     connection = connect_with(Leaves())
     assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.ENDED
     assert connection.session is None
+
+
+def test_a_user_without_rights_says_so(moto: None) -> None:
+    """What AWS answers once the setup stack took the rights of the user away."""
+
+    class Refuses(FakeSts):
+        def get_caller_identity(self) -> dict[str, str]:
+            raise LoginInsufficientPermissions
+
+    connection = connect_with(Refuses())
+    assert connection.state is SignIn.NOT_SIGNED_IN and connection.detail == auth.NO_RIGHTS
 
 
 def test_a_sign_out_while_the_sign_in_is_read(moto: None) -> None:

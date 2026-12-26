@@ -12,9 +12,13 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 
 from icedepot.core import auth
+from icedepot.core.readme import PROJECT_URL
 
 TEMPLATE_NAME = "icedepot-setup.yaml"
 STACK_NAME = "icedepot"
+_LOOK_AFTER = f"{PROJECT_URL}/blob/main/docs/guide/look-after.md"
+UPDATE_SETUP = f"{_LOOK_AFTER}#update-your-aws-setup"
+USER_NAME_CHANGED = f"{_LOOK_AFTER}#if-you-cannot-sign-in-after-the-update"
 AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
 SIGN_IN_DAYS = 90  # the template's SignInDays default
@@ -42,6 +46,18 @@ NEW_ACCOUNT_TITLE = "No AWS account yet?"
 NEW_ACCOUNT = (
     'Create it with the sign-up that AWS calls "Sign up for AWS (advanced)", and choose the paid '
     "plan. The setup does not work in an account made with AWS's newer, shorter sign-up."
+)
+
+
+# The label of the template's UserName field on AWS's form. The page has a name and a password box,
+# so a browser or password manager may take it for a sign-in form and fill it in. A changed name
+# replaces the IAM user: a new one is made, and the old one is deleted, or left without rights when
+# AWS cannot delete it (it has an MFA device).
+USER_NAME_LABEL = "User name to sign in with"
+KEEP_USER_NAME = (
+    f'Look at "{USER_NAME_LABEL}" (UserName) before you go on: it must still be the name you sign '
+    "in to IceDepot with. A browser or a password manager can put another one there by itself, "
+    "for example your email. With another name, AWS makes a new user and yours stops working."
 )
 
 
@@ -88,6 +104,8 @@ def steps() -> list[Step]:
             "after it is set. The sign-in is a file on your computer: a copy on another computer "
             "may give the same access until it ends, so on a shared computer choose fewer days. "
             "0 keeps AWS's default of 12 hours. "
+            "Before you go on, look at the user name and the password again: a browser or a "
+            "password manager can fill them in by itself, for example with your email. "
             'Choose "Next", then "Next" again.',
         ),
         Step(
@@ -154,8 +172,10 @@ def update_steps() -> list[str]:
         'Keep every answer as it is. For the password, choose "Use existing value". If your setup '
         "is older than 17 December 2026, SignInDays is a new question: 90 keeps you signed in for "
         "90 days, 0 for 12 hours as before.",
-        "Tick the box that says AWS may create IAM resources, submit, and wait for "
-        '"UPDATE_COMPLETE".',
+        KEEP_USER_NAME,
+        "Tick the box that says AWS may create IAM resources. On the last page, UserName must say "
+        '"Use existing value", or your user name: nothing can fill it in there. Then submit, and '
+        'wait for "UPDATE_COMPLETE".',
         "Sign out of the AWS console. Otherwise AWS offers that sign-in to IceDepot, which "
         "refuses it.",
         "Sign in to IceDepot again, with your IceDepot user and your MFA code, then come back "

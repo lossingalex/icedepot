@@ -46,6 +46,8 @@ def test_setup_aws_saves_the_template_and_prints_steps(
     assert setup_guide.AWS_SIGN_UP in result.output
     assert "password" in result.output  # only to say it is never asked for
     assert "Password:" not in result.output
+    again = result.output.index("Do not create it again")
+    assert again < warning and setup_guide.UPDATE_SETUP in result.output
 
 
 def test_setup_aws_never_overwrites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,6 +101,7 @@ def test_setup_aws_makes_no_aws_call(tmp_path: Path, monkeypatch: pytest.MonkeyP
         (fakes.overview(SignIn.OFFLINE), 1, "cannot be reached"),
         (fakes.overview(SignIn.ROOT), 1, "root user"),
         (fakes.overview(SignIn.SETUP_MISSING), 1, "setup is not done"),
+        (fakes.overview(SignIn.SETUP_MISSING), 1, setup_guide.USER_NAME_CHANGED),
     ],
 )
 def test_status(

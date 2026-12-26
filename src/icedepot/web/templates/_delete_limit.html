@@ -10,6 +10,7 @@
   {% for step in update_steps %}<li>{{ step }}</li>
   {% endfor %}
 </ol>
+{% include "_name_changed.html" %}
 <p class="hint">Or stay with {{ limits.OLD_SETUP_HOURS }} hours: nothing else changes. If you did not sign in as the user of the IceDepot setup, sign in as that user instead.</p>
 {% else %}
 {% if saved %}<p class="notice" role="status">Saved: {{ limits.label(chosen) }}. It counts on every computer you use.</p>{% endif %}

@@ -13,9 +13,12 @@ from dataclasses import dataclass
 
 from markupsafe import Markup
 
+from icedepot import setup_guide
 from icedepot.core.readme import PROJECT_URL
 
 GUIDE_URL = f"{PROJECT_URL}/blob/main/docs/guide"
+UPDATE_SETUP = setup_guide.UPDATE_SETUP
+USER_NAME_CHANGED = setup_guide.USER_NAME_CHANGED
 
 
 @dataclass(frozen=True)

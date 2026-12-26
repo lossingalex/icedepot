@@ -272,6 +272,7 @@ def test_no_bucket_policy_is_a_warning(s3: Any) -> None:
     assert result.status is Status.WARNING
     assert "no policy" in result.advice
     assert "Update the icedepot stack in CloudFormation with the latest template" in result.advice
+    assert "check that your browser did not change the user name" in result.advice
     assert not health.has_problem(results)
 
 

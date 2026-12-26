@@ -50,7 +50,7 @@ from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
 from icedepot.web.delete_limit import add_delete_limit_routes
 from icedepot.web.getting_started import add_first_steps_route
-from icedepot.web.guide import ask
+from icedepot.web.guide import USER_NAME_CHANGED, ask
 from icedepot.web.health import add_health_routes
 from icedepot.web.lock import LockWatch, add_lock_routes
 from icedepot.web.overview import add_overview_routes
@@ -66,7 +66,11 @@ from icedepot.web.wifi import WifiAccess, add_wifi_routes
 HERE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[shell.context])
 templates.env.globals.update(
-    SignIn=auth.SignIn, Status=health.Status, basket_files=restore_core.MAX_FILES
+    SignIn=auth.SignIn,
+    Status=health.Status,
+    basket_files=restore_core.MAX_FILES,
+    name_changed_link=USER_NAME_CHANGED,
+    NO_RIGHTS=auth.NO_RIGHTS,
 )
 templates.env.filters.update(
     size=archive_job.format_size, money=cost.format_money, gb=restore_core.gigabytes
