@@ -48,6 +48,7 @@ from icedepot.web import (
 from icedepot.web.about import add_about_routes
 from icedepot.web.audit import Auditor
 from icedepot.web.catalog_sync import CatalogSyncer
+from icedepot.web.delete_limit import add_delete_limit_routes
 from icedepot.web.getting_started import add_first_steps_route
 from icedepot.web.guide import ask
 from icedepot.web.health import add_health_routes
@@ -333,6 +334,7 @@ def create_app(
     )
 
     add_settings_routes(app, templates, settings, source.keeper, wifi.view)
+    add_delete_limit_routes(app, templates, settings, connect=connect, mfa_on=mfa_on)
     add_wifi_routes(app, settings, wifi)
     add_about_routes(app, templates)
 

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Signing in to delete: IceDepot{% endblock %}
+{% block content %}
+    <p class="crumbs"><a href="/settings#delete-sign-in">Settings</a></p>
+    <h1>Signing in to delete</h1>
+    <p class="lede">Deleting from the archive is for good, so AWS asks for a recent sign-in with your MFA code.</p>
+    {% include "_delete_limit.html" %}
+{% endblock %}

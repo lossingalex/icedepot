@@ -80,7 +80,7 @@ Open a folder and press **Open in S3**. A new tab shows the same folder in the A
 
 Sometimes the button first shows a short list. Moving a file in IceDepot does not move it in S3, so the files of one folder can be in another folder there, or in several. The list has a link to each one.
 
-- **Sign in first.** The AWS console has its own sign-in. If it says "Insufficient permissions", choose your user name at the top right, then **Switch role**, and take the role `IceDepotUser`. Then press **Open in S3** again. [All the steps](../aws-access.md#look-at-your-archive-in-the-aws-console).
+- **Sign in first.** The AWS console has its own sign-in: use your IceDepot user. If it says "Insufficient permissions", your AWS setup is older than this feature: [update it](look-after.md#update-your-aws-setup). Until then, choose your user name at the top right, then **Switch role**, and take the role `IceDepotUser`. [All the steps](../aws-access.md#look-at-your-archive-in-the-aws-console).
 - **Only look.** Do not delete, rename or move anything there. IceDepot would not know, and would still list the files.
 
 An empty folder has no such button: it exists only in IceDepot.

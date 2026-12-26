@@ -17,6 +17,7 @@ from icedepot.core import (
     auth,
     catalog,
     config,
+    delete_limit,
     deletions,
     marker,
     media,
@@ -125,7 +126,7 @@ def test_unknown_key(s3: Any) -> None:
 
 def test_admin_role_refused_before_the_question(s3: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(_connection: auth.Connection) -> Any:
-        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+        raise auth.AdminNeedsMfa(delete_limit.OLD_SETUP)
 
     monkeypatch.setattr(auth, "admin_client", refused)
     result = delete(KEY, answer="delete")
@@ -280,7 +281,7 @@ def test_place_needs_no_word_and_no_role_when_every_file_stays(
     s3: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refused(_connection: auth.Connection) -> Any:
-        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+        raise auth.AdminNeedsMfa(delete_limit.OLD_SETUP)
 
     monkeypatch.setattr(auth, "admin_client", refused)
     add_file(s3, "data/trips/Samui/b.jpg", "phone/b.jpg")

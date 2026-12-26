@@ -345,6 +345,9 @@ Resources:
         # AWS's own policy for `aws login` (signin:AuthorizeOAuth2Access and CreateOAuth2Token
         # on oauth2/public-client/*). AWS keeps it up to date if the sign-in flow changes.
         - !Sub arn:${AWS::Partition}:iam::aws:policy/SignInLocalDevelopmentAccess
+        # Policies of their own: the policy below has no room left (AWS takes 2,048 characters).
+        - !Ref LookAtTheBucketPolicy
+        - !Ref DeleteSignInPolicy
       LoginProfile:
         Password: !Ref ConsolePassword
         PasswordResetRequired: true
@@ -431,6 +434,74 @@ Resources:
                 Condition:
                   NumericGreaterThanEqualsIfExists:
                     aws:MultiFactorAuthAge: "900"
+
+  # Look only, in the S3 console and without switching role: the names of the buckets, and the
+  # names, sizes and dates of the files in this one. No file can be opened, uploaded or deleted
+  # with it. IceDepotUser, which this user can switch to at any time, may do all of this already.
+  LookAtTheBucketPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: See the names in the IceDepot bucket in the S3 console. No file can be opened.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ListBucketNames
+            # AWS accepts only "*" here, so this is an S3 allow without aws:ResourceAccount.
+            Effect: Allow
+            Action: s3:ListAllMyBuckets
+            Resource: "*"
+          - Sid: ListTheArchive
+            Effect: Allow
+            Action: [s3:ListBucket, s3:GetBucketLocation]
+            Resource: !Sub arn:${AWS::Partition}:s3:::icedepot-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              StringEquals:
+                aws:ResourceAccount: !Ref AWS::AccountId
+
+  # How old the MFA sign-in may be for a delete is a tag on this user, icedepot-delete-sign-in,
+  # which the trust policy of IceDepotAdmin reads. No tag: 1 day. The user may set it to one of
+  # the values below, and only in a sign-in with MFA from the last 15 minutes: a copied sign-in
+  # older than that cannot give itself more time.
+  DeleteSignInPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Choose how old the MFA sign-in may be to delete, only just after such a sign-in.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadOwnChoice
+            Effect: Allow
+            Action: iam:ListUserTags
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+          - Sid: ChooseDeleteSignIn
+            Effect: Allow
+            Action: iam:TagUser
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "900"
+              StringEquals:
+                aws:RequestTag/icedepot-delete-sign-in: ["1", "3", "7", "14", "30", "session"]
+              ForAllValues:StringEquals:
+                aws:TagKeys: [icedepot-delete-sign-in]
+          # The same rule as explicit Denys, so no other policy of this user can open it again.
+          # IfExists: a session without the key (no MFA) is refused too.
+          - Sid: NoTagsWithoutMfa
+            Effect: Deny
+            Action: [iam:TagUser, iam:UntagUser]
+            Resource: "*"
+            Condition:
+              BoolIfExists:
+                aws:MultiFactorAuthPresent: "false"
+          - Sid: NoTagsWithOldMfa
+            Effect: Deny
+            Action: [iam:TagUser, iam:UntagUser]
+            Resource: "*"
+            Condition:
+              NumericGreaterThanEqualsIfExists:
+                aws:MultiFactorAuthAge: "900"
 
   # --- How long an `aws login` sign-in lasts ----------------------------------------
   # CloudFormation has no property for an IAM user's sign-in duration (MaxSigninSessionDuration
@@ -647,16 +718,18 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: IceDepotAdmin
-      Description: IceDepot setup and archive delete. Needs a sign-in with MFA in the last 12 hours.
+      Description: IceDepot setup and archive delete. Needs a recent sign-in with MFA.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
           # Only a session signed in with MFA (an IAM user through `aws login`). Bool, not
           # BoolIfExists: a session without the key (for example access keys) is refused.
-          # The MFA sign-in must be less than 12 hours old, so a 90-day `aws login` session
-          # does everyday work but admin needs a recent MFA sign-in. A Numeric condition also
-          # refuses a session without the key.
+          # The MFA sign-in must be less than 1 day old, so a 90-day `aws login` session does
+          # everyday work but admin needs a recent MFA sign-in. A Numeric condition also refuses
+          # a session without the key. The statements after the first give the IceDepot user more
+          # time when its tag icedepot-delete-sign-in says so (DeleteSignInPolicy); with no tag,
+          # or an unknown value, only the first one counts. AWS takes 2,048 characters in all.
           - Effect: Allow
             Principal:
               AWS:
@@ -667,7 +740,56 @@ Resources:
               Bool:
                 aws:MultiFactorAuthPresent: "true"
               NumericLessThan:
-                aws:MultiFactorAuthAge: "43200"
+                aws:MultiFactorAuthAge: "86400"
+          - Effect: Allow
+            Principal: { AWS: !GetAtt EverydayUser.Arn }
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "259200"
+              StringEquals:
+                aws:PrincipalTag/icedepot-delete-sign-in: "3"
+          - Effect: Allow
+            Principal: { AWS: !GetAtt EverydayUser.Arn }
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "604800"
+              StringEquals:
+                aws:PrincipalTag/icedepot-delete-sign-in: "7"
+          - Effect: Allow
+            Principal: { AWS: !GetAtt EverydayUser.Arn }
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "1209600"
+              StringEquals:
+                aws:PrincipalTag/icedepot-delete-sign-in: "14"
+          - Effect: Allow
+            Principal: { AWS: !GetAtt EverydayUser.Arn }
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              NumericLessThan:
+                aws:MultiFactorAuthAge: "2592000"
+              StringEquals:
+                aws:PrincipalTag/icedepot-delete-sign-in: "30"
+          # As long as the sign-in itself lasts (SignInDays), if it was made with MFA.
+          - Effect: Allow
+            Principal: { AWS: !GetAtt EverydayUser.Arn }
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+              StringEquals:
+                aws:PrincipalTag/icedepot-delete-sign-in: "session"
       Policies:
         - PolicyName: icedepot-admin
           PolicyDocument:

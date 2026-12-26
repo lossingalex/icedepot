@@ -78,7 +78,7 @@ TOPICS = {
             "Moving only changes where IceDepot shows a file. Nothing changes in Deep Archive or "
             "on your computer.",
             "Files archived later show in the folder you archive them into, even if you moved it.",
-            "Open in S3: only look there. No permission? Switch to the role IceDepotUser.",
+            "Open in S3: only look there. No permission? Update your AWS setup.",
         ),
     ),
     "archive": Topic(
@@ -195,12 +195,13 @@ TOPICS = {
     ),
     "settings": Topic(
         "Settings",
-        "They count for this computer only. The usual choices are fine for most people.",
+        "The usual choices are fine for most people.",
         (("images", "Pictures kept here"), ("wifi", "Your phone"), ("file", "Files left out")),
         _steps(
             "<strong>Pictures:</strong> how much room the previews may take on this computer.",
             "<strong>Your phone:</strong> turn it on to add photos over your home Wi-Fi.",
-            "<strong>Files to leave out:</strong> names, types or sizes you never want to archive.",
+            "<strong>Files to leave out</strong> of the archive, and how long one sign-in lets "
+            "you <strong>delete</strong> from it.",
         ),
         "look-after.md#choose-how-much-room-the-pictures-take",
     ),

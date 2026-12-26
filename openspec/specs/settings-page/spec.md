@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the Settings page: what this computer keeps to itself and the user can change: the room the saved previews may take, and the files to leave out of the archive.
+Defines the Settings page: what this computer keeps to itself and the user can change: the room the saved previews may take, and the files to leave out of the archive. It also shows one choice that is kept in AWS: how long a sign-in can delete.
 
 ## Requirements
 
@@ -60,3 +60,10 @@ The page SHALL have a switch for the access over Wi-Fi (specs/phone-access) and 
 #### Scenario: A password that is too short
 - **WHEN** the user turns it on with the password "abc"
 - **THEN** the page says that 8 to 64 characters are needed, and the access stays off
+
+### Requirement: Signing in to delete
+The page SHALL have a part to see and change how long a sign-in can delete (specs/delete-sign-in). The page itself SHALL still open without an answer from AWS: this part SHALL be loaded after it, and without JavaScript the page SHALL link to it.
+
+#### Scenario: No connection
+- **WHEN** the user opens the Settings page without an internet connection
+- **THEN** the other settings can be used, and this part says that AWS cannot be reached

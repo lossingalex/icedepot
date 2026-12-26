@@ -22,6 +22,7 @@ from icedepot.core import (
     auth,
     catalog,
     config,
+    delete_limit,
     deletions,
     marker,
     media,
@@ -154,7 +155,7 @@ def test_form_shows_what_goes_and_the_charge() -> None:
     assert "IMG_1.jpg" in text and KEY in text
     assert "cannot estimate the charge" in text
     assert "This cannot be undone" in text
-    assert "MFA in the last 12 hours" in text
+    assert 'recent sign-in with MFA. <a href="/settings#delete-sign-in">Settings</a>' in text
     assert f'name="csrf" value="{page.csrf}"' in text
     assert 'name="confirm"' in text
 
@@ -233,7 +234,7 @@ def test_admin_role_refused(s3: Any, caplog: pytest.LogCaptureFixture) -> None:
         raise auth.AdminUnavailable("AWS refused the IceDepotAdmin role: Throttling.")
 
     def needs_mfa(_connection: auth.Connection) -> Any:
-        raise auth.AdminUnavailable(auth.ADMIN_NEEDS_MFA)
+        raise auth.AdminNeedsMfa(delete_limit.OLD_SETUP)
 
     with caplog.at_level(logging.WARNING):
         response = Page(connect=moto_connect, admin=refused).post(object_id)

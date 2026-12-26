@@ -186,7 +186,7 @@ def test_roles_are_assumable_by_the_user_and_the_account(
 ) -> None:
     props = template["Resources"][role]["Properties"]
     assert props["RoleName"] in {"IceDepotUser", "IceDepotAdmin"}
-    [trust] = props["AssumeRolePolicyDocument"]["Statement"]
+    trust = props["AssumeRolePolicyDocument"]["Statement"][0]
     principals = trust["Principal"]["AWS"]
     assert {"Fn::GetAtt": ["EverydayUser", "Arn"]} in principals
     assert {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"} in principals
@@ -209,23 +209,28 @@ def test_roles_can_list_bucket_names_only(template: dict[str, Any], role: str) -
     assert not any("s3:ListAllMyBuckets" in as_list(s["Action"]) for s in others)
 
 
+def admin_trust(template: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(
+        template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+    )
+
+
 def test_admin_role_needs_mfa(template: dict[str, Any]) -> None:
-    [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
-        "Statement"
-    ]
+    trust = admin_trust(template)
     # Numeric, not NumericIfExists: a session without an MFA age is refused, like one without MFA.
-    assert trust["Condition"] == {
+    assert trust[0]["Condition"] == {
         "Bool": {"aws:MultiFactorAuthPresent": "true"},
-        "NumericLessThan": {"aws:MultiFactorAuthAge": "43200"},
+        "NumericLessThan": {"aws:MultiFactorAuthAge": "86400"},
     }
+    for statement in trust:
+        assert statement["Condition"]["Bool"] == {"aws:MultiFactorAuthPresent": "true"}
 
 
 def test_admin_mfa_age_matches_the_setup_steps(template: dict[str, Any]) -> None:
-    [trust] = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"][
-        "Statement"
-    ]
-    limit = int(trust["Condition"]["NumericLessThan"]["aws:MultiFactorAuthAge"])
+    limit = int(admin_trust(template)[0]["Condition"]["NumericLessThan"]["aws:MultiFactorAuthAge"])
     assert limit == setup_guide.ADMIN_MFA_MAX_AGE_HOURS * 3600
+    [step] = [s for s in setup_guide.steps() if s.title.startswith("Turn on MFA")]
+    assert f"in the last {setup_guide.ADMIN_MFA_MAX_AGE_HOURS} hours" in step.detail
 
 
 def test_login_profile_has_no_duration_property(template: dict[str, Any]) -> None:
@@ -307,8 +312,20 @@ def test_everyday_user(template: dict[str, Any]) -> None:
         "Password": {"Ref": "ConsolePassword"},
         "PasswordResetRequired": True,
     }
-    allowed = {a for s in statements(user) for a in as_list(s["Action"]) if s["Effect"] == "Allow"}
+    attached = [p["Ref"] for p in props["ManagedPolicyArns"] if "Ref" in p]
+    assert set(attached) == set(resources(template, "AWS::IAM::ManagedPolicy"))
+    rules = [*statements(user)]
+    for name in attached:
+        rules += template["Resources"][name]["Properties"]["PolicyDocument"]["Statement"]
+    allowed = {a for s in rules for a in as_list(s["Action"]) if s["Effect"] == "Allow"}
     assert allowed == {
+        # Look at the bucket: names only, no file.
+        "s3:ListAllMyBuckets",
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        # Its own choice of how long it can delete (test_delete_sign_in.py).
+        "iam:ListUserTags",
+        "iam:TagUser",
         "sts:AssumeRole",
         "iam:ChangePassword",
         "iam:GetUser",
@@ -406,8 +423,13 @@ def test_mfa_change_age_matches_the_setup_steps(template: dict[str, Any]) -> Non
 
 def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> None:
     checked = 0
-    for role in resources(template, "AWS::IAM::Role").values():
-        for statement in statements(role):
+    holders = [statements(role) for role in resources(template, "AWS::IAM::Role").values()]
+    holders += [
+        iter(policy["Properties"]["PolicyDocument"]["Statement"])
+        for policy in resources(template, "AWS::IAM::ManagedPolicy").values()
+    ]
+    for holder in holders:
+        for statement in holder:
             actions = as_list(statement["Action"])
             if statement["Effect"] != "Allow" or not any(a.startswith("s3:") for a in actions):
                 continue
@@ -416,7 +438,7 @@ def test_every_s3_allow_is_limited_to_this_account(template: dict[str, Any]) -> 
             condition = statement.get("Condition", {}).get("StringEquals", {})
             assert condition.get("aws:ResourceAccount") == {"Ref": "AWS::AccountId"}, statement
             checked += 1
-    assert checked >= 8
+    assert checked >= 9
 
 
 def test_no_access_keys(template: dict[str, Any]) -> None:

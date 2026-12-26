@@ -1,6 +1,6 @@
 {# Where a folder is in S3, with links to the AWS console (specs/archive-browsing). Expects `in_s3` (s3_folders.InS3) with at least one folder. #}
 {% if in_s3.same %}
-<a class="button quiet" href="{{ in_s3.same.url }}" target="_blank" rel="noopener noreferrer" title="Opens {{ in_s3.own }} in the AWS console. No permission there? Switch to the role IceDepotUser.">{{ icon("external-link") }} Open in S3<span class="sr-only">, in a new tab</span></a>
+<a class="button quiet" href="{{ in_s3.same.url }}" target="_blank" rel="noopener noreferrer" title="Opens {{ in_s3.own }} in the AWS console. No permission there? Update your AWS setup, or switch to the role IceDepotUser.">{{ icon("external-link") }} Open in S3<span class="sr-only">, in a new tab</span></a>
 {% else %}
 {% set one = in_s3.folders|length == 1 and not in_s3.more %}
 <details class="drop wide">
@@ -15,7 +15,7 @@
       {% endfor %}
     </ul>
     {% if in_s3.more %}<p class="hint">and {{ in_s3.more|plural("more folder") }}</p>{% endif %}
-    <p class="hint">No permission there? In the AWS console, switch to the role IceDepotUser.</p>
+    <p class="hint">No permission there? Update your AWS setup, or switch to the role IceDepotUser in the console.</p>
   </div>
 </details>
 {% endif %}

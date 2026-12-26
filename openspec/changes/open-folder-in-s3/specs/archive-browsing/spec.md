@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Open a folder in S3
-The page of a folder with files SHALL have "Open in S3". When all its files are in the S3 folder of the same name, and that S3 folder holds no other archived file, it SHALL be a link that opens this S3 folder in the AWS console, in a new tab. A folder with no file SHALL NOT have it. IceDepot SHALL work it out from the catalog, without a request to AWS. The link and the help of the page SHALL say that the console may ask to switch to the role IceDepotUser.
+The page of a folder with files SHALL have "Open in S3". When all its files are in the S3 folder of the same name, and that S3 folder holds no other archived file, it SHALL be a link that opens this S3 folder in the AWS console, in a new tab. A folder with no file SHALL NOT have it. IceDepot SHALL work it out from the catalog, without a request to AWS. The link and the help of the page SHALL say what to do when the console refuses: update the AWS setup, or switch to the role IceDepotUser.
 
 #### Scenario: Folder as it was archived
 - **WHEN** the user presses "Open in S3" on `trips/Samui`, whose files were never moved

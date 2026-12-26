@@ -2978,6 +2978,12 @@ from icedepot.cli.delete import delete_command  # noqa: E402 - uses the helpers 
 
 app.command("delete")(delete_command)
 
+from icedepot.cli.delete_sign_in import (  # noqa: E402 - uses the helpers above
+    delete_sign_in_command,
+)
+
+app.command("delete-sign-in")(delete_sign_in_command)
+
 from icedepot.cli.remove_path import remove_path_command  # noqa: E402 - uses the helpers above
 
 app.command("remove-path")(remove_path_command)

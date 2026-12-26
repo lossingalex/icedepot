@@ -36,11 +36,11 @@ IceDepot SHALL delete nothing, and write nothing, unless the person confirmed af
 - **THEN** nothing is written to the bucket or the catalog
 
 ### Requirement: Admin role only
-The deletes SHALL be made with the `IceDepotAdmin` role. IceDepot SHALL check that it can assume the role before asking for confirmation, and when AWS refuses it SHALL say that a sign-in with MFA in the last 12 hours is needed. The everyday role SHALL remain unable to delete anything under `data/` or `_thumbs/`.
+The deletes SHALL be made with the `IceDepotAdmin` role. IceDepot SHALL check that it can assume the role before asking for confirmation, and when AWS refuses it SHALL say how recent a sign-in with MFA is needed, as the person chose (specs/delete-sign-in). The everyday role SHALL remain unable to delete anything under `data/` or `_thumbs/`.
 
 #### Scenario: No recent MFA
 - **WHEN** AWS refuses the switch to `IceDepotAdmin`
-- **THEN** IceDepot explains that deleting needs a sign-in with MFA in the last 12 hours, does not ask for confirmation, and deletes nothing
+- **THEN** IceDepot explains how recent a sign-in with MFA is needed for deleting, does not ask for confirmation, and deletes nothing
 
 ### Requirement: Deletion record first
 Before deleting a group of files, IceDepot SHALL write `_deletions/<UTC timestamp>-<6 hex>.json` with `If-None-Match: *`, naming the key, size and SHA-256 of each file of the group, the time and the computer. When the record cannot be written, no file of the group SHALL be deleted. A record that S3 holds although its answer was lost SHALL count as written.

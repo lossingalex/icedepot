@@ -24,6 +24,7 @@ from icedepot.core import (
     catalog,
     config,
     cost,
+    delete_limit,
     deletions,
     marker,
     media,
@@ -598,15 +599,18 @@ def test_admin_client_refused_says_mfa() -> None:
                     def assume_role(self, **_: Any) -> Any:
                         raise ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole")
 
+                    def list_user_tags(self, **_: Any) -> Any:
+                        return {"Tags": [{"Key": delete_limit.TAG, "Value": "7"}]}
+
                 return Sts()
 
         from dataclasses import replace
 
-        fake = replace(connection, sign_in_session=Refusing())  # type: ignore[arg-type]
-        with pytest.raises(auth.AdminUnavailable) as raised:
+        user = auth.Identity("123456789012", "arn:aws:iam::123456789012:user/icedepot")
+        fake = replace(connection, sign_in_session=Refusing(), identity=user)  # type: ignore[arg-type]
+        with pytest.raises(auth.AdminNeedsMfa, match="MFA in the last 7 days") as raised:
             auth.admin_client(fake)
-        assert str(raised.value) == auth.ADMIN_NEEDS_MFA
-        assert "MFA in the last 12 hours" in auth.ADMIN_NEEDS_MFA
+        assert str(raised.value) == raised.value.text
     with pytest.raises(auth.AdminUnavailable, match="Not signed in"):
         auth.admin_client(auth.Connection(auth.SignIn.NOT_SIGNED_IN, REGION))
 

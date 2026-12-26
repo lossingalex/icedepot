@@ -18,7 +18,7 @@ STACK_NAME = "icedepot"
 AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
 SIGN_IN_DAYS = 90  # the template's SignInDays default
-ADMIN_MFA_MAX_AGE_HOURS = 12  # the IceDepotAdmin trust policy's aws:MultiFactorAuthAge limit
+ADMIN_MFA_MAX_AGE_HOURS = 24  # how old an MFA sign-in may be for IceDepotAdmin, unless chosen
 MFA_CHANGE_MAX_AGE_MINUTES = 15  # the everyday user's limit for changing its MFA devices
 
 
@@ -112,8 +112,9 @@ def steps() -> list[Step]:
             "MFA is needed to delete from the archive and to change bucket settings. "
             "Everyday work does not need it. If you turn it on later, sign in as root and "
             'assign it the same way, then run "aws login" again. '
-            "Deleting and bucket settings need a sign-in with MFA in the last 12 hours, "
-            'so run "aws login" again before using them.',
+            "Deleting and bucket settings need a sign-in with MFA in the last 24 hours, "
+            'so run "aws login" again before using them. '
+            "You can choose a longer time in IceDepot's Settings.",
         ),
         Step(
             "Sign out of root and sign in as your IceDepot user",
@@ -140,6 +141,26 @@ def steps() -> list[Step]:
 def sign_in_steps() -> list[Step]:
     """The last two steps: sign in with `aws login`, then open IceDepot again."""
     return steps()[-2:]
+
+
+def update_steps() -> list[str]:
+    """How to bring an existing stack up to date with the template of this IceDepot. Every
+    answer, the password and the files stay as they are."""
+    return [
+        "Sign in to the AWS console with your account email (the root user), choose the region of "
+        "your archive, and open CloudFormation.",
+        f'Choose the stack named {STACK_NAME}, then "Update", "Make a direct update", "Replace '
+        f'existing template", "Upload a template file", and choose {TEMPLATE_NAME}.',
+        'Keep every answer as it is. For the password, choose "Use existing value". If your setup '
+        "is older than 17 December 2026, SignInDays is a new question: 90 keeps you signed in for "
+        "90 days, 0 for 12 hours as before.",
+        "Tick the box that says AWS may create IAM resources, submit, and wait for "
+        '"UPDATE_COMPLETE".',
+        "Sign out of the AWS console. Otherwise AWS offers that sign-in to IceDepot, which "
+        "refuses it.",
+        "Sign in to IceDepot again, with your IceDepot user and your MFA code, then come back "
+        "here.",
+    ]
 
 
 @dataclass(frozen=True)

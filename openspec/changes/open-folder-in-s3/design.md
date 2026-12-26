@@ -17,4 +17,4 @@ All of it comes from the catalog. Files that something else than IceDepot put in
 
 `https://s3.console.aws.amazon.com/s3/buckets/<bucket>?region=<region>&prefix=<folder>/`, the address that `docs/aws-access.md` already gives for the bucket, with the folder as `prefix`. The region comes from the bucket's name. For a bucket with another name it is left out, and AWS finds it.
 
-The console needs its own sign-in in the browser, which IceDepot cannot give or check. An IceDepot user first has to switch to the role IceDepotUser there. The help and the guide say so.
+The console needs its own sign-in in the browser, which IceDepot cannot give or check. The IceDepot user sees the bucket there. With an AWS setup from before that right was added, the person updates the setup or switches to the role IceDepotUser. The page, the help and the guide say so.
