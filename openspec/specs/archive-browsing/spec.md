@@ -143,11 +143,15 @@ A wrong value in the library's search SHALL get a 400 with the message, still sh
 - **THEN** it is sent to the library with the files from 2019-07-01 to 2019-07-31
 
 ### Requirement: Choosing files
-The bar SHALL show the number and size of the files ticked and a button to clear them. With JavaScript on, each month SHALL have a button that ticks or clears all its files on the page, and Shift with a click SHALL tick every file between two.
+The bar SHALL show the number of folders and of files ticked, their size with everything in the folders, and a button to clear them. With JavaScript on, each month SHALL have a button that ticks or clears all its files on the page, and Shift with a click SHALL tick every file between two.
 
 #### Scenario: Whole month
 - **WHEN** the user presses Select month at July 2019 with 3 files
 - **THEN** the bar shows 3 files and their size, and adding them puts those 3 in the basket
+
+#### Scenario: Folders and files
+- **WHEN** the user ticks two folders of 5 MB each and one file of 1 MB
+- **THEN** the bar shows "2 folders and 1 file, 11.0 MB"
 
 #### Scenario: JavaScript off
 - **WHEN** the browser has JavaScript disabled and the user ticks two files
@@ -335,7 +339,7 @@ A folder the user made SHALL be shown in both displays, in the tree and by `iced
 - **THEN** the page says "This folder is empty" and how to move files into it
 
 ### Requirement: Delete from the folders and the library
-The page of a folder SHALL have **Delete this folder**, and the bar of ticked files in the folders and the library SHALL have **Delete…**. Both SHALL lead to the plan of the delete (specs/archive-delete), which changes nothing until it is confirmed and has a way back to the page it came from. They SHALL work without JavaScript.
+The page of a folder SHALL have **Delete this folder**, and the bar of what is ticked in the folders and the library SHALL have **Delete…**. Both SHALL lead to the plan of the delete (specs/archive-delete), which changes nothing until it is confirmed and has a way back to the page it came from. They SHALL work without JavaScript.
 
 #### Scenario: Delete a folder
 - **WHEN** the user presses "Delete this folder" on `trips/Samui`
@@ -345,9 +349,50 @@ The page of a folder SHALL have **Delete this folder**, and the bar of ticked fi
 - **WHEN** the user ticks 3 files and presses "Delete…"
 - **THEN** the page shows these files, and the video of a ticked Live Photo with it
 
+#### Scenario: Ticked folders
+- **WHEN** the user ticks 2 folders and 1 file and presses "Delete…"
+- **THEN** one page shows the files of both folders and the file, with one confirmation for all
+
 ### Requirement: Delete a file from one folder only
 When a file has other places, its delete page SHALL first offer to delete it from this folder only, which leads to the plan of a delete by place (specs/archive-delete), and then the delete with every place.
 
 #### Scenario: File with other places
 - **WHEN** the user opens the delete page of a file that was also found at `phone/a.jpg`
 - **THEN** the page offers "Delete from this folder only" before the delete with every place
+
+### Requirement: Folders can be ticked
+Each folder in the content of a folder page SHALL have a tick box like a file's, in both displays and on the first page, also when it is empty. Folders and files SHALL be tickable together, and Shift with a click SHALL tick every folder and file between two. The folders of the tree SHALL NOT have one. Adding to the restore basket, "Move to…" and "Delete…" SHALL take all that is ticked, a folder with everything in it. They SHALL work without JavaScript.
+
+#### Scenario: Two folders and a file
+- **WHEN** the user ticks the folders `Samui` and `Alps` and the file `notes.txt`, and presses "Move to…"
+- **THEN** the page names the three, and the move brings all of them to the folder chosen
+
+#### Scenario: Folders at the top
+- **WHEN** the user ticks two folders on the first page of Folders
+- **THEN** the bar shows "2 folders" with their size, and its buttons work on both
+
+### Requirement: Open a folder in S3
+The page of a folder with files SHALL have "Open in S3". When all its files are in the S3 folder of the same name, and that S3 folder holds no other archived file, it SHALL be a link that opens this S3 folder in the AWS console, in a new tab. A folder with no file SHALL NOT have it. IceDepot SHALL work it out from the catalog, without a request to AWS. The link and the help of the page SHALL say what to do when the console refuses: update the AWS setup, or switch to the role IceDepotUser.
+
+#### Scenario: Folder as it was archived
+- **WHEN** the user presses "Open in S3" on `trips/Samui`, whose files were never moved
+- **THEN** a new tab opens the AWS console at `data/trips/Samui/` in the bucket
+
+#### Scenario: Empty folder
+- **WHEN** the user made the folder `Family` and no file is in it
+- **THEN** its page has no "Open in S3"
+
+### Requirement: Folder that is elsewhere in S3
+In every other case "Open in S3" SHALL open a list that says how S3 differs, with a link to each S3 folder that holds files of this folder, the number of these files, and how many archived files that S3 folder holds when it holds more. Of more than 10 S3 folders it SHALL show the 10 with the most files and the number of the others. It SHALL work without JavaScript.
+
+#### Scenario: Moved folder
+- **WHEN** `trips/Samui` was moved to `Family/Samui`, and the user presses "Open in S3" there
+- **THEN** a list says that S3 has these files in another folder, with one link, to `data/trips/Samui/`
+
+#### Scenario: Files from two folders
+- **WHEN** `Best of` holds 2 files archived in `trips` and 1 archived in `phone`
+- **THEN** the list has a link to `data/trips/` and one to `data/phone/`, with the number of files of each
+
+#### Scenario: Files moved out
+- **WHEN** 2 of the 5 files archived in `phone` were moved to `Family`, and the user presses "Open in S3" on `phone`
+- **THEN** the list has a link to `data/phone/` and says that 3 of its 5 files are shown here
