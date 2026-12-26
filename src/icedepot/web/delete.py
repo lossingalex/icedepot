@@ -28,6 +28,7 @@ from icedepot.core import (
     browse,
     catalog,
     cost,
+    delete_limit,
     file_icons,
     marker,
     remove_path,
@@ -117,6 +118,10 @@ WARNINGS = (
 )
 
 
+def helped_by_signing_in(problem: str) -> bool:
+    return problem == NOT_SIGNED_IN or delete_limit.is_refusal(problem)
+
+
 def add_delete_routes(
     app: FastAPI,
     templates: Jinja2Templates,
@@ -139,7 +144,7 @@ def add_delete_routes(
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
                 "locked": context.get("error") in (BUSY, PATH_BUSY),
-                "sign_in": context.get("error") in (NOT_SIGNED_IN, auth.ADMIN_NEEDS_MFA),
+                "sign_in": helped_by_signing_in(context.get("error", "")),
                 "confirm_word": archive_delete.CONFIRM_WORD,
                 **context,
             },
@@ -201,7 +206,7 @@ def add_delete_routes(
             admin_s3 = admin(connection)
         except auth.AdminUnavailable as error:
             log.warning("Delete: %s", error)
-            return None, NO_ADMIN if str(error) != auth.ADMIN_NEEDS_MFA else auth.ADMIN_NEEDS_MFA
+            return None, error.text if isinstance(error, auth.AdminNeedsMfa) else NO_ADMIN
         s3 = connection.client("s3")
         try:
             synced = sync.sync(s3, deletion.bucket)

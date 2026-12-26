@@ -49,6 +49,7 @@ from icedepot.web.delete import (
     NOT_SIGNED_IN,
     NOT_SYNCED,
     AdminClient,
+    helped_by_signing_in,
 )
 from icedepot.web.file import wants_part
 from icedepot.web.move import chosen, folder_url
@@ -288,7 +289,7 @@ def add_delete_place_routes(
     def signs(problem: str) -> dict[str, bool]:
         return {
             "locked": problem == BUSY,
-            "sign_in": problem in (NOT_SIGNED_IN, auth.ADMIN_NEEDS_MFA),
+            "sign_in": helped_by_signing_in(problem),
         }
 
     def page(request: Request, context: dict[str, Any], code: int = 200) -> HTMLResponse:
@@ -399,8 +400,7 @@ def add_delete_place_routes(
                 admin_s3 = admin(connection)
             except auth.AdminUnavailable as error:
                 log.warning("Delete: %s", error)
-                known = str(error) == auth.ADMIN_NEEDS_MFA
-                return auth.ADMIN_NEEDS_MFA if known else NO_ADMIN
+                return error.text if isinstance(error, auth.AdminNeedsMfa) else NO_ADMIN
         place = wanted.folders[0] if wanted.folders else None
         again = folder_url(place).replace("/browse", "/delete/folder", 1) if place else ""
         view = RunView(context["name"], wanted, context["afterwards"], again)

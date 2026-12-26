@@ -4,9 +4,9 @@ folder, from the archive (specs/archive-delete).
 
 Shows what will be deleted and the early-deletion charge, then asks the person to type
 ``delete``. There is no option to skip that question. The deletes go through the
-``IceDepotAdmin`` role, which needs a sign-in with MFA in the last 12 hours; that is checked
-before the question, so nobody confirms a delete that cannot be done. A folder whose files all
-have another place needs neither: they stay in the archive, so a yes is enough.
+``IceDepotAdmin`` role, which needs a recent sign-in with MFA (`icedepot delete-sign-in`); that
+is checked before the question, so nobody confirms a delete that cannot be done. A folder whose
+files all have another place needs neither: they stay in the archive, so a yes is enough.
 """
 
 from __future__ import annotations
@@ -334,7 +334,8 @@ def delete_command(
 ) -> None:
     """Delete archived files from the archive for good, with their thumbnails, previews and
     catalog records. Shows what goes and the early-deletion charge, then asks you to type
-    "delete". Needs a sign-in with MFA in the last 12 hours. Your local files are not touched."""
+    "delete". Needs a recent sign-in with MFA: `icedepot delete-sign-in`
+    says how recent. Your local files are not touched."""
     if bool(keys) == bool(place):
         raise typer.BadParameter("Give the keys of the files, or a folder with --place.")
     if place:

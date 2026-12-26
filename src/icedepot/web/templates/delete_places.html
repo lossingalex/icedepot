@@ -52,7 +52,7 @@
     {% if gone %}
     <label for="confirm">Type <strong>{{ confirm_word }}</strong> to confirm</label>
     <input type="text" id="confirm" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="confirm-hint">
-    <p class="hint" id="confirm-hint">Deleting needs a sign-in with MFA in the last 12 hours.</p>
+    <p class="hint" id="confirm-hint">Deleting needs a recent sign-in with MFA. <a href="/settings#delete-sign-in">Settings</a> says how recent.</p>
     {% endif %}
     <p class="actions">
       <button type="submit" class="button danger">{{ icon("trash-2") }} {% if gone %}Delete {{ gone|plural("file") }} for good{% else %}Delete from {{ "this folder" if folder else "here" }}{% endif %}</button>

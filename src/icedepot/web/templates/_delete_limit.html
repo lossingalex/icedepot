@@ -1,0 +1,33 @@
+{# How long a sign-in lets the person delete (specs/delete-sign-in), inside `#delete-sign-in-now` of the Settings page (`part`) or on its own page. Expects `limits` (core.delete_limit), `limit`, `chosen`, `duration` and `mfa`, or a `problem`; `error`, `saved`, `sign_in`. #}
+{% if problem %}
+<p class="hint">{{ problem }}</p>
+{% if sign_in %}<p class="actions"><a class="button secondary" href="/sign-in">Sign in to AWS</a></p>{% endif %}
+{% elif limit.state == limits.State.OLD_SETUP %}
+<p class="banner">Your AWS setup was made before there was a choice. Until you update it, deleting needs a sign-in with MFA in the last <strong>{{ limits.OLD_SETUP_HOURS }} hours</strong>.</p>
+<p>To update it, once, in about 5 minutes. Your files, your answers and your password stay as they are:</p>
+<ol class="steps">
+  <li><a href="/setup/{{ template_name }}" download>Download the setup template</a>.</li>
+  {% for step in update_steps %}<li>{{ step }}</li>
+  {% endfor %}
+</ol>
+<p class="hint">Or stay with {{ limits.OLD_SETUP_HOURS }} hours: nothing else changes. If you did not sign in as the user of the IceDepot setup, sign in as that user instead.</p>
+{% else %}
+{% if saved %}<p class="notice" role="status">Saved: {{ limits.label(chosen) }}. It counts on every computer you use.</p>{% endif %}
+{% if error %}<div class="banner" role="alert"><p>{{ error }}</p>{% if sign_in %}<p class="actions"><a class="button secondary" href="/sign-in">Sign in again</a></p>{% endif %}</div>{% endif %}
+<p>Now: <strong>{{ limits.label(limit.choice) }}</strong></p>
+{% if mfa is false %}<p class="banner">MFA is not on yet for your IceDepot user, so AWS refuses every delete. See <a href="/setup">the setup steps</a>.</p>{% endif %}
+{% if limits.ends_sooner(limit.choice, duration) %}<p class="hint">Your sign-in itself ends after {{ duration.label }}, so you sign in again before that time is over. <a href="{{ longer_link }}" target="_blank" rel="noopener noreferrer">How to make it longer</a></p>
+{% elif limit.choice == limits.SESSION and duration %}<p class="hint">Your sign-in lasts up to {{ duration.label }}.</p>{% endif %}
+<form method="post" action="/settings/delete-sign-in" hx-post="/settings/delete-sign-in" hx-target="#delete-sign-in-now" hx-disabled-elt="find button">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <fieldset class="types">
+    <legend>After a sign-in with your MFA code, you can delete for</legend>
+    {% for choice in limits.CHOICES %}<label class="option"><input type="radio" name="choice" value="{{ choice }}"{% if choice == chosen %} checked{% endif %}> {% if choice == limits.SESSION %}As long as you are signed in{% if duration %}, up to {{ duration.label }}{% endif %}{% else %}{{ limits.label(choice) }}{% endif %}</label>
+    {% endfor %}
+  </fieldset>
+  <div class="actions"><button class="button">Save</button></div>
+  <p class="busy" role="status">Asking AWS.</p>
+</form>
+<p class="hint">A change needs a sign-in with your MFA code from the last {{ limits.CHANGE_MINUTES }} minutes, so that an older copy of your sign-in cannot make the time longer.</p>
+<p class="hint">With a longer time, somebody who uses this computer, or who copied its sign-in, can also delete your archive for good for longer. IceDepot's question before a delete does not stop them: AWS's limit does. <strong>Sign out</strong> removes the sign-in from this computer, but <a href="{{ guide_link }}" target="_blank" rel="noopener noreferrer">a copy goes on until you end it at AWS</a>.</p>
+{% endif %}

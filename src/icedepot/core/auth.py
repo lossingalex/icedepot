@@ -31,7 +31,7 @@ from botocore.exceptions import (
 from botocore.exceptions import ConnectionError as BotoConnectionError
 from botocore.parsers import ResponseParserError
 
-from icedepot.core import config
+from icedepot.core import config, delete_limit
 
 USER_ROLE = "IceDepotUser"
 ADMIN_ROLE = "IceDepotAdmin"
@@ -173,8 +173,9 @@ class Identity:
 class Connection:
     """The result of signing in. `session` uses IceDepotUser credentials and is never shown.
 
-    `sign_in_session` is the person's own sign-in (from the boto3 chain), kept only for reads
-    about that sign-in itself, such as its duration. It is never shown either.
+    `sign_in_session` is the person's own sign-in (from the boto3 chain), kept only for the
+    sign-in itself: to read its duration and MFA, and to read and change how long it can delete
+    (core.delete_limit). It is never shown either.
     """
 
     state: SignIn
@@ -210,7 +211,7 @@ class Connection:
         return client
 
     def sign_in_client(self, service: str) -> Any:
-        """A client with the person's own sign-in, for reads about that sign-in only."""
+        """A client with the person's own sign-in, only for what is about that sign-in."""
         if self.sign_in_session is None:
             raise RuntimeError("No sign-in session.")
         return self.sign_in_session.client(service, region_name=self.region, config=CLIENT_CONFIG)
@@ -340,23 +341,24 @@ def _connect(
     return Connection(SignIn.READY, region, identity, session=session, sign_in_session=base)
 
 
-ADMIN_NEEDS_MFA = (
-    "Deleting from the archive works through the IceDepotAdmin role, which needs a sign-in "
-    "with MFA in the last 12 hours. Sign in again with `aws login` and your MFA code, then "
-    "try again."
-)
-
-
 class AdminUnavailable(Exception):
     """The IceDepotAdmin role cannot be used now. The text says why; nothing was done."""
+
+
+class AdminNeedsMfa(AdminUnavailable):
+    """AWS wants a more recent sign-in with MFA. ``text`` has fixed words only, fit for a page."""
+
+    def __init__(self, limit: delete_limit.Limit = delete_limit.UNKNOWN) -> None:
+        self.text = delete_limit.refusal(limit)
+        super().__init__(self.text)
 
 
 def admin_client(connection: Connection, service: str = "s3") -> Any:
     """A client with IceDepotAdmin credentials, for deleting from the archive only.
 
-    Assumed from the person's own sign-in for one hour. AWS allows it only for a sign-in
-    made with MFA in the last 12 hours. S3 calls name the expected bucket owner.
-    Raises AdminUnavailable.
+    Assumed from the person's own sign-in for one hour. AWS allows it only for a sign-in made
+    with MFA, as recent as the person chose (core.delete_limit). S3 calls name the expected
+    bucket owner. Raises AdminUnavailable, or AdminNeedsMfa.
     """
     if connection.sign_in_session is None or connection.identity is None:
         raise AdminUnavailable("Not signed in. Sign in with `aws login`, then try again.")
@@ -369,7 +371,8 @@ def admin_client(connection: Connection, service: str = "s3") -> Any:
         raise AdminUnavailable("AWS cannot be reached.") from None
     except ClientError as error:
         if _error_code(error) in _NO_ROLE_CODES:
-            raise AdminUnavailable(ADMIN_NEEDS_MFA) from None
+            iam = connection.sign_in_client("iam")
+            raise AdminNeedsMfa(delete_limit.read(iam, connection.identity.arn)) from None
         raise AdminUnavailable(
             f"AWS refused the IceDepotAdmin role: {_error_code(error)}."
         ) from None
