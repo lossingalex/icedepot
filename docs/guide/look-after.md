@@ -142,7 +142,7 @@ If Health or Settings says that your setup needs to be updated, for example for 
 3. Choose the stack named `icedepot`, then **Update**, **Make a direct update**, **Replace existing template**, **Upload a template file**, and choose the file.
 4. Keep every answer as it is. For the password, choose **Use existing value**. If your setup is older than 17 December 2026, there is a new question, **SignInDays**: 90 keeps you signed in for 90 days, 0 for 12 hours as before.
 5. **Look at the user name before you go on.** It must still be the name you sign in to IceDepot with, `icedepot` unless you chose another.
-6. Tick the box that says AWS may create IAM resources, press **Submit**, and wait for **UPDATE_COMPLETE**.
+6. Tick the box that says AWS may create IAM resources. On the last page, look at **UserName** once more: nothing can fill it in there, and it must say **Use existing value**, or your user name. Press **Submit**, and wait for **UPDATE_COMPLETE**.
 7. Sign out of the AWS console. Otherwise AWS offers that sign-in to IceDepot, which refuses it.
 8. Sign in again in IceDepot, as your IceDepot user and with your MFA code.
 
@@ -153,16 +153,16 @@ Your files are kept.
 
 ### If you cannot sign in after the update
 
-If AWS says **Authentication failed: Invalid request**, or shows an error page with the number 400, the user name was probably changed during the update. Your archive is not touched, and you can put the name back.
+If AWS refuses your password or your MFA code after the update, although both are right, the update probably changed the user name. Your archive is not touched, and you can put the name back. Do not give your old user a new password or a new MFA device: that does not help. AWS then says **Authentication failed: Invalid request**, or shows an error page with the number 400.
 
-First check: sign in to the AWS console with your account email, open **CloudFormation** in the region of your archive, choose the stack named `icedepot`, and look at **UserName** in its **Parameters** tab. If that is the name you always used, the cause is another one. If it is a different name:
+First check: sign in to the AWS console with your account email, open **CloudFormation** in the region of your archive, choose the stack named `icedepot`, and look at **UserName** in its **Parameters** tab. If that is the name you always used, the cause is another one: see [Locked out?](../aws-access.md#locked-out) If it is a different name:
 
-1. Open **IAM**, then **Users**. If your old user is still in the list, delete it. It has no password and no permissions any more, and AWS can only use its name again when it is gone.
+1. Open **IAM**, then **Users**. If your old user is still in the list, open it. Its page says **Permissions policies (0)**, because the update took its permissions away. Delete it: AWS can only use its name again when it is gone.
 2. Go back to the stack and choose **Update**, **Make a direct update**, **Use existing template**.
-3. Type your old user name, and a new first password of at least 14 characters instead of **Use existing value**. Look at both again, then go on as in step 6 above.
+3. Type your old user name, and a new first password of at least 14 characters instead of **Use existing value**. Keep the other answers, and look at the name and the password again. Tick the box that says AWS may create IAM resources, press **Submit**, and wait for **UPDATE_COMPLETE**.
 4. In **IAM**, **Users**, choose your user, then **Security credentials** and **Assign MFA device**. The code of the old user in your authenticator app does not work any more.
 5. Copy the **SignInPage** address from the **Outputs** tab of the stack, sign out of the console, and open the address. Sign in with your user name and the first password, and choose a new password.
-6. Sign in again in IceDepot.
+6. Sign in again in IceDepot, on every computer you use.
 
 AWS removes the user with the wrong name. If it is still in the list of users, for example because you gave it MFA, delete it too. If you had chosen how long you can delete after a sign-in, choose it again in **Settings**: it is back to 1 day.
 

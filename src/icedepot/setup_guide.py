@@ -12,9 +12,13 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 
 from icedepot.core import auth
+from icedepot.core.readme import PROJECT_URL
 
 TEMPLATE_NAME = "icedepot-setup.yaml"
 STACK_NAME = "icedepot"
+_LOOK_AFTER = f"{PROJECT_URL}/blob/main/docs/guide/look-after.md"
+UPDATE_SETUP = f"{_LOOK_AFTER}#update-your-aws-setup"
+USER_NAME_CHANGED = f"{_LOOK_AFTER}#if-you-cannot-sign-in-after-the-update"
 AWS_CONSOLE = "https://console.aws.amazon.com/"
 AWS_CLI_MIN_VERSION = "2.32"
 SIGN_IN_DAYS = 90  # the template's SignInDays default
@@ -169,8 +173,9 @@ def update_steps() -> list[str]:
         "is older than 17 December 2026, SignInDays is a new question: 90 keeps you signed in for "
         "90 days, 0 for 12 hours as before.",
         KEEP_USER_NAME,
-        "Tick the box that says AWS may create IAM resources, submit, and wait for "
-        '"UPDATE_COMPLETE".',
+        "Tick the box that says AWS may create IAM resources. On the last page, UserName must say "
+        '"Use existing value", or your user name: nothing can fill it in there. Then submit, and '
+        'wait for "UPDATE_COMPLETE".',
         "Sign out of the AWS console. Otherwise AWS offers that sign-in to IceDepot, which "
         "refuses it.",
         "Sign in to IceDepot again, with your IceDepot user and your MFA code, then come back "

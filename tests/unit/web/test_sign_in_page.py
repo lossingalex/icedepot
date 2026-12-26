@@ -14,7 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from icedepot.core import auth, aws_login, config
-from icedepot.web import sign_in
+from icedepot.core.aws_login import Problem
+from icedepot.web import guide, sign_in
 from icedepot.web.app import create_app
 from icedepot.web.security import csrf_token
 from icedepot.web.settings import TOKEN_COOKIE, ServerSettings
@@ -141,6 +142,7 @@ def test_waiting_for_the_browser(made: Any) -> None:
     text = page.text(where)
     assert "Waiting for you to sign in on AWS's page" in text
     assert f'<a href="{PAGE}" target="_blank" rel="noopener noreferrer">' in text
+    assert guide.USER_NAME_CHANGED in text  # AWS says why it refuses on its own page only
     assert '<noscript><meta http-equiv="refresh"' in text
     [live] = re.findall(r'hx-get="([^"]+)"', text)
     same = page.client.get(live)
@@ -200,8 +202,15 @@ def test_it_did_not_work(made: Any, mode: str, message: str) -> None:
     page = made(mode)
     text = page.over()
     assert message in text and "Try again" in text
-    assert "AccessDenied" not in text
+    assert "AccessDenied" not in text and guide.USER_NAME_CHANGED in text
     assert config.load().region is None
+
+
+def test_nobody_signed_in(made: Any) -> None:
+    page = made()
+    page.desk._attempt = sign_in.Attempt(1, "eu-west-3", Step.OVER, problem=Problem.TIMED_OUT)
+    text = page.text("/sign-in?run=1")
+    assert "Nobody signed in for 10 minutes" in text and guide.USER_NAME_CHANGED in text
 
 
 INSTALL = {
@@ -276,6 +285,7 @@ def test_another_way_to_sign_in_is_left_alone(made: Any, log: Path, tmp_path: Pa
 def test_signed_in_but_not_ready(made: Any, state: auth.SignIn, message: str) -> None:
     text = made(after=fakes.overview(state)().connection).over()
     assert message in text and "You are signed in</h2>" not in text
+    assert (guide.USER_NAME_CHANGED in text) == (state is auth.SignIn.SETUP_MISSING)
 
 
 def test_a_sign_in_that_cannot_be_used_says_why(made: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -50,6 +50,7 @@ To add photos and to look at your archive, yes, while IceDepot runs on your comp
 | **This IceDepot session is not open in this browser tab** | The address stays the same, but each start needs its own link once. Use the page that opened when you last started IceDepot. If it runs in the background, type `icedepot service open` |
 | The browser cannot find `icedepot.localhost` | Write `127.0.0.1` in its place in the address. Safari knows the name from macOS 26 on |
 | **Not signed in** | Press **Sign in to AWS**. Your sign-in lasts up to 90 days |
+| AWS refuses your password or your code since you updated the AWS setup | The update probably changed your user name. [How to put it back](look-after.md#if-you-cannot-sign-in-after-the-update) |
 | You want to sign out | Press **Sign out** at the bottom of the menu. [What it does](look-after.md#sign-out) |
 | You are signed in as the root user | You used your account email. Sign in with your everyday IceDepot user instead |
 | AWS cannot be reached | Check your internet connection. You can still look at the library |

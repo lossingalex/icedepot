@@ -22,8 +22,8 @@ from icedepot.core import (
     sign_in,
     totals,
 )
-from icedepot.core.auth import SignIn
-from icedepot.web import human
+from icedepot.core.auth import NO_RIGHTS, SignIn
+from icedepot.web import guide, human
 from icedepot.web import overview as web_overview
 from icedepot.web.app import create_app
 from icedepot.web.runner import ArchiveRunner, Review
@@ -124,6 +124,13 @@ def test_setup_missing_links_to_setup() -> None:
     text = page(fakes.overview(SignIn.SETUP_MISSING))
     assert "setup is not done" in text
     assert 'href="/setup"' in text
+    assert guide.USER_NAME_CHANGED in text
+
+
+def test_a_user_without_rights_leads_to_the_name_that_was_changed() -> None:
+    text = page(fakes.overview(SignIn.NOT_SIGNED_IN, detail=NO_RIGHTS))
+    assert NO_RIGHTS in text and guide.USER_NAME_CHANGED in text
+    assert guide.USER_NAME_CHANGED not in page(fakes.overview(SignIn.NOT_SIGNED_IN))
 
 
 def test_offline_says_aws_cannot_be_reached() -> None:

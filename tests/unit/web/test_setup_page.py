@@ -137,6 +137,9 @@ def test_the_user_name_is_checked_before_an_update_is_submitted() -> None:
     assert "browser or a password manager" in setup_guide.KEEP_USER_NAME
     submit = next(i for i, step in enumerate(steps) if "submit" in step)
     assert steps.index(setup_guide.KEEP_USER_NAME) == submit - 1
+    assert "AWS makes a new user and yours stops working" in setup_guide.KEEP_USER_NAME
+    # Nothing can fill in AWS's last page: it names the answers that stay the same.
+    assert 'UserName must say "Use existing value"' in steps[submit]
     # The words of AWS's form are the ones of the template.
     assert f'UserName: {{ default: "{setup_guide.USER_NAME_LABEL}" }}'.encode() in (
         setup_guide.template_bytes()
@@ -148,8 +151,17 @@ def test_a_setup_that_is_there_is_updated_not_created_again() -> None:
     text = html.unescape(client.get("/setup").text)
     assert "Do not create it again" in text and setup_guide.KEEP_USER_NAME in text
     assert f'href="{guide.UPDATE_SETUP}"' in text
-    client, _ = browser(SignIn.NOT_SIGNED_IN)
+    client, csrf = browser(SignIn.NOT_SIGNED_IN)
     assert "Do not create it again" not in client.get("/setup").text
+    client.post("/setup/mark", data={"csrf": csrf, "phase": "stack", "done": "1"})
+    assert "Do not create it again" in client.get("/setup").text
+
+
+def test_a_setup_that_is_not_found_may_have_another_user_name() -> None:
+    client, _ = browser(SignIn.SETUP_MISSING)
+    text = html.unescape(client.get("/setup").text)
+    assert "do not create the stack again" in text and "Do not create it again" not in text
+    assert f'href="{guide.USER_NAME_CHANGED}"' in text
 
 
 def test_template_download_is_the_packaged_file(authed: TestClient) -> None:

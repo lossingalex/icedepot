@@ -529,6 +529,8 @@ def setup_aws(
         chosen = region
         config.change(lambda now: replace(now, region=chosen))
         typer.echo(f"Region {region} saved in {config.data_dir() / config.CONFIG_FILE}.")
+    typer.echo("Is the stack there already? Do not create it again, update it:")
+    typer.echo(f"   {setup_guide.UPDATE_SETUP}")
     typer.echo("IceDepot never asks for your AWS password: you type it only on AWS's own pages.")
     typer.echo("")
     typer.echo(f"Warning: {setup_guide.FREE_PLAN_TITLE}.")
@@ -548,7 +550,8 @@ _SIGN_IN_TEXT = {
     auth.SignIn.ROOT: "Signed in as the root user. IceDepot never uses it: sign in as your "
     "everyday IceDepot user.",
     auth.SignIn.SETUP_MISSING: "Signed in, but the IceDepot setup is not done in this account "
-    "yet, or this user may not use it. Run `icedepot setup aws`.",
+    "yet, or this user may not use it. Run `icedepot setup aws`. If it stopped after an update of "
+    f"the setup, the update probably changed the user name: {setup_guide.USER_NAME_CHANGED}",
 }
 
 

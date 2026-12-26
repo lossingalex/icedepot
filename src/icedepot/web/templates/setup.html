@@ -24,7 +24,9 @@
             <strong>{{ phase.title }}</strong>
             <span class="hint">{% if phase.found %}Found{% elif phase.ticked %}Marked as done{% elif phase.missing %}Not found yet{% elif phase.key == keys.SIGN_IN %}Not signed in yet{% else %}To do{% endif %}</span></summary>
           {% if phase.key == keys.STACK %}<p><a class="button secondary" href="/setup/{{ template_name }}" download>{{ icon("download") }} Download the setup template</a></p>
-          {% if phase.done %}<p class="banner"><strong>Only updating it?</strong> Do not create it again: follow <a href="{{ update_link }}" target="_blank" rel="noopener noreferrer">the steps to update</a>. {{ keys.KEEP_USER_NAME }}</p>{% endif %}{% endif %}
+          {% if phase.done %}<p class="banner"><strong>Only updating it?</strong> Do not create it again: follow <a href="{{ update_link }}" target="_blank" rel="noopener noreferrer">the steps to update</a>. {{ keys.KEEP_USER_NAME }}</p>
+          {% elif phase.missing %}<div class="banner"><p><strong>Did IceDepot work in this account before?</strong> Then do not create the stack again.</p>
+          {% include "_name_changed.html" %}</div>{% endif %}{% endif %}
           <ol class="steps" start="{{ phase.first }}">
             {% for step in phase.steps %}
             <li><strong>{{ step.title }}.</strong> {{ step.detail }}</li>

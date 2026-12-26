@@ -13,11 +13,12 @@ from dataclasses import dataclass
 
 from markupsafe import Markup
 
+from icedepot import setup_guide
 from icedepot.core.readme import PROJECT_URL
 
 GUIDE_URL = f"{PROJECT_URL}/blob/main/docs/guide"
-UPDATE_SETUP = f"{GUIDE_URL}/look-after.md#update-your-aws-setup"
-USER_NAME_CHANGED = f"{GUIDE_URL}/look-after.md#if-you-cannot-sign-in-after-the-update"
+UPDATE_SETUP = setup_guide.UPDATE_SETUP
+USER_NAME_CHANGED = setup_guide.USER_NAME_CHANGED
 
 
 @dataclass(frozen=True)
