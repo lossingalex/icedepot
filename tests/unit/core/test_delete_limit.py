@@ -10,6 +10,7 @@ from typing import Any
 import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
+from botocore.parsers import ResponseParserError
 from botocore.stub import Stubber
 from moto import mock_aws
 
@@ -95,6 +96,18 @@ def test_no_answer(stub: tuple[Any, Stubber]) -> None:
     stubber.add_client_error("tag_user", "Throttling")
     with pytest.raises(delete_limit.LimitError, match="did not answer"):
         delete_limit.choose(client, ARN, "7")
+
+
+def test_an_answer_that_is_not_from_aws() -> None:
+    class Hotel:
+        def list_user_tags(self, **_: Any) -> Any:
+            raise ResponseParserError("a page of the hotel")
+
+        tag_user = list_user_tags
+
+    assert delete_limit.read(Hotel(), ARN) == delete_limit.UNKNOWN
+    with pytest.raises(delete_limit.LimitError, match="did not answer"):
+        delete_limit.choose(Hotel(), ARN, "7")
 
 
 def test_only_for_an_iam_user() -> None:

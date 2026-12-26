@@ -16,7 +16,7 @@
 {% if error %}<div class="banner" role="alert"><p>{{ error }}</p>{% if sign_in %}<p class="actions"><a class="button secondary" href="/sign-in">Sign in again</a></p>{% endif %}</div>{% endif %}
 <p>Now: <strong>{{ limits.label(limit.choice) }}</strong></p>
 {% if mfa is false %}<p class="banner">MFA is not on yet for your IceDepot user, so AWS refuses every delete. See <a href="/setup">the setup steps</a>.</p>{% endif %}
-{% if limits.ends_sooner(limit.choice, duration) %}<p class="hint">Your sign-in itself ends after {{ duration.label }}, so you sign in again before that time is over.</p>
+{% if limits.ends_sooner(limit.choice, duration) %}<p class="hint">Your sign-in itself ends after {{ duration.label }}, so you sign in again before that time is over. <a href="{{ longer_link }}" target="_blank" rel="noopener noreferrer">How to make it longer</a></p>
 {% elif limit.choice == limits.SESSION and duration %}<p class="hint">Your sign-in lasts up to {{ duration.label }}.</p>{% endif %}
 <form method="post" action="/settings/delete-sign-in" hx-post="/settings/delete-sign-in" hx-target="#delete-sign-in-now" hx-disabled-elt="find button">
   <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
@@ -28,6 +28,6 @@
   <div class="actions"><button class="button">Save</button></div>
   <p class="busy" role="status">Asking AWS.</p>
 </form>
-<p class="hint">A change needs a sign-in with your MFA code from the last {{ limits.CHANGE_MINUTES }} minutes, so that a copied sign-in cannot make the time longer.</p>
+<p class="hint">A change needs a sign-in with your MFA code from the last {{ limits.CHANGE_MINUTES }} minutes, so that an older copy of your sign-in cannot make the time longer.</p>
 <p class="hint">With a longer time, somebody who uses this computer, or who copied its sign-in, can also delete your archive for good for longer. IceDepot's question before a delete does not stop them: AWS's limit does. <strong>Sign out</strong> removes the sign-in from this computer, but <a href="{{ guide_link }}" target="_blank" rel="noopener noreferrer">a copy goes on until you end it at AWS</a>.</p>
 {% endif %}

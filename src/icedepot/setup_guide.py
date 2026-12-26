@@ -149,11 +149,15 @@ def update_steps() -> list[str]:
     return [
         "Sign in to the AWS console with your account email (the root user), choose the region of "
         "your archive, and open CloudFormation.",
-        f'Choose the stack named {STACK_NAME}, then "Update", then "Replace existing template", '
-        f"and upload {TEMPLATE_NAME}.",
-        'Keep every answer as it is. For the password, choose "Use existing value".',
+        f'Choose the stack named {STACK_NAME}, then "Update", "Make a direct update", "Replace '
+        f'existing template", "Upload a template file", and choose {TEMPLATE_NAME}.',
+        'Keep every answer as it is. For the password, choose "Use existing value". If your setup '
+        "is older than 17 December 2026, SignInDays is a new question: 90 keeps you signed in for "
+        "90 days, 0 for 12 hours as before.",
         "Tick the box that says AWS may create IAM resources, submit, and wait for "
         '"UPDATE_COMPLETE".',
+        "Sign out of the AWS console. Otherwise AWS offers that sign-in to IceDepot, which "
+        "refuses it.",
         "Sign in to IceDepot again, with your IceDepot user and your MFA code, then come back "
         "here.",
     ]

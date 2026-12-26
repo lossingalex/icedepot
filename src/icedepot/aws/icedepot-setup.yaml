@@ -461,7 +461,7 @@ Resources:
   # How old the MFA sign-in may be for a delete is a tag on this user, icedepot-delete-sign-in,
   # which the trust policy of IceDepotAdmin reads. No tag: 1 day. The user may set it to one of
   # the values below, and only in a sign-in with MFA from the last 15 minutes: a copied sign-in
-  # cannot give itself more time.
+  # older than that cannot give itself more time.
   DeleteSignInPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:

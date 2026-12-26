@@ -131,10 +131,22 @@ def test_no_tag_or_an_unknown_one_is_one_day(template: dict[str, Any], value: st
     assert not admin(template, signed_in(DAY, **tag))
 
 
-def test_the_choice_is_for_the_icedepot_user_only(template: dict[str, Any]) -> None:
-    tag = {TAG_KEY: delete_limit.SESSION}
-    assert not admin(template, {**signed_in(2 * DAY, **tag), "arn": OTHER})
-    assert admin(template, {**signed_in(HOUR), "arn": OTHER})
+@pytest.mark.parametrize("choice", delete_limit.CHOICES)
+def test_the_choice_is_for_the_icedepot_user_only(template: dict[str, Any], choice: str) -> None:
+    tag = {TAG_KEY: choice}
+    assert not admin(template, {**signed_in(DAY, **tag), "arn": OTHER})
+    assert admin(template, {**signed_in(HOUR, **tag), "arn": OTHER})
+
+
+@pytest.mark.parametrize("days", delete_limit.DAYS)
+def test_a_sign_in_without_an_age_is_refused(template: dict[str, Any], days: int) -> None:
+    no_age = {"arn": USER, "aws:MultiFactorAuthPresent": "true", TAG_KEY: str(days)}
+    assert not admin(template, no_age)
+
+
+def test_the_role_can_only_be_switched_to(template: dict[str, Any]) -> None:
+    trust = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"]
+    assert {a for s in trust["Statement"] for a in as_list(s["Action"])} == {"sts:AssumeRole"}
 
 
 def test_every_choice_of_the_app_is_in_the_template(template: dict[str, Any]) -> None:
@@ -148,14 +160,17 @@ def test_every_choice_of_the_app_is_in_the_template(template: dict[str, Any]) ->
 
 
 def test_the_rules_fit_in_what_aws_takes(template: dict[str, Any]) -> None:
-    """2,048 characters for a trust policy, and for all inline policies of a user, not counting
-    spaces; with the longest user name."""
+    """2,048 characters for a trust policy, and for all inline policies of a user, with the longest
+    user name. AWS does not count spaces in the policies of a user, and does not say for a trust
+    policy: that one fits with spaces too for names of up to 54 letters."""
     longest = f"arn:aws:iam::{ACCOUNT}:user/{'u' * 64}"
     role = template["Resources"]["AdminRole"]["Properties"]["AssumeRolePolicyDocument"]
     user = template["Resources"]["EverydayUser"]["Properties"]["Policies"]
     for documents in ([role], [policy["PolicyDocument"] for policy in user]):
         text = "".join(json.dumps(resolved(d, longest), separators=(",", ":")) for d in documents)
         assert len(text) <= 2048
+    usual = f"arn:aws:iam::{ACCOUNT}:user/{'u' * 54}"
+    assert len(json.dumps(resolved(role, usual))) <= 2048
 
 
 # --- changing the choice ----------------------------------------------------------------------
@@ -199,6 +214,29 @@ def test_another_policy_cannot_open_it_again(template: dict[str, Any], action: s
     assert not decision(rules, action, tagging(OLD))
     assert not decision(rules, action, tagging(None))
     assert not decision(rules, action, {"arn": USER, "resource": USER})  # an access key
+
+
+def test_each_rule_about_the_tag_holds_alone(template: dict[str, Any]) -> None:
+    """The Allow and both Denys ask for the new sign-in, each by itself, as for MFA devices."""
+    rules = {s["Sid"]: s for s in policy(template, "DeleteSignInPolicy")}
+    limit = str(delete_limit.CHANGE_MINUTES * 60)
+    assert rules.pop("ReadOwnChoice")["Action"] == "iam:ListUserTags"
+    assert rules.pop("ChooseDeleteSignIn")["Condition"] == {
+        "Bool": {"aws:MultiFactorAuthPresent": "true"},
+        "NumericLessThan": {"aws:MultiFactorAuthAge": limit},
+        "StringEquals": {f"aws:RequestTag/{delete_limit.TAG}": list(delete_limit.CHOICES)},
+        "ForAllValues:StringEquals": {"aws:TagKeys": [delete_limit.TAG]},
+    }
+    # IfExists: a session without the key (no MFA at all) is denied too.
+    denied = {
+        "NoTagsWithoutMfa": {"BoolIfExists": {"aws:MultiFactorAuthPresent": "false"}},
+        "NoTagsWithOldMfa": {"NumericGreaterThanEqualsIfExists": {"aws:MultiFactorAuthAge": limit}},
+    }
+    assert set(rules) == set(denied)
+    for name, condition in denied.items():
+        assert rules[name]["Condition"] == condition
+        assert rules[name]["Effect"] == "Deny" and rules[name]["Resource"] == "*"
+        assert set(rules[name]["Action"]) == {"iam:TagUser", "iam:UntagUser"}
 
 
 def test_reading_the_choice_needs_no_mfa(template: dict[str, Any]) -> None:

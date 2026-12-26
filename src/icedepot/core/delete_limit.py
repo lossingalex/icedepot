@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.parsers import ResponseParserError
 
 from icedepot.core import sign_in
 
@@ -27,6 +28,8 @@ DEFAULT = "1"  # what AWS applies without a tag
 OLD_SETUP_HOURS = 12  # the fixed limit of a setup made before there was a choice
 CHANGE_MINUTES = 15  # how recent the MFA sign-in must be to change it
 
+# No answer, or one that is not from AWS, such as the page of a hotel network.
+_NO_ANSWER = (BotoCoreError, ResponseParserError)
 _REFUSED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
 
 
@@ -139,7 +142,7 @@ def read(iam: Any, arn: str) -> Limit:
         tags = iam.list_user_tags(UserName=user, MaxItems=100)["Tags"]
     except ClientError as error:
         return OLD_SETUP if _code(error) in _REFUSED else UNKNOWN
-    except BotoCoreError:
+    except _NO_ANSWER:
         return UNKNOWN
     value = next((tag["Value"] for tag in tags if tag["Key"] == TAG), DEFAULT)
     # AWS gives the shortest time for a value it does not know.
@@ -162,6 +165,6 @@ def choose(iam: Any, arn: str, choice: str) -> Limit:
         if _code(error) in _REFUSED:
             raise NeedsNewSignIn(NEEDS_NEW_SIGN_IN) from None
         raise LimitError(NO_ANSWER) from error
-    except BotoCoreError as error:
+    except _NO_ANSWER as error:
         raise LimitError(NO_ANSWER) from error
     return Limit(State.KNOWN, choice)

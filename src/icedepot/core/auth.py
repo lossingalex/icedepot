@@ -173,8 +173,9 @@ class Identity:
 class Connection:
     """The result of signing in. `session` uses IceDepotUser credentials and is never shown.
 
-    `sign_in_session` is the person's own sign-in (from the boto3 chain), kept only for reads
-    about that sign-in itself, such as its duration. It is never shown either.
+    `sign_in_session` is the person's own sign-in (from the boto3 chain), kept only for the
+    sign-in itself: to read its duration and MFA, and to read and change how long it can delete
+    (core.delete_limit). It is never shown either.
     """
 
     state: SignIn
@@ -210,7 +211,7 @@ class Connection:
         return client
 
     def sign_in_client(self, service: str) -> Any:
-        """A client with the person's own sign-in, for reads about that sign-in only."""
+        """A client with the person's own sign-in, only for what is about that sign-in."""
         if self.sign_in_session is None:
             raise RuntimeError("No sign-in session.")
         return self.sign_in_session.client(service, region_name=self.region, config=CLIENT_CONFIG)

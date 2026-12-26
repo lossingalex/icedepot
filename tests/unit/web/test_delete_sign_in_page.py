@@ -116,6 +116,7 @@ def test_one_day_unless_chosen(iam: Any) -> None:
     assert re.findall(r'name="choice" value="([^"]+)"', html) == list(delete_limit.CHOICES)
     # AWS's default sign-in of 12 hours is over before the day is.
     assert "Your sign-in itself ends after 12 hours" in words(html)
+    assert "aws-access.md#how-long-a-sign-in-lasts" in html
     part = client.get(URL, headers=PART).text
     assert "<html" not in part and "<h1" not in part and ticked(part) == ["1"]
 

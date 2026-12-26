@@ -27,7 +27,9 @@ from icedepot.web.settings import ServerSettings
 
 log = logging.getLogger(__name__)
 
-GUIDE = f"{PROJECT_URL}/blob/main/docs/aws-access.md#how-to-end-a-sign-in-at-aws"
+_ACCESS = f"{PROJECT_URL}/blob/main/docs/aws-access.md"
+END_IT = f"{_ACCESS}#how-to-end-a-sign-in-at-aws"
+LONGER = f"{_ACCESS}#how-long-a-sign-in-lasts"
 OFFLINE = "AWS cannot be reached. This choice is kept in your AWS account, so try again later."
 NOT_SIGNED_IN = "Sign in to AWS to see and change this. The choice is kept in your AWS account."
 NOT_READ = "AWS did not say what is chosen now. Try again in a moment."
@@ -53,7 +55,8 @@ def add_delete_limit_routes(
                 "limits": delete_limit,
                 "template_name": setup_guide.TEMPLATE_NAME,
                 "update_steps": setup_guide.update_steps(),
-                "guide_link": GUIDE,
+                "guide_link": END_IT,
+                "longer_link": LONGER,
                 "csrf": csrf,
                 "csrf_field": CSRF_FIELD,
                 **context,
