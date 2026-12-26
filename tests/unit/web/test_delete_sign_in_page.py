@@ -199,9 +199,10 @@ def command(monkeypatch: pytest.MonkeyPatch, connect: Connect, *args: str) -> tu
         return real(choice, connect)
 
     real = delete_sign_in.run_delete_sign_in
-    monkeypatch.setattr(delete_sign_in, "run_delete_sign_in", run)
-    result = CliRunner().invoke(cli_app, ["delete-sign-in", *args])
-    monkeypatch.undo()
+    # A context, not undo(): that would also take back the made-up AWS keys of tests/conftest.py.
+    with monkeypatch.context() as patch:
+        patch.setattr(delete_sign_in, "run_delete_sign_in", run)
+        result = CliRunner().invoke(cli_app, ["delete-sign-in", *args])
     return result.exit_code, result.output
 
 
